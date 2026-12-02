@@ -112,9 +112,15 @@ public struct LaunchPresentation: Sendable {
 
     // MARK: Teste
 
-    public func testRows(_ items: [PreviewItem], timeZone: TimeZone = .current) -> [TestResultCard.Row] {
-        items.enumerated().map { index, item in
-            let muted = item.verdict == .ignored || item.verdict == .failed
+    /// A "interface gerada" (decisão 17): `.stack([.list(…)])` com o título "Draugr · Grupo Produção ·
+    /// TESTE · 7 DIAS" e uma linha por mensagem reproduzida.
+    public func testWidget(_ manifest: AgentManifest, items: [PreviewItem], days: Int, timeZone: TimeZone = .current) -> WidgetSpec {
+        .stack([.list(title: "\(testTitle(manifest)) · TESTE · \(days) DIAS", items: testItems(items, timeZone: timeZone))])
+    }
+
+    /// Cada linha: o texto citado, "Thiago · ter 15:12 · virou aviso" e a etiqueta (URGENTE, TAREFA…).
+    public func testItems(_ items: [PreviewItem], timeZone: TimeZone = .current) -> [ListItem] {
+        items.map { item in
             let outcome: String = switch item.verdict {
             case .task: "virou tarefa"
             case .alert: "virou aviso"
@@ -123,9 +129,7 @@ public struct LaunchPresentation: Sendable {
             }
             let meta = [item.message.senderName, Self.moment(item.message.sentAt, timeZone: timeZone), outcome]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
-            return TestResultCard.Row(
-                id: index, style: item.verdict.tagStyle(urgency: item.urgency), quote: item.message.text, meta: meta, isMuted: muted
-            )
+            return ListItem(title: "“\(item.message.text)”", detail: meta, tag: item.verdict.tagStyle(urgency: item.urgency).title)
         }
     }
 

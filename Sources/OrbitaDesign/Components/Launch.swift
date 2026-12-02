@@ -461,83 +461,6 @@ public struct NameOptionButton: View {
 
 // MARK: Teste e permissões
 
-/// "Interface gerada": o que o agente teria feito nos últimos dias.
-public struct TestResultCard: View {
-    public struct Row: Identifiable, Hashable, Sendable {
-        public let id: Int
-        public let style: VerdictTag.Style
-        public let quote: String
-        public let meta: String
-        public let isMuted: Bool
-
-        public init(id: Int, style: VerdictTag.Style, quote: String, meta: String, isMuted: Bool = false) {
-            self.id = id
-            self.style = style
-            self.quote = quote
-            self.meta = meta
-            self.isMuted = isMuted
-        }
-    }
-
-    private let title: String
-    private let days: Int
-    private let rows: [Row]
-    private let emptyText: String
-
-    public init(title: String, days: Int, rows: [Row], emptyText: String) {
-        self.title = title
-        self.days = days
-        self.rows = rows
-        self.emptyText = emptyText
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Tokens.Space.s8) {
-                NewPlanetSphere(size: Tokens.Size.statusDot)
-                Text(title).font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.textPrimary).lineLimit(1)
-                Spacer(minLength: Tokens.Space.s8)
-                HUDLabel("TESTE · \(days) DIAS")
-            }
-            .padding(.bottom, Tokens.Space.s8)
-            if rows.isEmpty {
-                Text(emptyText)
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, Tokens.Space.s10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .top) { divider }
-            }
-            ForEach(rows) { row in
-                HStack(alignment: .top, spacing: Tokens.Space.s10) {
-                    VerdictTag(row.style, fixedWidth: false)
-                    VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                        Text("“\(row.quote)”")
-                            .font(Tokens.Fonts.body)
-                            .foregroundStyle(row.isMuted ? Tokens.Colors.textMuted : Tokens.Colors.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(row.meta).font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, Tokens.Space.s10)
-                .overlay(alignment: .top) { divider }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .padding(.top, Tokens.Space.s14)
-        .padding(.horizontal, Tokens.Space.s16)
-        .padding(.bottom, Tokens.Space.s6)
-        .background(Tokens.Colors.correctionBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
-    }
-
-    private var divider: some View {
-        Rectangle().fill(Tokens.Colors.rowDivider).frame(height: Tokens.Stroke.hairline)
-    }
-}
-
 /// O que o agente pode e não pode fazer, em texto, com ✓ e ✕.
 public struct PermissionList: View {
     private let allowed: [String]
@@ -644,12 +567,13 @@ struct LaunchComponents_Previews: PreviewProvider {
 
         VStack(alignment: .leading, spacing: Tokens.Space.s16) {
             LaunchPlanetHeader(role: "Radar de urgências", name: "Draugr", isReady: true)
-            TestResultCard(title: "Draugr · Grupo Produção", days: 7, rows: [
-                .init(id: 0, style: .urgent, quote: "A impressora 2 parou de novo, vamos atrasar o lote.", meta: "Thiago · ter 15:12 · virou tarefa"),
-                .init(id: 1, style: .attention, quote: "Cliente cobrando o pedido 1043.", meta: "Ana · qui 10:40 · virou tarefa"),
-                .init(id: 2, style: .ignored, quote: "Atrasei 5 min pro almoço kkk", meta: "Bruno · sex 12:05 · não é urgência", isMuted: true),
-            ], emptyText: "")
-            TestResultCard(title: "Draugr · Grupo Produção", days: 7, rows: [], emptyText: "Nenhuma mensagem nos últimos 7 dias em Grupo Produção.")
+            WidgetRenderer(.stack([.list(title: "Draugr · Grupo Produção · TESTE · 7 DIAS", items: [
+                ListItem(title: "“A impressora 2 parou de novo, vamos atrasar o lote.”", detail: "Thiago · ter 15:12 · virou tarefa", tag: "URGENTE"),
+                ListItem(title: "“Cliente cobrando o pedido 1043.”", detail: "Ana · qui 10:40 · virou tarefa", tag: "ATENÇÃO"),
+                ListItem(title: "“Atrasei 5 min pro almoço kkk”", detail: "Bruno · sex 12:05 · não é urgência", tag: "IGNORADA"),
+            ])])) {
+                NewPlanetSphere(size: Tokens.Size.statusDot)
+            }
             PermissionList(allowed: ["Ler mensagens do grupo Produção", "Criar tarefas e notificações"], denied: ["Enviar mensagens ou ler outras conversas"])
             UndoToast(name: "Draugr", detail: "entrou em órbita · escutando Grupo Produção") {}
         }

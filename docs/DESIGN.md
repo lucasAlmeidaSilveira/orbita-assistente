@@ -86,7 +86,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `QuestionCard` | Pergunta do Lume com 2 a 4 `ChoiceChip`s; "Confirmar respostas" manda as escolhas numa mensagem só. |
 | `NameOptionButton` | Opção de nome do planeta: nome, sentido e o domínio da fonte; escolher aplica nome, sentido e fonte sem chamar o Lume. |
 | `ReplyButton` | Resposta rápida em pílula de 32 pt ("Trocar modelo"). |
-| `TestResultCard` | "INTERFACE GERADA": cabeçalho "Draugr · Grupo Produção · TESTE · 7 DIAS" e uma linha por mensagem com `VerdictTag`, citação e "Thiago · ter 15:12 · virou aviso"; sem mensagens, diz onde não achou. |
+| `WidgetRenderer` | Desenha um `WidgetSpec` (CONTRACTS 6). Cada folha é um cartão (fundo `correctionBg`, borda `promptBorder`): título à esquerda e os trechos finais em caixa alta à direita em mono ("TESTE · 7 DIAS"). Métrica: número em Space Grotesk 28 e, com limite, barra de 6 pt (âmbar no limite ou acima). Linha: Swift Charts, 88 pt, eixo só à direita. Lista: etiqueta conhecida vira `VerdictTag`, as outras ficam neutras; linha ignorada ou com falha fica apagada. Tarefa: círculo, título, projeto e prazo. Pilha: cartões a 10 pt. No Lançar é a "INTERFACE GERADA", com a esfera do planeta novo antes do título; sem mensagens, a lista diz onde não achou. |
 | `PermissionList` | "PERMISSÕES": o que pode (check ciano) e o que não pode (✕ cinza). |
 | `NewPlanetSphere` | Esfera âmbar do planeta recém-lançado, com brilho; aparece no Lançar, no grafo e no inspetor até a primeira decisão. |
 | `UndoToast` | "Draugr entrou em órbita · escutando Grupo Produção" + Desfazer, no alto do grafo, por 30 s. |

@@ -76,23 +76,30 @@ struct LaunchPresentationTests {
         #expect(LaunchPresentation.howItWorks(kepler)?.hasPrefix("Organiza tarefas") == true)
     }
 
-    @Test("Linhas do teste: etiqueta pela urgência, quem, quando e o que virou")
-    func testRows() throws {
+    @Test("O teste vira widget: lista com etiqueta pela urgência, quem, quando e o que virou")
+    func testWidget() throws {
         let zone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
         let tuesday = Date(timeIntervalSince1970: 1_796_051_520) // terça, 1º/12/2026 15:12 em São Paulo
         let message = IncomingMessage(
             id: "1", chat: production, chatName: "Produção", isGroup: true, sender: "x", senderName: "Thiago",
             text: "A impressora 2 parou de novo", sentAt: tuesday
         )
-        let rows = presentation.testRows([
+        let previews = [
             PreviewItem(message: message, verdict: .alert, detail: "Impressora parada", urgency: .urgent),
             PreviewItem(message: message, verdict: .ignored, detail: "Não é urgência"),
-        ], timeZone: zone)
-        #expect(rows.map(\.style) == [.urgent, .ignored])
-        #expect(rows[0].meta.hasPrefix("Thiago · "))
-        #expect(rows[0].meta.hasSuffix(" · virou aviso"))
-        #expect(rows[1].meta.hasSuffix(" · não é urgência"))
-        #expect(rows[1].isMuted)
+        ]
+        let items = presentation.testItems(previews, timeZone: zone)
+        #expect(items.map(\.tag) == ["URGENTE", "IGNORADA"])
+        #expect(items[0].title == "“A impressora 2 parou de novo”")
+        #expect(items[0].detail?.hasPrefix("Thiago · ") == true)
+        #expect(items[0].detail?.hasSuffix(" · virou aviso") == true)
+        #expect(items[1].detail?.hasSuffix(" · não é urgência") == true)
+        #expect(WidgetText.isMuted(tag: items[1].tag))
+        #expect(!WidgetText.isMuted(tag: items[0].tag))
+
+        let widget = presentation.testWidget(draugr(), items: previews, days: 7, timeZone: zone)
+        #expect(widget == .stack([.list(title: "Draugr · Grupo Produção · TESTE · 7 DIAS", items: items)]))
+        #expect(presentation.testWidget(draugr(), items: [], days: 7) == .stack([.list(title: "Draugr · Grupo Produção · TESTE · 7 DIAS", items: [])]))
         #expect(LaunchPresentation.moment(tuesday, timeZone: zone).range(of: #"^[a-zçáéíóú]{3} \d{2}:\d{2}$"#, options: .regularExpression) != nil)
         #expect(presentation.testTitle(draugr()) == "Draugr · Grupo Produção")
         #expect(presentation.emptyTestText(draugr(), days: 7) == "Nenhuma mensagem nos últimos 7 dias em Grupo Produção.")

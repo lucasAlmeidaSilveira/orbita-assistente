@@ -143,6 +143,8 @@ public enum Tokens {
         public static let configName = Font.custom(grotesk, fixedSize: 26).weight(.semibold)
         /// Título dos cartões de seção e da prévia ao vivo.
         public static let sectionTitle = Font.custom(grotesk, fixedSize: 17).weight(.semibold)
+        /// Número grande do widget de métrica.
+        public static let widgetValue = Font.custom(grotesk, fixedSize: 28).weight(.semibold)
         /// Texto dos botões preenchidos.
         public static let button = Font.system(size: 13, weight: .semibold)
         /// Ícones (SF Symbols).
@@ -331,6 +333,9 @@ public enum Tokens {
         /// Área de clique da porta de saída (de onde se arrasta para ligar) e da linha.
         public static let flowPortHit: CGFloat = 22
         public static let flowLineHit: CGFloat = 12
+        /// Widgets (CONTRACTS 6): altura do gráfico de linha e da barra da métrica com limite.
+        public static let widgetChart: CGFloat = 88
+        public static let widgetBar: CGFloat = 6
         public static let flowLabel: CGFloat = 22
         /// Faixa de órbita sem nenhum nó: só o nome.
         public static let flowLaneCollapsed: CGFloat = 32

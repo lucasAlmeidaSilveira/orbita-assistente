@@ -287,11 +287,12 @@ struct LaunchScreen: View {
             fieldCard([.source, .trigger, .model, .output])
                 .padding(.horizontal, Tokens.Space.s20)
             HUDLabel("INTERFACE GERADA").padding(.horizontal, Tokens.Space.s20)
-            TestResultCard(
-                title: model.presentation.testTitle(draft), days: LaunchModel.testDays,
-                rows: model.presentation.testRows(model.testResult ?? []),
+            WidgetRenderer(
+                model.presentation.testWidget(draft, items: model.testResult ?? [], days: LaunchModel.testDays),
                 emptyText: model.presentation.emptyTestText(draft, days: LaunchModel.testDays)
-            )
+            ) {
+                NewPlanetSphere(size: Tokens.Size.statusDot)
+            }
             .padding(.horizontal, Tokens.Space.s20)
             VStack(alignment: .leading, spacing: Tokens.Space.s8) {
                 PermissionList(allowed: model.presentation.allowed(draft), denied: LaunchPresentation.denied)
