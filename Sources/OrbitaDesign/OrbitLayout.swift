@@ -54,6 +54,10 @@ public struct OrbitLayout: Sendable, Equatable {
         case belowTrailing
         /// Embaixo da mira, alinhado à esquerda, quando o planeta está colado na borda esquerda.
         case belowLeading
+        /// Em cima da esfera, alinhado à direita: quando os lados e embaixo cruzam outro texto.
+        case aboveTrailing
+        /// Em cima da esfera, alinhado à esquerda.
+        case aboveLeading
     }
 
     /// Espaço que o texto de um planeta precisa para não ser cortado.
@@ -65,6 +69,24 @@ public struct OrbitLayout: Sendable, Equatable {
     /// Quanto o texto ao lado de um planeta sobe em relação ao centro dele (mais com o arco de "pede você").
     public static let labelLift: CGFloat = -12
     public static let labelLiftWaiting: CGFloat = -25
+    /// Tamanho do texto de um planeta quando não vem medido (`PlanetLabelMetrics`): o de uma linha
+    /// de estado longa, como "● REDATOR DE PROMPTS · CLAUDE" (192 pt).
+    static let labelEstimate = CGSize(width: 190, height: 34)
+    /// Quanto o texto embaixo ou em cima passa da esfera para o lado em que se alinha.
+    public static let labelShift: CGFloat = Tokens.Space.s24
+    /// Busca de lados: quantas tentativas no máximo antes de ficar com a melhor achada.
+    static let labelSearchBudget = 20_000
+
+    /// Distância do centro do planeta ao texto ao lado (mais com o arco de "pede você").
+    public static func labelReach(isWaiting: Bool) -> CGFloat {
+        isWaiting ? Tokens.Size.flare.width / 2 + Tokens.Space.s10 + 1 : Tokens.Size.planetGraph / 2 + Tokens.Space.s8 + 1
+    }
+
+    /// Vão entre o centro do planeta e o texto embaixo ou em cima: além da mira no selecionado.
+    public static func labelGap(isSelected: Bool) -> CGFloat {
+        (isSelected ? Tokens.Size.reticle : Tokens.Size.planetGraph) / 2 + Tokens.Space.s6
+    }
+
     /// Luas do planeta selecionado: ângulo da primeira e passo entre elas, em graus.
     public static let moonStart: Double = -35.5
     public static let moonStep: Double = 38
@@ -84,6 +106,133 @@ public struct OrbitLayout: Sendable, Equatable {
             && abs(point.y - center.y) < clearance.height
         guard crossesLume else { return .trailing }
         return hasRoomBefore ? .leading : .belowLeading
+    }
+
+    /// Onde fica o texto de um planeta em `point`, com o tamanho dado (por padrão, o estimado).
+    func labelRect(
+        _ side: LabelSide, at point: CGPoint, isSelected: Bool = false, isWaiting: Bool = false,
+        size label: CGSize = Self.labelEstimate
+    ) -> CGRect {
+        let reach = Self.labelReach(isWaiting: isWaiting)
+        let lift = isWaiting ? Self.labelLiftWaiting : Self.labelLift
+        let gap = Self.labelGap(isSelected: isSelected)
+        let origin: CGPoint = switch side {
+        case .trailing: CGPoint(x: point.x + reach, y: point.y + lift)
+        case .leading: CGPoint(x: point.x - reach - label.width, y: point.y + lift)
+        case .belowTrailing: CGPoint(x: point.x + Self.labelShift - label.width, y: point.y + gap)
+        case .belowLeading: CGPoint(x: point.x - Self.labelShift, y: point.y + gap)
+        case .aboveTrailing: CGPoint(x: point.x + Self.labelShift - label.width, y: point.y - gap - label.height)
+        case .aboveLeading: CGPoint(x: point.x - Self.labelShift, y: point.y - gap - label.height)
+        }
+        return CGRect(origin: origin, size: label)
+    }
+
+    /// O que o texto de um planeta não deve cobrir: a esfera (com o arco de "pede você" ou a mira).
+    func planetBox(at point: CGPoint, isSelected: Bool = false, isWaiting: Bool = false) -> CGRect {
+        let size: CGSize = if isSelected {
+            CGSize(width: Tokens.Size.reticle, height: Tokens.Size.reticle)
+        } else if isWaiting {
+            CGSize(width: Tokens.Size.flare.width, height: Tokens.Size.planetGraph)
+        } else {
+            CGSize(width: Tokens.Size.planetGraph, height: Tokens.Size.planetGraph)
+        }
+        return CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// Área do Lume que nenhum texto cruza: a coroa e, embaixo dela, o nome.
+    var lumeBox: CGRect {
+        let radius = Tokens.Size.coronaOuter / 2
+        return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2 + Tokens.Size.planetNameLine)
+    }
+
+    /// Lado do texto de cada planeta sem um texto cruzar outro, uma esfera ou o Lume, nem sair da
+    /// área. A primeira escolha é a de `labelSide` (a composição do design); se ela cruza, tenta o
+    /// outro lado e depois embaixo e em cima, voltando atrás quando preciso. O selecionado fica
+    /// sempre embaixo da mira, de um lado ou do outro. Com planetas demais para caber, fica a
+    /// escolha com menos cruzamentos.
+    /// - Parameter sizes: o tamanho medido de cada texto; sem medida, vale `labelEstimate`.
+    public func labelSides(
+        for positions: [AgentID: CGPoint], sizes: [AgentID: CGSize] = [:],
+        selected: AgentID? = nil, waiting: Set<AgentID> = []
+    ) -> [AgentID: LabelSide] {
+        let boxes = positions.map { id, point in
+            (id, planetBox(at: point, isSelected: id == selected, isWaiting: waiting.contains(id)))
+        }
+        // O selecionado primeiro, depois os de dentro: são os mais apertados.
+        let order = positions.keys.sorted {
+            let a = $0 == selected ? -1 : hypot(positions[$0]!.x - center.x, positions[$0]!.y - center.y)
+            let b = $1 == selected ? -1 : hypot(positions[$1]!.x - center.x, positions[$1]!.y - center.y)
+            return (a, $0.rawValue) < (b, $1.rawValue)
+        }
+        let area = CGRect(origin: .zero, size: size)
+        let lume = lumeBox
+        // Cada opção já com o que cruza sozinha (sair da área, o Lume, as esferas): isso não muda
+        // com a escolha dos outros, então é contado uma vez. Na busca só falta comparar os textos.
+        let options: [[Option]] = order.map { id in
+            let point = positions[id]!
+            let isSelected = id == selected
+            let sides: [LabelSide] = if isSelected {
+                labelSide(for: point, isSelected: true) == .belowTrailing ? [.belowTrailing, .belowLeading] : [.belowLeading, .belowTrailing]
+            } else {
+                labelPreferences(for: point)
+            }
+            return sides.map { side in
+                let rect = labelRect(
+                    side, at: point, isSelected: isSelected, isWaiting: waiting.contains(id),
+                    size: sizes[id] ?? Self.labelEstimate
+                )
+                var cost = area.contains(rect) ? 0 : 1
+                if lume.overlaps(rect) { cost += 1 }
+                for (other, box) in boxes where other != id && box.overlaps(rect) { cost += 1 }
+                return Option(side: side, rect: rect, cost: cost)
+            }
+        }
+
+        var chosen = [Int](repeating: 0, count: order.count)
+        var rects = [CGRect](repeating: .zero, count: order.count)
+        var best: (choice: [Int], crossings: Int)?
+        var budget = Self.labelSearchBudget
+        func search(_ index: Int, _ total: Int) {
+            budget -= 1
+            if let best, total >= best.crossings { return }
+            if index == order.count {
+                best = (chosen, total)
+                return
+            }
+            for (number, option) in options[index].enumerated() {
+                guard budget > 0 || best == nil else { return }
+                var cost = total + option.cost
+                if let best, cost >= best.crossings { continue }
+                for placed in 0..<index where rects[placed].overlaps(option.rect) { cost += 1 }
+                chosen[index] = number
+                rects[index] = option.rect
+                search(index + 1, cost)
+                if best?.crossings == 0 { return }
+            }
+        }
+        search(0, 0)
+        var result: [AgentID: LabelSide] = [:]
+        for (index, id) in order.enumerated() {
+            result[id] = options[index][best?.choice[index] ?? 0].side
+        }
+        return result
+    }
+
+    private struct Option {
+        let side: LabelSide
+        let rect: CGRect
+        let cost: Int
+    }
+
+    /// Ordem de preferência dos lados para o texto de um planeta fora da seleção.
+    private func labelPreferences(for point: CGPoint) -> [LabelSide] {
+        let first = labelSide(for: point, isSelected: false)
+        let isRight = point.x >= center.x
+        let below: [LabelSide] = isRight ? [.belowTrailing, .belowLeading] : [.belowLeading, .belowTrailing]
+        let above: [LabelSide] = isRight ? [.aboveTrailing, .aboveLeading] : [.aboveLeading, .aboveTrailing]
+        let vertical = point.y >= center.y ? below + above : above + below
+        let rest = [first == .trailing ? LabelSide.leading : .trailing] + vertical
+        return [first] + rest.filter { $0 != first }
     }
 
     /// Meia largura e meia altura da área do Lume (coroa e nome) que o texto de um planeta não cruza.
@@ -163,5 +312,12 @@ public struct OrbitLayout: Sendable, Equatable {
         Self.starDust.map { x, y, radius in
             (CGPoint(x: x * size.width / Self.artboardWidth, y: y * size.height / Self.designSize.height), radius)
         }
+    }
+}
+
+private extension CGRect {
+    /// Cruza com área: encostar na borda não conta.
+    func overlaps(_ other: CGRect) -> Bool {
+        minX < other.maxX && other.minX < maxX && minY < other.maxY && other.minY < maxY
     }
 }

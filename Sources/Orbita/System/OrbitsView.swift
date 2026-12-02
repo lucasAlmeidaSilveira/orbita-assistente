@@ -12,6 +12,17 @@ struct OrbitsView: View {
         GeometryReader { proxy in
             let layout = OrbitLayout(size: proxy.size)
             let positions = layout.positions(for: model.agents)
+            let sides = layout.labelSides(
+                for: positions,
+                sizes: Dictionary(uniqueKeysWithValues: model.agents.map { agent in
+                    (agent.id, PlanetLabelMetrics.size(
+                        of: agent, status: model.status(of: agent.id),
+                        isSelected: model.selection == agent.id, isNew: model.isNew(agent.id)
+                    ))
+                }),
+                selected: model.selection,
+                waiting: Set(model.agents.map(\.id).filter { model.status(of: $0) == .waitingForYou })
+            )
 
             ZStack(alignment: .topLeading) {
                 OrbitSky(layout: layout, links: sourceLinks(layout, positions))
@@ -38,7 +49,7 @@ struct OrbitsView: View {
                         .arrival(isNew)
                         .position(point)
                         PlanetLabel(manifest: agent, status: status, isSelected: isSelected, isNew: isNew)
-                            .placed(layout.labelSide(for: point, isSelected: isSelected), isWaiting: status == .waitingForYou, at: point)
+                            .placed(sides[agent.id] ?? .trailing, at: point)
                     }
                 }
 
@@ -234,10 +245,13 @@ private struct PlanetLabel: View {
     var isNew = false
 
     var body: some View {
-        let isProminent = isSelected || status == .waitingForYou
-        VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+        aligned(.leading)
+    }
+
+    private func aligned(_ alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: Tokens.Space.s2) {
             Text(manifest.planet)
-                .font(Tokens.Fonts.planetName(isProminent: isProminent))
+                .font(Tokens.Fonts.planetName(isProminent: isSelected || status == .waitingForYou))
                 .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
             StateLabel(manifest: manifest, status: status, isNew: isNew)
         }
@@ -247,36 +261,30 @@ private struct PlanetLabel: View {
         .allowsHitTesting(false)
     }
 
-    /// Posiciona o texto em relação ao centro do planeta, com as distâncias do design.
-    func placed(_ side: OrbitLayout.LabelSide, isWaiting: Bool, at point: CGPoint) -> some View {
-        let reach = isWaiting ? Tokens.Size.flare.width / 2 + Tokens.Space.s10 + 1 : Tokens.Size.planetGraph / 2 + Tokens.Space.s8 + 1
+    /// Posiciona o texto em relação ao centro do planeta, com as distâncias do design
+    /// (as mesmas com que `OrbitLayout.labelSides` evita cruzar outro texto).
+    func placed(_ side: OrbitLayout.LabelSide, at point: CGPoint) -> some View {
+        let isWaiting = status == .waitingForYou
+        let reach = OrbitLayout.labelReach(isWaiting: isWaiting)
         let lift = isWaiting ? OrbitLayout.labelLiftWaiting : OrbitLayout.labelLift
-        let drop = Tokens.Size.reticle / 2 + Tokens.Space.s6
+        let gap = OrbitLayout.labelGap(isSelected: isSelected)
+        let shift = OrbitLayout.labelShift
         return Group {
             switch side {
             case .trailing:
-                self.anchored(at: CGPoint(x: point.x + reach, y: point.y + lift), alignment: .topLeading)
+                aligned(.leading).anchored(at: CGPoint(x: point.x + reach, y: point.y + lift), alignment: .topLeading)
             case .leading:
-                VStack(alignment: .trailing, spacing: 0) { self }
-                    .anchored(at: CGPoint(x: point.x - reach, y: point.y + lift), alignment: .topTrailing)
+                aligned(.leading).anchored(at: CGPoint(x: point.x - reach, y: point.y + lift), alignment: .topTrailing)
             case .belowTrailing:
-                trailingAligned.anchored(at: CGPoint(x: point.x + Tokens.Space.s24, y: point.y + drop), alignment: .topTrailing)
+                aligned(.trailing).anchored(at: CGPoint(x: point.x + shift, y: point.y + gap), alignment: .topTrailing)
             case .belowLeading:
-                self.anchored(at: CGPoint(x: point.x - Tokens.Space.s24, y: point.y + drop), alignment: .topLeading)
+                aligned(.leading).anchored(at: CGPoint(x: point.x - shift, y: point.y + gap), alignment: .topLeading)
+            case .aboveTrailing:
+                aligned(.trailing).anchored(at: CGPoint(x: point.x + shift, y: point.y - gap), alignment: .bottomTrailing)
+            case .aboveLeading:
+                aligned(.leading).anchored(at: CGPoint(x: point.x - shift, y: point.y - gap), alignment: .bottomLeading)
             }
         }
-    }
-
-    private var trailingAligned: some View {
-        VStack(alignment: .trailing, spacing: Tokens.Space.s2) {
-            Text(manifest.planet)
-                .font(Tokens.Fonts.planetName(isProminent: true))
-                .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
-            StateLabel(manifest: manifest, status: status, isNew: isNew)
-        }
-        .fixedSize()
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
     }
 }
 

@@ -29,7 +29,7 @@ public struct StateLabel: View {
 
     /// - Parameter isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
     public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false) {
-        self.text = isNew && status == .orbiting ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
+        self.text = Self.text(manifest: manifest, status: status, isNew: isNew)
         self.color = isNew && status == .orbiting ? Tokens.Colors.accent : status.color(in: manifest.orbit)
     }
 
@@ -37,6 +37,10 @@ public struct StateLabel: View {
     public init(status: AgentStatus, orbit: Orbit) {
         self.text = "\(status.symbol) \(status.label)"
         self.color = status.color(in: orbit)
+    }
+
+    static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool) -> String {
+        isNew && status == .orbiting ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
     }
 
     public var body: some View {

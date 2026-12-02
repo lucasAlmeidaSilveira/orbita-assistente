@@ -91,6 +91,99 @@ struct OrbitLayoutTests {
         #expect(layout.labelSide(for: machine, isSelected: false) == .trailing)
     }
 
+    /// Posições de um céu com `counts` planetas por órbita, ids "órbita-índice".
+    private func sky(_ counts: [Orbit: Int]) -> [AgentID: CGPoint] {
+        var positions: [AgentID: CGPoint] = [:]
+        for (orbit, count) in counts {
+            for index in 0..<count {
+                positions[AgentID("\(orbit.rawValue)-\(index)")] = layout.position(orbit: orbit, index: index, count: count)
+            }
+        }
+        return positions
+    }
+
+    /// Quantos textos cruzam outro texto, uma esfera, o Lume ou saem da área. Todo texto tem o
+    /// tamanho estimado, o de uma linha de estado longa.
+    private func crossings(_ positions: [AgentID: CGPoint], _ sides: [AgentID: OrbitLayout.LabelSide], selected: AgentID? = nil, waiting: Set<AgentID> = []) -> [String] {
+        let rects = sides.map { id, side in
+            (id, layout.labelRect(side, at: positions[id]!, isSelected: id == selected, isWaiting: waiting.contains(id)))
+        }
+        let area = CGRect(origin: .zero, size: layout.size)
+        var found: [String] = []
+        for (id, rect) in rects {
+            if !area.contains(rect) { found.append("\(id) sai da área") }
+            if rect.intersection(layout.lumeBox).width > 0 && rect.intersection(layout.lumeBox).height > 0 { found.append("\(id) cruza o Lume") }
+            for (other, point) in positions where other != id {
+                let box = layout.planetBox(at: point, isSelected: other == selected, isWaiting: waiting.contains(other))
+                let cross = rect.intersection(box)
+                if !cross.isNull, cross.width > 0, cross.height > 0 { found.append("\(id) cobre \(other)") }
+            }
+            for (other, otherRect) in rects where other.rawValue > id.rawValue {
+                let cross = rect.intersection(otherRect)
+                if !cross.isNull, cross.width > 0, cross.height > 0 { found.append("\(id) cruza \(other)") }
+            }
+        }
+        return found
+    }
+
+    /// Composição do design: dois na Comunicação, dois em Projetos, um na Máquina.
+    private let designCounts: [Orbit: Int] = [.comunicacao: 2, .projetos: 2, .maquina: 1]
+
+    @Test("Com até 7 planetas numa órbita, os textos não se cruzam nem cobrem esfera ou Lume", arguments: Orbit.allCases)
+    func labelsApart(orbit: Orbit) {
+        // Com 8 na Comunicação ou em Projetos, o texto inteiro (função e estado) não cabe: pendente.
+        for count in 1...7 {
+            var counts = designCounts
+            counts[orbit] = count
+            let positions = sky(counts)
+            let problems = crossings(positions, layout.labelSides(for: positions))
+            #expect(problems.isEmpty, "\(count) em \(orbit.rawValue): \(problems)")
+        }
+    }
+
+    @Test("Até quatro em cada órbita ao mesmo tempo, com um selecionado e um pedindo você, também cabe")
+    func labelsApartEverywhere() {
+        for count in 1...4 {
+            let positions = sky([.comunicacao: count, .projetos: count, .maquina: count])
+            #expect(crossings(positions, layout.labelSides(for: positions)).isEmpty, "\(count) em cada")
+        }
+        let positions = sky(designCounts)
+        let selected = AgentID("projetos-0")
+        let waiting: Set<AgentID> = [AgentID("comunicacao-1")]
+        let sides = layout.labelSides(for: positions, selected: selected, waiting: waiting)
+        // O selecionado fica embaixo da mira; aqui, à direita o texto cruzaria o Lume.
+        #expect(sides[selected] == .belowLeading)
+        #expect(crossings(positions, sides, selected: selected, waiting: waiting).isEmpty)
+    }
+
+    @Test("Sem cruzamento, o selecionado fica embaixo do lado que a regra do design manda")
+    func designSelectionKept() {
+        let positions = sky(designCounts)
+        let proxima = AgentID("comunicacao-0")
+        let sides = layout.labelSides(for: positions, selected: proxima)
+        #expect(sides[proxima] == layout.labelSide(for: positions[proxima]!, isSelected: true))
+        #expect(crossings(positions, sides, selected: proxima).isEmpty)
+    }
+
+    @Test("O texto do planeta é medido com as fontes do design, perto do que a tela desenha")
+    func labelMetrics() {
+        // Na captura de 1440 pt, "● REDATOR DE PROMPTS · CLAUDE" ocupa uns 192 pt.
+        let size = PlanetLabelMetrics.size(name: "Galileo", state: "● REDATOR DE PROMPTS · CLAUDE", isProminent: false)
+        #expect((185...200).contains(size.width), "\(size)")
+        #expect((28...40).contains(size.height), "\(size)")
+        let short = PlanetLabelMetrics.size(name: "Hypatia", state: "○ ECLIPSE", isProminent: false)
+        #expect(short.width < size.width)
+    }
+
+    @Test("Sem cruzamento, cada texto fica onde a regra do design manda")
+    func designSidesKept() {
+        let positions = sky(designCounts)
+        let sides = layout.labelSides(for: positions)
+        for (id, point) in positions {
+            #expect(sides[id] == layout.labelSide(for: point, isSelected: false), "\(id)")
+        }
+    }
+
     @Test("A curva das linhas se afasta do Lume")
     func controlBendsAwayFromCenter() {
         let start = CGPoint(x: 299, y: 376)
