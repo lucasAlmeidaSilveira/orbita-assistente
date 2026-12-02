@@ -5,11 +5,14 @@ Acesso rápido, notificações, limites de gasto e acessibilidade revisada.
 
 ## Escopo
 1. Painel de comando em `NSPanel` com atalho global ⌥Espaço, falando com o Lume.
-2. `MenuBarExtra` com estado do Lume, agentes ativos e fila "Aguardando você".
+2. `MenuBarExtra` com estado do Lume, agentes ativos e fila "Aguardando você". O anel e o painel de limites do Claude Code (hoje no app `../orbita`) entram neste mesmo item na fase 7: deixe o conteúdo em seções para receber mais uma, e não crie um segundo item na barra.
 3. Notificações acionáveis (Aprovar / Recusar) para `ApprovalRequest` e alertas urgentes.
 4. Orçamento por agente (tokens/dia, chamadas/minuto) com eclipse automático e aviso.
 5. Revisão de VoiceOver, navegação por teclado no grafo e Reduce Motion em todas as telas.
 6. Transcrição local de áudio (Speech ou WhisperKit) ligada ao toggle da configuração do Proxima.
+
+## Convivência com o Orbita antigo
+Até a fase 7 o app `../orbita` continua instalado e rodando ao lado deste, com o próprio item na barra de menus. Ver "Até lá: os dois apps convivem" em `fase-7.md`.
 
 ## Critérios de aceite
 - ⌥Espaço abre o painel de qualquer app; Esc fecha.

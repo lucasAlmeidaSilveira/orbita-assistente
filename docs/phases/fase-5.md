@@ -8,7 +8,7 @@ Modo Fluxo com trajetórias editáveis, Janssen, widgets declarativos e mais pro
 
 ## Escopo
 1. Modo Fluxo: faixas por órbita, colunas por profundidade (layout em camadas fora da main thread), trajetórias com rótulo e contagem do dia, arrastar de uma saída a uma entrada compatível, inspetor da trajetória (carga, condição, entrega imediata/agrupada, eventos do dia, pausar, remover), auto-organizar.
-2. Fonte `system` (memória, CPU, processos) e agente Janssen (coleta determinística, LLM só para o alerta).
+2. Fonte `system` (memória, CPU, processos) e agente Janssen (coleta determinística, LLM só para o alerta). A fonte `claude-code` da fase 7 segue este mesmo molde: uma fonte que publica `MetricSample` sem LLM. Não amarre o código da fonte ao Janssen.
 3. `WidgetRenderer` com o catálogo de `CONTRACTS.md` 6 usando Swift Charts.
 4. `OpenAIProvider` e `LocalProvider` (Ollama), escolha por agente na tela Modelos.
 
