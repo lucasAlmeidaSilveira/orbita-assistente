@@ -122,14 +122,34 @@ struct FlowGraphLayoutTests {
         #expect(edge.curve.control2.y == edge.curve.end.y)
     }
 
-    @Test("Rótulos não se sobrepõem entre si")
+    @Test("Ponto da tela com zoom volta ao espaço do layout")
+    func layoutPoint() {
+        #expect(FlowGraphLayout.layoutPoint(CGPoint(x: 300, y: 150), zoom: 100) == CGPoint(x: 300, y: 150))
+        #expect(FlowGraphLayout.layoutPoint(CGPoint(x: 300, y: 150), zoom: 150) == CGPoint(x: 200, y: 100))
+        #expect(FlowGraphLayout.layoutPoint(CGPoint(x: 100, y: 40), zoom: 50) == CGPoint(x: 200, y: 80))
+        // Ida e volta: o que a tela desenha em (x·z, y·z) cai de novo em (x, y).
+        let point = CGPoint(x: 437, y: 211)
+        for zoom in stride(from: 50, through: 200, by: 10) {
+            let scale = CGFloat(zoom) / 100
+            let back = FlowGraphLayout.layoutPoint(CGPoint(x: point.x * scale, y: point.y * scale), zoom: zoom)
+            #expect(abs(back.x - point.x) < 0.001 && abs(back.y - point.y) < 0.001)
+        }
+    }
+
+    @Test("Rótulos que aparecem não se sobrepõem; fonte e saída curta ficam sem rótulo")
     func labelsApart() {
         let layout = Seed.layout
-        for (index, edge) in layout.edges.enumerated() {
-            for other in layout.edges.dropFirst(index + 1) {
+        let shown = layout.edges.filter(\.showsLabel)
+        for (index, edge) in shown.enumerated() {
+            for other in shown.dropFirst(index + 1) {
                 #expect(!edge.labelFrame.intersects(other.labelFrame), "\(edge.label) × \(other.label)")
             }
         }
+        #expect(!layout.edges.contains { if case .source = $0.from { $0.showsLabel } else { false } })
+        // Entre agentes, sempre; o Galileo está colado nas Saídas (52 pt): sem rótulo.
+        #expect(layout.edge(.trajectory(Seed.trajectories[5].id))?.showsLabel == true)
+        #expect(layout.edge(.output(AgentID("galileo"), .tasks))?.showsLabel == false)
+        #expect(layout.edge(.output(AgentID("draugr"), .notifications))?.showsLabel == true)
     }
 
     @Test("Oito agentes numa faixa não se sobrepõem")

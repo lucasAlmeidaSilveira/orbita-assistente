@@ -18,6 +18,7 @@ actor DemoRuntimeClient: RuntimeClient {
     private var tasks: [TaskItem]
     private var log: [DecisionDetail]
     private let proposal: String?
+    private let flow: DemoSystem.FlowActivitySample
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
     /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
     private var lumeTurns: [UUID: Int] = [:]
@@ -39,6 +40,7 @@ actor DemoRuntimeClient: RuntimeClient {
         tasks = sample.tasks
         log = sample.log
         proposal = sample.proposal
+        flow = sample.flow
     }
 
     func subscribe() -> AsyncStream<RuntimeUpdate> {
@@ -325,6 +327,31 @@ actor DemoRuntimeClient: RuntimeClient {
             broadcast()
             return .ok
 
+        case .setTrajectories(let list):
+            // As mesmas regras do Helper: tipo, repetição e ciclo.
+            if let reason = TrajectoryRules(agents: agents).refusal(for: list, current: trajectories) {
+                return .failure(message: reason)
+            }
+            trajectories = list
+            broadcast()
+            return .ok
+
+        case .flowActivity:
+            var counts: [Trajectory.ID: Int] = [:]
+            var pending: [Trajectory.ID: PendingDelivery] = [:]
+            for trajectory in trajectories {
+                let key = DemoSystem.FlowActivitySample.key(trajectory)
+                counts[trajectory.id] = flow.counts[key] ?? 0
+                if case .batched = trajectory.delivery, let waiting = flow.pending[key] { pending[trajectory.id] = waiting }
+            }
+            return .flowActivity(FlowActivity(trajectories: counts, outputs: flow.outputs, pending: pending))
+
+        case .trajectoryActivity(let id):
+            guard let trajectory = trajectories.first(where: { $0.id == id }) else {
+                return .failure(message: "Essa trajetória não existe mais.")
+            }
+            return .trajectoryActivity(flow.passages[DemoSystem.FlowActivitySample.key(trajectory)] ?? [])
+
         default:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
@@ -418,6 +445,20 @@ struct DemoSystem: Sendable {
     var log: [DecisionDetail] = []
     /// A regra que a demonstração "propõe" quando a correção vem sem motivo.
     var proposal: String?
+    /// Atividade do dia no Fluxo, por origem e destino.
+    var flow = FlowActivitySample()
+
+    struct FlowActivitySample: Sendable {
+        /// Chave "source:whatsapp>proxima": a trajetória muda de id a cada carga, origem e destino não.
+        var counts: [String: Int] = [:]
+        var outputs: [AgentID: [PayloadKind: Int]] = [:]
+        var passages: [String: [TrajectoryPassage]] = [:]
+        var pending: [String: PendingDelivery] = [:]
+
+        static func key(_ trajectory: Trajectory) -> String {
+            "\(trajectory.from.wireValue)>\(trajectory.to.rawValue)"
+        }
+    }
 
     /// Uma mensagem de hoje e o que a demonstração decide sobre ela.
     struct Preview: Sendable {
@@ -750,7 +791,50 @@ struct DemoSystem: Sendable {
                     )
                 ),
             ],
-            proposal: "Mensagens que me mencionam (@Lucas) nunca contam como pedido para outra pessoa."
+            proposal: "Mensagens que me mencionam (@Lucas) nunca contam como pedido para outra pessoa.",
+            flow: FlowActivitySample(
+                counts: ["source:whatsapp>proxima": 7, "agent:proxima>kepler": 3, "agent:kepler>galileo": 1, "source:whatsapp>hypatia": 0],
+                outputs: [AgentID("proxima"): [.task: 3], AgentID("kepler"): [.task: 1], AgentID("galileo"): [.codePrompt: 1]],
+                passages: [
+                    "agent:proxima>kepler": [
+                        TrajectoryPassage(at: day.addingTimeInterval(at(14, 2)), text: "“Enviar orçamento revisado” → tarefa em Loja"),
+                        TrajectoryPassage(at: day.addingTimeInterval(at(11, 20)), text: "Pedido 1043 atrasado → tarefa em Loja"),
+                    ],
+                ]
+            )
         )
+    }()
+
+    /// O Fluxo de `Fluxo.dc.html`: a carga de demonstração (sem o Janssen) mais o Draugr, que
+    /// escuta o WhatsApp e leva as urgências ao Kepler. É o que abre com `--screen=fluxo`.
+    static let flow: DemoSystem = {
+        var sample = DemoSystem.design
+        let day = Calendar.current.startOfDay(for: Date())
+        guard let proxima = sample.agents.first(where: { $0.id == AgentID("proxima") }) else { return sample }
+        let draugr = AgentManifest(
+            id: AgentID("draugr"), planet: "Draugr", planetMeaning: "Um dos primeiros exoplanetas, em volta de um pulsar.",
+            role: "Radar de urgências", summary: "Avisa quando algo parou ou vai atrasar uma entrega.",
+            orbit: .comunicacao, trigger: .event(.message), sources: [SourceRef(source: .whatsapp)],
+            filters: proxima.filters.filter { if case .never = $0 { false } else { true } },
+            model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"), autonomy: .act,
+            permissions: [.readMessages, .notify, .createTasks], outputs: [.alert, .task],
+            isEnabled: true, createdAt: proxima.createdAt.addingTimeInterval(30), updatedAt: proxima.createdAt
+        )
+        sample.agents.insert(draugr, at: 1)
+        sample.trajectories += [
+            Trajectory(from: .source(.whatsapp), to: draugr.id, carries: [.message]),
+            Trajectory(
+                from: .agent(draugr.id), to: AgentID("kepler"), carries: [.task],
+                condition: Rule(kind: .condition, text: "Só quando a urgência for URGENTE")
+            ),
+        ]
+        sample.flow.counts["source:whatsapp>draugr"] = 5
+        sample.flow.counts["agent:draugr>kepler"] = 2
+        sample.flow.outputs[draugr.id] = [.alert: 2, .task: 2]
+        sample.flow.passages["agent:draugr>kepler"] = [
+            TrajectoryPassage(at: day.addingTimeInterval(15 * 3600 + 12 * 60), text: "Impressora 2 parou → tarefa em Loja"),
+            TrajectoryPassage(at: day.addingTimeInterval(11 * 3600 + 20 * 60), text: "Pedido 1043 atrasado → tarefa em Loja"),
+        ]
+        return sample
     }()
 }

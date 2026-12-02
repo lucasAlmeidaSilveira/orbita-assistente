@@ -328,6 +328,9 @@ public enum Tokens {
         public static let flowSource = CGSize(width: 120, height: 48)
         public static let flowOutput = CGSize(width: 140, height: 44)
         public static let flowPort: CGFloat = 10
+        /// Área de clique da porta de saída (de onde se arrasta para ligar) e da linha.
+        public static let flowPortHit: CGFloat = 22
+        public static let flowLineHit: CGFloat = 12
         public static let flowLabel: CGFloat = 22
         /// Faixa de órbita sem nenhum nó: só o nome.
         public static let flowLaneCollapsed: CGFloat = 32
@@ -386,6 +389,8 @@ public enum Tokens {
         public static let flowBeamDash: [CGFloat] = [6, 10]
         public static let flowSelectedDash: [CGFloat] = [6, 8]
         public static let flowPausedDash: [CGFloat] = [3, 5]
+        /// Linha que acompanha o cursor enquanto se arrasta para ligar.
+        public static let flowDragDash: [CGFloat] = [2, 5]
         public static let port: CGFloat = 2
         public static let cardSelected: CGFloat = 1.5
     }

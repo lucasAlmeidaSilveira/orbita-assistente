@@ -5,6 +5,7 @@ import OrbitaDesign
 /// Sistema: o grafo de órbitas e, à direita, o inspetor do planeta selecionado.
 struct SystemScreen: View {
     let model: SystemModel
+    let flow: FlowModel
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
     /// O que você digitou na barra do Lume: abre Lançar com essa mensagem.
@@ -12,9 +13,17 @@ struct SystemScreen: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            OrbitsView(model: model, onLume: onLume)
+            switch model.mode {
+            case .orbitas:
+                OrbitsView(model: model, onLume: onLume)
+            case .fluxo:
+                FlowView(model: flow, onLume: onLume)
+                    .onDisappear { flow.selectedTrajectory = nil }
+            }
             Group {
-                if let agent = model.selectedAgent {
+                if model.mode == .fluxo, let trajectory = flow.selected {
+                    TrajectoryInspector(model: flow, trajectory: trajectory)
+                } else if let agent = model.selectedAgent {
                     InspectorView(model: model, agent: agent, onConfigure: onConfigure, onLog: onLog)
                 } else {
                     VStack(alignment: .leading, spacing: Tokens.Space.s8) {
@@ -246,7 +255,7 @@ struct InspectorView_Previews: PreviewProvider {
         let model = SystemModel(client: DemoRuntimeClient(sample: sample))
         model.start()
         model.selection = AgentID(id)
-        return SystemScreen(model: model)
+        return SystemScreen(model: model, flow: FlowModel(system: model))
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
     }
 
@@ -263,6 +272,24 @@ struct InspectorView_Previews: PreviewProvider {
             return sample
         }()).previewDisplayName("Inspetor · provedor indisponível")
         launched().previewDisplayName("Sistema · Draugr recém-lançado, com Desfazer")
+        fluxo(select: nil).previewDisplayName("Fluxo · agente selecionado")
+        fluxo(select: "draugr").previewDisplayName("Fluxo · trajetória Draugr → Kepler")
+    }
+
+    /// O Fluxo do design, com o inspetor do agente ou o da trajetória que sai de `origin` para o Kepler.
+    @MainActor
+    private static func fluxo(select origin: String?) -> some View {
+        let model = SystemModel(client: DemoRuntimeClient(sample: .flow))
+        model.mode = .fluxo
+        model.start()
+        let flow = FlowModel(system: model, defaults: UserDefaults(suiteName: "orbita-assistente.preview") ?? .standard)
+        return SystemScreen(model: model, flow: flow)
+            .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
+            .task {
+                guard let origin else { return }
+                while model.snapshot.trajectories.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+                flow.selectedTrajectory = model.snapshot.trajectories.first { $0.from == .agent(AgentID(origin)) && $0.to == AgentID("kepler") }?.id
+            }
     }
 
     /// Lançar · 3: o Draugr entra em órbita ligado ao Kepler.
@@ -271,7 +298,7 @@ struct InspectorView_Previews: PreviewProvider {
         let client = DemoRuntimeClient()
         let model = SystemModel(client: client)
         model.start()
-        return SystemScreen(model: model)
+        return SystemScreen(model: model, flow: FlowModel(system: model))
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
             .task {
                 var draugr = DemoLume.draugr(answered: true)

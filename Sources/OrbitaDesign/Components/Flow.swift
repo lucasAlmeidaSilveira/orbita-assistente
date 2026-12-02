@@ -24,7 +24,8 @@ public struct FlowAgentCard: View {
         let isEclipse = status == .eclipse
         Button(action: action) {
             HStack(spacing: Tokens.Space.s10) {
-                PlanetSphere(orbit: manifest.orbit, status: status, size: Tokens.Size.flowSphere, isSelected: isSelected)
+                // No Fluxo o "pede você" fica no texto do estado: o arco não cabe no cartão.
+                PlanetSphere(orbit: manifest.orbit, status: status.withoutFlare, size: Tokens.Size.flowSphere, isSelected: isSelected)
                 VStack(alignment: .leading, spacing: Tokens.Space.s3) {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s6) {
                         Text(manifest.planet)
@@ -459,7 +460,7 @@ public struct TrajectoryHeader: View {
                     .frame(width: Tokens.Size.flowHeaderSphere, height: Tokens.Size.flowHeaderSphere)
                 Text(source.displayName).font(Tokens.Fonts.title()).foregroundStyle(Tokens.Colors.textPrimary)
             case .agent(let name, let orbit, let status):
-                PlanetSphere(orbit: orbit, status: status, size: Tokens.Size.flowHeaderSphere)
+                PlanetSphere(orbit: orbit, status: status.withoutFlare, size: Tokens.Size.flowHeaderSphere)
                 Text(name).font(Tokens.Fonts.title()).foregroundStyle(Tokens.Colors.textPrimary).lineLimit(1)
             }
         }
@@ -584,7 +585,9 @@ public struct ConditionPicker: View {
             .overlay(shape.strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
             .contentShape(shape)
         }
-        .menuStyle(.borderlessButton)
+        // Com `.borderlessButton` o macOS troca o rótulo por texto e seta; assim fica a caixa do design.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .accessibilityLabel("Condição")
         .accessibilityValue(condition ?? "sem condição")
@@ -620,6 +623,13 @@ public struct ConditionPicker: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         isWriting = false
         onChange(text.isEmpty ? nil : text)
+    }
+}
+
+extension AgentStatus {
+    /// A mesma esfera, sem o arco do "pede você".
+    var withoutFlare: AgentStatus {
+        self == .waitingForYou ? .orbiting : self
     }
 }
 

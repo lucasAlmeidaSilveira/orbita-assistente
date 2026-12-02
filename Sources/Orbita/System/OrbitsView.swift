@@ -56,12 +56,7 @@ struct OrbitsView: View {
             .padding(.leading, Tokens.Space.s24)
             .padding(.top, Tokens.Space.s18)
 
-        SegmentedControl(
-            "Visualização",
-            options: [.init(ViewMode.orbitas, "Órbitas"), .init(ViewMode.fluxo, "Fluxo", isEnabled: false)],
-            selection: .constant(ViewMode.orbitas), fillsWidth: false
-        )
-        .help("O modo Fluxo chega numa próxima fase")
+        ModePicker(model: model)
         .padding(.trailing, Tokens.Space.s24)
         .padding(.top, Tokens.Space.s12)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -156,7 +151,18 @@ struct OrbitsView: View {
     }
 }
 
-private enum ViewMode: Hashable { case orbitas, fluxo }
+/// Órbitas ou Fluxo. A seleção do agente vale nos dois.
+struct ModePicker: View {
+    let model: SystemModel
+
+    var body: some View {
+        SegmentedControl(
+            "Visualização",
+            options: [.init(SystemMode.orbitas, "Órbitas"), .init(SystemMode.fluxo, "Fluxo")],
+            selection: Binding(get: { model.mode }, set: { model.mode = $0 }), fillsWidth: false
+        )
+    }
+}
 
 // MARK: Nós do grafo
 
@@ -361,7 +367,7 @@ private struct Legend: View {
     }
 }
 
-private struct ConnectionBanner: View {
+struct ConnectionBanner: View {
     let title: String
     let detail: String
 
@@ -383,7 +389,7 @@ private struct ConnectionBanner: View {
 }
 
 /// Barra de comando do Lume: o que você digitar abre Lançar com essa primeira mensagem.
-private struct CommandBar: View {
+struct CommandBar: View {
     var isEnabled: Bool
     var submit: (String) -> Void
     @State private var text = ""
@@ -425,7 +431,7 @@ private struct CommandBar: View {
     }
 }
 
-private struct ApprovalCard: View {
+struct ApprovalCard: View {
     let approval: ApprovalRequest
     let planet: String
     let isBusy: Bool

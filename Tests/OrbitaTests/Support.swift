@@ -29,7 +29,11 @@ final class StagedClient: RuntimeClient {
     let base: DemoRuntimeClient
     var holdsPreview = false
     var refusesManifest = false
+    var refusesTrajectories = false
     private(set) var writes: [String] = []
+    /// Cada lista que o Fluxo mandou com `setTrajectories`, na ordem.
+    private(set) var sentTrajectories: [[Trajectory]] = []
+    private(set) var activityLoads = 0
     private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ base: DemoRuntimeClient) {
@@ -51,6 +55,11 @@ final class StagedClient: RuntimeClient {
         case .upsertManifest:
             writes.append("manifesto")
             if refusesManifest { return .failure(message: "Manifesto recusado no teste.") }
+        case .setTrajectories(let list):
+            sentTrajectories.append(list)
+            if refusesTrajectories { return .failure(message: "Trajetórias recusadas no teste.") }
+        case .flowActivity:
+            activityLoads += 1
         case .deleteProject:
             writes.append("apagar projeto")
         case .upsertProject:

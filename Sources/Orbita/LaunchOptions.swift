@@ -7,6 +7,8 @@ import OrbitaCore
 ///     Orbita --demo                      sistema fictício do design, sem Helper
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
+///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
+///     Orbita --screen=fluxo              abre o Sistema no modo Fluxo (com --demo, a carga do Fluxo)
 ///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
 ///                                        pode repetir: os cliques acontecem na ordem
@@ -25,6 +27,9 @@ struct LaunchOptions: Sendable {
     var still = false
     var snapshot: URL?
     var select: AgentID?
+    /// "draugr>kepler": a trajetória a selecionar no Fluxo.
+    var trajectory: (from: String, to: AgentID)?
+    var mode = SystemMode.orbitas
     var toggle: AgentID?
     var clicks: [CGPoint] = []
     var click: CGPoint? { clicks.first }
@@ -46,6 +51,9 @@ struct LaunchOptions: Sendable {
             case ("--demo", nil): demo = true
             case ("--still", nil): still = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
+            case ("--select", let pair?) where pair.contains(">"):
+                let ends = pair.split(separator: ">", maxSplits: 1).map(String.init)
+                if ends.count == 2 { trajectory = (ends[0], AgentID(ends[1])) }
             case ("--select", let id?): select = AgentID(id)
             case ("--toggle", let id?): toggle = AgentID(id)
             case ("--click", let point?):
@@ -53,6 +61,7 @@ struct LaunchOptions: Sendable {
                 if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
             case ("--screen", "log"?): detail = .log
             case ("--screen", "lancar"?): detail = .launch
+            case ("--screen", "fluxo"?): mode = .fluxo
             case ("--lume", let text?): lume.append(text)
             case ("--screen", let name?) where name.hasPrefix("config:"):
                 detail = .config(AgentID(String(name.dropFirst("config:".count))))
@@ -70,7 +79,7 @@ struct LaunchOptions: Sendable {
 /// Roda as ações pedidas na linha de comando, captura a janela e encerra o app.
 @MainActor
 enum SnapshotRunner {
-    static func run(_ options: LaunchOptions, model: SystemModel) async {
+    static func run(_ options: LaunchOptions, model: SystemModel, flow: FlowModel) async {
         guard let destination = options.snapshot else { return }
         await wait(seconds: 15) { model.connection == .connected }
         if let size = options.size, let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) {
@@ -78,6 +87,17 @@ enum SnapshotRunner {
         }
 
         if let agent = options.select { model.selection = agent }
+        if let pair = options.trajectory {
+            let match = model.snapshot.trajectories.first { trajectory in
+                guard trajectory.to == pair.to else { return false }
+                switch trajectory.from {
+                case .source(let source): return source.rawValue == pair.from
+                case .agent(let agent): return agent.rawValue == pair.from
+                case .lume, .user: return false
+                }
+            }
+            flow.selectedTrajectory = match?.id
+        }
         if let agent = options.toggle, let manifest = model.agents.first(where: { $0.id == agent }) {
             let before = model.status(of: agent)
             await model.setEnabled(agent, !manifest.isEnabled)

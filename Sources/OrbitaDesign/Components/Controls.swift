@@ -158,7 +158,8 @@ public struct SegmentedControl<Value: Hashable>: View {
                         .font(isSelected && fillsWidth ? Tokens.Fonts.captionSemibold : Tokens.Fonts.captionMedium)
                         .foregroundStyle(isSelected ? Tokens.Colors.textPrimary : Tokens.Colors.textMuted)
                         .lineLimit(1)
-                        .padding(.horizontal, Tokens.Space.s12)
+                        // Largura igual: o título fica centrado e pode usar o segmento quase inteiro.
+                        .padding(.horizontal, fillsWidth ? Tokens.Space.s4 : Tokens.Space.s12)
                         .frame(maxWidth: fillsWidth ? .infinity : nil)
                         .frame(height: fillsWidth ? Tokens.Size.segment : Tokens.Size.segmentCompact)
                         .background(

@@ -90,6 +90,19 @@ public struct FlowGraphLayout: Sendable, Equatable {
         public let control2: CGPoint
         public let end: CGPoint
 
+        public init(start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint) {
+            self.start = start
+            self.control1 = control1
+            self.control2 = control2
+            self.end = end
+        }
+
+        /// A mesma curva com todos os pontos multiplicados (o zoom da tela).
+        public func scaled(by factor: CGFloat) -> Curve {
+            func point(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * factor, y: p.y * factor) }
+            return Curve(start: point(start), control1: point(control1), control2: point(control2), end: point(end))
+        }
+
         public func point(at t: CGFloat) -> CGPoint {
             let u = 1 - t
             let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
@@ -108,7 +121,12 @@ public struct FlowGraphLayout: Sendable, Equatable {
         public let curve: Curve
         /// "tarefa · 2"; sem contagem quando a linha só leva dado (WhatsApp → Hypatia).
         public let label: String
+        /// A contagem do rótulo, quando há.
+        public let count: Int?
         public let labelFrame: CGRect
+        /// Como no design: a linha da fonte não tem rótulo (é sempre mensagem), e a ligação curta a
+        /// uma saída também não (não cabe). Entre agentes, sempre.
+        public let showsLabel: Bool
         /// Trajetória pausada, ou um dos agentes em eclipse: tracejado cinza parado.
         public let isPaused: Bool
     }
@@ -155,6 +173,8 @@ public struct FlowGraphLayout: Sendable, Equatable {
     /// Largura de um caractere mono de 10 pt com 0,04 em de espaçamento, e o respiro da pílula.
     static let labelCharacter: CGFloat = 6.4
     static let labelPadding: CGFloat = 16
+    /// Folga de cada lado do rótulo numa ligação a uma saída.
+    static let labelRoom: CGFloat = 12
 
     // MARK: Cálculo
 
@@ -372,9 +392,18 @@ public struct FlowGraphLayout: Sendable, Equatable {
             let curve = Self.curve(from: CGPoint(x: start.maxX, y: start.midY), to: CGPoint(x: end.minX, y: end.midY))
             let text = Self.label(link.kinds, count: link.count)
             let size = CGSize(width: CGFloat(text.count) * Self.labelCharacter + Self.labelPadding, height: Tokens.Size.flowLabel)
-            let frame = Self.labelFrame(on: curve, size: size, avoiding: labels, obstacles: obstacles)
-            labels.append(frame)
-            edges.append(Edge(id: link.id, from: link.from, to: link.to, kinds: link.kinds, curve: curve, label: text, labelFrame: frame, isPaused: link.isPaused))
+            let shows: Bool = switch link.from {
+            case .source: false
+            // Para uma saída: só com folga, e não quando a linha está parada (agente em eclipse).
+            case .agent: if case .output = link.to { !link.isPaused && curve.end.x - curve.start.x >= size.width + 2 * Self.labelRoom } else { true }
+            case .output: false
+            }
+            let frame = Self.labelFrame(on: curve, size: size, avoiding: shows ? labels : [], obstacles: obstacles)
+            if shows { labels.append(frame) }
+            edges.append(Edge(
+                id: link.id, from: link.from, to: link.to, kinds: link.kinds, curve: curve, label: text, count: link.count, labelFrame: frame,
+                showsLabel: shows, isPaused: link.isPaused
+            ))
         }
 
         // Tamanho: o que foi calculado mais um cartão arrastado para longe.
@@ -403,8 +432,14 @@ public struct FlowGraphLayout: Sendable, Equatable {
         return "\(names) · \(count)"
     }
 
+    /// Ponto da tela (no espaço da área do grafo, já com o zoom) para o espaço do layout.
+    public static func layoutPoint(_ point: CGPoint, zoom: Int) -> CGPoint {
+        let scale = CGFloat(max(zoom, 1)) / 100
+        return CGPoint(x: point.x / scale, y: point.y / scale)
+    }
+
     /// Curva que sai na horizontal e chega na horizontal. Para trás (cartão arrastado), dá a volta.
-    static func curve(from start: CGPoint, to end: CGPoint) -> Curve {
+    public static func curve(from start: CGPoint, to end: CGPoint) -> Curve {
         let dx = end.x - start.x
         let reach = dx >= 0 ? max(dx / 2, 28) : max(-dx / 2, 60)
         return Curve(

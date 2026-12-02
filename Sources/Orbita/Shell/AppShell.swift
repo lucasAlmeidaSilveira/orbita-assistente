@@ -46,6 +46,7 @@ enum ShellDetail: Hashable, Sendable {
 /// A janela inteira: cabeçalho de 52 pt, navegação à esquerda e a tela escolhida.
 struct AppShell: View {
     let model: SystemModel
+    let flow: FlowModel
     let providers: ProvidersModel
     @State private var route: Route
     @State private var detail: ShellDetail?
@@ -56,11 +57,12 @@ struct AppShell: View {
     private let lumeScript: [String]
 
     init(
-        model: SystemModel, providers: ProvidersModel, route: Route = .sistema, detail: ShellDetail? = nil,
+        model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, route: Route = .sistema, detail: ShellDetail? = nil,
         lumeScript: [String] = []
     ) {
         self.lumeScript = lumeScript
         self.model = model
+        self.flow = flow ?? FlowModel(system: model)
         self.providers = providers
         self._route = State(initialValue: detail == nil ? route : .sistema)
         self._detail = State(initialValue: detail)
@@ -119,7 +121,7 @@ struct AppShell: View {
     }
 
     private var system: some View {
-        SystemScreen(model: model, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLaunch([$0]) })
+        SystemScreen(model: model, flow: flow, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLaunch([$0]) })
     }
 
     @ViewBuilder private var screen: some View {

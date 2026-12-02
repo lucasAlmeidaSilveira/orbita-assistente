@@ -7,28 +7,35 @@ import OrbitaDesign
 struct OrbitaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: SystemModel
+    @State private var flow: FlowModel
     @State private var providers: ProvidersModel
     private let options = LaunchOptions.current
 
     init() {
         FontRegistry.registerBundledFonts()
         let options = LaunchOptions.current
-        let client: any RuntimeClient = options.demo ? DemoRuntimeClient() : XPCRuntimeClient()
+        let client: any RuntimeClient = options.demo
+            ? DemoRuntimeClient(sample: options.mode == .fluxo ? .flow : .design)
+            : XPCRuntimeClient()
         let isDemo = options.demo
         let register: @MainActor () async -> String? = { isDemo ? nil : await HelperRegistration.ensureRegistered() }
         let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
         let repair = isDemo ? nil : repairRegistration
-        _model = State(initialValue: SystemModel(client: client, registerHelper: register, repairHelper: repair))
+        let system = SystemModel(client: client, registerHelper: register, repairHelper: repair)
+        system.mode = options.mode
+        _model = State(initialValue: system)
+        // A demonstração não mexe nas posições que você arrumou no Fluxo de verdade.
+        _flow = State(initialValue: FlowModel(system: system, defaults: isDemo ? Self.demoDefaults() : .standard))
         _providers = State(initialValue: ProvidersModel(client: client))
     }
 
     var body: some Scene {
         Window("Órbita", id: "main") {
-            AppShell(model: model, providers: providers, route: options.route, detail: options.detail, lumeScript: options.lume)
+            AppShell(model: model, flow: flow, providers: providers, route: options.route, detail: options.detail, lumeScript: options.lume)
                 .environment(\.orbitaMotionDisabled, options.still)
                 .task {
                     model.start()
-                    await SnapshotRunner.run(options, model: model)
+                    await SnapshotRunner.run(options, model: model, flow: flow)
                 }
         }
         .windowStyle(.hiddenTitleBar)
@@ -38,6 +45,16 @@ struct OrbitaApp: App {
             // Uma janela só: sem "Nova janela".
             CommandGroup(replacing: .newItem) {}
         }
+    }
+}
+
+extension OrbitaApp {
+    /// Posições do Fluxo só desta sessão de demonstração.
+    private static func demoDefaults() -> UserDefaults {
+        let name = "orbita-assistente.demo"
+        let defaults = UserDefaults(suiteName: name) ?? .standard
+        defaults.removePersistentDomain(forName: name)
+        return defaults
     }
 }
 
