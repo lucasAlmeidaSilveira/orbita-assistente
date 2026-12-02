@@ -222,7 +222,7 @@ public actor RuntimeService {
                     let blocked = await self?.blockedContacts() ?? []
                     return await Self.promptContext(
                         for: manifest, event: event, database: database,
-                        filter: ListenFilter(manifest.filters, blocked: blocked)
+                        filter: ListenFilter(manifest.filters, blocked: blocked), blocked: blocked
                     )
                 },
                 admits: { [weak self] manifest, event in
@@ -268,6 +268,7 @@ public actor RuntimeService {
         } else {
             lastFailure[decision.agent] = nil
         }
+        await removeDuplicate(after: decision)
         broadcast(.decisionAppended(decision))
         if let approval { broadcast(.approvalChanged(approval)) }
         if approval != nil || before != lastFailure[decision.agent] {

@@ -16,10 +16,69 @@ extension RuntimeService {
     func materialize(_ event: OrbitEvent) async {
         guard case .task(let draft) = event.payload else { return }
         do {
-            let task = try await store(draft, from: event)
-            broadcast(.taskChanged(task))
+            if draft.replaces.isEmpty {
+                broadcast(.taskChanged(try await store(draft, from: event)))
+            } else {
+                try await replace(with: draft, from: event)
+            }
         } catch {
             Self.log.error("Tarefa não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
+    /// Quem organiza tarefas: é disparado por tarefa e devolve tarefa (o Kepler). Só ele tira uma
+    /// tarefa do projeto, vê as tarefas abertas com id e apaga duplicata.
+    static func organizes(_ manifest: AgentManifest) -> Bool {
+        guard case .event(.task) = manifest.trigger else { return false }
+        return manifest.outputs.contains(.task)
+    }
+
+    /// Mover, renomear ou mesclar tarefas que já existem (`TaskDraft.replaces`). Só chega aqui
+    /// depois de aprovado em "Aguardando você": o portão nunca publica isto sozinho.
+    private func replace(with draft: TaskDraft, from event: OrbitEvent) async throws {
+        var targets: [TaskItem] = []
+        for id in draft.replaces where !targets.contains(where: { $0.id == id }) {
+            // Entre o pedido e a aprovação a tarefa pode ter sido concluída ou apagada: ela fica de fora.
+            if let task = try await database.tasks.get(id), task.status != .done { targets.append(task) }
+        }
+        guard var kept = targets.first else { return }
+        kept.title = draft.title
+        kept.project = try await project(named: draft.projectHint)
+        kept.due = draft.due ?? kept.due
+        kept.urgency = draft.urgency ?? kept.urgency
+        kept.needsCode = draft.needsCode
+        for other in targets.dropFirst() {
+            kept.origin.messageIDs += other.origin.messageIDs.filter { !kept.origin.messageIDs.contains($0) }
+            kept.origin.agents += other.origin.agents.filter { !kept.origin.agents.contains($0) }
+            kept.origin.quote = kept.origin.quote ?? other.origin.quote
+            kept.origin.senderName = kept.origin.senderName ?? other.origin.senderName
+            kept.due = kept.due ?? other.due
+            kept.urgency = kept.urgency ?? other.urgency
+        }
+        if case .agent(let agent) = event.emitter, !kept.origin.agents.contains(agent) {
+            kept.origin.agents.append(agent)
+        }
+        try await database.tasks.upsert(kept)
+        for other in targets.dropFirst() where try await database.tasks.delete(other.id) {
+            broadcast(.taskRemoved(other.id))
+        }
+        broadcast(.taskChanged(kept))
+    }
+
+    /// Um organizador em `act` devolveu `ignored`: a tarefa que o evento de entrada criou é
+    /// duplicata e sai, se ninguém mexeu nela. O motivo fica na decisão, no log.
+    func removeDuplicate(after decision: Decision) async {
+        guard decision.verdict == .ignored,
+              let manifest = agents.first(where: { $0.id == decision.agent }),
+              manifest.autonomy == .act, Self.organizes(manifest) else { return }
+        do {
+            // A tarefa tem o id do evento que a criou, e esse evento é a entrada da decisão.
+            guard let task = try await database.tasks.get(decision.input),
+                  task.correlationID == decision.correlationID,
+                  task.status == .open, task.prompt == nil else { return }
+            if try await database.tasks.delete(task.id) { broadcast(.taskRemoved(task.id)) }
+        } catch {
+            Self.log.error("Duplicata não pôde ser apagada: \(String(describing: type(of: error)), privacy: .public)")
         }
     }
 
@@ -41,7 +100,9 @@ extension RuntimeService {
             // é a mesma tarefa, atualizada, com mais um agente na origem.
             task = earlier
             task.title = draft.title
-            task.project = project ?? task.project
+            // A palavra de quem organiza é final: sem projeto que combine, Caixa geral.
+            let isOrganizer = agents.first { $0.id == agent }.map(Self.organizes) ?? false
+            task.project = isOrganizer ? project : (project ?? task.project)
             task.origin.agents.append(agent)
         } else {
             let origin = try await database.messages.origin(of: event.correlationID)
@@ -145,7 +206,8 @@ extension RuntimeService {
     ///   passar ficam de fora; as minhas entram se a conversa é escutada.
     static func promptContext(
         for manifest: AgentManifest, event: OrbitEvent, database: OrbitaDatabase,
-        previous known: [IncomingMessage]? = nil, filter: ListenFilter? = nil
+        previous known: [IncomingMessage]? = nil, filter: ListenFilter? = nil,
+        blocked: Set<ContactID> = []
     ) async -> PromptContext {
         let projects = (try? await database.projects.all()) ?? []
         let corrections = (try? await database.corrections.recent(for: manifest.id, limit: PromptContext.maxExamples)) ?? []
@@ -170,11 +232,31 @@ extension RuntimeService {
         }
         // A tarefa que esta mesma mensagem já criou não conta como "tarefa igual aberta": ao refazer
         // uma decisão, o agente não deve ignorar o pedido por causa do que ele próprio criou antes.
-        let openTasks = manifest.outputs.contains(.task)
-            ? Self.openTitles(try? await database.tasks.open(limit: PromptContext.maxOpenTasks * 2)) {
-                $0.correlationID != event.correlationID
-            }
+        let open = manifest.outputs.contains(.task)
+            ? ((try? await database.tasks.open(limit: PromptContext.maxOpenTasks * 2)) ?? [])
             : []
-        return PromptContext(projects: projects, examples: examples, previous: previous, openTasks: openTasks)
+        let openTasks = Self.openTitles(open) { $0.correlationID != event.correlationID }
+
+        // Quem organiza tarefas vê as abertas com id e projeto, para apontar duplicata, mover e mesclar.
+        var knownTasks: [PromptContext.KnownTask] = []
+        if organizes(manifest) {
+            let names = Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            knownTasks = open.filter { $0.correlationID != event.correlationID }.map { task in
+                PromptContext.KnownTask(id: task.id, title: task.title, project: task.project.flatMap { names[$0] })
+            }
+        }
+
+        // A mensagem de origem de um evento que não é a própria mensagem (tarefa, prompt): só para
+        // quem pode ler mensagens, só se ainda está guardada e não é de contato em "Nunca ler".
+        var origin: IncomingMessage?
+        if case .message = event.payload {} else if manifest.permissions.contains(.readMessages),
+            let message = try? await database.messages.origin(of: event.correlationID),
+            !blocked.contains(message.chat), !blocked.contains(message.sender) {
+            origin = message
+        }
+        return PromptContext(
+            projects: projects, examples: examples, previous: previous, openTasks: openTasks,
+            knownTasks: knownTasks, origin: origin
+        )
     }
 }

@@ -63,6 +63,20 @@ public struct PromptContext: Sendable, Hashable {
         }
     }
 
+    /// Tarefa aberta com o id, para quem organiza tarefas poder apontá-la em `replaces`.
+    public struct KnownTask: Sendable, Hashable {
+        public var id: UUID
+        public var title: String
+        /// Nome do projeto; `nil` = Caixa geral.
+        public var project: String?
+
+        public init(id: UUID, title: String, project: String? = nil) {
+            self.id = id
+            self.title = title
+            self.project = project
+        }
+    }
+
     public var projects: [Project]
     /// Até 5 correções recentes deste agente.
     public var examples: [Example]
@@ -70,12 +84,23 @@ public struct PromptContext: Sendable, Hashable {
     public var previous: [IncomingMessage]
     /// Títulos das tarefas abertas, para a regra "já existe tarefa igual".
     public var openTasks: [String]
+    /// As mesmas tarefas com id e projeto. Só vai para agentes disparados por tarefa; quando
+    /// preenchida, substitui `openTasks` no prompt.
+    public var knownTasks: [KnownTask]
+    /// A mensagem que deu origem ao evento, quando ele não é a própria mensagem.
+    /// Só para agentes com `readMessages`.
+    public var origin: IncomingMessage?
 
-    public init(projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = []) {
+    public init(
+        projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = [],
+        knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil
+    ) {
         self.projects = projects
         self.examples = Array(examples.prefix(Self.maxExamples))
         self.previous = Array(previous.suffix(Self.maxPrevious))
         self.openTasks = Array(openTasks.prefix(Self.maxOpenTasks))
+        self.knownTasks = Array(knownTasks.prefix(Self.maxOpenTasks))
+        self.origin = origin
     }
 
     public static let empty = PromptContext()
@@ -233,13 +258,34 @@ public struct PromptAssembler: Sendable {
             let texto: String
             let tarefa_esperada: String?
         }
+        struct Origin: Encodable {
+            let remetente: String
+            let contato: ContactID
+            let conversa: String
+            let horario: String
+            let texto: String
+        }
+        struct Known: Encodable {
+            let id: UUID
+            let titulo: String
+            let projeto: String?
+        }
         struct Envelope: Encodable {
             let emissor: EmitterID
             let evento: EventPayload
+            let mensagem_de_origem: Origin?
             let mensagens_anteriores: [Earlier]?
             let tarefas_abertas: [String]?
+            let tarefas_existentes: [Known]?
             let mensagens_dos_exemplos: [ExampleData]?
         }
+        let origin = context.origin.map {
+            Origin(
+                remetente: $0.senderName, contato: $0.sender, conversa: $0.chatName,
+                horario: $0.sentAt.formatted(style), texto: $0.text
+            )
+        }
+        let known = context.knownTasks.map { Known(id: $0.id, titulo: $0.title, projeto: $0.project) }
         let examples = context.examples.enumerated().map { index, example in
             ExampleData(
                 exemplo: index + 1, remetente: example.sender,
@@ -252,8 +298,10 @@ public struct PromptAssembler: Sendable {
         }
         let envelope = Envelope(
             emissor: event.emitter, evento: event.payload,
+            mensagem_de_origem: origin,
             mensagens_anteriores: earlier.isEmpty ? nil : earlier,
-            tarefas_abertas: context.openTasks.isEmpty ? nil : context.openTasks,
+            tarefas_abertas: context.openTasks.isEmpty || !known.isEmpty ? nil : context.openTasks,
+            tarefas_existentes: known.isEmpty ? nil : known,
             mensagens_dos_exemplos: examples.isEmpty ? nil : examples
         )
         guard let data = try? OrbitaJSON.encode(envelope, pretty: true) else { return "{}" }

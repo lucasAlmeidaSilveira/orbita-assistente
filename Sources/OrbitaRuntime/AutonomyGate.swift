@@ -6,7 +6,8 @@ import OrbitaCore
 /// - `.observe`: só registra; nada sai.
 /// - `.suggest`: vira um pedido na fila "Aguardando você".
 /// - `.act`: publica no barramento, a menos que a decisão peça confirmação
-///   (`needsApproval`) ou tenha confiança baixa com sensibilidade equilibrada.
+///   (`needsApproval`), tenha confiança baixa com sensibilidade equilibrada ou
+///   altere tarefas que já existem (`TaskDraft.replaces`): mover e mesclar sempre passam por você.
 public struct AutonomyGate: Sendable {
     public struct Outcome: Sendable, Hashable {
         /// Eventos liberados para o barramento.
@@ -30,7 +31,11 @@ public struct AutonomyGate: Sendable {
 
         let asksForYou = decision.verdict == .needsApproval
         let lowConfidence = manifest.sensitivity == .balanced && decision.confidence == .low
-        guard manifest.autonomy == .suggest || asksForYou || lowConfidence else {
+        let altersExisting = outputs.contains { event in
+            if case .task(let draft) = event.payload { return !draft.replaces.isEmpty }
+            return false
+        }
+        guard manifest.autonomy == .suggest || asksForYou || lowConfidence || altersExisting else {
             return Outcome(published: outputs, approval: nil)
         }
         // Sem nada a propor, só um `needsApproval` explícito abre um pedido.

@@ -33,6 +33,12 @@ extension RuntimeService {
     /// esperado na fila (ou estar sendo reprocessada) depois de o filtro mudar ou de a mensagem ser
     /// apagada: só segue se o agente ainda escuta a conversa e o remetente, e se ela ainda está guardada.
     func admits(_ event: OrbitEvent, for manifest: AgentManifest) async -> Bool {
+        if case .task = event.payload {
+            // A tarefa pode ter sido apagada ou concluída enquanto o evento esperava na fila
+            // (uma correção, por exemplo): sem tarefa aberta não há o que organizar.
+            let related = (try? await database.tasks.tasks(for: event.correlationID)) ?? []
+            return related.contains { $0.status != .done }
+        }
         guard case .source(.whatsapp) = event.emitter, case .message(let message) = event.payload else { return true }
         guard ListenFilter(manifest.filters, blocked: blockedContacts()).allows(message) else { return false }
         return (try? await database.messages.holds(event.id)) ?? false

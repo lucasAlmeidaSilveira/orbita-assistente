@@ -127,9 +127,8 @@ public actor AgentRunner {
     ) async throws -> (Decision, [OrbitEvent]) {
         guard let provider else { throw ProviderError.unavailable(manifest.model.provider) }
 
-        let prompt = assembler.assemble(
-            manifest: manifest, event: event, context: await context(manifest, event), now: now()
-        )
+        let context = await context(manifest, event)
+        let prompt = assembler.assemble(manifest: manifest, event: event, context: context, now: now())
         let request = CompletionRequest(
             model: manifest.model.model, system: prompt.system, user: prompt.user,
             schema: AgentOutput.jsonSchema
@@ -142,6 +141,14 @@ public actor AgentRunner {
         // "Ignorada" com saída publicaria algo que o log diz não ter acontecido.
         guard output.verdict != .ignored || output.outputs.isEmpty else {
             throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
+        }
+
+        // `replaces` só vale para tarefa que o runtime mostrou ao agente, com id, neste pedido.
+        let known = Set(context.knownTasks.map(\.id))
+        for case .task(let draft) in output.outputs {
+            if let stranger = draft.replaces.first(where: { !known.contains($0) }) {
+                throw ProviderError.invalidOutput("“replaces” aponta uma tarefa que não está entre as abertas: \(stranger.uuidString)")
+            }
         }
 
         let createdAt = now()

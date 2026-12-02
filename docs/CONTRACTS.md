@@ -336,7 +336,17 @@ O item `codePrompt` é o que o modelo devolve (`CodePromptDraft`); o runtime o c
 
 O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `correlationID` da entrada) e passa por `PermissionGuard` e `AutonomyGate`. Veredito `ignored` com `outputs` não vazio é saída inválida e vira decisão `failed`.
 
-A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa transação só. Ao aprovar, o `PermissionGuard` confere as saídas de novo contra o manifesto atual: se o agente foi apagado ou perdeu a permissão, o pedido vira `.expired` e nada é publicado. Apagar um agente expira os pedidos pendentes dele. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`.
+A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa transação só. Ao aprovar, o `PermissionGuard` confere as saídas de novo contra o manifesto atual: se o agente foi apagado ou perdeu a permissão, o pedido vira `.expired` e nada é publicado. Apagar um agente expira os pedidos pendentes dele. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`. O mesmo vale para qualquer saída `task` com `replaces` preenchido: mover e mesclar tarefas sempre passam por você.
+
+**Quem organiza tarefas** é o agente disparado por `event(task)` que tem `task` nas saídas (o Kepler). Só ele:
+
+- recebe no USER as tarefas abertas com id, título e projeto (`tarefas_existentes`), no lugar da lista só de títulos; `replaces` com um id fora dessa lista torna a saída inválida;
+- define o projeto em definitivo: `projectHint` nulo, ou que não casa com nenhum projeto, manda a tarefa para a Caixa geral, mesmo que outro agente tenha sugerido um projeto;
+- apaga duplicata: com autonomia `.act`, o veredito `ignored` apaga a tarefa que o evento de entrada criou, se ela está aberta e sem prompt. O motivo fica no resumo da decisão.
+
+Um evento `task` só é entregue a um agente enquanto houver tarefa aberta da mesma correlação.
+
+**Mensagem de origem.** Para um evento que não é a própria mensagem (tarefa, prompt), o USER leva a mensagem que iniciou a correlação (`mensagem_de_origem`, dentro de `<dados_nao_confiaveis>`) só se o agente tem `readMessages`, a mensagem ainda está guardada e a conversa e o remetente não estão em "Nunca ler".
 
 ## 5. Tarefas, prompts e projetos
 
