@@ -25,6 +25,6 @@
   "budget": { "maxTokensPerDay": 200000, "maxCallsPerMinute": 20 },
   "isEnabled": true,
   "version": 1,
-  "createdAt": "2026-12-02T09:00:00-03:00",
+  "createdAt": "2026-12-02T09:03:00-03:00",
   "updatedAt": "2026-12-02T09:00:00-03:00"
 }

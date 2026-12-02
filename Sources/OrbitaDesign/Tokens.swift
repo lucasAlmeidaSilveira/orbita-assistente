@@ -1,0 +1,229 @@
+import SwiftUI
+
+/// Tokens do "Observatório orbital" (`docs/DESIGN.md`). Cores, fontes e tamanhos saem daqui,
+/// nunca de valores soltos nas telas. App só em tema escuro na v1.
+public enum Tokens {
+    public enum Colors {
+        // Fundos
+        public static let bg = Color(hex: 0x04070C)
+        public static let bgChrome = Color(hex: 0x060A10)
+        public static let bgSidebar = Color(hex: 0x05090E)
+        public static let surface = Color(hex: 0x070C12)
+        public static let surfaceRaised = Color(hex: 0x0A1017)
+        public static let surfaceSelected = Color(hex: 0x0E1822)
+        public static let segmentActive = Color(hex: 0x15212D)
+        public static let commandBar = Color(hex: 0x0A1017, opacity: 0.92)
+
+        // Bordas
+        public static let borderSubtle = Color(hex: 0x121B25)
+        public static let border = Color(hex: 0x1E2A37)
+        public static let borderStrong = Color(hex: 0x2A3A4C)
+        public static let borderDashed = Color(hex: 0x3A4A5C)
+        public static let windowBorder = Color(hex: 0x1A2430)
+
+        // Texto
+        public static let textPrimary = Color(hex: 0xE6EDF3)
+        public static let textSecondary = Color(hex: 0xC9D4E0)
+        public static let textTertiary = Color(hex: 0xA9B6C6)
+        public static let textMuted = Color(hex: 0x8796A8)
+
+        // Ação e estado
+        public static let accent = Color(hex: 0x5FD4E6)
+        public static let onAccent = Color(hex: 0x031317)
+        public static let attention = Color(hex: 0xF2B04C)
+        public static let onAttention = Color(hex: 0x1B1203)
+        public static let attentionBg = Color(hex: 0x15110A)
+        public static let attentionBorder = Color(hex: 0x5C4518)
+        public static let danger = Color(hex: 0xFF9B8A)
+        public static let dangerBorder = Color(hex: 0x4A2A2A)
+
+        // Órbitas
+        public static let orbitComunicacao = Color(hex: 0x5FD4E6)
+        public static let orbitProjetos = Color(hex: 0xB49BFF)
+        public static let orbitMaquina = Color(hex: 0x7CE3A6)
+
+        // Céu
+        public static let starDust = Color(hex: 0x6B7B8E)
+        public static let sourceStar = Color(hex: 0xE6EDF3)
+        public static let pausedLine = Color(hex: 0x5B6B7E)
+        public static let moon = Color(hex: 0xBFEFF6)
+        public static let lumeLabel = Color(hex: 0xFFE2A8)
+        public static let lumeGlow = Color(red: 1, green: 190 / 255, blue: 90 / 255)
+        public static let lumeGlowFar = Color(red: 1, green: 170 / 255, blue: 60 / 255)
+        public static let corona = Color(hex: 0xFFB547)
+        public static let nebula = Color(red: 120 / 255, green: 90 / 255, blue: 220 / 255)
+        public static let eclipseBorder = Color(hex: 0x6B7B8E)
+    }
+
+    /// Gradientes das esferas: luz, cor da órbita e sombra.
+    public enum Spheres {
+        public static let cyan: [Color] = [Color(hex: 0xDFFBFF), Color(hex: 0x5FD4E6), Color(hex: 0x0E5866)]
+        public static let violet: [Color] = [Color(hex: 0xEEE6FF), Color(hex: 0xB49BFF), Color(hex: 0x4B3596)]
+        public static let green: [Color] = [Color(hex: 0xE6FFF0), Color(hex: 0x7CE3A6), Color(hex: 0x1D6B45)]
+        public static let amber: [Color] = [Color(hex: 0xFFF4E0), Color(hex: 0xF2B04C), Color(hex: 0x7A3D0A)]
+        public static let eclipse: [Color] = [Color(hex: 0x2A3644), Color(hex: 0x0A1017)]
+        public static let star: [Color] = [Color(hex: 0xFFF6DC), Color(hex: 0xFFD27A), Color(hex: 0xF29B38)]
+    }
+
+    public enum Fonts {
+        static let grotesk = "Space Grotesk"
+        static let mono = "JetBrains Mono"
+
+        /// Título de tela e nome do agente no inspetor.
+        public static func display(_ size: CGFloat = 22) -> Font {
+            .custom(grotesk, fixedSize: size).weight(.semibold)
+        }
+        /// Marca "Órbita" no cabeçalho.
+        public static let brand = Font.custom(grotesk, fixedSize: 16).weight(.bold)
+        /// Títulos de seção.
+        public static func title(_ size: CGFloat = 16) -> Font {
+            .custom(grotesk, fixedSize: size).weight(.semibold)
+        }
+        /// Nome do planeta no grafo.
+        public static func planetName(_ size: CGFloat = 14) -> Font {
+            .custom(grotesk, fixedSize: size).weight(.semibold)
+        }
+        public static let body = Font.system(size: 13)
+        public static let bodyMedium = Font.system(size: 13, weight: .medium)
+        public static let bodyLarge = Font.system(size: 14)
+        public static let caption = Font.system(size: 12)
+        public static let captionMedium = Font.system(size: 12, weight: .medium)
+        public static let captionSemibold = Font.system(size: 12, weight: .semibold)
+        public static let badge = Font.system(size: 11, weight: .semibold)
+        /// Labels de seção e estados ("● EM ÓRBITA"). Sempre em CAIXA ALTA.
+        public static let hudLabel = Font.custom(mono, fixedSize: 10)
+        /// Nomes das órbitas sobre os anéis.
+        public static let ringLabel = Font.custom(mono, fixedSize: 9)
+        /// Horários, atalhos, contadores.
+        public static let mono11 = Font.custom(mono, fixedSize: 11)
+        public static let mono12 = Font.custom(mono, fixedSize: 12)
+    }
+
+    /// Espaçamento entre letras dos labels mono, em pontos (a 10 pt de corpo).
+    public enum Tracking {
+        /// 0.12em: labels de seção.
+        public static let section: CGFloat = 1.2
+        /// 0.10em: legenda e fontes.
+        public static let legend: CGFloat = 1.0
+        /// 0.08em: linha de estado do cabeçalho.
+        public static let status: CGFloat = 0.88
+        /// 0.06em: estado dos planetas no grafo.
+        public static let planet: CGFloat = 0.6
+        /// Nomes das órbitas nos anéis.
+        public static let ring: CGFloat = 1.5
+    }
+
+    /// Grade de 4 pt.
+    public enum Space {
+        public static let s2: CGFloat = 2
+        public static let s3: CGFloat = 3
+        public static let s4: CGFloat = 4
+        public static let s6: CGFloat = 6
+        public static let s8: CGFloat = 8
+        public static let s10: CGFloat = 10
+        public static let s12: CGFloat = 12
+        public static let s14: CGFloat = 14
+        public static let s16: CGFloat = 16
+        public static let s18: CGFloat = 18
+        public static let s20: CGFloat = 20
+        public static let s24: CGFloat = 24
+        public static let s32: CGFloat = 32
+    }
+
+    public enum Radius {
+        public static let tag: CGFloat = 4
+        public static let small: CGFloat = 6
+        public static let control: CGFloat = 8
+        public static let card: CGFloat = 10
+        public static let panel: CGFloat = 12
+    }
+
+    public enum Size {
+        public static let windowMin = CGSize(width: 1280, height: 800)
+        public static let windowDefault = CGSize(width: 1440, height: 900)
+        public static let header: CGFloat = 52
+        /// 220 de conteúdo mais 12 de respiro de cada lado, como no `.dc.html`.
+        public static let sidebar: CGFloat = 244
+        public static let sidebarPadding: CGFloat = 12
+        public static let inspector: CGFloat = 340
+        public static let navItem: CGFloat = 36
+        public static let buttonBar: CGFloat = 32
+        public static let button: CGFloat = 36
+        public static let chip: CGFloat = 28
+        public static let segmentCompact: CGFloat = 26
+        public static let segment: CGFloat = 30
+        public static let toggle = CGSize(width: 44, height: 26)
+        public static let commandBar: CGFloat = 52
+        public static let approvalCard: CGFloat = 320
+
+        public static let planetList: CGFloat = 14
+        public static let planetGraph: CGFloat = 28
+        public static let planetGraphSelected: CGFloat = 36
+        public static let planetHeader: CGFloat = 48
+        public static let lumeGraph: CGFloat = 48
+        public static let lumeAvatar: CGFloat = 28
+        public static let lumeBar: CGFloat = 18
+        public static let reticle: CGFloat = 92
+        public static let dot: CGFloat = 8
+        public static let moon: CGFloat = 8
+        public static let coronaOuter: CGFloat = 92
+        public static let coronaInner: CGFloat = 68
+        public static let sourceStar: CGFloat = 18
+        public static let flare = CGSize(width: 72, height: 18)
+        public static let searchField: CGFloat = 260
+        /// Posição dos botões de janela dentro do cabeçalho.
+        public static let trafficLightsLeading: CGFloat = 15
+        public static let trafficLightsPitch: CGFloat = 20
+        /// Onde começa a marca, depois dos botões de janela.
+        public static let brandLeading: CGFloat = 96
+    }
+
+    /// Traços do grafo.
+    public enum Stroke {
+        public static let hairline: CGFloat = 1
+        public static let reticle: CGFloat = 1.4
+        public static let beam: CGFloat = 1.6
+        public static let beamDash: [CGFloat] = [6, 14]
+        /// Um ciclo do feixe percorre 40 pt, como o `stroke-dashoffset` do design.
+        public static let beamTravel: CGFloat = 40
+        public static let sourceDash: [CGFloat] = [2, 4]
+    }
+
+    /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.
+    public enum Glow {
+        public static let planet: (radius: CGFloat, opacity: Double) = (8, 0.45)
+        public static let planetSelected: (radius: CGFloat, opacity: Double) = (9, 0.55)
+        public static let lumeNear: (radius: CGFloat, opacity: Double) = (12, 0.7)
+        public static let lumeFar: (radius: CGFloat, opacity: Double) = (30, 0.35)
+        public static let lumeSmall: (radius: CGFloat, opacity: Double) = (7, 0.55)
+        /// Alcance dos dois brilhos do fundo, em fração da área (28% e 35% do canto mais distante no CSS).
+        public static let lumeHalo: CGFloat = 0.2
+        public static let nebulaHalo: CGFloat = 0.42
+    }
+
+    /// Durações das animações, em segundos. Com Reduce Motion nada disso roda.
+    public enum Motion {
+        public static let reticle: Double = 18
+        public static let corona: Double = 4
+        public static let beam: Double = 1.6
+        public static let flare: Double = 1.8
+        public static let flareTilt: Double = -12
+        public static let flareRest: Double = 0.35
+        public static let coronaRest: Double = 0.55
+        public static let coronaPeak: Double = 0.9
+        public static let coronaSwell: CGFloat = 1.06
+    }
+}
+
+extension Color {
+    /// Cor sRGB a partir de `0xRRGGBB`.
+    public init(hex: UInt32, opacity: Double = 1) {
+        self.init(
+            .sRGB,
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255,
+            opacity: opacity
+        )
+    }
+}
