@@ -1,0 +1,337 @@
+import Foundation
+import os
+import OrbitaCore
+import OrbitaProviders
+import OrbitaStore
+
+/// Dados de partida gravados na primeira execução (planetas e trajetórias de exemplo).
+public struct SeedData: Sendable {
+    public var manifests: [AgentManifest]
+    public var trajectories: [Trajectory]
+
+    public init(manifests: [AgentManifest] = [], trajectories: [Trajectory] = []) {
+        self.manifests = manifests
+        self.trajectories = trajectories
+    }
+
+    /// Lê `sample-manifests/*.json` e `sample-trajectories.json` de uma pasta de recursos.
+    public static func load(from resources: URL) throws -> SeedData {
+        let folder = resources.appendingPathComponent("sample-manifests", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let manifests = try files.map { try OrbitaJSON.decode(AgentManifest.self, from: Data(contentsOf: $0)) }
+
+        let trajectoriesURL = resources.appendingPathComponent("sample-trajectories.json")
+        let trajectories = FileManager.default.fileExists(atPath: trajectoriesURL.path)
+            ? try OrbitaJSON.decode([Trajectory].self, from: Data(contentsOf: trajectoriesURL))
+            : []
+        return SeedData(manifests: manifests, trajectories: trajectories)
+    }
+}
+
+/// O runtime inteiro atrás de uma porta só: recebe `RuntimeRequest`, devolve `RuntimeResponse`
+/// e avisa mudanças por `RuntimeUpdate`. É o que o Helper expõe por XPC.
+public actor RuntimeService {
+    private let database: OrbitaDatabase
+    private let providers: [ProviderID: any LLMProvider]
+    private let keyring: ProviderKeyring
+    private let assembler: PromptAssembler
+    private let now: @Sendable () -> Date
+    private let validator = ManifestValidator()
+    private let bus = EventBus()
+    private let gate: AutonomyGate
+    private let scheduler: Scheduler
+
+    private var agents: [AgentManifest] = []
+    private var trajectories: [Trajectory] = []
+    private var runners: [AgentID: Task<Void, Never>] = [:]
+    private var lastFailure: [AgentID: String] = [:]
+    private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
+
+    private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "runtime")
+    private static let seededKey = "seeded"
+
+    public init(
+        database: OrbitaDatabase,
+        providers: [any LLMProvider],
+        keyring: ProviderKeyring,
+        assembler: PromptAssembler = PromptAssembler(),
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.database = database
+        self.providers = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.keyring = keyring
+        self.assembler = assembler
+        self.now = now
+        self.gate = AutonomyGate(approvals: database.approvals, now: now)
+        let bus = self.bus
+        self.scheduler = Scheduler(now: now) { agent, tick in
+            let event = OrbitEvent(emitter: .source(.system), payload: .tick(tick), createdAt: tick.firedAt)
+            await bus.deliver(event, to: agent)
+        }
+    }
+
+    // MARK: Ciclo de vida
+
+    /// Carrega o sistema do banco (gravando os dados de partida na primeira vez) e põe os agentes ativos para rodar.
+    public func start(seed: SeedData? = nil) async throws {
+        if let seed, try await database.settings.value(for: Self.seededKey) == nil {
+            try await database.manifests.insert(seed.manifests)
+            if try await database.trajectories.all().isEmpty {
+                try await database.trajectories.replaceAll(seed.trajectories)
+            }
+            try await database.settings.set("1", for: Self.seededKey)
+        }
+        agents = try await database.manifests.all()
+        trajectories = try await database.trajectories.all()
+        await bus.setRoutes(trajectories)
+        for manifest in agents {
+            await restart(manifest)
+        }
+    }
+
+    public func stop() async {
+        runners.values.forEach { $0.cancel() }
+        runners.removeAll()
+        for manifest in agents { await bus.unsubscribe(manifest.id) }
+        await scheduler.cancelAll()
+        subscribers.values.forEach { $0.finish() }
+        subscribers.removeAll()
+    }
+
+    /// Publica um evento de uma fonte no barramento.
+    public func publish(_ event: OrbitEvent) async {
+        await bus.publish(event)
+    }
+
+    /// Avisos de mudança para um assinante (uma conexão XPC).
+    public func updates() -> AsyncStream<RuntimeUpdate> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: RuntimeUpdate.self, bufferingPolicy: .bufferingNewest(100))
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeSubscriber(id) }
+        }
+        return stream
+    }
+
+    private func removeSubscriber(_ id: UUID) {
+        subscribers.removeValue(forKey: id)
+    }
+
+    private func broadcast(_ update: RuntimeUpdate) {
+        for continuation in subscribers.values { continuation.yield(update) }
+    }
+
+    // MARK: Agentes
+
+    /// Para o agente e, se ele estiver ativo, sobe de novo com o manifesto atual.
+    private func restart(_ manifest: AgentManifest) async {
+        await stopRunner(manifest.id)
+        guard manifest.isEnabled else { return }
+
+        let provider = providers[manifest.model.provider]
+        let runner = AgentRunner(
+            manifest: manifest, provider: provider, bus: bus,
+            events: database.events, decisions: database.decisions,
+            gate: gate, assembler: assembler, now: now,
+            onDecision: { [weak self] decision, approval in
+                await self?.didDecide(decision, approval: approval)
+            }
+        )
+        // Assina antes de criar a tarefa: evento publicado logo em seguida já encontra a caixa aberta.
+        let inbox = await bus.subscribe(manifest.id)
+        runners[manifest.id] = Task { await runner.run(inbox: inbox) }
+        // Sem adaptador para o provedor, um gatilho de tempo só produziria falhas repetidas.
+        if provider != nil {
+            await scheduler.schedule(manifest)
+        }
+    }
+
+    private func stopRunner(_ id: AgentID) async {
+        runners.removeValue(forKey: id)?.cancel()
+        await bus.unsubscribe(id)
+        await scheduler.cancel(id)
+    }
+
+    private func didDecide(_ decision: Decision, approval: ApprovalRequest?) async {
+        let before = lastFailure[decision.agent]
+        if decision.verdict == .failed {
+            lastFailure[decision.agent] = decision.error ?? "Falha ao decidir"
+        } else {
+            lastFailure[decision.agent] = nil
+        }
+        broadcast(.decisionAppended(decision))
+        if let approval { broadcast(.approvalChanged(approval)) }
+        if approval != nil || before != lastFailure[decision.agent] {
+            await broadcastSnapshot()
+        }
+    }
+
+    /// Para os testes: se o agente tem um gatilho de tempo rodando.
+    func isScheduled(_ id: AgentID) async -> Bool {
+        await scheduler.isScheduled(id)
+    }
+
+    // MARK: Snapshot
+
+    public func snapshot() async -> SystemSnapshot {
+        let pending = (try? await database.approvals.pending()) ?? []
+        let waiting = Set(pending.map(\.agent))
+        var status: [AgentID: AgentStatus] = [:]
+        for manifest in agents {
+            if !manifest.isEnabled {
+                status[manifest.id] = .eclipse
+            } else if waiting.contains(manifest.id) {
+                status[manifest.id] = .waitingForYou
+            } else if let failure = lastFailure[manifest.id] {
+                status[manifest.id] = .failing(failure)
+            } else {
+                status[manifest.id] = .orbiting
+            }
+        }
+        return SystemSnapshot(agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: pending)
+    }
+
+    private func broadcastSnapshot() async {
+        guard !subscribers.isEmpty else { return }
+        broadcast(.snapshot(await snapshot()))
+    }
+
+    // MARK: Pedidos
+
+    public func handle(_ request: RuntimeRequest) async -> RuntimeResponse {
+        do {
+            return try await respond(to: request)
+        } catch {
+            Self.log.error("Pedido falhou: \(String(describing: type(of: error)), privacy: .public)")
+            let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return .failure(message: message)
+        }
+    }
+
+    private func respond(to request: RuntimeRequest) async throws -> RuntimeResponse {
+        switch request {
+        case .snapshot:
+            return .snapshot(await snapshot())
+
+        case .setEnabled(let id, let isEnabled):
+            guard var manifest = agents.first(where: { $0.id == id }) else {
+                return .failure(message: "Não existe um agente “\(id.rawValue)”.")
+            }
+            guard manifest.isEnabled != isEnabled else { return .ok }
+            manifest.isEnabled = isEnabled
+            try await save(manifest)
+            return .ok
+
+        case .upsertManifest(let manifest):
+            guard manifest.id != .lume else {
+                return .failure(message: "O manifesto do Lume não é editável pela interface.")
+            }
+            let issues = validator.validate(manifest, existing: agents, mode: .update)
+            guard issues.isEmpty else { return .invalid(issues) }
+            try await save(manifest)
+            return .ok
+
+        case .deleteAgent(let id):
+            guard agents.contains(where: { $0.id == id }) else {
+                return .failure(message: "Não existe um agente “\(id.rawValue)”.")
+            }
+            await stopRunner(id)
+            try await database.manifests.delete(id)
+            agents.removeAll { $0.id == id }
+            lastFailure[id] = nil
+            let remaining = trajectories.filter { $0.to != id && $0.from != .agent(id) }
+            if remaining.count != trajectories.count {
+                try await setTrajectories(remaining)
+            }
+            await broadcastSnapshot()
+            return .ok
+
+        case .setTrajectories(let list):
+            let ids = Set(agents.map(\.id))
+            for trajectory in list {
+                guard ids.contains(trajectory.to) else {
+                    return .failure(message: "A trajetória aponta para um agente que não existe: “\(trajectory.to.rawValue)”.")
+                }
+                if case .agent(let from) = trajectory.from, !ids.contains(from) {
+                    return .failure(message: "A trajetória parte de um agente que não existe: “\(from.rawValue)”.")
+                }
+            }
+            try await setTrajectories(list)
+            await broadcastSnapshot()
+            return .ok
+
+        case .decisions(let query):
+            return .decisions(try await database.decisions.query(query))
+
+        case .resolveApproval(let id, let approve):
+            guard let approval = try await database.approvals.resolve(id, as: approve ? .approved : .rejected) else {
+                return .failure(message: "Esse pedido não existe ou já foi resolvido.")
+            }
+            broadcast(.approvalChanged(approval))
+            await broadcastSnapshot()
+            if approve {
+                for event in approval.proposed { await bus.publish(event) }
+            }
+            return .ok
+
+        case .tasks(let query):
+            return .tasks(try await database.tasks.query(query))
+
+        case .updateTask(let task):
+            try await database.tasks.upsert(task)
+            broadcast(.taskChanged(task))
+            return .ok
+
+        case .providerStatus:
+            return .providers(ProviderID.allCases.map { provider in
+                ProviderStatus(
+                    provider: provider,
+                    isAvailable: providers[provider] != nil,
+                    hasKey: keyring.hasKey(for: provider)
+                )
+            })
+
+        case .setProviderKey(let provider, let key):
+            guard providers[provider] != nil else {
+                return .failure(message: ProviderError.unavailable(provider).localizedDescription)
+            }
+            try keyring.setKey(key, for: provider)
+            return .ok
+
+        case .lumeSend, .testOnHistory, .launch, .correct, .answerGap, .regeneratePrompt,
+             .openInClaudeCode, .upsertProject, .whatsappStatus, .whatsappConnect,
+             .whatsappDisconnect, .listChats, .previewRules:
+            return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
+        }
+    }
+
+    /// Grava uma alteração de manifesto: preserva a criação, incrementa a versão e reinicia o agente.
+    private func save(_ incoming: AgentManifest) async throws {
+        var manifest = incoming
+        let date = now()
+        if let index = agents.firstIndex(where: { $0.id == manifest.id }) {
+            manifest.createdAt = agents[index].createdAt
+            manifest.version = agents[index].version + 1
+            manifest.updatedAt = date
+            try await database.manifests.upsert(manifest)
+            agents[index] = manifest
+        } else {
+            manifest.version = 1
+            manifest.createdAt = date
+            manifest.updatedAt = date
+            try await database.manifests.upsert(manifest)
+            agents.append(manifest)
+        }
+        await restart(manifest)
+        await broadcastSnapshot()
+    }
+
+    private func setTrajectories(_ list: [Trajectory]) async throws {
+        try await database.trajectories.replaceAll(list)
+        trajectories = list
+        await bus.setRoutes(list)
+    }
+}

@@ -15,6 +15,7 @@ public final class OrbitaDatabase: Sendable {
     public let approvals: ApprovalStore
     public let events: EventStore
     public let decisions: DecisionStore
+    public let settings: SettingsStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -40,6 +41,7 @@ public final class OrbitaDatabase: Sendable {
         self.approvals = ApprovalStore(queue: queue)
         self.events = EventStore(queue: queue)
         self.decisions = DecisionStore(queue: queue)
+        self.settings = SettingsStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -53,6 +55,10 @@ public final class OrbitaDatabase: Sendable {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
             try db.execute(sql: """
+                CREATE TABLE settings (
+                    key TEXT PRIMARY KEY NOT NULL,
+                    value TEXT NOT NULL
+                );
                 CREATE TABLE manifests (
                     id TEXT PRIMARY KEY NOT NULL,
                     createdAt REAL NOT NULL,
