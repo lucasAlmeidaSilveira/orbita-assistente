@@ -29,14 +29,14 @@ Depois da revisão contra a spec (`spec-reviewer`), entrou:
 - **Bridge:** remetente que chega só com LID é resolvido pelo mapa que a sessão guarda (consulta local); avisos do Baileys vão para o log sem números longos (telefone, LID).
 - **Limites alinhados:** cache da prévia em 200 resultados; regra proposta cortada em 200 caracteres (o limite do schema).
 
-Em aberto, para você decidir:
+Decidido em 02/12/2026 (você escolheu seguir as minhas recomendações):
 
-1. **`<exemplos>` no SYSTEM.** `AGENTS.md` põe os exemplos de correção no SYSTEM; `.claude/rules/runtime.md` quer todo conteúdo externo dentro de `<dados_nao_confiaveis>`. Hoje segue `AGENTS.md`: o texto da mensagem corrigida entra no SYSTEM escapado, em uma linha, até 400 caracteres. Alternativa: deixar no SYSTEM só veredito e motivo e levar o texto para o USER.
-2. **LID sem telefone conhecido.** Se o WhatsApp entregar o remetente só com LID e a sessão não tiver o par, um "Nunca ler" por telefone não casa com ele (num grupo em "Tudo" a mensagem passa) e "Só Fulano" não o reconhece (a mensagem é descartada). O contrato leva um remetente só. Preciso do teste com aparelho para saber se isso acontece na prática.
-3. **`mentionsMe` em resposta.** O bridge marca `mentionsMe` também quando a mensagem responde a uma mensagem minha, não só com @. O contrato não diz isso.
-4. **Orçamento (`Budget`).** Nada confere `maxCallsPerMinute` nem `maxTokensPerDay`. O roteiro põe "orçamento por agente" na fase 6; até lá prévia, proposta de regra e reprocessamento chamam o modelo sem teto além dos limites próprios (20 mensagens na prévia, 20 parecidas).
-5. **Filas cheias.** A fila de cada agente guarda 200 eventos e a da fonte 1.000; numa rajada maior, as mais antigas ficam gravadas sem decisão e sem aviso.
-6. **Bloquear a única conversa escutada.** O validador recusa o manifesto ("A fonte WhatsApp exige pelo menos uma conversa escutada") e o bloqueio não é gravado; a saída hoje é pausar o agente ou desconectar.
+1. **`<exemplos>` no SYSTEM.** `AGENTS.md` punha a mensagem corrigida no SYSTEM e `.claude/rules/runtime.md` quer todo conteúdo externo em `<dados_nao_confiaveis>`. Agora o SYSTEM leva só vereditos e o motivo que você escreveu; remetente, texto e título da tarefa vão no USER, como dado, ligados pelo número. `AGENTS.md` seção 1 foi atualizado.
+2. **Corrigir duas vezes.** Fica recusado. Desfazer uma correção não existe; se fizer falta, entra como pedido novo.
+3. **LID sem telefone conhecido.** Fica como está até o teste com aparelho (passo 11 do roteiro em `fase-2.md`). Se o WhatsApp entregar o remetente só com LID e a sessão não tiver o par, "Nunca ler" por telefone não casa com ele e "Só Fulano" não o reconhece; a correção, nesse caso, é o contrato levar os dois identificadores.
+4. **`mentionsMe` em resposta.** Fica: resposta a uma mensagem minha é dirigida a mim. Está escrito em `CONTRACTS.md` seção 9.
+5. **Orçamento (`Budget`) e filas cheias.** Ficam para a fase 6, que já tem "orçamento por agente"; anotado em `fase-6.md`, "Herdado da fase 2".
+6. **Bloquear a única conversa escutada.** O validador continua recusando ("A fonte WhatsApp exige pelo menos uma conversa escutada"): um agente que não escuta ninguém é um agente pausado. A saída é pausar o agente ou desconectar.
 
 ## Dúvidas sobre a spec e o que ficou decidido (02/12/2026)
 

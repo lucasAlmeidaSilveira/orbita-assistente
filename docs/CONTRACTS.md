@@ -583,7 +583,7 @@ Notificações (bridge → Helper):
 | `status` | mesmo formato do resultado de `status` |
 | `message` | `Message` |
 
-`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": "path|null", "sentAt": "iso" }`. O Swift converte em `IncomingMessage` (transcrevendo `audioPath` se ligado).
+`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": "path|null", "sentAt": "iso" }`. O Swift converte em `IncomingMessage` (transcrevendo `audioPath` se ligado). `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
 
 A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge.
 
