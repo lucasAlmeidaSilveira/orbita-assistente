@@ -4,7 +4,8 @@ import type { ChatSummary, Message } from './protocol.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 
-export type MemoryLimits = { days: number; perChat: number }
+/** Tetos de memória: o bridge nunca guarda mais que isto, por mais conversas que a conta tenha. */
+export type MemoryLimits = { days: number; perChat: number; total: number }
 
 type ChatEntry = {
   id: string
@@ -19,9 +20,10 @@ export class Memory {
   private readonly chats = new Map<string, ChatEntry>()
   private readonly messages = new Map<string, Message[]>()
   private readonly seen = new Set<string>()
+  private count = 0
   private readonly now: () => number
 
-  constructor(limits: MemoryLimits = { days: 8, perChat: 400 }, now: () => number = Date.now) {
+  constructor(limits: MemoryLimits = { days: 8, perChat: 300, total: 10_000 }, now: () => number = Date.now) {
     this.limits = limits
     this.now = now
   }
@@ -54,12 +56,43 @@ export class Memory {
     const list = this.messages.get(message.chat) ?? []
     list.push(message)
     list.sort((a, b) => Date.parse(a.sentAt) - Date.parse(b.sentAt))
-    while (list.length > this.limits.perChat) {
-      const dropped = list.shift()!
-      this.seen.delete(`${dropped.chat}|${dropped.id}`)
-    }
+    this.count += 1
+    while (list.length > this.limits.perChat) this.drop(list)
     this.messages.set(message.chat, list)
+    if (this.count > this.limits.total) this.evict()
     return true
+  }
+
+  private drop(list: Message[]): void {
+    const dropped = list.shift()
+    if (!dropped) return
+    this.seen.delete(`${dropped.chat}|${dropped.id}`)
+    this.count -= 1
+  }
+
+  /** Passou do teto geral: saem as mensagens mais antigas, de qualquer conversa, com folga de 10%. */
+  private evict(): void {
+    const target = Math.floor(this.limits.total * 0.9)
+    const oldestFirst = [...this.messages.values()]
+      .filter((list) => list.length > 0)
+      .sort((a, b) => Date.parse(a[0]!.sentAt) - Date.parse(b[0]!.sentAt))
+    while (this.count > target) {
+      let removed = false
+      for (const list of oldestFirst) {
+        if (this.count <= target) break
+        if (list.length === 0) continue
+        this.drop(list)
+        removed = true
+      }
+      if (!removed) break
+    }
+    for (const [chat, list] of this.messages) {
+      if (list.length === 0) this.messages.delete(chat)
+    }
+  }
+
+  get size(): number {
+    return this.count
   }
 
   listChats(query: string | null, limit: number): ChatSummary[] {
@@ -92,6 +125,7 @@ export class Memory {
       for (const message of list) {
         if (Date.parse(message.sentAt) < cutoff) this.seen.delete(`${message.chat}|${message.id}`)
       }
+      this.count -= list.length - kept.length
       if (kept.length === 0) this.messages.delete(chat)
       else this.messages.set(chat, kept)
     }
@@ -101,6 +135,7 @@ export class Memory {
     this.chats.clear()
     this.messages.clear()
     this.seen.clear()
+    this.count = 0
   }
 }
 

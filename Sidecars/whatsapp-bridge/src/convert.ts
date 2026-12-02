@@ -96,6 +96,9 @@ export function convertMessage(raw: WAMessage, directory: Directory): Message | 
   }
 }
 
+/** Texto maior que isto é cortado: segura a memória do bridge e o banco do Helper. */
+export const MAX_TEXT = 4_000
+
 function textOf(content: proto.IMessage): string {
   return (
     content.conversation ??
@@ -108,7 +111,9 @@ function textOf(content: proto.IMessage): string {
     content.locationMessage?.name ??
     content.contactMessage?.displayName ??
     ''
-  ).trim()
+  )
+    .trim()
+    .slice(0, MAX_TEXT)
 }
 
 function attachmentsOf(content: proto.IMessage): Attachment[] {

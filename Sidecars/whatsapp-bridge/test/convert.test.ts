@@ -147,7 +147,7 @@ function message(id: string, chat: string, sentAt: string, extra: Partial<Messag
 
 test('memória: lista conversas pela mais recente, busca sem acento e devolve o histórico em ordem', () => {
   const now = Date.parse('2026-12-02T15:00:00Z')
-  const memory = new Memory({ days: 8, perChat: 3 }, () => now)
+  const memory = new Memory({ days: 8, perChat: 3, total: 100 }, () => now)
   memory.upsertChat({ id: GROUP, name: 'Grupo Produção', isGroup: true, participantCount: 14 })
   assert.equal(memory.add(message('A1', ANA, '2026-12-02T12:00:00Z')), true)
   assert.equal(memory.add(message('A1', ANA, '2026-12-02T12:00:00Z')), false, 'repetida não é nova')
@@ -167,4 +167,24 @@ test('memória: lista conversas pela mais recente, busca sem acento e devolve o 
 
   memory.clear()
   assert.deepEqual(memory.listChats(null, 50), [])
+})
+
+test('memória: o teto geral tira as mensagens mais antigas de qualquer conversa', () => {
+  const now = Date.parse('2026-12-02T15:00:00Z')
+  const memory = new Memory({ days: 8, perChat: 50, total: 20 }, () => now)
+  for (let index = 0; index < 30; index += 1) {
+    const minute = String(index).padStart(2, '0')
+    memory.add(message(`A${index}`, ANA, `2026-12-02T10:${minute}:00Z`))
+    memory.add(message(`G${index}`, GROUP, `2026-12-02T11:${minute}:00Z`))
+  }
+  assert.ok(memory.size <= 20, `ficou com ${memory.size}`)
+  const kept = memory.history(GROUP, new Date(0), 200).map((item) => item.id)
+  assert.equal(kept.at(-1), 'G29', 'a mais recente fica')
+  // Uma mensagem tirada pode voltar a entrar (não fica marcada como vista para sempre).
+  assert.equal(memory.history(ANA, new Date(0), 200).some((item) => item.id === 'A0'), false)
+})
+
+test('texto enorme é cortado', () => {
+  const converted = convertMessage(raw({ key: { remoteJid: ANA, id: 'L1', fromMe: false }, message: { conversation: 'a'.repeat(10_000) } }), directory)
+  assert.equal(converted?.text.length, 4_000)
 })
