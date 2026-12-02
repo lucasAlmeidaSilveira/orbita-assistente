@@ -91,6 +91,9 @@ public struct AnthropicProvider: LLMProvider {
             (data, response) = try await transport.send(request)
         } catch let error as CancellationError {
             throw error
+        } catch let error as URLError where error.code == .cancelled {
+            // A tarefa foi cancelada no meio do pedido: isso não é falha de rede.
+            throw CancellationError()
         } catch {
             throw Failure(error: .network(error.localizedDescription))
         }

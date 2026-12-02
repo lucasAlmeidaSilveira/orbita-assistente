@@ -169,6 +169,16 @@ struct AgentRunnerTests {
         #expect(second.usage.model == local.model)
     }
 
+    @Test("Veredito ignored com saídas é recusado: nada é publicado e fica a falha no log")
+    func ignoredWithOutputsIsInvalid() async throws {
+        let harness = try RunnerHarness([.json(Outputs.task(verdict: "ignored"))])
+        let decision = try #require(await harness.runner(makeManifest(autonomy: .act)).handle(makeMessageEvent()))
+        #expect(decision.verdict == .failed)
+        #expect(decision.outputs.isEmpty)
+        #expect(decision.error?.contains("ignored") == true)
+        #expect(try await harness.database.decisions.query(DecisionQuery()).count == 1)
+    }
+
     @Test("Evento que não é o gatilho do agente não chama o modelo")
     func ignoresNonTriggerEvents() async throws {
         // Agente agendado recebe mensagens por trajetória, mas só decide no tique.

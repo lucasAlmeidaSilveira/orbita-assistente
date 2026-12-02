@@ -9,23 +9,29 @@ public struct EventStore: Sendable {
     /// Grava os eventos que ainda não existem. Um evento já gravado nunca é alterado.
     public func append(_ events: [OrbitEvent]) async throws {
         guard !events.isEmpty else { return }
-        let rows = try events.map { event in
-            (event, try OrbitaJSON.encodeString(event))
-        }
+        let rows = try events.map(Self.row)
         try await queue.write { db in
-            for (event, json) in rows {
-                try db.execute(
-                    sql: """
-                        INSERT OR IGNORE INTO events (id, kind, emitter, correlationID, createdAt, json)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                    arguments: [
-                        event.id.uuidString, event.kind.rawValue, event.emitter.wireValue,
-                        event.correlationID.uuidString, event.createdAt.timeIntervalSince1970, json,
-                    ]
-                )
-            }
+            for row in rows { try Self.insert(row, in: db) }
         }
+    }
+
+    typealias EventRow = (event: OrbitEvent, json: String)
+
+    static func row(_ event: OrbitEvent) throws -> EventRow {
+        (event, try OrbitaJSON.encodeString(event))
+    }
+
+    static func insert(_ row: EventRow, in db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT OR IGNORE INTO events (id, kind, emitter, correlationID, createdAt, json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+            arguments: [
+                row.event.id.uuidString, row.event.kind.rawValue, row.event.emitter.wireValue,
+                row.event.correlationID.uuidString, row.event.createdAt.timeIntervalSince1970, row.json,
+            ]
+        )
     }
 
     public func get(_ id: OrbitEvent.ID) async throws -> OrbitEvent? {
@@ -51,8 +57,19 @@ public struct DecisionStore: Sendable {
     let queue: DatabaseQueue
 
     public func append(_ decision: Decision) async throws {
+        try await record(decision)
+    }
+
+    /// Grava de uma vez a decisão, os eventos que ela produziu e o pedido de aprovação que ela abriu.
+    /// É uma transação só: ou fica tudo no log, ou nada, e o evento nunca termina com duas decisões.
+    public func record(
+        _ decision: Decision, outputs: [OrbitEvent] = [], approval: ApprovalRequest? = nil
+    ) async throws {
         let json = try OrbitaJSON.encodeString(decision)
+        let rows = try outputs.map(EventStore.row)
+        let approvalJSON = try approval.map { try OrbitaJSON.encodeString($0) }
         try await queue.write { db in
+            for row in rows { try EventStore.insert(row, in: db) }
             try db.execute(
                 sql: """
                     INSERT INTO decisions (id, agent, verdict, confidence, correlationID, summary, createdAt, json)
@@ -64,6 +81,9 @@ public struct DecisionStore: Sendable {
                     decision.createdAt.timeIntervalSince1970, json,
                 ]
             )
+            if let approval, let approvalJSON {
+                try ApprovalStore.insert(approval, json: approvalJSON, in: db)
+            }
         }
     }
 

@@ -8,6 +8,23 @@ import OrbitaStore
 let testDate = Date(timeIntervalSince1970: 1_796_212_800) // 2026-12-02T12:00:00Z
 let sonnet = ModelRef(provider: .anthropic, model: "claude-sonnet-5-5")
 
+/// Segura as respostas do provedor de fixture até o teste liberar, para montar corridas de propósito.
+actor Latch {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+}
+
 /// Provedor de fixture: devolve respostas prontas (JSON da saída estruturada) e guarda os pedidos. Sem rede.
 final class FixtureProvider: LLMProvider, @unchecked Sendable {
     enum Reply {
@@ -20,9 +37,12 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     private var replies: [Reply]
     private var recorded: [CompletionRequest] = []
 
-    init(id: ProviderID = .anthropic, _ replies: [Reply]) {
+    private let latch: Latch?
+
+    init(id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil) {
         self.id = id
         self.replies = replies
+        self.latch = latch
     }
 
     var requests: [CompletionRequest] { lock.withLock { recorded } }
@@ -32,6 +52,7 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
             recorded.append(request)
             return replies.isEmpty ? .failure(.network("sem resposta de fixture")) : replies.removeFirst()
         }
+        await latch?.wait()
         switch reply {
         case .failure(let error):
             throw error
@@ -175,7 +196,7 @@ struct RunnerHarness {
         AgentRunner(
             manifest: manifest, provider: provider, bus: bus,
             events: database.events, decisions: database.decisions,
-            gate: AutonomyGate(approvals: database.approvals, now: { testDate }),
+            gate: AutonomyGate(now: { testDate }),
             assembler: testAssembler, now: { testDate },
             onDecision: { [decisions, approvals] decision, approval in
                 await decisions.add(decision)

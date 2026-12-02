@@ -14,9 +14,9 @@ private struct ServiceHarness {
     let secrets = InMemorySecretStore()
     let service: RuntimeService
 
-    init(_ replies: [FixtureProvider.Reply] = []) throws {
+    init(_ replies: [FixtureProvider.Reply] = [], latch: Latch? = nil) throws {
         database = try OrbitaDatabase.inMemory()
-        provider = FixtureProvider(replies)
+        provider = FixtureProvider(replies, latch: latch)
         service = RuntimeService(
             database: database, providers: [provider], keyring: ProviderKeyring(store: secrets),
             assembler: testAssembler, now: { testDate.addingTimeInterval(3600) }
@@ -25,6 +25,21 @@ private struct ServiceHarness {
 
     static func samples() throws -> SeedData {
         try SeedData.load(from: repositoryRoot.appendingPathComponent("Resources"))
+    }
+
+    func decisions(of agent: String) async throws -> [Decision] {
+        try await database.decisions.query(DecisionQuery(agents: [AgentID(agent)]))
+    }
+
+    /// Publica uma mensagem e devolve o pedido de aprovação que o Proxima abre.
+    func pendingApproval() async throws -> ApprovalRequest {
+        let updates = await service.updates()
+        await service.publish(makeMessageEvent())
+        let approval = await firstUpdate(in: updates) { update -> ApprovalRequest? in
+            if case .approvalChanged(let approval) = update { return approval }
+            return nil
+        }
+        return try #require(approval)
     }
 
     func snapshot() async throws -> SystemSnapshot {
@@ -227,6 +242,132 @@ struct RuntimeServiceTests {
         await harness.service.stop()
     }
 
+    @Test("Trocar a autonomia com eventos na fila não perde nenhum")
+    func editKeepsQueuedEvents() async throws {
+        let latch = Latch()
+        let harness = try ServiceHarness(
+            [.json(Outputs.task()), .json(Outputs.ignored), .json(Outputs.ignored)], latch: latch
+        )
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        for text in ["primeira", "segunda", "terceira"] {
+            await harness.service.publish(makeMessageEvent(text))
+        }
+        // O modelo está respondendo à primeira; as outras duas esperam na fila.
+        try await eventually { harness.provider.requests.count == 1 }
+
+        var proxima = try #require(try await harness.snapshot().agents.first { $0.id == AgentID("proxima") })
+        proxima.autonomy = .act
+        #expect(isOK(await harness.service.handle(.upsertManifest(proxima))))
+        await latch.open()
+
+        try await eventually { try await harness.decisions(of: "proxima").count == 3 }
+        // A primeira começou em "sugerir" e termina assim: vira pedido, não é publicada.
+        #expect(try await harness.snapshot().pendingApprovals.map(\.agent) == [AgentID("proxima")])
+        await harness.service.stop()
+    }
+
+    @Test("Pausar termina o evento em andamento, descarta a fila e reativar volta a escutar")
+    func pauseFinishesInFlightEvent() async throws {
+        let latch = Latch()
+        let harness = try ServiceHarness([.json(Outputs.ignored), .json(Outputs.ignored)], latch: latch)
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        for text in ["primeira", "segunda", "terceira"] {
+            await harness.service.publish(makeMessageEvent(text))
+        }
+        try await eventually { harness.provider.requests.count == 1 }
+
+        #expect(isOK(await harness.service.handle(.setEnabled(AgentID("proxima"), false))))
+        #expect(try await harness.snapshot().agentStatus[AgentID("proxima")] == .eclipse)
+        await latch.open()
+
+        // O evento que já estava no modelo vira decisão; os dois da fila não são processados.
+        try await eventually { try await harness.decisions(of: "proxima").count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(harness.provider.requests.count == 1)
+
+        #expect(isOK(await harness.service.handle(.setEnabled(AgentID("proxima"), true))))
+        await harness.service.publish(makeMessageEvent("depois da pausa"))
+        try await eventually { try await harness.decisions(of: "proxima").count == 2 }
+        await harness.service.stop()
+    }
+
+    @Test("Pedidos que se cruzam não corrompem o sistema")
+    func overlappingRequests() async throws {
+        let harness = try ServiceHarness()
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        let service = harness.service
+        let kepler = AgentID("kepler")
+
+        for round in 0..<20 {
+            var manifest = try #require(try await harness.snapshot().agents.first { $0.id == kepler })
+            manifest.isEnabled = true
+            manifest.autonomy = round.isMultiple(of: 2) ? .act : .suggest
+            async let edited = service.handle(.upsertManifest(manifest))
+            async let paused = service.handle(.setEnabled(kepler, false))
+            _ = await (edited, paused)
+            // Quem chegou por último vale, e o que roda bate com o que está gravado.
+            let isEnabled = try #require(try await harness.snapshot().agents.first { $0.id == kepler }).isEnabled
+            #expect(await service.isRunning(kepler) == isEnabled)
+            #expect(try await harness.database.manifests.get(kepler)?.isEnabled == isEnabled)
+        }
+
+        async let deleted = service.handle(.deleteAgent(AgentID("proxima")))
+        async let paused = service.handle(.setEnabled(AgentID("janssen"), false))
+        let responses = await [deleted, paused]
+        #expect(responses.allSatisfy(isOK))
+        let snapshot = try await harness.snapshot()
+        #expect(snapshot.agents.map(\.id.rawValue).sorted() == ["hypatia", "janssen", "kepler"])
+        #expect(snapshot.agentStatus[AgentID("janssen")] == .eclipse)
+        await harness.service.stop()
+    }
+
+    @Test("Aprovar confere de novo a permissão: sem ela o pedido expira e nada é publicado")
+    func approvalRechecksPermissions() async throws {
+        let harness = try ServiceHarness([.json(Outputs.task())])
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        let pending = try await harness.pendingApproval()
+
+        var proxima = try #require(try await harness.snapshot().agents.first { $0.id == AgentID("proxima") })
+        proxima.permissions.remove(.createTasks)
+        proxima.outputs.remove(.task)
+        #expect(isOK(await harness.service.handle(.upsertManifest(proxima))))
+
+        let message = failureMessage(await harness.service.handle(.resolveApproval(pending.id, approve: true)))
+        #expect(message?.contains("expirou") == true)
+        #expect(try await harness.database.approvals.get(pending.id)?.status == .expired)
+        #expect(try await harness.snapshot().pendingApprovals.isEmpty)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try await harness.decisions(of: "kepler").isEmpty)
+        await harness.service.stop()
+    }
+
+    @Test("Apagar o agente expira os pedidos dele")
+    func deleteExpiresApprovals() async throws {
+        let harness = try ServiceHarness([.json(Outputs.task())])
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        let pending = try await harness.pendingApproval()
+
+        #expect(isOK(await harness.service.handle(.deleteAgent(AgentID("proxima")))))
+        #expect(try await harness.database.approvals.get(pending.id)?.status == .expired)
+        #expect(try await harness.snapshot().pendingApprovals.isEmpty)
+        #expect(failureMessage(await harness.service.handle(.resolveApproval(pending.id, approve: true))) != nil)
+        await harness.service.stop()
+    }
+
+    @Test("Gravar a chave do provedor tira o agente do estado de falha")
+    func keyClearsFailure() async throws {
+        let harness = try ServiceHarness([.failure(.missingKey(.anthropic))])
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        await harness.service.publish(makeMessageEvent())
+        try await eventually {
+            if case .failing = try await harness.snapshot().agentStatus[AgentID("proxima")] { return true }
+            return false
+        }
+        #expect(isOK(await harness.service.handle(.setProviderKey(.anthropic, key: "sk-ant-abc"))))
+        #expect(try await harness.snapshot().agentStatus[AgentID("proxima")] == .orbiting)
+        await harness.service.stop()
+    }
+
     @Test("Manifesto inválido volta com os problemas e não é gravado")
     func upsertValidates() async throws {
         let harness = try ServiceHarness()
@@ -282,6 +423,8 @@ struct RuntimeServiceTests {
     func setTrajectories() async throws {
         let harness = try ServiceHarness()
         try await harness.service.start(seed: try ServiceHarness.samples())
+        let loop = Trajectory(from: .agent(AgentID("kepler")), to: AgentID("kepler"), carries: [.task])
+        #expect(failureMessage(await harness.service.handle(.setTrajectories([loop])))?.contains("si mesmo") == true)
         let bad = Trajectory(from: .source(.whatsapp), to: AgentID("plutao"), carries: [.message])
         #expect(failureMessage(await harness.service.handle(.setTrajectories([bad]))) != nil)
         let badOrigin = Trajectory(from: .agent(AgentID("plutao")), to: AgentID("kepler"), carries: [.task])

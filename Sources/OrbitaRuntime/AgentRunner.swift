@@ -9,8 +9,9 @@ public actor AgentRunner {
     /// Chamado depois de cada decisão gravada, com o pedido de aprovação se o portão criou um.
     public typealias DecisionHandler = @Sendable (Decision, ApprovalRequest?) async -> Void
 
-    public let manifest: AgentManifest
-    private let provider: (any LLMProvider)?
+    public private(set) var manifest: AgentManifest
+    private var provider: (any LLMProvider)?
+    private var isStopped = false
     private let bus: EventBus
     private let events: EventStore
     private let decisions: DecisionStore
@@ -53,9 +54,22 @@ public actor AgentRunner {
     /// para que nenhum evento publicado nesse intervalo se perca.
     public func run(inbox: AsyncStream<OrbitEvent>) async {
         for await event in inbox {
-            guard !Task.isCancelled else { return }
+            guard !isStopped, !Task.isCancelled else { return }
             await handle(event)
         }
+    }
+
+    /// Troca o manifesto sem fechar a caixa de entrada: o evento em andamento termina com o
+    /// manifesto antigo, os da fila já usam o novo, e nenhum se perde.
+    public func update(manifest: AgentManifest, provider: (any LLMProvider)?) {
+        self.manifest = manifest
+        self.provider = provider
+    }
+
+    /// Pausa: o evento em andamento termina e vira decisão; os que estavam na fila são
+    /// descartados, porque um agente em eclipse não escuta.
+    public func stop() {
+        isStopped = true
     }
 
     /// O agente só decide sobre eventos do seu gatilho. O resto que chega por trajetória
@@ -73,13 +87,15 @@ public actor AgentRunner {
     @discardableResult
     public func handle(_ event: OrbitEvent) async -> Decision? {
         guard isTrigger(event) else { return nil }
+        // O manifesto pode ser trocado enquanto o modelo responde: o evento inteiro usa o de agora.
+        let manifest = self.manifest
+        let provider = self.provider
         do {
             try await events.append([event])
-            let (decision, outputs) = try await decide(on: event)
-            try await events.append(outputs)
-            try await decisions.append(decision)
+            let (decision, outputs) = try await decide(on: event, manifest: manifest, provider: provider)
+            let outcome = gate.release(outputs, decision: decision, manifest: manifest)
+            try await decisions.record(decision, outputs: outputs, approval: outcome.approval)
 
-            let outcome = try await gate.release(outputs, decision: decision, manifest: manifest)
             await onDecision(decision, outcome.approval)
             for output in outcome.published {
                 await bus.publish(output)
@@ -88,13 +104,15 @@ public actor AgentRunner {
         } catch is CancellationError {
             return nil
         } catch {
-            return await recordFailure(error, event: event)
+            return await recordFailure(error, event: event, manifest: manifest)
         }
     }
 
     /// Chama o provedor e transforma a saída estruturada em decisão + eventos já filtrados
     /// pelo `PermissionGuard`.
-    private func decide(on event: OrbitEvent) async throws -> (Decision, [OrbitEvent]) {
+    private func decide(
+        on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?
+    ) async throws -> (Decision, [OrbitEvent]) {
         guard let provider else { throw ProviderError.unavailable(manifest.model.provider) }
 
         let prompt = assembler.assemble(manifest: manifest, event: event, now: now())
@@ -106,6 +124,10 @@ public actor AgentRunner {
         let output = completion.output
         guard output.verdict != .failed else {
             throw ProviderError.invalidOutput("o veredito “failed” não pode vir do modelo")
+        }
+        // "Ignorada" com saída publicaria algo que o log diz não ter acontecido.
+        guard output.verdict != .ignored || output.outputs.isEmpty else {
+            throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
         }
 
         let createdAt = now()
@@ -131,7 +153,7 @@ public actor AgentRunner {
         return (decision, checked.allowed)
     }
 
-    private func recordFailure(_ error: any Error, event: OrbitEvent) async -> Decision? {
+    private func recordFailure(_ error: any Error, event: OrbitEvent, manifest: AgentManifest) async -> Decision? {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         do {
             let decision = try await decisions.recordFailure(
@@ -141,7 +163,7 @@ public actor AgentRunner {
             return decision
         } catch {
             // Nunca registre o conteúdo do evento: só o agente e o tipo do erro.
-            Self.log.error("Falha de \(self.manifest.id.rawValue, privacy: .public) não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")
+            Self.log.error("Falha de \(manifest.id.rawValue, privacy: .public) não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")
             return nil
         }
     }

@@ -104,6 +104,43 @@ struct SystemStoreTests {
         #expect(try await db.tasks.query(TaskQuery(status: [.open])).isEmpty)
     }
 
+    @Test("Decisão, saídas e pedido entram juntos ou não entra nada")
+    func atomicRecord() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let output = event("saída")
+        let stored = decision()
+        let approval = ApprovalRequest(
+            agent: AgentID("proxima"), decision: stored.id, title: "Criar tarefa", proposed: [output], createdAt: baseDate
+        )
+        try await db.decisions.record(stored, outputs: [output], approval: approval)
+        #expect(try await db.decisions.get(stored.id) == stored)
+        #expect(try await db.events.get(output.id) == output)
+        #expect(try await db.approvals.pending() == [approval])
+
+        // O pedido repetido faz a gravação falhar: a segunda decisão e a saída dela não ficam.
+        let other = decision(summary: "Outra")
+        let otherOutput = event("outra saída")
+        await #expect(throws: (any Error).self) {
+            try await db.decisions.record(other, outputs: [otherOutput], approval: approval)
+        }
+        #expect(try await db.decisions.get(other.id) == nil)
+        #expect(try await db.events.get(otherOutput.id) == nil)
+    }
+
+    @Test("Pedidos pendentes de um agente expiram juntos")
+    func expireApprovals() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let mine = ApprovalRequest(agent: AgentID("kepler"), decision: UUID(), title: "A", proposed: [event()], createdAt: baseDate)
+        let other = ApprovalRequest(agent: AgentID("proxima"), decision: UUID(), title: "B", proposed: [event()], createdAt: baseDate)
+        try await db.approvals.insert(mine)
+        try await db.approvals.insert(other)
+
+        #expect(try await db.approvals.expirePending(of: AgentID("kepler")).map(\.id) == [mine.id])
+        #expect(try await db.approvals.get(mine.id)?.status == .expired)
+        #expect(try await db.approvals.pending() == [other])
+        #expect(try await db.approvals.expirePending(of: AgentID("kepler")).isEmpty)
+    }
+
     @Test("Aprovação pendente é resolvida uma única vez")
     func approvals() async throws {
         let db = try OrbitaDatabase.inMemory()
@@ -183,6 +220,10 @@ struct LogStoreTests {
         await #expect(throws: (any Error).self) {
             try await db.queue.write { try $0.execute(sql: "UPDATE decisions SET summary = 'adulterada'") }
         }
+        await #expect(throws: (any Error).self) {
+            try await db.queue.write { try $0.execute(sql: "DELETE FROM events") }
+        }
+        #expect(try await db.events.get(input.id) == input)
         await #expect(throws: (any Error).self) {
             try await db.queue.write { try $0.execute(sql: "DELETE FROM decisions") }
         }

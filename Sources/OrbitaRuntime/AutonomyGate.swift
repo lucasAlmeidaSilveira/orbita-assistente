@@ -1,6 +1,5 @@
 import Foundation
 import OrbitaCore
-import OrbitaStore
 
 /// Portão de autonomia: decide o que acontece com as saídas já aprovadas pelo `PermissionGuard`.
 ///
@@ -16,15 +15,15 @@ public struct AutonomyGate: Sendable {
         public let approval: ApprovalRequest?
     }
 
-    private let approvals: ApprovalStore
     private let now: @Sendable () -> Date
 
-    public init(approvals: ApprovalStore, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.approvals = approvals
+    public init(now: @escaping @Sendable () -> Date = { Date() }) {
         self.now = now
     }
 
-    public func release(_ outputs: [OrbitEvent], decision: Decision, manifest: AgentManifest) async throws -> Outcome {
+    /// Só decide: quem chama grava a decisão e o pedido juntos (`DecisionStore.record`)
+    /// e publica o que foi liberado depois que a gravação deu certo.
+    public func release(_ outputs: [OrbitEvent], decision: Decision, manifest: AgentManifest) -> Outcome {
         guard manifest.autonomy != .observe else {
             return Outcome(published: [], approval: nil)
         }
@@ -43,7 +42,6 @@ public struct AutonomyGate: Sendable {
             agent: manifest.id, decision: decision.id, title: decision.summary,
             proposed: outputs, createdAt: now()
         )
-        try await approvals.insert(approval)
         return Outcome(published: [], approval: approval)
     }
 }

@@ -146,15 +146,17 @@ public struct ApprovalStore: Sendable {
 
     public func insert(_ approval: ApprovalRequest) async throws {
         let json = try OrbitaJSON.encodeString(approval)
-        try await queue.write { db in
-            try db.execute(
-                sql: "INSERT INTO approvals (id, agent, status, createdAt, json) VALUES (?, ?, ?, ?, ?)",
-                arguments: [
-                    approval.id.uuidString, approval.agent.rawValue, approval.status.rawValue,
-                    approval.createdAt.timeIntervalSince1970, json,
-                ]
-            )
-        }
+        try await queue.write { db in try Self.insert(approval, json: json, in: db) }
+    }
+
+    static func insert(_ approval: ApprovalRequest, json: String, in db: Database) throws {
+        try db.execute(
+            sql: "INSERT INTO approvals (id, agent, status, createdAt, json) VALUES (?, ?, ?, ?, ?)",
+            arguments: [
+                approval.id.uuidString, approval.agent.rawValue, approval.status.rawValue,
+                approval.createdAt.timeIntervalSince1970, json,
+            ]
+        )
     }
 
     public func get(_ id: ApprovalRequest.ID) async throws -> ApprovalRequest? {
@@ -187,6 +189,25 @@ public struct ApprovalStore: Sendable {
                 arguments: [status.rawValue, try OrbitaJSON.encodeString(approval), id.uuidString]
             )
             return approval
+        }
+    }
+
+    /// Expira os pedidos pendentes de um agente (ele foi apagado). Devolve os pedidos expirados.
+    public func expirePending(of agent: AgentID) async throws -> [ApprovalRequest] {
+        try await queue.write { db in
+            let pending = try Row.fetchAll(
+                db, sql: "SELECT json FROM approvals WHERE agent = ? AND status = ? ORDER BY createdAt",
+                arguments: [agent.rawValue, ApprovalRequest.Status.pending.rawValue]
+            ).map { try $0.decoded(ApprovalRequest.self) }
+            return try pending.map { request in
+                var expired = request
+                expired.status = .expired
+                try db.execute(
+                    sql: "UPDATE approvals SET status = ?, json = ? WHERE id = ?",
+                    arguments: [expired.status.rawValue, try OrbitaJSON.encodeString(expired), expired.id.uuidString]
+                )
+                return expired
+            }
         }
     }
 }

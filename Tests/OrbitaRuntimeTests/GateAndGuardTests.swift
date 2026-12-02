@@ -75,13 +75,11 @@ struct AutonomyGateTests {
         autonomy: Autonomy, sensitivity: Sensitivity = .balanced, verdict: Verdict = .task,
         confidence: Confidence = .high, outputs: [OrbitEvent]? = nil
     ) async throws -> (AutonomyGate.Outcome, [ApprovalRequest]) {
-        let database = try OrbitaDatabase.inMemory()
-        let gate = AutonomyGate(approvals: database.approvals, now: { testDate })
-        let outcome = try await gate.release(
+        let outcome = AutonomyGate(now: { testDate }).release(
             outputs ?? [output(taskPayload)], decision: decision(verdict, confidence),
             manifest: makeManifest(autonomy: autonomy, sensitivity: sensitivity)
         )
-        return (outcome, try await database.approvals.pending())
+        return (outcome, [outcome.approval].compactMap { $0 })
     }
 
     @Test(".observe não publica nem pede aprovação")

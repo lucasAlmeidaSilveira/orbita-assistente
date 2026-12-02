@@ -117,6 +117,13 @@ public final class OrbitaDatabase: Sendable {
                 BEGIN SELECT RAISE(ABORT, 'decisions é só de inserção'); END;
                 """)
         }
+        migrator.registerMigration("v2") { db in
+            // Sem isto dava para apagar um evento e deixar decisões apontando para nada.
+            try db.execute(sql: """
+                CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+                BEGIN SELECT RAISE(ABORT, 'events é só de inserção'); END;
+                """)
+        }
         return migrator
     }
 }
