@@ -181,3 +181,64 @@ extension AgentManifest {
         return "\(planet), \(role), \(status.spokenLabel)" + (isSelected ? ", selecionado" : "")
     }
 }
+
+extension SourceID {
+    public var displayName: String {
+        switch self {
+        case .whatsapp: "WhatsApp"
+        case .system: "Sistema"
+        default: rawValue.capitalized
+        }
+    }
+}
+
+extension Filter {
+    /// Texto da pílula em "Escutando". Os nomes dos contatos chegam com o conector do WhatsApp;
+    /// até lá a pílula mostra o fim do número.
+    public var chipTitle: String {
+        switch self {
+        case .chat(let contact):
+            contact.hasSuffix("@g.us") ? "Grupo · \(Self.short(contact))" : "Conversa · \(Self.short(contact))"
+        case .groupSenders(let group, let senders):
+            "Grupo · \(Self.short(group)) · \(senders.count) pessoas"
+        case .never(let contact):
+            "Nunca ler · \(Self.short(contact))"
+        case .keyword(let keyword):
+            "“\(keyword)”"
+        }
+    }
+
+    private static func short(_ contact: ContactID) -> String {
+        let number = contact.split(separator: "@").first.map(String.init) ?? contact
+        return "…" + number.suffix(4)
+    }
+}
+
+extension Verdict {
+    /// Como a decisão aparece em "Raciocínio recente".
+    public var title: String {
+        switch self {
+        case .task: "Tarefa criada"
+        case .ignored: "Ignorada"
+        case .alert: "Alerta"
+        case .summary: "Resumo"
+        case .metric: "Métrica"
+        case .needsApproval: "Pede você"
+        case .reclassified: "Reclassificada"
+        case .promptGenerated: "Prompt gerado"
+        case .failed: "Falhou"
+        }
+    }
+}
+
+extension ProviderID {
+    /// Nome do provedor na tela Modelos.
+    public var screenName: String {
+        switch self {
+        case .anthropic: "Anthropic · Claude"
+        case .openai: "OpenAI"
+        case .local: "Local · Ollama"
+        case .agentSDK: "Claude Agent SDK"
+        }
+    }
+}

@@ -45,13 +45,26 @@ public struct OrbitLayout: Sendable, Equatable {
     }
 
     /// Onde o texto de um planeta fica em relação à esfera.
-    public enum LabelSide: Sendable, Equatable { case trailing, leading, below }
+    public enum LabelSide: Sendable, Equatable {
+        /// À direita da esfera.
+        case trailing
+        /// À esquerda da esfera, quando falta espaço à direita.
+        case leading
+        /// Embaixo da mira, alinhado à direita (como o Proxima no design).
+        case belowTrailing
+        /// Embaixo da mira, alinhado à esquerda, quando o planeta está colado na borda esquerda.
+        case belowLeading
+    }
 
-    /// À direita da esfera; à esquerda quando falta espaço; embaixo quando o planeta está selecionado
-    /// (a mira ocupa os lados).
+    /// Espaço que o texto de um planeta precisa para não ser cortado.
+    static let labelRoom: CGFloat = 220
+
+    /// Ao lado da esfera; embaixo quando o planeta está selecionado (a mira ocupa os lados).
     public func labelSide(for point: CGPoint, isSelected: Bool) -> LabelSide {
-        if isSelected { return .below }
-        return point.x > size.width - 200 ? .leading : .trailing
+        if isSelected {
+            return point.x < Self.labelRoom ? .belowLeading : .belowTrailing
+        }
+        return point.x > size.width - Self.labelRoom ? .leading : .trailing
     }
 
     /// Ângulo (graus, sentido horário a partir da direita) do planeta de índice `index` entre `count` da mesma órbita.
@@ -71,6 +84,21 @@ public struct OrbitLayout: Sendable, Equatable {
         let radians = Self.angle(orbit: orbit, index: index, count: count) * .pi / 180
         let radii = radii(for: orbit)
         return CGPoint(x: center.x + radii.width * cos(radians), y: center.y + radii.height * sin(radians))
+    }
+
+    /// Posição de cada agente. Dentro de uma órbita a ordem é a de criação, para o planeta
+    /// não mudar de lugar quando o manifesto é editado.
+    public func positions(for agents: [AgentManifest]) -> [AgentID: CGPoint] {
+        var result: [AgentID: CGPoint] = [:]
+        for orbit in Orbit.allCases {
+            let members = agents
+                .filter { $0.orbit == orbit }
+                .sorted { ($0.createdAt, $0.id.rawValue) < ($1.createdAt, $1.id.rawValue) }
+            for (index, agent) in members.enumerated() {
+                result[agent.id] = position(orbit: orbit, index: index, count: members.count)
+            }
+        }
+        return result
     }
 
     /// Estrela fixa de cada fonte: WhatsApp no alto à esquerda, Sistema embaixo.

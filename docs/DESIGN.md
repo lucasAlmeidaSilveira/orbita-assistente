@@ -54,7 +54,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 
 - Grade de 4 pt; espaçamentos usados: 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32.
 - Raios: 4 (tags), 6 (botões pequenos), 8 (botões, campos), 10–12 (cards), 14–16 (chips pill = altura/2).
-- Janela mínima 1280×800. Sidebar 220. Inspetor 340 (detalhe de decisão: 480; manifesto: 440).
+- Janela mínima 1280×800. Sidebar 220 de conteúdo (244 com o respiro de 12 de cada lado, como no `.dc.html`). Inspetor 340 (detalhe de decisão: 480; manifesto: 440).
 - Botões: 32 (barra), 36 (padrão), 40 (ação final). Toggle 40×24. Chips 28–34 de altura.
 
 ## Componentes

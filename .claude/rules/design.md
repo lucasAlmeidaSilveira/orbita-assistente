@@ -11,4 +11,5 @@ paths:
 - Todo estado de agente tem texto além da cor (ex.: "◐ PEDE VOCÊ").
 - Respeite `accessibilityReduceMotion`: sem órbitas girando nem feixes animados quando ligado.
 - Planetas e controles são Views reais (foco de teclado, VoiceOver), mesmo sobre um `Canvas`.
-- Toda View nova ganha um `#Preview` com dados fictícios para cada estado.
+- Toda View nova ganha uma prévia com dados fictícios para cada estado. Use `PreviewProvider`: a macro `#Preview` não compila só com as Command Line Tools.
+- Animação em ciclo (girar, pulsar, correr) vai em camada do Core Animation (`SkyLayer`), nunca em `repeatForever` do SwiftUI nem em `TimelineView(.animation)`: esses redesenham a cada quadro e gastam CPU com o app parado.

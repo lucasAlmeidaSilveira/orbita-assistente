@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreText
 import Foundation
@@ -81,7 +82,8 @@ struct OrbitLayoutTests {
     func labelSides() {
         #expect(layout.labelSide(for: CGPoint(x: 100, y: 300), isSelected: false) == .trailing)
         #expect(layout.labelSide(for: CGPoint(x: 800, y: 300), isSelected: false) == .leading)
-        #expect(layout.labelSide(for: CGPoint(x: 800, y: 300), isSelected: true) == .below)
+        #expect(layout.labelSide(for: CGPoint(x: 800, y: 300), isSelected: true) == .belowTrailing)
+        #expect(layout.labelSide(for: CGPoint(x: 100, y: 300), isSelected: true) == .belowLeading)
     }
 
     @Test("A curva das linhas se afasta do Lume")
@@ -163,5 +165,61 @@ struct FontRegistryTests {
             let font = CTFontCreateWithName(family as CFString, 12, nil)
             #expect(CTFontCopyFamilyName(font) as String == family)
         }
+    }
+}
+
+private let allSkyAnimations: [SkyAnimation] = [
+    .reticle, .corona, .flare(scale: 1),
+    .beam(start: CGPoint(x: 10, y: 10), end: CGPoint(x: 180, y: 90), control: CGPoint(x: 60, y: 140)),
+]
+
+@MainActor
+@Suite("Animações em ciclo")
+struct SkyLayerTests {
+    private func view(_ animation: SkyAnimation, isAnimating: Bool) -> SkyLayerView {
+        let view = SkyLayerView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        view.show(animation, isAnimating: isAnimating)
+        view.layoutSubtreeIfNeeded()
+        return view
+    }
+
+    @Test("Ligada, cada camada ganha uma animação que se repete sem fim", arguments: allSkyAnimations)
+    func animates(animation: SkyAnimation) throws {
+        let content = try #require(view(animation, isAnimating: true).layer?.sublayers?.first)
+        let cycle = try #require(content.animation(forKey: "ciclo"))
+        #expect(cycle.repeatCount == .infinity)
+        #expect(cycle.duration > 0)
+    }
+
+    @Test("Desligada (Reduce Motion, janela inativa), fica só o desenho parado", arguments: allSkyAnimations)
+    func still(animation: SkyAnimation) throws {
+        let content = try #require(view(animation, isAnimating: false).layer?.sublayers?.first)
+        #expect(content.animationKeys() == nil)
+    }
+
+    @Test("Desligar depois de ligada remove a animação")
+    func stops() throws {
+        let view = view(.reticle, isAnimating: true)
+        #expect(view.layer?.sublayers?.first?.animationKeys() == ["ciclo"])
+        view.show(.reticle, isAnimating: false)
+        #expect(view.layer?.sublayers?.count == 1)
+        #expect(view.layer?.sublayers?.first?.animationKeys() == nil)
+    }
+
+    @Test("As durações são as do design")
+    func durations() throws {
+        let expected: [(SkyAnimation, Double, Bool)] = [
+            (.reticle, 18, false), (.corona, 2, true), (.flare(scale: 1), 0.9, true), (allSkyAnimations[3], 1.6, false),
+        ]
+        for (animation, duration, autoreverses) in expected {
+            let cycle = try #require(view(animation, isAnimating: true).layer?.sublayers?.first?.animation(forKey: "ciclo"))
+            #expect(cycle.duration == duration)
+            #expect(cycle.autoreverses == autoreverses)
+        }
+    }
+
+    @Test("A camada não intercepta cliques")
+    func passesClicksThrough() {
+        #expect(view(.reticle, isAnimating: true).hitTest(NSPoint(x: 100, y: 100)) == nil)
     }
 }

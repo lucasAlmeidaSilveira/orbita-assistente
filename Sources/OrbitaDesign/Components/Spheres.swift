@@ -18,14 +18,15 @@ public struct PlanetSphere: View {
     }
 
     public var body: some View {
-        ZStack {
-            if status == .waitingForYou {
-                Flare(scale: size / Tokens.Size.planetGraph)
+        sphere
+            .frame(width: size, height: size)
+            // O arco é maior que a esfera e não entra na conta do tamanho.
+            .background {
+                if status == .waitingForYou {
+                    Flare(scale: size / Tokens.Size.planetGraph).fixedSize()
+                }
             }
-            sphere
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -64,19 +65,9 @@ public struct PlanetSphere: View {
 struct Flare: View {
     let scale: CGFloat
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.orbitaMotionDisabled) private var motionDisabled
-
     var body: some View {
-        // Sem animação o arco fica inteiro, não apagado.
-        let isStill = reduceMotion || motionDisabled
-        Repeating(duration: Tokens.Motion.flare, autoreverses: true) { phase in
-            Ellipse()
-                .stroke(Tokens.Colors.attention, lineWidth: Tokens.Stroke.beam)
-                .frame(width: Tokens.Size.flare.width * scale, height: Tokens.Size.flare.height * scale)
-                .rotationEffect(.degrees(Tokens.Motion.flareTilt))
-                .opacity(isStill || phase ? 1 : Tokens.Motion.flareRest)
-        }
+        SkyLayer(animation: .flare(scale: scale))
+            .frame(width: Tokens.Size.flare.width * scale + Tokens.Space.s8, height: Tokens.Size.flare.width * scale + Tokens.Space.s8)
     }
 }
 
@@ -116,15 +107,9 @@ public struct Corona: View {
     public init() {}
 
     public var body: some View {
-        Repeating(duration: Tokens.Motion.corona, autoreverses: true) { phase in
-            ZStack {
-                Circle().fill(Tokens.Colors.corona.opacity(0.10)).frame(width: Tokens.Size.coronaOuter, height: Tokens.Size.coronaOuter)
-                Circle().fill(Tokens.Colors.corona.opacity(0.16)).frame(width: Tokens.Size.coronaInner, height: Tokens.Size.coronaInner)
-            }
-            .scaleEffect(phase ? Tokens.Motion.coronaSwell : 1)
-            .opacity(phase ? Tokens.Motion.coronaPeak : Tokens.Motion.coronaRest)
-        }
-        .accessibilityHidden(true)
+        // Folga em volta para o disco crescer sem ser cortado.
+        let side = Tokens.Size.coronaOuter * Tokens.Motion.coronaSwell + Tokens.Space.s8
+        SkyLayer(animation: .corona).frame(width: side, height: side)
     }
 }
 
@@ -133,13 +118,7 @@ public struct Reticle: View {
     public init() {}
 
     public var body: some View {
-        Repeating(duration: Tokens.Motion.reticle) { phase in
-            ReticleShape()
-                .stroke(Tokens.Colors.accent, lineWidth: Tokens.Stroke.reticle)
-                .frame(width: Tokens.Size.reticle, height: Tokens.Size.reticle)
-                .rotationEffect(.degrees(phase ? 360 : 0))
-        }
-        .accessibilityHidden(true)
+        SkyLayer(animation: .reticle).frame(width: Tokens.Size.reticle, height: Tokens.Size.reticle)
     }
 }
 

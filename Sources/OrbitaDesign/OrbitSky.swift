@@ -111,36 +111,26 @@ public struct Beam: View {
 
     public var body: some View {
         if isFlowing {
-            Repeating(duration: Tokens.Motion.beam) { phase in
-                BeamShape(start: start, end: end, control: control, phase: phase ? -Tokens.Stroke.beamTravel : 0)
-                    .fill(Tokens.Colors.accent)
-            }
-            .accessibilityHidden(true)
+            SkyLayer(animation: .beam(start: start, end: end, control: control))
         } else {
-            BeamShape(start: start, end: end, control: control, phase: 0)
+            BeamShape(start: start, end: end, control: control)
                 .fill(Tokens.Colors.pausedLine.opacity(0.6))
                 .accessibilityHidden(true)
         }
     }
 }
 
-/// A curva do feixe já tracejada, com a fase do tracejado animável.
+/// A curva do feixe, tracejada e parada (trajetória pausada).
 struct BeamShape: Shape {
     let start: CGPoint
     let end: CGPoint
     let control: CGPoint
-    var phase: CGFloat
-
-    var animatableData: CGFloat {
-        get { phase }
-        set { phase = newValue }
-    }
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: start)
         path.addQuadCurve(to: end, control: control)
-        return path.strokedPath(StrokeStyle(lineWidth: Tokens.Stroke.beam, dash: Tokens.Stroke.beamDash, dashPhase: phase))
+        return path.strokedPath(StrokeStyle(lineWidth: Tokens.Stroke.beam, dash: Tokens.Stroke.beamDash))
     }
 }
 
