@@ -13,7 +13,7 @@ O Órbita roda em dois processos Swift e dois sidecars Node: a janela pode fecha
 │  Sistema · Fluxo │        │  Lume · orquestrador    │            │  agent-bridge    │
 │  Lançar agente   │        │  EventBus · trajetórias │            └──────────────────┘
 │  Tarefas · Log   │        │  Agentes · um actor cada│   HTTPS    ┌──────────────────┐
-│  Configurações   │        │  Store · SwiftData/SQLite├──────────►│ Fora do Helper   │
+│  Configurações   │        │  Store · SQLite (GRDB)  ├──────────►│ Fora do Helper   │
 │  Painel ⌥Espaço  │        └─────────────────────────┘            │  Anthropic·OpenAI│
 │  Menu bar        │                                               │  Ollama local    │
 └──────────────────┘                                               │  Keychain·Termin.│
@@ -205,14 +205,14 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 | `DecisionLogFeature` | `Log.dc.html` | `DecisionLogModel` |
 | `TasksFeature` | `Tarefa.dc.html` | `TasksModel` |
 
-**Estrutura da janela.** `NavigationSplitView` com a sidebar (Sistema, Tarefas, Aguardando você, Fontes, Modelos) e o detalhe à direita. O inspetor usa `.inspector(isPresented:)`.
+**Estrutura da janela.** Layout próprio, fiel ao design: barra de título escondida, cabeçalho de 52 pt em toda a largura (com os botões de janela centralizados nele), navegação de 244 pt (Sistema, Tarefas, Aguardando você, Fontes, Modelos), a tela no meio e o inspetor de 340 pt à direita. `NavigationSplitView` e `.inspector` não foram usados porque impõem a barra de ferramentas e as larguras do sistema, que não batem com `Orbital.dc.html`.
 
 **Grafo.**
 
-- **Órbitas:** `Canvas` dentro de `TimelineView(.animation)` para as elipses, o brilho da estrela e os feixes animados.
+- **Órbitas:** um `Canvas` parado para a poeira, as elipses, os nomes das órbitas e as linhas das fontes; ele só é redesenhado quando o tamanho ou as trajetórias mudam. O que se move (coroa do Lume, mira, arco de "pede você", feixes) são camadas pequenas do Core Animation: o ciclo roda no servidor de renderização e o app não gasta CPU por quadro. Um `TimelineView(.animation)` redesenharia a tela inteira a cada quadro; medido, as animações em ciclo do SwiftUI custavam de 10 a 15% de CPU com o app parado, contra 0 a 2% das camadas.
 - **Planetas:** Views sobrepostas ao `Canvas`, o que dá clique, foco de teclado e VoiceOver.
 - **Fluxo:** layout em camadas (faixa por órbita, coluna por profundidade) calculado fora da main thread; trajetórias com `Path` (Bézier) e conexão por arraste com `DragGesture`.
-- **Movimento:** com `accessibilityReduceMotion` ligado, as órbitas param e só os estados mudam.
+- **Movimento:** com `accessibilityReduceMotion` ligado, ou com a janela inativa, as animações são removidas e fica o desenho parado; só os estados mudam.
 
 **Interfaces geradas pelos agentes.** O agente devolve um `WidgetSpec` de um catálogo fechado, e um único renderizador desenha com componentes nativos e Swift Charts.
 
@@ -224,14 +224,16 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 
 | Dado | Onde | Por quê |
 | --- | --- | --- |
-| Manifestos, trajetórias, projetos, tarefas | SwiftData | Poucos registros, editados pela interface |
-| Eventos e decisões | SQLite via GRDB, só inserção | Volume alto, filtros do log, imutável |
+| Manifestos, trajetórias, projetos, tarefas, aprovações | SQLite via GRDB, editável | Poucos registros, editados pela interface |
+| Eventos e decisões | SQLite via GRDB, só inserção (gatilhos do banco recusam alteração) | Volume alto, filtros do log, imutável |
 | Correções | SQLite, ligadas à decisão | Alimentam regras e exemplos |
 | Chaves de API, chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
 
+Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, aberto apenas pelo Helper. O SwiftData ficou de fora: as macros dele (`@Model`) não compilam só com as Command Line Tools, e um banco único é mais leve que dois.
+
 **Segurança.** Permissões checadas em código; mensagens externas delimitadas como dados não confiáveis; ações com impacto pela fila "Aguardando você", exceto agentes com autonomia `.act`; distribuição fora da App Store (assinatura ad hoc para uso pessoal; Developer ID + notarização se um dia for distribuído).
 
-**Testes (Swift Testing).** Unidade (roteamento do `EventBus`, `ListenFilter`, validação de manifesto, portão de autonomia); contrato de provedores com fixtures, sem rede; replay de agentes sobre lotes fixos de mensagens (o mesmo mecanismo da prévia ao vivo e do "testar antes de lançar"); previews do SwiftUI para cada estado.
+**Testes (Swift Testing).** Unidade (roteamento do `EventBus`, `ListenFilter`, validação de manifesto, portão de autonomia); contrato de provedores com fixtures, sem rede; replay de agentes sobre lotes fixos de mensagens (o mesmo mecanismo da prévia ao vivo e do "testar antes de lançar"); previews do SwiftUI para cada estado (como `PreviewProvider`: a macro `#Preview` também não compila sem o Xcode). Rodar com `Scripts/test.sh`: sem o Xcode, `swift test` puro compila e sai com 0 sem executar nada.
 
 ## Roadmap de implementação
 
