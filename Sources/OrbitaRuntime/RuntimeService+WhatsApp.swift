@@ -25,17 +25,43 @@ extension RuntimeService {
         )
     }
 
+    func blockedContacts() -> Set<ContactID> {
+        ListenFilter.blocked(in: agents)
+    }
+
+    /// Última conferência antes de um agente decidir sobre uma mensagem do WhatsApp. Ela pode ter
+    /// esperado na fila (ou estar sendo reprocessada) depois de o filtro mudar ou de a mensagem ser
+    /// apagada: só segue se o agente ainda escuta a conversa e o remetente, e se ela ainda está guardada.
+    func admits(_ event: OrbitEvent, for manifest: AgentManifest) async -> Bool {
+        guard case .source(.whatsapp) = event.emitter, case .message(let message) = event.payload else { return true }
+        guard ListenFilter(manifest.filters, blocked: blockedContacts()).allows(message) else { return false }
+        return (try? await database.messages.holds(event.id)) ?? false
+    }
+
+    /// Sem sessão não há o que guardar: o que foi lido sai do banco e da prévia.
+    func forgetMessages() async {
+        do {
+            try await database.messages.purgeAll()
+        } catch {
+            Self.log.error("Mensagens não puderam ser apagadas: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        previewCache.removeAll()
+    }
+
     /// O que a fonte entrega já passou no `ListenFilter`: só isso é gravado e só os agentes
     /// que escutam a conversa recebem.
     func receive(_ event: WhatsAppSource.Event) async {
         switch event {
         case .status(let status):
             broadcast(.whatsapp(status))
+        case .sessionEnded:
+            // O telefone removeu o dispositivo: vale o mesmo que "Desconectar".
+            await forgetMessages()
         case .message(let delivery):
             let event = OrbitEvent(emitter: .source(.whatsapp), payload: .message(delivery.message), createdAt: now())
             do {
                 // `nil`: o bridge repetiu uma mensagem já gravada (reconexão). Não vira outra decisão.
-                guard let stored = try await database.messages.insert(event) else { return }
+                guard let stored = try await database.messages.insert(event, isMine: delivery.isMine) else { return }
                 storedSinceCapCheck += 1
                 if storedSinceCapCheck >= 500 {
                     storedSinceCapCheck = 0

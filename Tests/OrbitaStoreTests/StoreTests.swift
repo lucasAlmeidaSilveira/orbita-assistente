@@ -318,10 +318,11 @@ struct MessageStoreTests {
         }
         try await db.messages.insert(message("X", chat: "b@s.whatsapp.net", at: baseDate.addingTimeInterval(7.5)))
         let context = try await db.messages.context(chat: "a@s.whatsapp.net", before: baseDate.addingTimeInterval(8), excluding: "M8")
-        #expect(context.map(\.id) == ["M3", "M4", "M5", "M6", "M7"])
+        #expect(context.map(\.message.id) == ["M3", "M4", "M5", "M6", "M7"])
+        #expect(context.allSatisfy { !$0.isMine })
 
         let today = try await db.messages.messages(in: ["a@s.whatsapp.net"], since: baseDate.addingTimeInterval(6))
-        #expect(today.map(\.id) == ["M6", "M7", "M8"])
+        #expect(today.map(\.message.id) == ["M6", "M7", "M8"])
         #expect(try await db.messages.messages(in: [], since: baseDate).isEmpty)
     }
 
@@ -349,7 +350,7 @@ struct MessageStoreTests {
 
         #expect(try await db.messages.enforceCap(4) == 3)
         let rest = try await db.messages.messages(in: ["a@s.whatsapp.net"], since: baseDate)
-        #expect(rest.map(\.id) == ["M6", "M7", "M8", "M9"])
+        #expect(rest.map(\.message.id) == ["M6", "M7", "M8", "M9"])
         #expect(try await db.messages.enforceCap(4) == 0)
 
         #expect(try await db.messages.purgeAll() == 4)
@@ -390,8 +391,8 @@ struct MessageStoreTests {
         let newer = TaskItem(title: "Marcar reunião", createdAt: baseDate.addingTimeInterval(2))
         for task in [open, done, newer] { try await db.tasks.upsert(task) }
 
-        #expect(try await db.tasks.openTitles() == ["Marcar reunião", "Enviar orçamento"])
-        #expect(try await db.tasks.openTitles(limit: 1) == ["Marcar reunião"])
+        #expect(try await db.tasks.open().map(\.title) == ["Marcar reunião", "Enviar orçamento"])
+        #expect(try await db.tasks.open(limit: 1).map(\.title) == ["Marcar reunião"])
         #expect(try await db.tasks.tasks(for: correlation).map(\.id) == [open.id])
         #expect(try await db.tasks.delete(open.id))
         #expect(try await db.tasks.delete(open.id) == false)

@@ -58,6 +58,8 @@ public actor RuntimeService {
     var previewCache: [Int: PreviewItem] = [:]
     /// Agentes pausados que ainda terminam o evento em andamento.
     private var draining: [AgentID: Task<Void, Never>] = [:]
+    /// Decisões parecidas sendo refeitas depois de uma correção, fora do pedido que as disparou.
+    var reprocessing: Task<Void, Never>?
     private var isChanging = false
     private var waitingToChange: [CheckedContinuation<Void, Never>] = []
     private var lastFailure: [AgentID: String] = [:]
@@ -149,8 +151,12 @@ public actor RuntimeService {
         subscribers.removeAll()
     }
 
-    /// Publica um evento de uma fonte no barramento.
+    /// Publica um evento de uma fonte no barramento. Mensagem do WhatsApp é gravada antes, como na
+    /// entrada de verdade (`receive`): o agente só decide sobre o que está guardado.
     public func publish(_ event: OrbitEvent) async {
+        if case .source(.whatsapp) = event.emitter, case .message = event.payload {
+            _ = try? await database.messages.insert(event)
+        }
         await bus.publish(event)
     }
 
@@ -210,8 +216,17 @@ public actor RuntimeService {
                 manifest: manifest, provider: provider, bus: bus,
                 events: database.events, decisions: database.decisions,
                 gate: gate, assembler: assembler, now: now,
-                context: { [database] manifest, event in
-                    await Self.promptContext(for: manifest, event: event, database: database)
+                context: { [weak self, database] manifest, event in
+                    // As mensagens anteriores passam pelo filtro de agora: quem deixou de ser escutado
+                    // não volta ao modelo como contexto.
+                    let blocked = await self?.blockedContacts() ?? []
+                    return await Self.promptContext(
+                        for: manifest, event: event, database: database,
+                        filter: ListenFilter(manifest.filters, blocked: blocked)
+                    )
+                },
+                admits: { [weak self] manifest, event in
+                    await self?.admits(event, for: manifest) ?? false
                 },
                 onDecision: { [weak self] decision, approval in
                     await self?.didDecide(decision, approval: approval)

@@ -9,7 +9,7 @@ import OrbitaStore
 extension RuntimeService {
     static let previewLimit = 20
     private static let previewConcurrency = 4
-    private static let previewCacheLimit = 400
+    private static let previewCacheLimit = 200
 
     func preview(_ draft: AgentManifest) async throws -> RuntimeResponse {
         guard let provider = providers[draft.model.provider] else {
@@ -26,6 +26,11 @@ extension RuntimeService {
             database: database, previous: []
         )
 
+        // Cada mensagem é vista como se chegasse agora: a tarefa que ela mesma já criou hoje não
+        // entra como "tarefa igual aberta", ou a prévia diria "ignorada" para o que virou tarefa.
+        let open = draft.outputs.contains(.task)
+            ? try await database.tasks.open(limit: PromptContext.maxOpenTasks + Self.previewLimit) : []
+
         struct Job: Sendable {
             let index: Int
             let key: Int
@@ -38,6 +43,7 @@ extension RuntimeService {
             shared.previous = Array(messages.all.filter {
                 $0.chat == message.chat && $0.sentAt <= message.sentAt && $0.id != message.id
             }.suffix(PromptContext.maxPrevious))
+            shared.openTasks = Self.openTitles(open) { !$0.origin.messageIDs.contains(message.id) }
             let event = OrbitEvent(emitter: .source(.whatsapp), payload: .message(message), createdAt: message.sentAt)
             let prompt = assembler.assemble(manifest: draft, event: event, context: shared, now: moment)
 
@@ -99,7 +105,10 @@ extension RuntimeService {
             chats.append(chat)
         }
         let start = today().start
-        var found = try await database.messages.messages(in: chats, since: start, limit: 400)
+        let stored = try await database.messages.messages(in: chats, since: start, limit: 400)
+        // "Minha" vem do banco: não depende de o bridge estar no ar para dizer quem sou eu.
+        let mine = Set(stored.filter(\.isMine).map { "\($0.message.chat)|\($0.message.id)" })
+        var found = stored.map(\.message)
         var me: String?
         if let whatsapp {
             me = await whatsapp.status.me
@@ -107,14 +116,18 @@ extension RuntimeService {
                 found += recent
             }
         }
+        let myID = me
+        let isMine: (IncomingMessage) -> Bool = { message in
+            mine.contains("\(message.chat)|\(message.id)") || (myID != nil && message.sender == myID)
+        }
         var seen = Set<String>()
         // O contexto também respeita o rascunho: quem ele deixou de escutar não entra nem como conversa anterior.
         let all = found
             .filter { seen.insert("\($0.chat)|\($0.id)").inserted }
-            .filter { $0.sender == me ? filter.listens(to: $0.chat) : filter.allows($0) }
+            .filter { isMine($0) ? filter.listens(to: $0.chat) : filter.allows($0) }
             .sorted { $0.sentAt < $1.sentAt }
         // O corte por data é refeito aqui: a prévia é sobre hoje, responda o bridge o que responder.
-        let candidates = all.filter { $0.sentAt >= start && filter.allows($0) && $0.sender != me }
+        let candidates = all.filter { $0.sentAt >= start && filter.allows($0) && !isMine($0) }
         return (all, Array(candidates.suffix(Self.previewLimit)))
     }
 

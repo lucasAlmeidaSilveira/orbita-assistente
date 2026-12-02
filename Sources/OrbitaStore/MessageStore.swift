@@ -17,28 +17,36 @@ public struct MessageStore: Sendable {
     /// Grava a mensagem como evento e devolve o que ficou gravado (com o texto já cortado).
     /// Devolve `nil` se a mesma mensagem do WhatsApp já estava gravada (o bridge pode entregar
     /// de novo depois de reconectar): ela não deve virar outra decisão.
+    /// - Parameter isMine: enviada pelo próprio usuário; entra só como contexto.
     @discardableResult
-    public func insert(_ event: OrbitEvent) async throws -> OrbitEvent? {
+    public func insert(_ event: OrbitEvent, isMine: Bool = false) async throws -> OrbitEvent? {
         guard case .message(let message) = event.payload else { return nil }
         let trimmed = Self.trimmed(event, message: message)
         let json = try OrbitaJSON.encodeString(trimmed)
         return try await queue.write { db in
-            try Self.insert(trimmed, message: message, json: json, in: db)
+            try Self.insert(trimmed, message: message, json: json, isMine: isMine, in: db)
             return db.changesCount > 0 ? trimmed : nil
         }
     }
 
-    static func insert(_ event: OrbitEvent, message: IncomingMessage, json: String, in db: Database) throws {
+    static func insert(_ event: OrbitEvent, message: IncomingMessage, json: String, isMine: Bool = false, in db: Database) throws {
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO messages (eventID, messageID, chat, sender, correlationID, sentAt, json)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO messages (eventID, messageID, chat, sender, correlationID, sentAt, json, mine)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 event.id.uuidString, message.id, message.chat, message.sender,
-                event.correlationID.uuidString, message.sentAt.timeIntervalSince1970, json,
+                event.correlationID.uuidString, message.sentAt.timeIntervalSince1970, json, isMine,
             ]
         )
+    }
+
+    /// A mensagem deste evento ainda está guardada (não saiu pela retenção nem ao desconectar).
+    public func holds(_ event: OrbitEvent.ID) async throws -> Bool {
+        try await queue.read { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM messages WHERE eventID = ?)", arguments: [event.uuidString]) ?? false
+        }
     }
 
     static func trimmed(_ event: OrbitEvent, message: IncomingMessage) -> OrbitEvent {
@@ -75,38 +83,54 @@ public struct MessageStore: Sendable {
         return found
     }
 
+    /// Uma mensagem guardada e se foi o próprio usuário que a enviou.
+    public struct Stored: Sendable, Hashable {
+        public let message: IncomingMessage
+        public let isMine: Bool
+
+        public init(message: IncomingMessage, isMine: Bool = false) {
+            self.message = message
+            self.isMine = isMine
+        }
+    }
+
     /// As mensagens anteriores da mesma conversa, da mais antiga para a mais nova.
-    public func context(chat: ContactID, before date: Date, excluding messageID: String? = nil, limit: Int = 5) async throws -> [IncomingMessage] {
+    public func context(chat: ContactID, before date: Date, excluding messageID: String? = nil, limit: Int = 5) async throws -> [Stored] {
         guard limit > 0 else { return [] }
-        let events = try await queue.read { db in
+        let found = try await queue.read { db in
             try Row.fetchAll(
                 db, sql: """
-                    SELECT json FROM messages WHERE chat = ? AND sentAt <= ? AND messageID <> ?
+                    SELECT json, mine FROM messages WHERE chat = ? AND sentAt <= ? AND messageID <> ?
                     ORDER BY sentAt DESC, rowid DESC LIMIT ?
                     """,
                 arguments: [chat, date.timeIntervalSince1970, messageID ?? "", limit]
-            ).map { try $0.decoded(OrbitEvent.self) }
+            ).map(Self.stored)
         }
-        return events.reversed().compactMap(Self.message)
+        return found.reversed().compactMap { $0 }
     }
 
     /// Mensagens das conversas dadas a partir de uma data, em ordem.
-    public func messages(in chats: [ContactID], since date: Date, limit: Int = 200) async throws -> [IncomingMessage] {
+    public func messages(in chats: [ContactID], since date: Date, limit: Int = 200) async throws -> [Stored] {
         guard !chats.isEmpty, limit > 0 else { return [] }
         var arguments: [(any DatabaseValueConvertible)?] = chats
         arguments.append(date.timeIntervalSince1970)
         arguments.append(limit)
         let statementArguments = StatementArguments(arguments)
-        let events = try await queue.read { db in
+        let found = try await queue.read { db in
             try Row.fetchAll(
                 db, sql: """
-                    SELECT json FROM messages WHERE chat IN (\(placeholders(chats.count))) AND sentAt >= ?
+                    SELECT json, mine FROM messages WHERE chat IN (\(placeholders(chats.count))) AND sentAt >= ?
                     ORDER BY sentAt DESC, rowid DESC LIMIT ?
                     """,
                 arguments: statementArguments
-            ).map { try $0.decoded(OrbitEvent.self) }
+            ).map(Self.stored)
         }
-        return events.reversed().compactMap(Self.message)
+        return found.reversed().compactMap { $0 }
+    }
+
+    private static func stored(_ row: Row) throws -> Stored? {
+        guard let message = message(try row.decoded(OrbitEvent.self)) else { return nil }
+        return Stored(message: message, isMine: row["mine"])
     }
 
     /// Apaga o que é mais antigo que `date`. Devolve quantas saíram.

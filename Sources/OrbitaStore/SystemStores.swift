@@ -133,14 +133,14 @@ public struct TaskStore: Sendable {
         }
     }
 
-    /// Títulos das tarefas ainda não concluídas, mais recentes primeiro.
-    public func openTitles(limit: Int = 20) async throws -> [String] {
+    /// Tarefas ainda não concluídas, mais recentes primeiro.
+    public func open(limit: Int = 20) async throws -> [TaskItem] {
         guard limit > 0 else { return [] }
         return try await queue.read { db in
-            try String.fetchAll(
-                db, sql: "SELECT json_extract(json, '$.title') FROM tasks WHERE status <> ? ORDER BY createdAt DESC LIMIT ?",
+            try Row.fetchAll(
+                db, sql: "SELECT json FROM tasks WHERE status <> ? ORDER BY createdAt DESC LIMIT ?",
                 arguments: [TaskStatus.done.rawValue, limit]
-            )
+            ).map { try $0.decoded(TaskItem.self) }
         }
     }
 

@@ -167,6 +167,11 @@ public final class OrbitaDatabase: Sendable {
                 CREATE INDEX tasks_correlation ON tasks(json_extract(json, '$.correlationID'));
                 """)
         }
+        migrator.registerMigration("v4") { db in
+            // Mensagem enviada por mim numa conversa escutada: só contexto. Fica marcada aqui para
+            // não depender de o bridge estar no ar para saber quem sou eu.
+            try db.execute(sql: "ALTER TABLE messages ADD COLUMN mine INTEGER NOT NULL DEFAULT 0")
+        }
         return migrator
     }
 }

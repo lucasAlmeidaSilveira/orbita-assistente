@@ -28,6 +28,8 @@ public actor WhatsAppSource {
     public enum Event: Sendable, Hashable {
         case status(WhatsAppStatus)
         case message(Delivery)
+        /// O telefone removeu este dispositivo: a sessão acabou sem o usuário pedir "Desconectar".
+        case sessionEnded
     }
 
     /// Estado da conexão e mensagens já filtradas, em ordem.
@@ -170,6 +172,12 @@ public actor WhatsAppSource {
             bridge = fresh
             if fresh.state != .waitingForQR { qrCode = nil }
             sink.yield(.status(status))
+            // Desconectado sem eu ter pedido e sem sessão em disco: o bridge a apagou porque o
+            // telefone removeu o dispositivo. O que foi lido sai junto, como no "Desconectar".
+            if fresh.state == .disconnected, wantsConnection, !hasStoredSession {
+                wantsConnection = false
+                sink.yield(.sessionEnded)
+            }
         case .message(let wire):
             route(wire.incoming)
         }

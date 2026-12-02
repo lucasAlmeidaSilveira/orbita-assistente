@@ -133,11 +133,14 @@ func makeManifest(
     )
 }
 
-func makeMessageEvent(_ text: String = "Consegue me mandar o orçamento até amanhã?") -> OrbitEvent {
+private let defaultMessageText = "Consegue me mandar o orçamento até amanhã?"
+
+/// Cada texto é uma mensagem diferente (o banco não grava duas vezes a mesma mensagem da mesma conversa).
+func makeMessageEvent(_ text: String = defaultMessageText) -> OrbitEvent {
     OrbitEvent(
         emitter: .source(.whatsapp),
         payload: .message(IncomingMessage(
-            id: "MSG1", chat: "5511900000001@s.whatsapp.net", chatName: "Ana", isGroup: false,
+            id: text == defaultMessageText ? "MSG1" : "MSG:\(text)", chat: "5511900000001@s.whatsapp.net", chatName: "Ana", isGroup: false,
             sender: "5511900000001@s.whatsapp.net", senderName: "Ana", text: text, sentAt: testDate
         )),
         createdAt: testDate

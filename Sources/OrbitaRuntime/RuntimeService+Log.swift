@@ -35,7 +35,7 @@ extension RuntimeService {
             if let message = entry.message, decision.input == (try await inputID(of: message, correlationID: decision.correlationID)) {
                 context = try await database.messages.context(
                     chat: message.chat, before: message.sentAt, excluding: message.id, limit: PromptContext.maxPrevious
-                )
+                ).map(\.message)
             }
             let applied = Set(decision.rulesApplied)
             let rules = agents.first { $0.id == decision.agent }?.rules.filter { applied.contains($0.id) } ?? []
@@ -187,7 +187,7 @@ extension RuntimeService {
     }
 
     /// Texto de regra em uma linha, sem nada que pareça tag: ele vai para o SYSTEM do agente.
-    static func cleanRule(_ text: String, limit: Int = 240) -> String {
+    static func cleanRule(_ text: String, limit: Int = 200) -> String {
         let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
             .replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -226,6 +226,12 @@ extension RuntimeService {
         guard !isChange || [.task, .ignored, .needsApproval].contains(incoming.expected) else {
             return .failure(message: "Correção inválida: o esperado precisa ser tarefa, ignorar ou pedir confirmação.")
         }
+        // Uma decisão já contrariada não é corrigida de novo: o efeito da segunda correção se
+        // somaria ao da primeira (duas tarefas para a mesma mensagem, por exemplo).
+        if let earlier = try await database.corrections.latest(for: [decision.id])[decision.id],
+           earlier.expected != decision.verdict {
+            return .failure(message: "Essa decisão já foi corrigida.")
+        }
         let manifest = agents.first { $0.id == decision.agent }
         let origin = try await database.messages.origin(of: decision.correlationID)
 
@@ -254,6 +260,7 @@ extension RuntimeService {
             ? try await similarDecisions(to: decision, origin: origin) : []
 
         var createdRule: Rule.ID?
+        let original = manifest
         if isChange, let proposed, var manifest {
             let text = Self.cleanRule(proposed.text)
             guard !text.isEmpty else { return .failure(message: "A regra está vazia.") }
@@ -272,17 +279,36 @@ extension RuntimeService {
         let correction = Correction(
             id: incoming.id, decision: decision.id, expected: incoming.expected,
             taskOverride: incoming.taskOverride, reason: (reason ?? "").isEmpty ? nil : reason,
-            createdRule: createdRule, reprocessSimilar: !similar.isEmpty, createdAt: now()
+            createdRule: createdRule, reprocessSimilar: isChange && incoming.reprocessSimilar, createdAt: now()
         )
-        try await database.corrections.insert(correction)
+        do {
+            try await database.corrections.insert(correction)
+        } catch {
+            // Sem a correção gravada, a regra que ela criou não fica no manifesto.
+            if createdRule != nil, let original { try? await save(original) }
+            throw error
+        }
 
         if isChange {
             try await applyEffect(of: correction, on: decision, proposal: proposal)
         }
-        for other in similar {
-            await reprocess(other)
+        // As parecidas são refeitas depois da resposta: cada uma chama o modelo, e o pedido de
+        // correção não fica preso (nem segura os outros pedidos) enquanto isso.
+        if !similar.isEmpty {
+            let earlier = reprocessing
+            reprocessing = Task { [weak self] in
+                await earlier?.value
+                for other in similar {
+                    await self?.reprocess(other)
+                }
+            }
         }
         return .ok
+    }
+
+    /// Espera o reprocessamento disparado pela última correção terminar.
+    public func waitForReprocessing() async {
+        await reprocessing?.value
     }
 
     /// Título, projeto e prazo corrigidos; sem eles, a tarefa que o agente chegou a propor.
@@ -330,18 +356,19 @@ extension RuntimeService {
         }
     }
 
-    /// Roda de novo o evento de uma decisão antiga com o manifesto de agora. A antiga fica no log;
-    /// o que ela criou e ninguém tocou sai, e a decisão nova refaz o que couber.
+    /// Roda de novo o evento de uma decisão antiga com o manifesto de agora. A antiga fica no log.
+    /// Só depois de a decisão nova sair é que o que a antiga criou (e ninguém tocou) é desfeito:
+    /// se o modelo falhar, ou se a conversa deixou de ser escutada, nada se perde.
     private func reprocess(_ old: Decision) async {
         guard let running = runners[old.agent] else { return }
         do {
             // Sem a mensagem (a retenção já apagou) não há o que reprocessar.
             guard let input = try await database.events.get(old.input) else { return }
+            guard let fresh = await running.runner.handle(input), fresh.verdict != .failed else { return }
             for approval in try await database.approvals.pending() where approval.decision == old.id {
                 try await close(approval, as: .expired)
             }
             try await removeUntouchedTasks(of: old)
-            await running.runner.handle(input)
         } catch {
             Self.log.error("Reprocessamento falhou: \(String(describing: type(of: error)), privacy: .public)")
         }

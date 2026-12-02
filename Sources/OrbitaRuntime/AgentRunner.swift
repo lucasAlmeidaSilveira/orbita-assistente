@@ -10,6 +10,9 @@ public actor AgentRunner {
     public typealias DecisionHandler = @Sendable (Decision, ApprovalRequest?) async -> Void
     /// Junta o que o prompt precisa além do evento: projetos, correções recentes, conversa anterior.
     public typealias ContextProvider = @Sendable (AgentManifest, OrbitEvent) async -> PromptContext
+    /// Última conferência antes de decidir, com o manifesto de agora. O evento pode ter esperado na
+    /// fila enquanto o filtro mudava ou a mensagem era apagada; `false` descarta sem gravar nem chamar modelo.
+    public typealias Admission = @Sendable (AgentManifest, OrbitEvent) async -> Bool
 
     public private(set) var manifest: AgentManifest
     private var provider: (any LLMProvider)?
@@ -23,6 +26,7 @@ public actor AgentRunner {
     private let now: @Sendable () -> Date
     private let onDecision: DecisionHandler
     private let context: ContextProvider
+    private let admits: Admission
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "agente")
 
@@ -36,6 +40,7 @@ public actor AgentRunner {
         assembler: PromptAssembler,
         now: @escaping @Sendable () -> Date = { Date() },
         context: @escaping ContextProvider = { _, _ in .empty },
+        admits: @escaping Admission = { _, _ in true },
         onDecision: @escaping DecisionHandler = { _, _ in }
     ) {
         self.manifest = manifest
@@ -48,6 +53,7 @@ public actor AgentRunner {
         self.now = now
         self.onDecision = onDecision
         self.context = context
+        self.admits = admits
     }
 
     /// Assina o barramento e consome a caixa de entrada até ela ser encerrada ou a tarefa cancelada.
@@ -95,6 +101,7 @@ public actor AgentRunner {
         // O manifesto pode ser trocado enquanto o modelo responde: o evento inteiro usa o de agora.
         let manifest = self.manifest
         let provider = self.provider
+        guard await admits(manifest, event) else { return nil }
         do {
             try await events.append([event])
             let (decision, outputs) = try await decide(on: event, manifest: manifest, provider: provider)

@@ -1,4 +1,5 @@
 import Foundation
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaStore
 
@@ -120,11 +121,18 @@ extension RuntimeService {
 
     // MARK: Contexto do prompt
 
+    static func openTitles(_ tasks: [TaskItem]?, where keep: (TaskItem) -> Bool) -> [String] {
+        Array((tasks ?? []).filter(keep).prefix(PromptContext.maxOpenTasks).map(\.title))
+    }
+
     /// O que o prompt leva além do manifesto e do evento. Só lê o banco: serve ao agente
     /// que está decidindo e à prévia.
+    ///
+    /// - Parameter filter: quem o agente escuta agora. As mensagens anteriores que ele não deixaria
+    ///   passar ficam de fora; as minhas entram se a conversa é escutada.
     static func promptContext(
         for manifest: AgentManifest, event: OrbitEvent, database: OrbitaDatabase,
-        previous known: [IncomingMessage]? = nil
+        previous known: [IncomingMessage]? = nil, filter: ListenFilter? = nil
     ) async -> PromptContext {
         let projects = (try? await database.projects.all()) ?? []
         let corrections = (try? await database.corrections.recent(for: manifest.id, limit: PromptContext.maxExamples)) ?? []
@@ -139,12 +147,20 @@ extension RuntimeService {
         }
         var previous = known ?? []
         if known == nil, case .message(let message) = event.payload {
-            previous = (try? await database.messages.context(
+            let stored = (try? await database.messages.context(
                 chat: message.chat, before: message.sentAt, excluding: message.id, limit: PromptContext.maxPrevious
             )) ?? []
+            previous = stored.filter { item in
+                guard let filter else { return true }
+                return item.isMine ? filter.listens(to: item.message.chat) : filter.allows(item.message)
+            }.map(\.message)
         }
+        // A tarefa que esta mesma mensagem já criou não conta como "tarefa igual aberta": ao refazer
+        // uma decisão, o agente não deve ignorar o pedido por causa do que ele próprio criou antes.
         let openTasks = manifest.outputs.contains(.task)
-            ? ((try? await database.tasks.openTitles(limit: PromptContext.maxOpenTasks)) ?? [])
+            ? Self.openTitles(try? await database.tasks.open(limit: PromptContext.maxOpenTasks * 2)) {
+                $0.correlationID != event.correlationID
+            }
             : []
         return PromptContext(projects: projects, examples: examples, previous: previous, openTasks: openTasks)
     }
