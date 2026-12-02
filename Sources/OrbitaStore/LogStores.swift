@@ -3,6 +3,9 @@ import GRDB
 import OrbitaCore
 
 /// Eventos que entraram em alguma decisão. Só de inserção.
+///
+/// As mensagens do WhatsApp são a exceção: moram em `messages`, que tem retenção (ver `MessageStore`).
+/// Para quem lê, as duas tabelas são uma coisa só.
 public struct EventStore: Sendable {
     let queue: DatabaseQueue
 
@@ -22,6 +25,10 @@ public struct EventStore: Sendable {
     }
 
     static func insert(_ row: EventRow, in db: Database) throws {
+        if case .message(let message) = row.event.payload {
+            try MessageStore.insert(row.event, message: message, json: row.json, in: db)
+            return
+        }
         try db.execute(
             sql: """
                 INSERT OR IGNORE INTO events (id, kind, emitter, correlationID, createdAt, json)
@@ -36,17 +43,34 @@ public struct EventStore: Sendable {
 
     public func get(_ id: OrbitEvent.ID) async throws -> OrbitEvent? {
         try await queue.read { db in
-            try Row.fetchOne(db, sql: "SELECT json FROM events WHERE id = ?", arguments: [id.uuidString])?
-                .decoded(OrbitEvent.self)
+            let row = try Row.fetchOne(db, sql: "SELECT json FROM events WHERE id = ?", arguments: [id.uuidString])
+                ?? Row.fetchOne(db, sql: "SELECT json FROM messages WHERE eventID = ?", arguments: [id.uuidString])
+            return try row?.decoded(OrbitEvent.self)
         }
+    }
+
+    public func get(_ ids: [OrbitEvent.ID]) async throws -> [OrbitEvent] {
+        guard !ids.isEmpty else { return [] }
+        let arguments = StatementArguments(ids.map(\.uuidString))
+        let found = try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT json FROM events WHERE id IN (\(placeholders(ids.count)))", arguments: arguments)
+                .map { try $0.decoded(OrbitEvent.self) }
+        }
+        let byID = Dictionary(found.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byID[$0] }
     }
 
     /// Toda a cadeia que nasceu do mesmo evento de origem, em ordem.
     public func chain(_ correlationID: UUID) async throws -> [OrbitEvent] {
         try await queue.read { db in
             try Row.fetchAll(
-                db, sql: "SELECT json FROM events WHERE correlationID = ? ORDER BY createdAt, rowid",
-                arguments: [correlationID.uuidString]
+                db, sql: """
+                    SELECT json, sentAt AS at, 0 AS place, rowid FROM messages WHERE correlationID = ?
+                    UNION ALL
+                    SELECT json, createdAt AS at, 1 AS place, rowid FROM events WHERE correlationID = ?
+                    ORDER BY place, at, rowid
+                    """,
+                arguments: [correlationID.uuidString, correlationID.uuidString]
             ).map { try $0.decoded(OrbitEvent.self) }
         }
     }
@@ -111,9 +135,10 @@ public struct DecisionStore: Sendable {
         }
     }
 
-    /// Mais recentes primeiro. `onlyCorrected` ainda não tem o que devolver: as correções chegam na fase 2.
+    /// Mais recentes primeiro. A busca olha o resumo da decisão e o texto, o remetente e a
+    /// conversa da mensagem de origem (enquanto a retenção não a apagou).
     public func query(_ query: DecisionQuery) async throws -> [Decision] {
-        guard !query.onlyCorrected, query.limit > 0 else { return [] }
+        guard query.limit > 0 else { return [] }
 
         var clauses: [String] = []
         var arguments: [(any DatabaseValueConvertible)?] = []
@@ -131,13 +156,30 @@ public struct DecisionStore: Sendable {
             clauses.append("confidence >= ?")
             arguments.append(minimum.rank)
         }
+        if let maximum = query.maxConfidence {
+            clauses.append("confidence <= ?")
+            arguments.append(maximum.rank)
+        }
+        if query.onlyCorrected {
+            // "Estava certo" grava a correção com o mesmo veredito: não conta como corrigida.
+            clauses.append("EXISTS (SELECT 1 FROM corrections c WHERE c.decision = decisions.id AND c.expected <> decisions.verdict)")
+        }
         if let search = query.search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             let escaped = search
                 .replacingOccurrences(of: "\\", with: "\\\\")
                 .replacingOccurrences(of: "%", with: "\\%")
                 .replacingOccurrences(of: "_", with: "\\_")
-            clauses.append("summary LIKE ? ESCAPE '\\'")
-            arguments.append("%\(escaped)%")
+            let pattern = "%\(escaped)%"
+            clauses.append("""
+                (summary LIKE ? ESCAPE '\\' OR EXISTS (
+                    SELECT 1 FROM messages m WHERE m.correlationID = decisions.correlationID AND (
+                        json_extract(m.json, '$.payload.message.text') LIKE ? ESCAPE '\\'
+                        OR json_extract(m.json, '$.payload.message.senderName') LIKE ? ESCAPE '\\'
+                        OR json_extract(m.json, '$.payload.message.chatName') LIKE ? ESCAPE '\\'
+                    )
+                ))
+                """)
+            arguments.append(contentsOf: [pattern, pattern, pattern, pattern])
         }
         if let before = query.before {
             clauses.append("createdAt < ?")
@@ -150,6 +192,34 @@ public struct DecisionStore: Sendable {
         let statementArguments = StatementArguments(arguments)
         return try await queue.read { db in
             try Row.fetchAll(db, sql: sql, arguments: statementArguments).map { try $0.decoded(Decision.self) }
+        }
+    }
+
+    /// Decisões de um agente num intervalo, mais recentes primeiro (base do "reprocessar parecidas").
+    public func decisions(of agent: AgentID, from start: Date, to end: Date) async throws -> [Decision] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: """
+                    SELECT json FROM decisions WHERE agent = ? AND createdAt >= ? AND createdAt < ?
+                    ORDER BY createdAt DESC, rowid DESC
+                    """,
+                arguments: [agent.rawValue, start.timeIntervalSince1970, end.timeIntervalSince1970]
+            ).map { try $0.decoded(Decision.self) }
+        }
+    }
+
+    /// Quantas decisões existem num intervalo, e quantas produziram alguma saída.
+    public func counts(from start: Date, to end: Date) async throws -> (total: Int, actions: Int) {
+        try await queue.read { db in
+            let row = try Row.fetchOne(
+                db, sql: """
+                    SELECT COUNT(*) AS total,
+                           COALESCE(SUM(CASE WHEN verdict NOT IN ('ignored', 'failed') THEN 1 ELSE 0 END), 0) AS actions
+                    FROM decisions WHERE createdAt >= ? AND createdAt < ?
+                    """,
+                arguments: [start.timeIntervalSince1970, end.timeIntervalSince1970]
+            )
+            return (row?["total"] ?? 0, row?["actions"] ?? 0)
         }
     }
 }

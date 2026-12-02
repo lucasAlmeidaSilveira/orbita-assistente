@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import OrbitaCore
+import OrbitaTestSupport
 @testable import OrbitaConnectors
 
 @Suite("BridgeClient")

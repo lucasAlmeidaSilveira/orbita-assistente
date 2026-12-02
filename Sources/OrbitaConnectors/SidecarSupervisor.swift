@@ -32,7 +32,7 @@ public actor SidecarSupervisor {
     private let launcher: SidecarLauncher
     private let backoff: Backoff
     private let sleep: @Sendable (Duration) async throws -> Void
-    private let onStart: StartHandler
+    private var onStart: StartHandler
     private let sink: AsyncStream<BridgeNotification>.Continuation
 
     private var current: BridgeClient?
@@ -53,6 +53,11 @@ public actor SidecarSupervisor {
         self.sleep = sleep
         self.onStart = onStart
         (notifications, sink) = AsyncStream.makeStream(of: BridgeNotification.self, bufferingPolicy: .bufferingNewest(1000))
+    }
+
+    /// Troca quem é avisado a cada subida do bridge. Vale a partir do próximo lançamento.
+    public func setStartHandler(_ handler: @escaping StartHandler) {
+        onStart = handler
     }
 
     /// Sobe o bridge e passa a vigiá-lo. Chamar de novo não faz nada.
@@ -85,6 +90,18 @@ public actor SidecarSupervisor {
     }
 
     public var isRunning: Bool { current != nil }
+
+    /// Está vigiando o bridge (mesmo que ele esteja entre uma queda e a próxima subida).
+    public var isStarted: Bool { loop != nil }
+
+    /// Espera o bridge subir. Lança `notRunning` se não subir no prazo.
+    public func waitForClient(timeout: Duration = .seconds(5)) async throws -> BridgeClient {
+        let deadline = ContinuousClock.now + timeout
+        while current == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return try client()
+    }
 
     /// Quantas vezes o processo já foi iniciado (a primeira conta).
     public var startCount: Int { starts }

@@ -213,7 +213,8 @@ struct LogStoreTests {
     func insertOnly() async throws {
         let db = try OrbitaDatabase.inMemory()
         let stored = decision()
-        let input = event()
+        // Mensagens moram em `messages`, que tem retenção; o resto dos eventos é só de inserção.
+        let input = OrbitEvent(emitter: .agent(AgentID("proxima")), payload: .task(TaskDraft(title: "Enviar orçamento")), createdAt: baseDate)
         try await db.decisions.append(stored)
         try await db.events.append([input])
 
@@ -253,5 +254,196 @@ struct LogStoreTests {
 
         let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
         #expect(permissions == 0o600)
+    }
+}
+
+@Suite("Mensagens, projetos e correções")
+struct MessageStoreTests {
+    private func message(_ id: String, chat: String = "a@s.whatsapp.net", text: String = "oi", at date: Date = baseDate) -> OrbitEvent {
+        OrbitEvent(
+            emitter: .source(.whatsapp),
+            payload: .message(IncomingMessage(
+                id: id, chat: chat, chatName: "Ana", isGroup: false, sender: chat, senderName: "Ana", text: text, sentAt: date
+            )),
+            createdAt: date
+        )
+    }
+
+    private func text(_ event: OrbitEvent?) -> String? {
+        if case .message(let message)? = event?.payload { return message.text }
+        return nil
+    }
+
+    @Test("Mensagem vai para messages, não para events, e é lida pelo EventStore")
+    func separateTable() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let input = message("M1")
+        let output = OrbitEvent(
+            emitter: .agent(AgentID("proxima")), payload: .task(TaskDraft(title: "Responder")),
+            correlationID: input.correlationID, createdAt: baseDate.addingTimeInterval(1)
+        )
+        try await db.events.append([input, output])
+
+        #expect(try await db.messages.count() == 1)
+        let inEvents = try await db.queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM events") }
+        #expect(inEvents == 1)
+        #expect(try await db.events.get(input.id) == input)
+        #expect(try await db.events.chain(input.correlationID) == [input, output])
+        #expect(try await db.messages.origin(of: input.correlationID)?.id == "M1")
+    }
+
+    @Test("A mesma mensagem do WhatsApp não é gravada duas vezes")
+    func deduplicates() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        #expect(try await db.messages.insert(message("M1")) != nil)
+        #expect(try await db.messages.insert(message("M1")) == nil)
+        // O mesmo id em outra conversa é outra mensagem.
+        #expect(try await db.messages.insert(message("M1", chat: "b@s.whatsapp.net")) != nil)
+        #expect(try await db.messages.count() == 2)
+    }
+
+    @Test("Texto enorme é cortado antes de gravar")
+    func trimsText() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let stored = try await db.messages.insert(message("M1", text: String(repeating: "a", count: 9_000)))
+        #expect(text(stored)?.count == MessageStore.maxText)
+        #expect(text(try await db.events.get(try #require(stored).id))?.count == MessageStore.maxText)
+    }
+
+    @Test("Contexto traz as anteriores da mesma conversa, em ordem, sem a própria mensagem")
+    func context() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        for index in 1...8 {
+            try await db.messages.insert(message("M\(index)", text: "texto \(index)", at: baseDate.addingTimeInterval(Double(index))))
+        }
+        try await db.messages.insert(message("X", chat: "b@s.whatsapp.net", at: baseDate.addingTimeInterval(7.5)))
+        let context = try await db.messages.context(chat: "a@s.whatsapp.net", before: baseDate.addingTimeInterval(8), excluding: "M8")
+        #expect(context.map(\.id) == ["M3", "M4", "M5", "M6", "M7"])
+
+        let today = try await db.messages.messages(in: ["a@s.whatsapp.net"], since: baseDate.addingTimeInterval(6))
+        #expect(today.map(\.id) == ["M6", "M7", "M8"])
+        #expect(try await db.messages.messages(in: [], since: baseDate).isEmpty)
+    }
+
+    @Test("Retenção, teto e desconexão apagam mensagens; decisões e demais eventos ficam")
+    func retention() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        var inputs: [OrbitEvent] = []
+        for index in 0..<10 {
+            let input = message("M\(index)", at: baseDate.addingTimeInterval(Double(index) * 86_400))
+            inputs.append(input)
+            try await db.messages.insert(input)
+        }
+        let kept = Decision(
+            agent: AgentID("proxima"), input: inputs[0].id, correlationID: inputs[0].correlationID,
+            verdict: .ignored, confidence: .high, summary: "Conversa casual", steps: [], rulesApplied: [],
+            usage: Usage(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), inputTokens: 1, outputTokens: 1, latencyMs: 1),
+            outputs: [], createdAt: baseDate
+        )
+        try await db.decisions.append(kept)
+
+        #expect(try await db.messages.purge(olderThan: baseDate.addingTimeInterval(3 * 86_400)) == 3)
+        #expect(try await db.messages.count() == 7)
+        #expect(try await db.events.get(inputs[0].id) == nil)
+        #expect(try await db.decisions.get(kept.id) == kept)
+
+        #expect(try await db.messages.enforceCap(4) == 3)
+        let rest = try await db.messages.messages(in: ["a@s.whatsapp.net"], since: baseDate)
+        #expect(rest.map(\.id) == ["M6", "M7", "M8", "M9"])
+        #expect(try await db.messages.enforceCap(4) == 0)
+
+        #expect(try await db.messages.purgeAll() == 4)
+        #expect(try await db.messages.count() == 0)
+        #expect(try await db.decisions.get(kept.id) == kept)
+    }
+
+    @Test("Projetos gravam, listam por nome e, apagados, devolvem as tarefas à Caixa geral")
+    func projects() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        var loja = Project(name: "Loja", people: ["a@s.whatsapp.net"], signals: ["orçamento"])
+        let app = Project(name: "app do cliente")
+        try await db.projects.upsert(loja)
+        try await db.projects.upsert(app)
+        #expect(try await db.projects.all().map(\.name) == ["app do cliente", "Loja"])
+
+        loja.signals.append("frete")
+        try await db.projects.upsert(loja)
+        #expect(try await db.projects.all().last == loja)
+
+        let task = TaskItem(title: "Enviar orçamento", project: loja.id, createdAt: baseDate)
+        let other = TaskItem(title: "Outra", project: app.id, createdAt: baseDate)
+        try await db.tasks.upsert(task)
+        try await db.tasks.upsert(other)
+        let moved = try await db.projects.delete(loja.id)
+        #expect(moved.map(\.id) == [task.id])
+        #expect(try await db.tasks.get(task.id)?.project == nil)
+        #expect(try await db.tasks.get(other.id)?.project == app.id)
+        #expect(try await db.projects.all() == [app])
+    }
+
+    @Test("Tarefas: títulos abertos, busca por correlação e exclusão")
+    func taskHelpers() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let correlation = UUID()
+        let open = TaskItem(title: "Enviar orçamento", correlationID: correlation, createdAt: baseDate)
+        let done = TaskItem(title: "Feita", status: .done, createdAt: baseDate.addingTimeInterval(1))
+        let newer = TaskItem(title: "Marcar reunião", createdAt: baseDate.addingTimeInterval(2))
+        for task in [open, done, newer] { try await db.tasks.upsert(task) }
+
+        #expect(try await db.tasks.openTitles() == ["Marcar reunião", "Enviar orçamento"])
+        #expect(try await db.tasks.openTitles(limit: 1) == ["Marcar reunião"])
+        #expect(try await db.tasks.tasks(for: correlation).map(\.id) == [open.id])
+        #expect(try await db.tasks.delete(open.id))
+        #expect(try await db.tasks.delete(open.id) == false)
+        #expect(try await db.tasks.get(open.id) == nil)
+    }
+
+    @Test("Correções: a mais recente por decisão, as recentes do agente e o filtro só corrigidas")
+    func corrections() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let wrong = decision(verdict: .ignored, summary: "Conversa casual")
+        let right = decision(summary: "Tarefa criada", at: baseDate.addingTimeInterval(1))
+        let other = decision(agent: "draugr", verdict: .alert, summary: "Alerta", at: baseDate.addingTimeInterval(2))
+        for item in [wrong, right, other] { try await db.decisions.append(item) }
+
+        let first = Correction(decision: wrong.id, expected: .needsApproval, reason: "primeira", createdAt: baseDate.addingTimeInterval(10))
+        let second = Correction(decision: wrong.id, expected: .task, taskOverride: TaskDraft(title: "Enviar orçamento"), reason: "era pedido", createdAt: baseDate.addingTimeInterval(20))
+        let confirmed = Correction(decision: right.id, expected: .task, createdAt: baseDate.addingTimeInterval(30))
+        let foreign = Correction(decision: other.id, expected: .ignored, createdAt: baseDate.addingTimeInterval(40))
+        for item in [first, second, confirmed, foreign] { try await db.corrections.insert(item) }
+
+        let latest = try await db.corrections.latest(for: [wrong.id, right.id, UUID()])
+        #expect(latest == [wrong.id: second, right.id: confirmed])
+
+        let recent = try await db.corrections.recent(for: AgentID("proxima"), limit: 2)
+        #expect(recent.map(\.correction.id) == [confirmed.id, second.id])
+        #expect(recent.map(\.decision.id) == [right.id, wrong.id])
+        #expect(try await db.corrections.count(from: baseDate, to: baseDate.addingTimeInterval(35)) == 3)
+
+        // "Estava certo" não entra em "só corrigidas".
+        #expect(try await db.decisions.query(DecisionQuery(onlyCorrected: true)).map(\.id) == [other.id, wrong.id])
+        #expect(try await db.decisions.query(DecisionQuery(maxConfidence: .medium)).isEmpty)
+    }
+
+    @Test("A busca do log acha pelo texto, remetente e conversa da mensagem de origem")
+    func searchByMessage() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let input = message("M1", text: "Consegue me mandar o orçamento até amanhã?")
+        try await db.messages.insert(input)
+        let made = Decision(
+            agent: AgentID("proxima"), input: input.id, correlationID: input.correlationID,
+            verdict: .task, confidence: .high, summary: "Tarefa criada", steps: [], rulesApplied: [],
+            usage: Usage(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), inputTokens: 1, outputTokens: 1, latencyMs: 1),
+            outputs: [], createdAt: baseDate
+        )
+        try await db.decisions.append(made)
+        try await db.decisions.append(decision(verdict: .ignored, summary: "Outra coisa"))
+
+        #expect(try await db.decisions.query(DecisionQuery(search: "orçamento")).map(\.id) == [made.id])
+        #expect(try await db.decisions.query(DecisionQuery(search: "ana")).map(\.id) == [made.id])
+        #expect(try await db.decisions.query(DecisionQuery(search: "inexistente")).isEmpty)
+        let counts = try await db.decisions.counts(from: baseDate, to: baseDate.addingTimeInterval(60))
+        #expect(counts.total == 2)
+        #expect(counts.actions == 1)
     }
 }

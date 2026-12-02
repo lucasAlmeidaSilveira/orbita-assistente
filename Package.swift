@@ -24,7 +24,7 @@ let package = Package(
         // Protocolo LLMProvider, adaptadores e Keychain.
         .target(name: "OrbitaProviders", dependencies: ["OrbitaCore"]),
 
-        // Fontes de eventos (WhatsApp, métricas). Vazio na fase 1.
+        // Fontes de eventos: WhatsApp (bridge por JSON-RPC, filtro de escuta); métricas depois.
         .target(name: "OrbitaConnectors", dependencies: ["OrbitaCore"]),
 
         // Barramento, agentes, portões, scheduler e o servidor XPC.
@@ -47,11 +47,14 @@ let package = Package(
         // Processo em segundo plano que roda o runtime.
         .executableTarget(name: "OrbitaHelper", dependencies: ["OrbitaRuntime"]),
 
+        // Bridge de mentira e utilidades comuns aos testes. Não entra em nenhum produto.
+        .target(name: "OrbitaTestSupport", dependencies: ["OrbitaCore", "OrbitaConnectors"], path: "Tests/OrbitaTestSupport"),
+
         .testTarget(name: "OrbitaCoreTests", dependencies: ["OrbitaCore"]),
         .testTarget(name: "OrbitaStoreTests", dependencies: ["OrbitaStore"]),
         .testTarget(name: "OrbitaProvidersTests", dependencies: ["OrbitaProviders"]),
-        .testTarget(name: "OrbitaConnectorsTests", dependencies: ["OrbitaConnectors"]),
-        .testTarget(name: "OrbitaRuntimeTests", dependencies: ["OrbitaRuntime"]),
+        .testTarget(name: "OrbitaConnectorsTests", dependencies: ["OrbitaConnectors", "OrbitaTestSupport"]),
+        .testTarget(name: "OrbitaRuntimeTests", dependencies: ["OrbitaRuntime", "OrbitaTestSupport"]),
         .testTarget(name: "OrbitaDesignTests", dependencies: ["OrbitaDesign"]),
         .testTarget(
             name: "OrbitaTests",

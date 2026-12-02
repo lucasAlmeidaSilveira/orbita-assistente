@@ -14,7 +14,13 @@ public enum RuntimeRequest: Codable, Sendable {
     case launch(AgentManifest)
     // Log e aprovações
     case decisions(DecisionQuery)
-    case correct(Correction)
+    /// O log com a mensagem de origem e a correção de cada decisão.
+    case decisionLog(DecisionQuery)
+    case decisionDetail(Decision.ID)
+    /// Regra que resultaria desta correção e as decisões parecidas de hoje. Não grava nada.
+    case proposeRule(Correction)
+    /// Grava a correção. Com `rule`, a regra entra no manifesto do agente corrigido.
+    case correct(Correction, rule: Rule?)
     case resolveApproval(ApprovalRequest.ID, approve: Bool)
     // Tarefas
     case tasks(TaskQuery)
@@ -23,7 +29,9 @@ public enum RuntimeRequest: Codable, Sendable {
     case regeneratePrompt(task: UUID)
     case openInClaudeCode(task: UUID)
     // Projetos
+    case projects
     case upsertProject(Project)
+    case deleteProject(Project.ID)
     // WhatsApp
     case whatsappStatus
     case whatsappConnect
@@ -31,6 +39,9 @@ public enum RuntimeRequest: Codable, Sendable {
     case listChats(query: String?)
     /// Prévia ao vivo: decisões sobre as mensagens de hoje, sem gravar.
     case previewRules(AgentManifest)
+    // Privacidade
+    case privacy
+    case setPrivacy(PrivacySettings)
     // Modelos
     /// Estado de cada provedor. A chave nunca volta para a interface.
     case providerStatus
@@ -42,7 +53,12 @@ public enum RuntimeResponse: Codable, Sendable {
     case ok
     case snapshot(SystemSnapshot)
     case decisions([Decision])
+    case decisionLog([DecisionEntry])
+    case decisionDetail(DecisionDetail)
+    case ruleProposal(RuleProposal)
     case tasks([TaskItem])
+    case projects([Project])
+    case privacy(PrivacySettings)
     case chats([ChatSummary])
     case preview([PreviewItem])
     case testResult([PreviewItem])
@@ -58,6 +74,8 @@ public enum RuntimeUpdate: Codable, Sendable {
     case decisionAppended(Decision)
     case approvalChanged(ApprovalRequest)
     case taskChanged(TaskItem)
+    case taskRemoved(TaskItem.ID)
+    case projectsChanged([Project])
     case lumeMessage(conversationID: UUID, LumeMessage)
     case whatsapp(WhatsAppStatus)
 }
@@ -134,6 +152,8 @@ public struct DecisionQuery: Codable, Sendable, Hashable {
     public var agents: [AgentID]?
     public var verdicts: [Verdict]?
     public var minConfidence: Confidence?
+    /// Teto de confiança: `.medium` é o filtro "confiança média ou baixa".
+    public var maxConfidence: Confidence?
     public var onlyCorrected: Bool
     public var search: String?
     public var before: Date?
@@ -141,16 +161,81 @@ public struct DecisionQuery: Codable, Sendable, Hashable {
 
     public init(
         agents: [AgentID]? = nil, verdicts: [Verdict]? = nil, minConfidence: Confidence? = nil,
-        onlyCorrected: Bool = false, search: String? = nil, before: Date? = nil, limit: Int = 50
+        maxConfidence: Confidence? = nil, onlyCorrected: Bool = false, search: String? = nil,
+        before: Date? = nil, limit: Int = 50
     ) {
         self.agents = agents
         self.verdicts = verdicts
         self.minConfidence = minConfidence
+        self.maxConfidence = maxConfidence
         self.onlyCorrected = onlyCorrected
         self.search = search
         self.before = before
         self.limit = limit
     }
+}
+
+/// Uma linha do log: a decisão, a mensagem que a originou e a correção, se houve.
+public struct DecisionEntry: Codable, Sendable, Hashable, Identifiable {
+    public let decision: Decision
+    /// `nil` quando a decisão não nasceu de uma mensagem ou a retenção já apagou o texto.
+    public let message: IncomingMessage?
+    public let correction: Correction?
+
+    public var id: Decision.ID { decision.id }
+
+    /// A decisão foi contrariada pelo usuário ("Estava certo" não conta).
+    public var isCorrected: Bool {
+        correction.map { $0.expected != decision.verdict } ?? false
+    }
+
+    public init(decision: Decision, message: IncomingMessage? = nil, correction: Correction? = nil) {
+        self.decision = decision
+        self.message = message
+        self.correction = correction
+    }
+}
+
+/// O que o detalhe do log mostra além da linha.
+public struct DecisionDetail: Codable, Sendable, Hashable {
+    public let entry: DecisionEntry
+    /// Até 5 mensagens anteriores da mesma conversa, da mais antiga para a mais nova.
+    public let context: [IncomingMessage]
+    public let outputs: [OrbitEvent]
+    /// As regras de `decision.rulesApplied` que ainda existem no manifesto.
+    public let rules: [Rule]
+
+    public init(entry: DecisionEntry, context: [IncomingMessage] = [], outputs: [OrbitEvent] = [], rules: [Rule] = []) {
+        self.entry = entry
+        self.context = context
+        self.outputs = outputs
+        self.rules = rules
+    }
+}
+
+/// Regra proposta a partir de uma correção, e as decisões de hoje que ela reprocessaria.
+public struct RuleProposal: Codable, Sendable, Hashable {
+    public let rule: Rule
+    public let similar: [Decision.ID]
+
+    public init(rule: Rule, similar: [Decision.ID] = []) {
+        self.rule = rule
+        self.similar = similar
+    }
+}
+
+public struct PrivacySettings: Codable, Sendable, Hashable {
+    /// Por quantos dias as mensagens lidas ficam no Mac.
+    public var retentionDays: Int
+    /// Sempre `false` enquanto a transcrição não existe.
+    public var transcribeAudio: Bool
+
+    public init(retentionDays: Int = 7, transcribeAudio: Bool = false) {
+        self.retentionDays = retentionDays
+        self.transcribeAudio = transcribeAudio
+    }
+
+    public static let retentionChoices = [1, 3, 7, 14, 30]
 }
 
 public struct TaskQuery: Codable, Sendable, Hashable {

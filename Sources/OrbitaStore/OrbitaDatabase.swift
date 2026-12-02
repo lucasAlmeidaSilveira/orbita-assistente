@@ -16,6 +16,9 @@ public final class OrbitaDatabase: Sendable {
     public let events: EventStore
     public let decisions: DecisionStore
     public let settings: SettingsStore
+    public let messages: MessageStore
+    public let projects: ProjectStore
+    public let corrections: CorrectionStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -42,6 +45,9 @@ public final class OrbitaDatabase: Sendable {
         self.events = EventStore(queue: queue)
         self.decisions = DecisionStore(queue: queue)
         self.settings = SettingsStore(queue: queue)
+        self.messages = MessageStore(queue: queue)
+        self.projects = ProjectStore(queue: queue)
+        self.corrections = CorrectionStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -122,6 +128,43 @@ public final class OrbitaDatabase: Sendable {
             try db.execute(sql: """
                 CREATE TRIGGER events_no_delete BEFORE DELETE ON events
                 BEGIN SELECT RAISE(ABORT, 'events é só de inserção'); END;
+                """)
+        }
+        migrator.registerMigration("v3") { db in
+            try db.execute(sql: """
+                -- Mensagens do WhatsApp que passaram no filtro. Fica fora de `events` porque tem
+                -- retenção: é apagada pelo prazo configurado e ao desconectar.
+                CREATE TABLE messages (
+                    eventID TEXT PRIMARY KEY NOT NULL,
+                    messageID TEXT NOT NULL,
+                    chat TEXT NOT NULL,
+                    sender TEXT NOT NULL,
+                    correlationID TEXT NOT NULL,
+                    sentAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX messages_identity ON messages(chat, messageID);
+                CREATE INDEX messages_chat ON messages(chat, sentAt);
+                CREATE INDEX messages_correlation ON messages(correlationID);
+                CREATE INDEX messages_sent ON messages(sentAt);
+
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    json TEXT NOT NULL
+                );
+
+                CREATE TABLE corrections (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    decision TEXT NOT NULL,
+                    expected TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX corrections_decision ON corrections(decision, createdAt);
+
+                CREATE INDEX decisions_correlation ON decisions(correlationID);
+                CREATE INDEX tasks_correlation ON tasks(json_extract(json, '$.correlationID'));
                 """)
         }
         return migrator

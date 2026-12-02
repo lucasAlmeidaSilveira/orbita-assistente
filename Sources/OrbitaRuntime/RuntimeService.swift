@@ -397,7 +397,8 @@ public actor RuntimeService {
 
         case .lumeSend, .testOnHistory, .launch, .correct, .answerGap, .regeneratePrompt,
              .openInClaudeCode, .upsertProject, .whatsappStatus, .whatsappConnect,
-             .whatsappDisconnect, .listChats, .previewRules:
+             .whatsappDisconnect, .listChats, .previewRules, .decisionLog, .decisionDetail,
+             .proposeRule, .projects, .deleteProject, .privacy, .setPrivacy:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
     }

@@ -1,16 +1,18 @@
 import Foundation
 import OrbitaCore
-@testable import OrbitaConnectors
+import OrbitaConnectors
 
-let ana: ContactID = "5511900000001@s.whatsapp.net"
-let thiago: ContactID = "5511900000002@s.whatsapp.net"
-let grupo: ContactID = "120363000000000001@g.us"
-let familia: ContactID = "120363000000000009@g.us"
-let noon = Date(timeIntervalSince1970: 1_796_212_800) // 2026-12-02T12:00:00Z
+public let ana: ContactID = "5511900000001@s.whatsapp.net"
+public let thiago: ContactID = "5511900000002@s.whatsapp.net"
+public let grupo: ContactID = "120363000000000001@g.us"
+public let familia: ContactID = "120363000000000009@g.us"
+public let noon = Date(timeIntervalSince1970: 1_796_212_800) // 2026-12-02T12:00:00Z
 
 /// Bridge de mentira em memória: fala o mesmo JSON-RPC do bridge de verdade, sem processo nem WhatsApp.
 /// Guarda os pedidos recebidos e responde o que o teste preparou.
-final class FakeBridge: @unchecked Sendable {
+public final class FakeBridge: @unchecked Sendable {
+    public init() {}
+
     private let lock = NSLock()
     private var out: AsyncStream<Data>.Continuation?
     private var received: [(method: String, params: [String: Any])] = []
@@ -18,30 +20,30 @@ final class FakeBridge: @unchecked Sendable {
     private var chats: [[String: Any]] = []
     private var history: [String: [[String: Any]]] = [:]
     /// Métodos que não respondem (para testar tempo limite).
-    var silent: Set<String> = []
+    public var silent: Set<String> = []
     /// Erro devolvido por método.
-    var errors: [String: (code: Int, message: String)] = [:]
+    public var errors: [String: (code: Int, message: String)] = [:]
 
-    var requests: [String] { lock.withLock { received.map(\.method) } }
+    public var requests: [String] { lock.withLock { received.map(\.method) } }
 
-    func params(of method: String) -> [String: Any]? {
+    public func params(of method: String) -> [String: Any]? {
         lock.withLock { received.last { $0.method == method }?.params }
     }
 
-    func setStatus(state: String, me: String? = nil) {
+    public func setStatus(state: String, me: String? = nil) {
         lock.withLock { status = ["state": state, "me": me ?? NSNull() as Any, "lastSyncAt": NSNull()] }
     }
 
-    func setChats(_ list: [[String: Any]]) {
+    public func setChats(_ list: [[String: Any]]) {
         lock.withLock { chats = list }
     }
 
-    func setHistory(_ chat: String, _ messages: [[String: Any]]) {
+    public func setHistory(_ chat: String, _ messages: [[String: Any]]) {
         lock.withLock { history[chat] = messages }
     }
 
     /// Abre um canal novo, como se o processo tivesse acabado de subir.
-    func open() -> SidecarChannel {
+    public func open() -> SidecarChannel {
         let (lines, sink) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
         lock.withLock {
             out?.finish()
@@ -54,27 +56,27 @@ final class FakeBridge: @unchecked Sendable {
         )
     }
 
-    var launcher: SidecarLauncher { { [self] in open() } }
+    public var launcher: SidecarLauncher { { [self] in open() } }
 
     /// Derruba o "processo": o canal atual fecha.
-    func crash() {
+    public func crash() {
         lock.withLock {
             out?.finish()
             out = nil
         }
     }
 
-    func notify(_ method: String, _ params: [String: Any]) {
+    public func notify(_ method: String, _ params: [String: Any]) {
         let sink = lock.withLock { out }
         sink?.yield(Self.line(["jsonrpc": "2.0", "method": method, "params": params]))
     }
 
-    func emit(_ message: [String: Any]) {
+    public func emit(_ message: [String: Any]) {
         notify("message", message)
     }
 
     /// Escreve uma linha qualquer no "stdout" do bridge.
-    func write(raw: String) {
+    public func write(raw: String) {
         let sink = lock.withLock { out }
         sink?.yield(Data(raw.utf8))
     }
@@ -107,7 +109,7 @@ final class FakeBridge: @unchecked Sendable {
 }
 
 /// `Message` do contrato, como o bridge manda.
-func wireMessage(
+public func wireMessage(
     _ id: String, chat: ContactID = ana, chatName: String = "Ana", isGroup: Bool = false,
     sender: ContactID? = nil, senderName: String = "Ana", text: String, mentionsMe: Bool = false,
     sentAt: String = "2026-12-02T12:00:00.000Z"
@@ -120,7 +122,7 @@ func wireMessage(
 }
 
 /// Espera uma condição ficar verdadeira, sem dormir mais que o necessário.
-func eventually(seconds: Double = 5, _ condition: @Sendable () async -> Bool) async -> Bool {
+public func eventually(seconds: Double = 5, _ condition: @Sendable () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while ContinuousClock.now < deadline {
         if await condition() { return true }
@@ -130,8 +132,9 @@ func eventually(seconds: Double = 5, _ condition: @Sendable () async -> Bool) as
 }
 
 /// Guarda valores vindos de outras tarefas.
-actor Collector<Value: Sendable> {
-    private(set) var values: [Value] = []
-    func add(_ value: Value) { values.append(value) }
-    var count: Int { values.count }
+public actor Collector<Value: Sendable> {
+    public private(set) var values: [Value] = []
+    public init() {}
+    public func add(_ value: Value) { values.append(value) }
+    public var count: Int { values.count }
 }

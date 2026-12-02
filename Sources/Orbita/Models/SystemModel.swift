@@ -156,8 +156,8 @@ final class SystemModel {
         case .decisionAppended(let decision):
             guard decision.agent == selection else { return }
             recentDecisions = Array(([decision] + recentDecisions).prefix(Self.recentLimit))
-        case .approvalChanged, .taskChanged, .lumeMessage, .whatsapp:
-            // Aprovações chegam dentro do snapshot; o resto entra nas próximas fases.
+        case .approvalChanged, .taskChanged, .taskRemoved, .projectsChanged, .lumeMessage, .whatsapp:
+            // Aprovações chegam dentro do snapshot; o resto é das telas que cuidam de cada assunto.
             break
         }
     }

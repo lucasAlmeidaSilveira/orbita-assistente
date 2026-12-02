@@ -436,7 +436,10 @@ enum RuntimeRequest: Codable, Sendable {
     case launch(AgentManifest)
     // Log e aprovações
     case decisions(DecisionQuery)
-    case correct(Correction)
+    case decisionLog(DecisionQuery)     // o log com a mensagem de origem e a correção de cada decisão
+    case decisionDetail(Decision.ID)
+    case proposeRule(Correction)        // regra que resultaria da correção e as decisões parecidas de hoje; não grava nada
+    case correct(Correction, rule: Rule?)   // grava a correção; com `rule`, a regra entra no manifesto do agente corrigido
     case resolveApproval(ApprovalRequest.ID, approve: Bool)
     // Tarefas
     case tasks(TaskQuery)
@@ -445,13 +448,18 @@ enum RuntimeRequest: Codable, Sendable {
     case regeneratePrompt(task: UUID)
     case openInClaudeCode(task: UUID)
     // Projetos
+    case projects
     case upsertProject(Project)
+    case deleteProject(Project.ID)      // as tarefas do projeto voltam para a Caixa geral
     // WhatsApp
     case whatsappStatus
     case whatsappConnect
     case whatsappDisconnect
     case listChats(query: String?)
     case previewRules(AgentManifest)    // prévia ao vivo: decisões sobre as mensagens de hoje, sem gravar
+    // Privacidade
+    case privacy
+    case setPrivacy(PrivacySettings)
     // Modelos
     case providerStatus                 // estado de cada provedor; a chave nunca volta para a interface
     case setProviderKey(ProviderID, key: String?)   // grava no Keychain do Helper; nil remove
@@ -461,7 +469,12 @@ enum RuntimeResponse: Codable, Sendable {
     case ok
     case snapshot(SystemSnapshot)
     case decisions([Decision])
+    case decisionLog([DecisionEntry])
+    case decisionDetail(DecisionDetail)
+    case ruleProposal(RuleProposal)
     case tasks([TaskItem])
+    case projects([Project])
+    case privacy(PrivacySettings)
     case chats([ChatSummary])
     case preview([PreviewItem])
     case testResult([PreviewItem])
@@ -476,6 +489,8 @@ enum RuntimeUpdate: Codable, Sendable {
     case decisionAppended(Decision)
     case approvalChanged(ApprovalRequest)
     case taskChanged(TaskItem)
+    case taskRemoved(TaskItem.ID)
+    case projectsChanged([Project])
     case lumeMessage(conversationID: UUID, LumeMessage)
     case whatsapp(WhatsAppStatus)
 }
@@ -487,7 +502,11 @@ struct SystemSnapshot: Codable, Sendable {
     let pendingApprovals: [ApprovalRequest]
 }
 enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded }
-struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
+struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var maxConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
+struct DecisionEntry: Codable, Sendable { let decision: Decision; let message: IncomingMessage?; let correction: Correction? }   // message é nil quando a retenção já apagou o texto
+struct DecisionDetail: Codable, Sendable { let entry: DecisionEntry; let context: [IncomingMessage]; let outputs: [OrbitEvent]; let rules: [Rule] }
+struct RuleProposal: Codable, Sendable { let rule: Rule; let similar: [Decision.ID] }
+struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio fica false até a transcrição existir
 struct TaskQuery: Codable, Sendable { var status: [TaskStatus]?; var needsCode: Bool?; var project: Project.ID? }
 struct ChatSummary: Codable, Sendable { let id: ContactID; let name: String; let isGroup: Bool; let participantCount: Int?; let lastMessageAt: Date? }
 struct PreviewItem: Codable, Sendable { let message: IncomingMessage; let verdict: Verdict; let detail: String }
@@ -503,6 +522,10 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 **Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
 
 **Quem pode conectar.** O Helper só aceita a conexão do executável `Contents/MacOS/Orbita` do mesmo pacote `.app` (checado pelo caminho do processo). Com assinatura ad hoc não há identidade de equipe para exigir; com Developer ID, trocar por `setCodeSigningRequirement`.
+
+**Log e correção.** `decisions` devolve só as decisões; `decisionLog` devolve cada uma com a mensagem de origem e a correção mais recente. A busca olha o resumo da decisão e o texto, o remetente e a conversa da mensagem. `onlyCorrected` conta só correções que contrariam o veredito: "Estava certo" grava uma `Correction` com `expected` igual ao veredito e serve de exemplo positivo. `correct` nunca altera a decisão: grava a `Correction`, aplica o efeito (cria a tarefa, apaga a tarefa ainda aberta ou abre um pedido em "Aguardando você") e, com `reprocessSimilar`, gera decisões novas para as parecidas de hoje.
+
+**Mensagens e retenção.** As mensagens do WhatsApp que passam no filtro ficam na tabela `messages`, separada de `events` (que é só de inserção): é a única parte do histórico que é apagada, pelo prazo de `PrivacySettings.retentionDays`, pelo teto de 20.000 mensagens e ao desconectar. A decisão continua no log depois disso, com `DecisionEntry.message == nil`. O texto é cortado em 4.000 caracteres.
 
 **Pedidos de fases futuras.** Enquanto um pedido não é implementado, o Helper responde `.failure(message:)` com um texto que a interface pode mostrar.
 

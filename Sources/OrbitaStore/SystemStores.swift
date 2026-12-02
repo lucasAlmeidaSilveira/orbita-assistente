@@ -115,6 +115,35 @@ public struct TaskStore: Sendable {
         }
     }
 
+    @discardableResult
+    public func delete(_ id: TaskItem.ID) async throws -> Bool {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM tasks WHERE id = ?", arguments: [id.uuidString])
+            return db.changesCount > 0
+        }
+    }
+
+    /// Tarefas que nasceram da mesma mensagem.
+    public func tasks(for correlationID: UUID) async throws -> [TaskItem] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT json FROM tasks WHERE json_extract(json, '$.correlationID') = ? ORDER BY createdAt",
+                arguments: [correlationID.uuidString]
+            ).map { try $0.decoded(TaskItem.self) }
+        }
+    }
+
+    /// Títulos das tarefas ainda não concluídas, mais recentes primeiro.
+    public func openTitles(limit: Int = 20) async throws -> [String] {
+        guard limit > 0 else { return [] }
+        return try await queue.read { db in
+            try String.fetchAll(
+                db, sql: "SELECT json_extract(json, '$.title') FROM tasks WHERE status <> ? ORDER BY createdAt DESC LIMIT ?",
+                arguments: [TaskStatus.done.rawValue, limit]
+            )
+        }
+    }
+
     public func query(_ query: TaskQuery) async throws -> [TaskItem] {
         var clauses: [String] = []
         var arguments: [(any DatabaseValueConvertible)?] = []
