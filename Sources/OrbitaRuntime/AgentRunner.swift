@@ -8,6 +8,8 @@ import OrbitaStore
 public actor AgentRunner {
     /// Chamado depois de cada decisão gravada, com o pedido de aprovação se o portão criou um.
     public typealias DecisionHandler = @Sendable (Decision, ApprovalRequest?) async -> Void
+    /// Junta o que o prompt precisa além do evento: projetos, correções recentes, conversa anterior.
+    public typealias ContextProvider = @Sendable (AgentManifest, OrbitEvent) async -> PromptContext
 
     public private(set) var manifest: AgentManifest
     private var provider: (any LLMProvider)?
@@ -20,6 +22,7 @@ public actor AgentRunner {
     private let assembler: PromptAssembler
     private let now: @Sendable () -> Date
     private let onDecision: DecisionHandler
+    private let context: ContextProvider
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "agente")
 
@@ -32,6 +35,7 @@ public actor AgentRunner {
         gate: AutonomyGate,
         assembler: PromptAssembler,
         now: @escaping @Sendable () -> Date = { Date() },
+        context: @escaping ContextProvider = { _, _ in .empty },
         onDecision: @escaping DecisionHandler = { _, _ in }
     ) {
         self.manifest = manifest
@@ -43,6 +47,7 @@ public actor AgentRunner {
         self.assembler = assembler
         self.now = now
         self.onDecision = onDecision
+        self.context = context
     }
 
     /// Assina o barramento e consome a caixa de entrada até ela ser encerrada ou a tarefa cancelada.
@@ -115,7 +120,9 @@ public actor AgentRunner {
     ) async throws -> (Decision, [OrbitEvent]) {
         guard let provider else { throw ProviderError.unavailable(manifest.model.provider) }
 
-        let prompt = assembler.assemble(manifest: manifest, event: event, now: now())
+        let prompt = assembler.assemble(
+            manifest: manifest, event: event, context: await context(manifest, event), now: now()
+        )
         let request = CompletionRequest(
             model: manifest.model.model, system: prompt.system, user: prompt.user,
             schema: AgentOutput.jsonSchema
