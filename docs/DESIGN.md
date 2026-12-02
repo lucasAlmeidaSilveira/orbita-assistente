@@ -76,8 +76,9 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `Segmented` | Fundo `surfaceRaised`, item ativo `#15212D`. |
 | `VerdictTag` | Mono 10, raio 4, largura mínima 84: TAREFA (ciano), IGNORADA (cinza), URGENTE (âmbar), ATENÇÃO (`#8FE3EF`), PEDE VOCÊ (âmbar sobre `#2A2010`), ALERTA (verde), CORRIGIDA (violeta). |
 | `ApprovalCard` | Fundo `attentionBg`, borda `attentionBorder`, label mono âmbar, botão Aprovar âmbar + Recusar. |
-| `GapCard` | Igual ao ApprovalCard; marcadores ⟨…⟩ âmbar dentro do prompt. |
-| `PromptEditor` | Mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano. |
+| `GapCard` | Fundo `attentionCard`, borda `attentionBorder`, label mono âmbar "LACUNAS · 1 DE 2 RESOLVIDA", uma pergunta por bloco com `ChoiceChip`s e o campo "Outra resposta…"; divisória `#2A2010`. Marcadores ⟨…⟩ âmbar sobre `#2A2010` dentro do prompt. |
+| `PromptEditor` | `NSTextView` editável: mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano. ⌘C sem seleção copia o prompt inteiro. |
+| `Shimmer` | "◌ gerando prompt…": opacidade de 0.25 a 0.7 em 1.4 s, numa camada do Core Animation; parado (0.7) com Reduce Motion. |
 | `CommandBar` | Barra inferior 52 pt com estrela, campo, microfone; placeholder fala com o Lume. |
 
 ## Estados de agente

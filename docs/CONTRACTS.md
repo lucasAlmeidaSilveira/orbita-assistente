@@ -404,7 +404,13 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
 }
 ```
 
-**Andamento de uma tarefa de código.** Quem escreve prompts é o agente com `codePrompt` nas saídas (o Galileo); ele só é disparado por evento `task` com `needsCode` e enquanto houver tarefa de código aberta da mesma correlação.
+**Andamento de uma tarefa de código.** Quem escreve prompts é o agente com `codePrompt` nas saídas (o Galileo); ele só é disparado por evento `task` com `needsCode` quando o runtime sabe qual tarefa de código vai receber o prompt, e ela não está em `inProgress` nem `done`.
+
+**Qual tarefa recebe o prompt.** Nessa ordem:
+
+1. a primeira de `replaces` ("Gerar de novo", ou mover e mesclar já aprovados, que apontam tarefas de outras mensagens);
+2. a tarefa de onde o evento descende: o evento é saída de uma decisão (`Decision.outputs`) cuja entrada (`Decision.input`) foi o evento que criou a tarefa, e a tarefa tem o id dele. É o mesmo elo que liga a saída do Kepler à tarefa do Proxima;
+3. sem esse elo, a única tarefa de código aberta da correlação. Com mais de uma, nenhuma: o evento não vai ao agente.
 
 - Quando um evento `task` publicado vai para um desses agentes (ativo e com provedor), a tarefa passa a `generatingPrompt`.
 - Prompt publicado: ele é anexado à tarefa (`CodePromptPayload.taskID`), `version` sobe 1 a partir da anterior, `startInPlanMode` continua o que estava (padrão `true`) e a tarefa vai a `promptReady`. Tarefa em `inProgress` ou `done` recebe o prompt sem mudar de estado.
@@ -561,7 +567,7 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 - `answerGap`: troca direta, sem chamar o modelo. O marcador da lacuna é substituído pela resposta em todo o texto, a resposta (em uma linha) fica em `Gap.answer` e `version` sobe. Recusado com resposta vazia, lacuna já respondida ou prompt sendo gerado.
 - `regeneratePrompt`: a tarefa vai a `generatingPrompt` e um evento `task` do usuário (`emitter: .user`, `replaces: [id da tarefa]`, mesma correlação) é entregue direto aos agentes ativos que escrevem prompt, sem passar pelo consumidor de tarefas. O agente recebe as respostas já dadas (`respostas_das_lacunas`); a decisão passa pelos mesmos portões e fica no log.
 - `openInClaudeCode`: exige projeto com repositório que existe. O Helper grava o prompt (`0600`) e um script `.command` (`0700`) em `~/Library/Application Support/Orbita/handoff/` e o abre no Terminal. O script entra na pasta, lê o prompt do arquivo, apaga os dois e roda `claude "$prompt"`, com `--permission-mode plan` se `startInPlanMode`. O texto do prompt nunca entra no script. A tarefa vai a `inProgress`. Arquivos com mais de um dia saem na próxima abertura.
-- `updateTask`: a hora de conclusão é do runtime. Do prompt, a interface só muda o texto (`version` sobe quando ele muda) e `startInPlanMode`; lacunas e contexto continuam os do runtime, e uma tarefa sem prompt não ganha um. Durante `generatingPrompt`, editar o texto é recusado e o estado só sai de lá para `done`.
+- `updateTask`: a hora de conclusão é do runtime. Do prompt, a interface só muda o texto (`version` sobe quando ele muda) e `startInPlanMode`; lacunas e contexto continuam os do runtime, e uma tarefa sem prompt não ganha um. Durante `generatingPrompt`, editar o texto é recusado e o estado só sai de lá para `done`. Do andamento, a interface só conclui (`done`) e reabre (`open` numa tarefa `done`, que volta a `promptReady` se já tem prompt); `generatingPrompt`, `promptReady` e `inProgress` pedidos pela interface são ignorados.
 
 **Mensagens e retenção.** As mensagens do WhatsApp que passam no filtro ficam na tabela `messages`, separada de `events` (que é só de inserção): é a única parte do histórico que é apagada, pelo prazo de `PrivacySettings.retentionDays`, pelo teto de 20.000 mensagens e ao desconectar. A decisão continua no log depois disso, com `DecisionEntry.message == nil`. O texto é cortado em 4.000 caracteres.
 

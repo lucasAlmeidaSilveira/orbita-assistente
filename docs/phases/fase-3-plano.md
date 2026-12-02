@@ -4,7 +4,22 @@ Plano para `docs/phases/fase-3.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Plano escrito e as quatro dúvidas decididas por você. Implementação começando pela etapa 1.
+Etapas 1 a 8 feitas, cada uma no seu commit (`124189b` … `9325bff`); `Scripts/test.sh` passa com 326 testes. Falta o teste manual com mensagem real e o Terminal (roteiro no fim deste arquivo).
+
+A revisão com o `spec-reviewer` achou e já está corrigido (`9325bff`):
+- duas tarefas de código na mesma mensagem: o prompt da segunda ia para a primeira e a segunda ficava presa em "gerando prompt…". Agora o runtime segue o elo saída → decisão → evento de entrada (`DecisionStore.producing`) para achar a tarefa de cada saída do Kepler e de cada prompt do Galileo;
+- mover ou mesclar uma tarefa de código (já aprovado) não levava ao prompt: o Galileo agora escreve para a tarefa apontada em `replaces`;
+- a tela conseguia pôr a tarefa em `generatingPrompt` ou `promptReady` sem geração; agora só conclui e reabre, e reabrir com prompt volta a "prompt pronto";
+- "◌ gerando prompt…" na lista saía com a fonte errada; faltavam prévias de `RepositoryFields`, da folha de projeto e do `Shimmer`; valores soltos no editor; a folha guardava a stack velha ao trocar de pasta; o prompt ficava no disco se o Terminal não abrisse; a pasta `handoff` só ganhava `0700` ao ser criada;
+- um teste roda o script gerado com um `claude` falso: entra na pasta, o prompt chega inteiro como um argumento (com aspas, `$(…)` e crase) e os dois arquivos somem.
+
+Ficou para você decidir: **duplicata com confiança baixa.** Hoje o Kepler em `act` apaga a tarefa repetida mesmo com `confidence: low`, e corrigir decisão do Kepler está desligado nesta fase (decisão 15), então um engano não se desfaz pela tela. Opções: não apagar com confiança baixa (a tarefa fica e o log mostra o motivo), ou abrir um pedido em "Aguardando você".
+
+Onde a implementação saiu diferente do plano:
+- A revisão da carga inicial (Galileo, trajetória Kepler → Galileo, Kepler em `act`) entrou na etapa 4, não na 3: só faz sentido com o prompt do Galileo pronto.
+- "Configurar projeto Loja" abre uma folha só com repositório e stack, não o editor inteiro da tela do Proxima (decisão 14): o editor inteiro depende das conversas escutadas, que a tela de Tarefas não carrega. Nome, pessoas e sinais continuam na tela do Proxima, onde o editor ganhou os mesmos dois campos.
+- ⌘C (decisão 13) respeita seleção em qualquer campo da tela, não só no editor: com texto selecionado no campo "Outra resposta…", copia a seleção.
+- Na demonstração (`--demo`), as opções da primeira lacuna são respostas ("na pasta public/banners", "no Drive do cliente", "adiciono depois") e não as ações do design ("Escolher arquivo…", "Pedir à Ana"), por D4; a segunda lacuna responde "todo o Brasil" em vez de "Sim", porque a troca é direta (D2) e "Sim" não cabe no lugar do marcador.
 
 ## O que o código de hoje faz e o que isso muda no plano
 
@@ -148,3 +163,17 @@ Decidido: um campo "Outra resposta…" abaixo das pílulas, e instruir o Galileo
 - **`claude` fora do PATH do Terminal.** O script roda no shell de login; se o comando não existir, o Terminal mostra o erro e o prompt continua na tarefa. Entra no roteiro do teste manual.
 - **Editor com cores sobre `NSTextView`.** É a peça de interface mais arriscada da fase (seleção, desfazer, VoiceOver). Se travar, o plano B é texto simples editável com a prévia colorida ao lado, e eu aviso antes de trocar.
 - **Injeção por arquivo do repositório.** O `CLAUDE.md` de um projeto de terceiros é conteúdo externo. Fica em `<dados_nao_confiaveis>`, e a validação das 5 seções limita o que uma instrução plantada consegue mudar no prompt final.
+
+## Roteiro do teste manual
+
+Com o app empacotado (`Scripts/build-app.sh`), o WhatsApp conectado e a chave da Anthropic no Keychain.
+
+1. **Projeto com repositório.** Em Proxima → Projetos, edite (ou crie) um projeto, ponha você mesmo (ou uma conversa de teste) em "Pessoas" e escolha a pasta de um repositório real em "Escolher pasta…". Deixe a stack em branco e salve: o cartão volta e, reabrindo, a stack aparece detectada. Uma pasta que não existe mostra "A pasta “…” não existe." e não salva.
+2. **Mensagem real → tarefa no projeto.** De outra conta, numa conversa escutada que pertence ao projeto, mande um pedido de código ("consegue trocar o texto do botão de comprar da home pra ‘Finalizar pedido’?"). Em Tarefas, a tarefa aparece no projeto com `</> código` e, logo depois, "◌ gerando prompt…" pulsando (parado com Reduzir movimento ligado em Ajustes → Acessibilidade).
+3. **Prompt.** Quando vira "● prompt pronto", abra a tarefa: origem "criada por Proxima → Kepler → prompt por Galileo", andamento em "Prompt pronto", as 5 seções na ordem, o contexto usado com repositório, CLAUDE.md (se o projeto tiver) e stack. No Log, as três decisões aparecem.
+4. **Caixa geral e duplicata.** Mande um pedido de alguém que não está em nenhum projeto: cai na Caixa geral. Mande o mesmo pedido do passo 2 de novo: a tarefa repetida some e o Log mostra o Kepler com "ignorado" e o motivo.
+5. **Lacuna.** Se o prompt tiver lacuna, responda por uma pílula e outra por "Outra resposta…": o marcador ⟨…⟩ some do texto e a versão sobe (v2, v3). Edite o texto, clique fora: a versão sobe de novo. "Gerar de novo" volta a "◌ gerando prompt…" e traz uma versão nova que usa as respostas.
+6. **Copiar.** Sem nada selecionado, ⌘C e cole num editor: vem o prompt inteiro. Selecione um trecho no editor e ⌘C: vem só o trecho.
+7. **Terminal.** Com "Começar em modo plano" ligado, clique em "Abrir no Claude Code": o Terminal abre na pasta do repositório (confira com `pwd`) e o `claude` começa em modo plano com o prompt carregado; a tarefa passa a "Em implementação". Desligue o modo plano numa outra tarefa e repita: o `claude` abre sem o modo plano. Confira que `~/Library/Application Support/Orbita/handoff/` fica vazio depois que o `claude` começa.
+8. **`claude` fora do PATH.** Se o Terminal disser que o comando `claude` não foi encontrado, o script mostra o aviso e para; o prompt continua na tarefa para copiar. Corrija o PATH no `~/.zprofile` (o script roda no shell de login) e tente de novo.
+9. **Sem repositório.** Num projeto sem pasta, o botão "Abrir no Claude Code" fica desligado com "Configure o repositório do projeto “…”"; "Configurar projeto …" abre a folha, e depois de salvar o botão liga.
