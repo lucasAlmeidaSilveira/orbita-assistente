@@ -30,8 +30,15 @@ enum Route: String, CaseIterable, Identifiable {
 
     /// Telas que já existem nesta fase. As outras aparecem na navegação, desabilitadas.
     var isAvailable: Bool {
-        self == .sistema || self == .modelos
+        self == .sistema || self == .tarefas || self == .modelos
     }
+}
+
+/// Telas que abrem por cima do Sistema, sem item próprio na navegação.
+enum ShellDetail: Hashable, Sendable {
+    /// Configuração de um agente que escuta o WhatsApp.
+    case config(AgentID)
+    case log
 }
 
 /// A janela inteira: cabeçalho de 52 pt, navegação à esquerda e a tela escolhida.
@@ -39,27 +46,72 @@ struct AppShell: View {
     let model: SystemModel
     let providers: ProvidersModel
     @State private var route: Route
+    @State private var detail: ShellDetail?
+    @State private var tasks: TasksModel
+    @State private var log: DecisionLogModel
+    @State private var config: AgentConfigModel?
 
-    init(model: SystemModel, providers: ProvidersModel, route: Route = .sistema) {
+    init(model: SystemModel, providers: ProvidersModel, route: Route = .sistema, detail: ShellDetail? = nil) {
         self.model = model
         self.providers = providers
-        self._route = State(initialValue: route)
+        self._route = State(initialValue: detail == nil ? route : .sistema)
+        self._detail = State(initialValue: detail)
+        self._tasks = State(initialValue: TasksModel(client: model.client, hub: model.hub))
+        self._log = State(initialValue: DecisionLogModel(client: model.client, hub: model.hub))
+    }
+
+    private func planet(_ id: AgentID) -> String {
+        model.agents.first { $0.id == id }?.planet ?? id.rawValue.capitalized
+    }
+
+    private func openConfig(_ id: AgentID) {
+        guard let agent = model.agents.first(where: { $0.id == id }) else { return }
+        if config?.saved.id != id {
+            config?.stop()
+            config = AgentConfigModel(agent: agent, client: model.client, hub: model.hub)
+        }
+        route = .sistema
+        detail = .config(id)
+    }
+
+    private func openLog(agent: AgentID?, correlation: UUID? = nil) {
+        log.show(agent: agent, correlation: correlation)
+        route = .sistema
+        detail = .log
+    }
+
+    @ViewBuilder private var screen: some View {
+        switch (detail, route) {
+        case (.config(let id), _):
+            if let config, config.saved.id == id {
+                AgentConfigScreen(model: config, onBack: { detail = nil }, onLog: { openLog(agent: id) })
+            } else {
+                // Aberta pela linha de comando antes de o sistema chegar: espera o agente existir.
+                Color.clear.task(id: model.agents.count) { openConfig(id) }
+            }
+        case (.log, _):
+            DecisionLogScreen(model: log, agents: model.agents)
+        case (nil, .modelos):
+            ModelsScreen(model: providers)
+        case (nil, .tarefas):
+            TasksScreen(model: tasks, agentName: planet) { task in
+                openLog(agent: task.origin.agents.first, correlation: task.correlationID)
+            }
+        case (nil, _):
+            SystemScreen(model: model, onConfigure: openConfig) { openLog(agent: $0) }
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HeaderBar(statusLine: model.statusLine, isOnline: model.connection == .connected)
             HStack(spacing: 0) {
-                Sidebar(route: $route, pendingCount: model.snapshot.pendingApprovals.count, isOnline: model.connection == .connected)
-                Group {
-                    switch route {
-                    case .modelos:
-                        ModelsScreen(model: providers)
-                    default:
-                        SystemScreen(model: model)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Sidebar(
+                    route: Binding(get: { route }, set: { route = $0; detail = nil }),
+                    pendingCount: model.snapshot.pendingApprovals.count, taskCount: tasks.openCount,
+                    isOnline: model.connection == .connected
+                )
+                screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(minWidth: Tokens.Size.windowMin.width, minHeight: Tokens.Size.windowMin.height)
@@ -68,6 +120,10 @@ struct AppShell: View {
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .foregroundStyle(Tokens.Colors.textPrimary)
+        // A contagem da navegação precisa das tarefas antes de a tela delas abrir.
+        .task(id: model.connection == .connected) {
+            if model.connection == .connected { tasks.start() }
+        }
     }
 }
 
@@ -143,12 +199,16 @@ struct HeaderBar: View {
 struct Sidebar: View {
     @Binding var route: Route
     let pendingCount: Int
+    var taskCount = 0
     let isOnline: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s4) {
             ForEach(Route.allCases) { item in
-                NavItem(item: item, isSelected: route == item, badge: item == .aguardando ? pendingCount : 0) {
+                NavItem(
+                    item: item, isSelected: route == item, badge: item == .aguardando ? pendingCount : 0,
+                    count: item == .tarefas ? taskCount : 0
+                ) {
                     route = item
                 }
             }
@@ -194,6 +254,7 @@ private struct NavItem: View {
     let item: Route
     let isSelected: Bool
     let badge: Int
+    var count = 0
     let action: () -> Void
 
     var body: some View {
@@ -209,6 +270,9 @@ private struct NavItem: View {
                 .frame(width: Tokens.Size.navIcon, height: Tokens.Size.navIcon)
                 Text(item.title).font(isSelected ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
                 Spacer(minLength: 0)
+                if count > 0 {
+                    Text("\(count)").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+                }
                 if badge > 0 {
                     Text("\(badge)")
                         .font(Tokens.Fonts.badge)
@@ -228,7 +292,7 @@ private struct NavItem: View {
         .disabled(!item.isAvailable)
         .opacity(item.isAvailable ? 1 : Tokens.Opacity.disabled)
         .help(item.isAvailable ? item.title : "\(item.title) chega numa próxima fase")
-        .accessibilityLabel(badge > 0 ? "\(item.title), \(badge) pendentes" : item.title)
+        .accessibilityLabel(badge > 0 ? "\(item.title), \(badge) pendentes" : count > 0 ? "\(item.title), \(count) abertas" : item.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -8,8 +8,11 @@ import OrbitaCore
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
 ///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
-///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda)
-///     Orbita --screen=modelos            abre em outra tela
+///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
+///                                        pode repetir: os cliques acontecem na ordem
+///     Orbita --screen=modelos            abre em outra tela (tarefas, modelos, log, config:<id do agente>)
+///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
+///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras)
 ///     Orbita --still                     sem animações em ciclo
 ///
 /// Os valores vão colados com `=`: um argumento solto seria lido pelo AppKit como arquivo
@@ -20,8 +23,13 @@ struct LaunchOptions: Sendable {
     var snapshot: URL?
     var select: AgentID?
     var toggle: AgentID?
-    var click: CGPoint?
+    var clicks: [CGPoint] = []
+    var click: CGPoint? { clicks.first }
     var route = Route.sistema
+    var detail: ShellDetail?
+    var size: CGSize?
+    /// Seção da tela de configuração a mostrar no topo (conexao, quem, projetos, regras, privacidade).
+    var scroll: String?
 
     static let current = LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst()))
 
@@ -37,8 +45,15 @@ struct LaunchOptions: Sendable {
             case ("--toggle", let id?): toggle = AgentID(id)
             case ("--click", let point?):
                 let numbers = point.split(separator: ",").compactMap { Double($0) }
-                if numbers.count == 2 { click = CGPoint(x: numbers[0], y: numbers[1]) }
+                if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
+            case ("--screen", "log"?): detail = .log
+            case ("--screen", let name?) where name.hasPrefix("config:"):
+                detail = .config(AgentID(String(name.dropFirst("config:".count))))
             case ("--screen", let name?): route = Route(rawValue: name) ?? .sistema
+            case ("--scroll", let name?): scroll = name
+            case ("--size", let text?):
+                let numbers = text.split(separator: "x").compactMap { Double($0) }
+                if numbers.count == 2 { size = CGSize(width: numbers[0], height: numbers[1]) }
             default: break
             }
         }
@@ -51,6 +66,9 @@ enum SnapshotRunner {
     static func run(_ options: LaunchOptions, model: SystemModel) async {
         guard let destination = options.snapshot else { return }
         await wait(seconds: 15) { model.connection == .connected }
+        if let size = options.size, let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) {
+            window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
+        }
 
         if let agent = options.select { model.selection = agent }
         if let agent = options.toggle, let manifest = model.agents.first(where: { $0.id == agent }) {
@@ -58,10 +76,15 @@ enum SnapshotRunner {
             await model.setEnabled(agent, !manifest.isEnabled)
             await wait(seconds: 5) { model.status(of: agent) != before }
         }
-        if let point = options.click {
+        if !options.clicks.isEmpty {
+            // As telas carregam os próprios dados depois de conectar: espera o alvo existir.
+            try? await Task.sleep(for: .milliseconds(600))
+        }
+        for point in options.clicks {
             let before = model.snapshot
             click(at: point)
-            await wait(seconds: 5) { model.snapshot != before }
+            // Um clique que muda o sistema é esperado; os outros só mudam a tela.
+            await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { model.snapshot != before }
         }
         // Deixa a janela assentar (fontes, decisões recentes, botões de janela).
         try? await Task.sleep(for: .milliseconds(900))

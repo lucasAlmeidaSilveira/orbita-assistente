@@ -1,0 +1,562 @@
+import Foundation
+import Testing
+import OrbitaCore
+import OrbitaDesign
+@testable import Orbita
+
+private let ana: ContactID = "5511900000001@s.whatsapp.net"
+private let thiago: ContactID = "5511900000002@s.whatsapp.net"
+private let marina: ContactID = "5511900000003@s.whatsapp.net"
+private let producao: ContactID = "120363000000000001@g.us"
+private let vip: ContactID = "120363000000000002@g.us"
+
+@MainActor
+private func manifest(_ id: AgentID, in client: DemoRuntimeClient) async -> AgentManifest? {
+    guard case .snapshot(let snapshot) = await client.send(.snapshot) else { return nil }
+    return snapshot.agents.first { $0.id == id }
+}
+
+@MainActor
+@Suite("AgentConfigModel")
+struct AgentConfigModelTests {
+    private func loaded(_ sample: DemoSystem = .design, hub: UpdateHub? = nil) async -> (AgentConfigModel, DemoRuntimeClient) {
+        let client = DemoRuntimeClient(sample: sample)
+        let model = AgentConfigModel(agent: sample.agents[0], client: client, hub: hub, previewDelay: .milliseconds(10))
+        await model.load()
+        return (model, client)
+    }
+
+    @Test("Carrega conexão, conversas, projetos, privacidade e a prévia de hoje")
+    func loads() async {
+        let (model, _) = await loaded()
+        #expect(model.status.state == .connected)
+        #expect(model.maskedNumber == "+55 11 •••• ••42")
+        #expect(model.listeningCount == 4)
+        #expect(model.contacts.map(\.name) == ["Ana", "Grupo Produção", "Clientes VIP", "Thiago", "Família"])
+        #expect(model.sendersLabel(of: producao) == "Só Thiago e Ana")
+        #expect(model.sendersLabel(of: vip) == "Tudo")
+        #expect(model.project(of: ana)?.name == "Loja")
+        #expect(model.projects.map(\.name) == ["Loja", "Site novo"])
+        #expect(model.retentionDays == 7)
+        #expect(model.preview.count == 5)
+        #expect(model.previewTasks == 3)
+        #expect(model.previewIgnored == 2)
+        #expect(!model.hasChanges)
+
+        model.tab = .people
+        #expect(model.contacts.map(\.name) == ["Ana", "Thiago", "Marina", "Carlos (fornecedor)"])
+        model.tab = .blocked
+        #expect(model.contacts.map(\.name) == ["Família"])
+        model.tab = .groups
+        model.search = "vip"
+        #expect(model.contacts.map(\.name) == ["Clientes VIP"])
+    }
+
+    @Test("Mudar uma regra muda a prévia sem gravar nada; descartar volta ao que estava")
+    func previewFollowsTheDraft() async throws {
+        let (model, client) = await loaded()
+        let rule = try #require(model.rules(.ignore).first { $0.text == "O pedido é para outra pessoa" })
+
+        model.removeRule(rule.id)
+        #expect(model.changeCount == 1)
+        await eventually { model.previewTasks == 4 }
+        #expect(model.previewIgnored == 1)
+        // Nada foi gravado: o agente no runtime continua com as seis regras.
+        #expect(await manifest(proxima, in: client)?.rules.count == 6)
+
+        model.sensitivity = .conservative
+        #expect(model.changeCount == 2)
+        await eventually { model.preview.contains { $0.detail == "sem pedido explícito" } }
+
+        model.discard()
+        #expect(!model.hasChanges)
+        #expect(model.sensitivity == .balanced)
+        await eventually { model.previewTasks == 3 && model.previewIgnored == 2 }
+        #expect(await manifest(proxima, in: client)?.rules.count == 6)
+    }
+
+    @Test("Salvar grava manifesto, projetos e privacidade de uma vez")
+    func saves() async throws {
+        let (model, client) = await loaded()
+        model.addRule("  Áudios do Thiago sempre viram tarefa  ", kind: .create)
+        model.addRule("   ", kind: .create)
+        model.sensitivity = .attentive
+        model.retentionDays = 3
+        model.saveProject(Project(name: "Eventos", people: [thiago], signals: ["feira"]))
+        let loja = try #require(model.projects.first { $0.name == "Loja" })
+        model.removeProject(loja.id)
+        #expect(model.changeCount == 5)
+
+        await model.save()
+        #expect(model.notice == nil)
+        #expect(!model.hasChanges)
+
+        let stored = try #require(await manifest(proxima, in: client))
+        #expect(stored.rules.map(\.text).last == "Áudios do Thiago sempre viram tarefa")
+        #expect(stored.rules.count == 7)
+        #expect(stored.sensitivity == .attentive)
+        guard case .projects(let projects) = await client.send(.projects) else { Issue.record("sem projetos"); return }
+        #expect(projects.map(\.name) == ["Site novo", "Eventos"])
+        guard case .privacy(let privacy) = await client.send(.privacy) else { Issue.record("sem privacidade"); return }
+        #expect(privacy.retentionDays == 3)
+        #expect(!privacy.transcribeAudio)
+    }
+
+    @Test("Editar regra: texto vazio remove, texto igual não conta como alteração")
+    func editsRules() async throws {
+        let (model, _) = await loaded()
+        let rule = try #require(model.rules(.create).first)
+        model.updateRule(rule.id, text: rule.text)
+        #expect(!model.hasChanges)
+        model.updateRule(rule.id, text: "Alguém me pede algo, com ou sem prazo")
+        #expect(model.changeCount == 1)
+        #expect(model.rules(.create).first?.text == "Alguém me pede algo, com ou sem prazo")
+        model.updateRule(rule.id, text: " ")
+        #expect(model.rules(.create).count == 2)
+    }
+
+    @Test("Escutar, escolher pessoas do grupo e bloquear mexem só no rascunho")
+    func listening() async {
+        let (model, client) = await loaded()
+        model.setListening(marina, true)
+        #expect(model.isListening(marina))
+        #expect(model.listeningCount == 5)
+
+        model.setSenders(of: producao, nil)
+        #expect(model.sendersLabel(of: producao) == "Tudo")
+        model.toggleSender(thiago, in: producao)
+        #expect(model.sendersLabel(of: producao) == "Só Thiago")
+        model.toggleSender(thiago, in: producao)
+        #expect(model.senders(of: producao) == nil)
+
+        // Bloquear tira da escuta, apaga a lista de pessoas e some com as mensagens da prévia.
+        model.setBlocked(vip, true)
+        #expect(model.isBlocked(vip))
+        #expect(!model.isListening(vip))
+        #expect(model.draft.filters.contains(.never(vip)))
+        #expect(!model.draft.filters.contains(.chat(vip)))
+        await eventually { !model.preview.contains { $0.message.chat == vip } }
+
+        model.setBlocked(vip, false)
+        #expect(!model.isBlocked(vip))
+        #expect(!model.isListening(vip))
+
+        model.setListening(producao, false)
+        #expect(model.senders(of: producao) == nil)
+        #expect(await manifest(proxima, in: client)?.filters.count == 6)
+    }
+
+    @Test("Desconectado: mostra quem está no manifesto pelo identificador e conecta pelo QR")
+    func disconnected() async {
+        var sample = DemoSystem.design
+        sample.whatsapp = WhatsAppStatus(state: .disconnected)
+        let (model, _) = await loaded(sample)
+        #expect(model.maskedNumber == nil)
+        #expect(model.preview.isEmpty)
+        #expect(model.contacts.map(\.name) == ["+5511900000001", "Grupo sem nome", "Grupo sem nome", "+5511900000002", "Grupo sem nome"])
+
+        await model.connect()
+        #expect(model.status.state == .waitingForQR)
+        #expect(model.status.qrCode != nil)
+        #expect(model.connectionMessage == nil)
+
+        await model.disconnect()
+        #expect(model.status.state == .disconnected)
+    }
+
+    @Test("Regra criada por fora entra na tela; com rascunho aberto, o rascunho fica")
+    func followsOutsideChanges() async {
+        let hub = UpdateHub()
+        let (model, _) = await loaded(hub: hub)
+        model.start()
+        defer { model.stop() }
+        try? await Task.sleep(for: .milliseconds(50))
+
+        var changed = model.saved
+        changed.rules.append(Rule(kind: .create, text: "Menção a mim é comigo", origin: .correction(UUID())))
+        hub.send(.snapshot(SystemSnapshot(agents: [changed], trajectories: [], agentStatus: [:], pendingApprovals: [])))
+        await eventually { model.saved.rules.count == 7 }
+        #expect(model.draft.rules.count == 7)
+        #expect(!model.hasChanges)
+
+        model.addRule("Outra regra minha", kind: .ignore)
+        changed.rules.removeLast()
+        hub.send(.snapshot(SystemSnapshot(agents: [changed], trajectories: [], agentStatus: [:], pendingApprovals: [])))
+        await eventually { model.saved.rules.count == 6 }
+        #expect(model.draft.rules.map(\.text).last == "Outra regra minha")
+        #expect(model.hasChanges)
+    }
+
+    @Test("Sem Helper a tela diz o motivo ao conectar e ao salvar")
+    func dead() async {
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: DeadRuntimeClient(), previewDelay: .milliseconds(10))
+        await model.load()
+        #expect(model.previewState == .failed("O Helper do Órbita não respondeu."))
+        await model.connect()
+        #expect(model.connectionMessage == "O Helper do Órbita não respondeu.")
+        model.addRule("Qualquer", kind: .create)
+        await model.save()
+        #expect(model.notice == "O Helper do Órbita não respondeu.")
+        #expect(model.hasChanges)
+    }
+
+    @Test("Tempo desde a sincronização em poucas letras")
+    func elapsed() {
+        let now = Date(timeIntervalSince1970: 1_796_212_800)
+        #expect(AgentConfigModel.elapsed(since: now.addingTimeInterval(-12), now: now) == "há 12 s")
+        #expect(AgentConfigModel.elapsed(since: now.addingTimeInterval(-185), now: now) == "há 3 min")
+        #expect(AgentConfigModel.elapsed(since: now.addingTimeInterval(-7_300), now: now) == "há 2 h")
+        #expect(AgentConfigModel.elapsed(since: now.addingTimeInterval(-200_000), now: now) == "há 2 d")
+        #expect(AgentConfigModel.elapsed(since: now.addingTimeInterval(30), now: now) == "há 0 s")
+    }
+}
+
+@MainActor
+@Suite("TasksModel")
+struct TasksModelTests {
+    @Test("Agrupa por projeto, com a Caixa geral por último, e filtra por aba")
+    func groups() async {
+        let model = TasksModel(client: DemoRuntimeClient())
+        await model.load()
+        #expect(model.summary == "7 abertas · 3 com código")
+        #expect(model.groups.map(\.title) == ["Loja", "Site novo", "Caixa geral"])
+        #expect(model.groups.map(\.tasks.count) == [4, 2, 1])
+        #expect(model.selected?.title == "Trocar banner da home e mostrar frete grátis acima de R$ 199")
+        #expect(model.selected.flatMap(model.project(of:))?.name == "Loja")
+
+        model.tab = .code
+        #expect(model.groups.map(\.tasks.count) == [1, 2])
+        model.tab = .done
+        #expect(model.groups.isEmpty)
+    }
+
+    @Test("Concluir tira das abertas e põe nas feitas; reabrir desfaz")
+    func done() async throws {
+        let model = TasksModel(client: DemoRuntimeClient())
+        await model.load()
+        let task = try #require(model.selected)
+
+        await model.setDone(task, true)
+        #expect(model.notice == nil)
+        #expect(model.openCount == 6)
+        await model.load()
+        model.tab = .done
+        let finished = try #require(model.groups.first?.tasks.first)
+        #expect(finished.id == task.id)
+        #expect(finished.completedAt != nil)
+
+        await model.setDone(finished, false)
+        await model.load()
+        #expect(model.openCount == 7)
+        #expect(model.tasks.first { $0.id == task.id }?.completedAt == nil)
+    }
+
+    @Test("Avisos do Helper criam, trocam e removem tarefas na lista")
+    func updates() async throws {
+        let hub = UpdateHub()
+        let model = TasksModel(client: DemoRuntimeClient(), hub: hub)
+        model.start()
+        await eventually { model.tasks.count == 7 && model.selection != nil }
+        let first = try #require(model.selection)
+
+        hub.send(.taskChanged(TaskItem(title: "Nova do WhatsApp")))
+        await eventually { model.tasks.count == 8 }
+        #expect(model.groups.last?.tasks.first?.title == "Nova do WhatsApp")
+
+        hub.send(.taskRemoved(first))
+        await eventually { model.tasks.count == 7 }
+        #expect(model.selection == nil)
+
+        hub.send(.projectsChanged([]))
+        await eventually { model.groups.map(\.title) == ["Caixa geral"] }
+        #expect(model.groups.first?.tasks.count == 7)
+    }
+
+    @Test("Sem Helper a lista fica vazia e diz o motivo")
+    func dead() async {
+        let model = TasksModel(client: DeadRuntimeClient())
+        await model.load()
+        #expect(model.tasks.isEmpty)
+        #expect(model.notice == "O Helper do Órbita não respondeu.")
+    }
+}
+
+@MainActor
+@Suite("DecisionLogModel")
+struct DecisionLogModelTests {
+    private func loaded(_ sample: DemoSystem = .design) async -> (DecisionLogModel, DemoRuntimeClient) {
+        let client = DemoRuntimeClient(sample: sample)
+        let model = DecisionLogModel(client: client)
+        await model.load()
+        return (model, client)
+    }
+
+    /// Seleciona a decisão "@Lucas consegue ver isso hoje?" (ignorada) e espera o detalhe.
+    private func mention(_ model: DecisionLogModel) async throws -> DecisionEntry {
+        let entry = try #require(model.entries.first { $0.message?.mentionsMe == true })
+        model.selection = entry.id
+        await eventually { model.detail?.entry.id == entry.id }
+        return entry
+    }
+
+    @Test("Carrega o log por dia, com o resumo de hoje e o detalhe da primeira decisão")
+    func loads() async {
+        let (model, _) = await loaded()
+        #expect(model.entries.count == 9)
+        #expect(model.summary == "Hoje: 8 decisões · 5 ações")
+        #expect(model.sections.map(\.title) == ["HOJE", "ONTEM"])
+        #expect(model.sections.map(\.entries.count) == [8, 1])
+        #expect(model.selection == model.entries.first?.id)
+        await eventually { model.detail?.entry.id == model.entries.first?.id }
+        #expect(model.detail?.rules.map(\.sentence) == ["Ignorar quando o pedido é para outra pessoa"])
+    }
+
+    @Test("Filtros por agente, veredito, confiança, corrigidas e busca")
+    func filters() async {
+        let (model, _) = await loaded()
+        model.quick = .ignored
+        await eventually { model.entries.count == 3 }
+        #expect(model.entries.allSatisfy { $0.decision.verdict == .ignored })
+
+        model.quick = .lowConfidence
+        await eventually { model.entries.count == 3 && model.entries.allSatisfy { $0.decision.confidence == .medium } }
+
+        model.quick = .corrected
+        await eventually { model.entries.count == 1 }
+        #expect(model.entries.first?.isCorrected == true)
+
+        model.quick = .actions
+        await eventually { model.entries.count == 6 }
+
+        model.quick = nil
+        model.agentFilter = AgentID("janssen")
+        await eventually { model.entries.map(\.decision.verdict) == [.alert] }
+
+        model.agentFilter = nil
+        model.search = "1043"
+        await eventually { model.entries.count == 1 && model.entries.first?.message?.senderName == "Marina" }
+        // O resumo do dia não muda com o filtro.
+        #expect(model.summary == "Hoje: 8 decisões · 5 ações")
+    }
+
+    @Test("Corrigir para tarefa com a regra ligada: grava a correção, cria a regra e a tarefa")
+    func correctsWithRule() async throws {
+        let (model, client) = await loaded()
+        let entry = try await mention(model)
+        #expect(model.choices(for: entry.decision) == [.task, .confirm, .right])
+        #expect(!model.canApply)
+
+        model.choice = .task
+        #expect(!model.canApply)
+        await eventually { model.proposalState == .ready }
+        #expect(model.ruleText == "Mensagens que me mencionam (@Lucas) nunca contam como pedido para outra pessoa.")
+        #expect(model.proposal?.similar.count == 2)
+        #expect(model.projectName == "Site novo")
+
+        model.taskTitle = "Revisar arte nova do cliente"
+        model.projectName = "Loja"
+        model.due = .today
+        #expect(model.placement == "Loja · hoje")
+        model.reason = "Quando me marcam com @, é comigo."
+        #expect(model.canApply)
+        // Aplica com a proposta que está na tela, sem esperar a regra nova que o motivo pediria.
+        await model.applyCorrection()
+        #expect(model.notice == nil)
+        #expect(model.choice == nil)
+
+        let corrected = try #require(model.entries.first { $0.id == entry.id })
+        #expect(corrected.isCorrected)
+        #expect(corrected.correction?.expected == .task)
+        #expect(corrected.correction?.reason == "Quando me marcam com @, é comigo.")
+        #expect(corrected.correction?.reprocessSimilar == true)
+        #expect(corrected.decision == entry.decision)
+
+        // A regra passa a aparecer nas regras do Proxima, marcada como vinda da correção.
+        let rule = try #require(await manifest(proxima, in: client)?.rules.last)
+        #expect(rule.text == "Mensagens que me mencionam (@Lucas) nunca contam como pedido para outra pessoa.")
+        #expect(rule.origin == .correction(entry.id))
+        #expect(corrected.correction?.createdRule == rule.id)
+
+        guard case .tasks(let tasks) = await client.send(.tasks(TaskQuery())) else { Issue.record("sem tarefas"); return }
+        let task = try #require(tasks.first { $0.title == "Revisar arte nova do cliente" })
+        #expect(task.due != nil)
+        #expect(task.origin.senderName == "Thiago")
+        #expect(model.summary == "Hoje: 8 decisões · 5 ações · 1 corrigida")
+    }
+
+    @Test("Com o toggle desligado a correção é gravada sem criar regra")
+    func correctsWithoutRule() async throws {
+        let (model, client) = await loaded()
+        let entry = try await mention(model)
+        model.choice = .confirm
+        await eventually { model.proposalState == .ready }
+        model.taskTitle = "Ver a arte"
+        model.makesRule = false
+        await model.applyCorrection()
+
+        let corrected = try #require(model.entries.first { $0.id == entry.id })
+        #expect(corrected.correction?.expected == .needsApproval)
+        #expect(corrected.correction?.createdRule == nil)
+        #expect(corrected.correction?.reprocessSimilar == false)
+        #expect(await manifest(proxima, in: client)?.rules.count == 6)
+    }
+
+    @Test("“Estava certo” grava a confirmação e não propõe regra")
+    func confirmsRight() async throws {
+        let (model, client) = await loaded()
+        let entry = try await mention(model)
+        model.choice = .right
+        #expect(model.proposalState == .none)
+        #expect(model.canApply)
+        await model.applyCorrection()
+
+        let confirmed = try #require(model.entries.first { $0.id == entry.id })
+        #expect(confirmed.correction?.expected == .ignored)
+        #expect(!confirmed.isCorrected)
+        #expect(await manifest(proxima, in: client)?.rules.count == 6)
+    }
+
+    @Test("Sem modelo para propor, o motivo escrito vira a regra")
+    func reasonBecomesTheRule() async throws {
+        var sample = DemoSystem.design
+        sample.proposal = nil
+        let (model, client) = await loaded(sample)
+        let entry = try #require(model.entries.first { $0.decision.verdict == .task })
+        model.selection = entry.id
+        await eventually { model.detail?.entry.id == entry.id }
+        #expect(model.choices(for: entry.decision) == [.ignore, .confirm, .right])
+
+        model.choice = .ignore
+        await eventually {
+            model.proposalState == .unavailable("Não deu para propor uma regra agora. Escreva o motivo da correção para ele virar a regra.")
+        }
+        #expect(model.canApply)
+
+        model.reason = "Recado de staging não é pedido"
+        await eventually { model.proposalState == .ready }
+        #expect(model.ruleText == "Recado de staging não é pedido")
+        #expect(model.proposal?.rule.kind == .ignore)
+        await model.applyCorrection()
+        #expect(await manifest(proxima, in: client)?.rules.last?.text == "Recado de staging não é pedido")
+    }
+
+    @Test("Trocar de decisão ou cancelar limpa o formulário")
+    func resets() async throws {
+        let (model, _) = await loaded()
+        _ = try await mention(model)
+        model.choice = .task
+        model.taskTitle = "Algo"
+        model.reason = "porque sim"
+        model.cancelCorrection()
+        #expect(model.choice == nil)
+        #expect(model.taskTitle.isEmpty)
+        #expect(model.reason.isEmpty)
+        #expect(model.proposalState == .none)
+
+        model.choice = .task
+        model.taskTitle = "Algo"
+        model.selection = model.entries.first?.id
+        #expect(model.choice == nil)
+        #expect(model.taskTitle.isEmpty)
+    }
+
+    @Test("“Ver no log” de uma tarefa abre no agente e na decisão que a criou")
+    func showsTheDecisionOfATask() async throws {
+        let (model, client) = await loaded()
+        guard case .tasks(let tasks) = await client.send(.tasks(TaskQuery())) else { Issue.record("sem tarefas"); return }
+        let task = try #require(tasks.first { $0.title == "Enviar orçamento revisado" })
+
+        model.quick = .ignored
+        model.show(agent: proxima, correlation: task.correlationID)
+        await eventually { model.detail?.entry.decision.correlationID == task.correlationID }
+        #expect(model.quick == nil)
+        #expect(model.agentFilter == proxima)
+        #expect(model.entries.allSatisfy { $0.decision.agent == proxima })
+        #expect(model.detail?.entry.message?.text == "Consegue me mandar o orçamento revisado até amanhã?")
+    }
+
+    @Test("Sem Helper o log fica vazio e diz o motivo")
+    func dead() async {
+        let model = DecisionLogModel(client: DeadRuntimeClient())
+        await model.load()
+        #expect(model.entries.isEmpty)
+        #expect(model.notice == "O Helper do Órbita não respondeu.")
+        #expect(model.detail == nil)
+    }
+}
+
+@MainActor
+@Suite("Navegação e apresentação da fase 2")
+struct Phase2PresentationTests {
+    @Test("O repartidor entrega cada aviso a todas as telas que ouvem")
+    func hub() async {
+        let hub = UpdateHub()
+        var first = hub.stream().makeAsyncIterator()
+        var second = hub.stream().makeAsyncIterator()
+        let id = UUID()
+        hub.send(.taskRemoved(id))
+        for update in [await first.next(), await second.next()] {
+            guard case .taskRemoved(let received)? = update else { Issue.record("aviso errado"); continue }
+            #expect(received == id)
+        }
+    }
+
+    @Test("O SystemModel repassa os avisos do Helper para as outras telas")
+    func systemModelFeedsTheHub() async throws {
+        let client = DemoRuntimeClient()
+        let model = SystemModel(client: client, retryDelay: .milliseconds(20))
+        let tasks = TasksModel(client: client, hub: model.hub)
+        model.start()
+        tasks.start()
+        await eventually { model.connection == .connected && tasks.tasks.count == 7 }
+
+        // Uma tarefa concluída por outra tela chega aqui pelo aviso, com a hora de conclusão.
+        let other = TasksModel(client: client)
+        await other.load()
+        await other.setDone(try #require(other.tasks.first), true)
+        await eventually { tasks.tasks.contains { $0.completedAt != nil } }
+        model.stop()
+    }
+
+    @Test("Opções de captura das telas novas")
+    func launchOptions() {
+        let log = LaunchOptions(arguments: ["--screen=log", "--click=10,20", "--click=30,40", "--size=1412x2000"])
+        #expect(log.detail == .log)
+        #expect(log.route == .sistema)
+        #expect(log.clicks == [CGPoint(x: 10, y: 20), CGPoint(x: 30, y: 40)])
+        #expect(log.size == CGSize(width: 1412, height: 2000))
+
+        let config = LaunchOptions(arguments: ["--screen=config:proxima", "--scroll=regras"])
+        #expect(config.detail == .config(proxima))
+        #expect(config.scroll == "regras")
+        #expect(LaunchOptions(arguments: ["--screen=tarefas"]).route == .tarefas)
+        #expect(LaunchOptions(arguments: ["--screen=tarefas"]).detail == nil)
+        #expect(Route.tarefas.isAvailable)
+        #expect(!Route.fontes.isAvailable)
+    }
+
+    @Test("Etiquetas, iniciais e regra por extenso")
+    func presentation() {
+        #expect(Verdict.task.tagStyle() == .task)
+        #expect(Verdict.ignored.tagStyle() == .ignored)
+        #expect(Verdict.ignored.tagStyle(isCorrected: true) == .corrected)
+        #expect(Verdict.alert.tagStyle(urgency: .urgent) == .urgent)
+        #expect(Verdict.alert.tagStyle(urgency: .attention) == .attention)
+        #expect(Verdict.alert.tagStyle() == .alert)
+        #expect(Verdict.needsApproval.tagStyle() == .asksYou)
+        #expect(Verdict.failed.tagStyle().title == "FALHOU")
+        #expect(VerdictTag.Style.asksYou.title == "PEDE VOCÊ")
+
+        #expect(ContactAvatar.initials(of: "Ana", isGroup: false) == "A")
+        #expect(ContactAvatar.initials(of: "Grupo Produção", isGroup: true) == "GP")
+        #expect(ContactAvatar.initials(of: "Clientes VIP", isGroup: true) == "VIP")
+        #expect(ContactAvatar.initials(of: "  ", isGroup: false) == "?")
+
+        #expect(Rule(kind: .ignore, text: "O pedido é para outra pessoa").sentence == "Ignorar quando o pedido é para outra pessoa")
+        #expect(Rule(kind: .create, text: "Há um prazo.").sentence == "Criar tarefa quando há um prazo")
+        #expect(Rule(kind: .condition, text: "RAM passa de 85%").sentence == "Pedir confirmação quando RAM passa de 85%")
+        #expect(Sensitivity.balanced.hint == "Na dúvida, pergunta antes de criar.")
+        #expect(Verdict.ignored.headline(planet: "Proxima") == "Proxima ignorou uma mensagem")
+        #expect(QRCodeView.render("2@abc,def") != nil)
+    }
+}

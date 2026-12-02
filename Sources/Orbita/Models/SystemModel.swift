@@ -2,6 +2,27 @@ import Foundation
 import Observation
 import OrbitaCore
 
+/// Reparte os avisos do Helper entre as telas. Há uma assinatura só (a do `SystemModel`);
+/// as outras telas ouvem daqui.
+@MainActor
+final class UpdateHub {
+    private var sinks: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
+
+    func stream() -> AsyncStream<RuntimeUpdate> {
+        let id = UUID()
+        let (stream, sink) = AsyncStream.makeStream(of: RuntimeUpdate.self, bufferingPolicy: .bufferingNewest(200))
+        sinks[id] = sink
+        sink.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.sinks[id] = nil }
+        }
+        return stream
+    }
+
+    func send(_ update: RuntimeUpdate) {
+        sinks.values.forEach { $0.yield(update) }
+    }
+}
+
 /// Estado da tela Sistema: os agentes, a conexão com o Helper, o planeta selecionado
 /// e as ações do inspetor. Tudo que muda passa pelo Helper e volta por aviso.
 @Observable
@@ -30,7 +51,9 @@ final class SystemModel {
         }
     }
 
-    @ObservationIgnored private let client: any RuntimeClient
+    /// Avisos do Helper para as outras telas (configuração, tarefas, log).
+    @ObservationIgnored let hub = UpdateHub()
+    @ObservationIgnored let client: any RuntimeClient
     @ObservationIgnored private let registerHelper: @MainActor () -> String?
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -150,6 +173,7 @@ final class SystemModel {
     }
 
     private func apply(_ update: RuntimeUpdate) {
+        hub.send(update)
         switch update {
         case .snapshot(let fresh):
             adopt(fresh)

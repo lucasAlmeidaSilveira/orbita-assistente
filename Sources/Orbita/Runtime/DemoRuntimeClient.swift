@@ -3,13 +3,21 @@ import OrbitaCore
 
 /// Runtime de mentira, em memória, com o sistema desenhado em `Orbital.dc.html`.
 /// Serve às prévias, aos testes dos modelos de tela e ao modo `--demo` (comparar com o design).
-/// Atende só o que a fase 1 usa; nada aqui chega perto do Helper de verdade.
+/// Atende o que as telas das fases 1 e 2 usam; nada aqui chega perto do Helper de verdade.
 actor DemoRuntimeClient: RuntimeClient {
     private var agents: [AgentManifest]
     private var trajectories: [Trajectory]
     private var approvals: [ApprovalRequest]
     private var decisions: [Decision]
     private var keys: Set<ProviderID>
+    private var whatsapp: WhatsAppStatus
+    private let chats: [ChatSummary]
+    private let messages: [DemoSystem.Preview]
+    private var projects: [Project]
+    private var privacy: PrivacySettings
+    private var tasks: [TaskItem]
+    private var log: [DecisionDetail]
+    private let proposal: String?
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
 
     init(sample: DemoSystem = .design) {
@@ -18,6 +26,14 @@ actor DemoRuntimeClient: RuntimeClient {
         approvals = sample.approvals
         decisions = sample.decisions
         keys = sample.keys
+        whatsapp = sample.whatsapp
+        chats = sample.chats
+        messages = sample.preview
+        projects = sample.projects
+        privacy = sample.privacy
+        tasks = sample.tasks
+        log = sample.log
+        proposal = sample.proposal
     }
 
     func subscribe() -> AsyncStream<RuntimeUpdate> {
@@ -76,9 +92,179 @@ actor DemoRuntimeClient: RuntimeClient {
             if key == nil { keys.remove(provider) } else { keys.insert(provider) }
             return .ok
 
+        case .whatsappStatus:
+            return .whatsapp(whatsapp)
+
+        case .whatsappConnect:
+            // O pareamento de mentira para no código: não há celular do outro lado.
+            if whatsapp.state != .connected {
+                whatsapp = WhatsAppStatus(state: .waitingForQR, qrCode: "2@demonstracao-orbita,sem-celular-do-outro-lado,AAAA")
+                send(.whatsapp(whatsapp))
+            }
+            return .whatsapp(whatsapp)
+
+        case .whatsappDisconnect:
+            whatsapp = WhatsAppStatus(state: .disconnected)
+            send(.whatsapp(whatsapp))
+            return .whatsapp(whatsapp)
+
+        case .listChats(let query):
+            guard whatsapp.state == .connected else { return .failure(message: "O WhatsApp não está conectado.") }
+            let needle = query?.foldedForMatching ?? ""
+            return .chats(chats.filter { needle.isEmpty || $0.name.foldedForMatching.contains(needle) })
+
+        case .projects:
+            return .projects(projects)
+
+        case .upsertProject(let project):
+            if let index = projects.firstIndex(where: { $0.id == project.id }) {
+                projects[index] = project
+            } else {
+                projects.append(project)
+            }
+            send(.projectsChanged(projects))
+            return .ok
+
+        case .deleteProject(let id):
+            projects.removeAll { $0.id == id }
+            for index in tasks.indices where tasks[index].project == id {
+                tasks[index].project = nil
+                send(.taskChanged(tasks[index]))
+            }
+            send(.projectsChanged(projects))
+            return .ok
+
+        case .privacy:
+            return .privacy(privacy)
+
+        case .setPrivacy(let settings):
+            privacy = PrivacySettings(retentionDays: settings.retentionDays, transcribeAudio: false)
+            return .privacy(privacy)
+
+        case .previewRules(let draft):
+            guard whatsapp.state == .connected else { return .preview([]) }
+            return .preview(messages.filter { Self.listens(draft.filters, to: $0.item.message) }.map { $0.decided(by: draft) })
+
+        case .tasks(let query):
+            return .tasks(tasks.filter { task in
+                (query.status?.contains(task.status) ?? true) && (query.needsCode.map { $0 == task.needsCode } ?? true)
+                    && (query.project.map { $0 == task.project } ?? true)
+            })
+
+        case .updateTask(let task):
+            guard let index = tasks.firstIndex(where: { $0.id == task.id }) else {
+                return .failure(message: "Essa tarefa não existe.")
+            }
+            var changed = task
+            changed.completedAt = task.status == .done ? (tasks[index].completedAt ?? Date()) : nil
+            tasks[index] = changed
+            send(.taskChanged(changed))
+            return .ok
+
+        case .decisionLog(let query):
+            return .decisionLog(Array(log.map(\.entry).filter { Self.matches($0, query) }.prefix(query.limit)))
+
+        case .decisionDetail(let id):
+            guard let detail = log.first(where: { $0.entry.id == id }) else {
+                return .failure(message: "Essa decisão não existe.")
+            }
+            return .decisionDetail(detail)
+
+        case .proposeRule(let correction):
+            guard let index = log.firstIndex(where: { $0.entry.id == correction.decision }) else {
+                return .failure(message: "Essa decisão não existe.")
+            }
+            guard let text = correction.reason ?? proposal else {
+                return .failure(message: "Não deu para propor uma regra agora. Escreva o motivo da correção para ele virar a regra.")
+            }
+            let decision = log[index].entry.decision
+            let similar = log.map(\.entry).filter {
+                $0.id != decision.id && $0.decision.agent == decision.agent && $0.decision.verdict == decision.verdict
+                    && !$0.isCorrected && $0.message?.chat == log[index].entry.message?.chat
+            }
+            return .ruleProposal(RuleProposal(
+                rule: Rule(kind: correction.expected == .ignored ? .ignore : .create, text: text, origin: .correction(decision.id)),
+                similar: similar.map(\.id)
+            ))
+
+        case .correct(let correction, let rule):
+            guard let index = log.firstIndex(where: { $0.entry.id == correction.decision }) else {
+                return .failure(message: "Essa decisão não existe.")
+            }
+            let old = log[index]
+            if (correction.expected == .task || correction.expected == .needsApproval), correction.taskOverride?.title.isEmpty ?? true {
+                return .failure(message: "Diga o título da tarefa.")
+            }
+            let stored = Correction(
+                id: correction.id, decision: correction.decision, expected: correction.expected,
+                taskOverride: correction.taskOverride, reason: correction.reason, createdRule: rule?.id,
+                reprocessSimilar: correction.reprocessSimilar, createdAt: Date()
+            )
+            log[index] = DecisionDetail(
+                entry: DecisionEntry(decision: old.entry.decision, message: old.entry.message, correction: stored),
+                context: old.context, outputs: old.outputs, rules: old.rules
+            )
+            if let rule, let agent = agents.firstIndex(where: { $0.id == old.entry.decision.agent }) {
+                agents[agent].rules.append(rule)
+                broadcast()
+            }
+            if correction.expected == .task, let draft = correction.taskOverride {
+                let task = TaskItem(
+                    title: draft.title,
+                    project: projects.first { $0.name.foldedForMatching == draft.projectHint?.foldedForMatching }?.id,
+                    due: draft.due,
+                    origin: TaskOrigin(
+                        agents: [old.entry.decision.agent], messageIDs: draft.sourceMessageIDs,
+                        quote: old.entry.message?.text, senderName: old.entry.message?.senderName
+                    ),
+                    correlationID: old.entry.decision.correlationID
+                )
+                tasks.insert(task, at: 0)
+                send(.taskChanged(task))
+            }
+            return .ok
+
         default:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
+    }
+
+    /// O mesmo critério do `ListenFilter` do runtime, em miniatura: nunca > conversa > pessoas do grupo.
+    private static func listens(_ filters: [Filter], to message: IncomingMessage) -> Bool {
+        var listened = false
+        var senders: [ContactID]?
+        for filter in filters {
+            switch filter {
+            case .never(let chat) where chat == message.chat: return false
+            case .chat(let chat) where chat == message.chat: listened = true
+            case .groupSenders(let group, let list) where group == message.chat: senders = list
+            default: break
+            }
+        }
+        return listened && (senders?.contains(message.sender) ?? true)
+    }
+
+    private static func matches(_ entry: DecisionEntry, _ query: DecisionQuery) -> Bool {
+        let decision = entry.decision
+        if let agents = query.agents, !agents.contains(decision.agent) { return false }
+        if let verdicts = query.verdicts, !verdicts.contains(decision.verdict) { return false }
+        if let ceiling = query.maxConfidence {
+            let order: [Confidence] = [.low, .medium, .high]
+            guard let own = order.firstIndex(of: decision.confidence), let limit = order.firstIndex(of: ceiling), own <= limit else {
+                return false
+            }
+        }
+        if query.onlyCorrected, !entry.isCorrected { return false }
+        if let search = query.search?.foldedForMatching, !search.isEmpty {
+            let haystack = [decision.summary, entry.message?.text, entry.message?.senderName, entry.message?.chatName]
+                .compactMap { $0?.foldedForMatching }
+            guard haystack.contains(where: { $0.contains(search) }) else { return false }
+        }
+        return true
+    }
+
+    private func send(_ update: RuntimeUpdate) {
+        subscribers.values.forEach { $0.yield(update) }
     }
 
     private var snapshot: SystemSnapshot {
@@ -107,26 +293,83 @@ actor DemoRuntimeClient: RuntimeClient {
 
 /// Dados fictícios do sistema de demonstração.
 struct DemoSystem: Sendable {
+    /// A decisão do Kepler que espera aprovação, como aparece no log (mesmo id, hora do log).
+    fileprivate static func keplerLogDecision(_ decision: Decision, at date: Date) -> Decision {
+        Decision(
+            id: decision.id, agent: decision.agent, input: decision.input, correlationID: decision.correlationID,
+            verdict: decision.verdict, confidence: .medium, summary: "Mover 2 tarefas de “Caixa geral” para “Loja”",
+            steps: [ReasoningStep(kind: .info, text: "Aguardando sua aprovação")], rulesApplied: [],
+            usage: decision.usage, outputs: [], createdAt: date
+        )
+    }
+
     var agents: [AgentManifest]
     var trajectories: [Trajectory]
     var approvals: [ApprovalRequest]
     var decisions: [Decision]
     var keys: Set<ProviderID> = []
+    var whatsapp = WhatsAppStatus(state: .disconnected)
+    var chats: [ChatSummary] = []
+    var preview: [Preview] = []
+    var projects: [Project] = []
+    var privacy = PrivacySettings()
+    var tasks: [TaskItem] = []
+    var log: [DecisionDetail] = []
+    /// A regra que a demonstração "propõe" quando a correção vem sem motivo.
+    var proposal: String?
+
+    /// Uma mensagem de hoje e o que a demonstração decide sobre ela.
+    struct Preview: Sendable {
+        var item: PreviewItem
+        /// Regra de ignorar que sustenta a decisão: sem ela no rascunho, a mensagem vira tarefa.
+        var dependsOn: String?
+        var otherwise: String?
+        /// Pedido frouxo ("quando puder"): no modo conservador não vira tarefa.
+        var isLoose = false
+
+        func decided(by draft: AgentManifest) -> PreviewItem {
+            if let dependsOn, let otherwise,
+               !draft.rules.contains(where: { $0.kind == .ignore && $0.isEnabled && $0.text.foldedForMatching.contains(dependsOn) }) {
+                return PreviewItem(message: item.message, verdict: .task, detail: otherwise)
+            }
+            if isLoose, draft.sensitivity == .conservative {
+                return PreviewItem(message: item.message, verdict: .ignored, detail: "sem pedido explícito")
+            }
+            return item
+        }
+    }
 
     /// O sistema da imagem `docs/design/orbital.png`: Proxima em órbita, Kepler pedindo você,
     /// Hypatia em eclipse e Janssen na órbita Máquina.
     static let design: DemoSystem = {
-        let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_796_212_800))
-        let created = day.addingTimeInterval(9 * 3600)
+        let day = Calendar.current.startOfDay(for: Date())
+        let created = day.addingTimeInterval(-30 * 86_400 + 9 * 3600)
         let sonnet = ModelRef(provider: .anthropic, model: "claude-sonnet-5-5")
         let ana: ContactID = "5511900000001@s.whatsapp.net"
+        let thiago: ContactID = "5511900000002@s.whatsapp.net"
+        let marina: ContactID = "5511900000003@s.whatsapp.net"
+        let carlos: ContactID = "5511900000004@s.whatsapp.net"
+        let producao: ContactID = "120363000000000001@g.us"
+        let vip: ContactID = "120363000000000002@g.us"
+        let familia: ContactID = "120363000000000003@g.us"
+        let outraPessoa = Rule(kind: .ignore, text: "O pedido é para outra pessoa")
 
         let proxima = AgentManifest(
             id: AgentID("proxima"), planet: "Proxima", planetMeaning: "A estrela mais próxima do Sol.",
             role: "Escuta WhatsApp", summary: "Lê mensagens e cria tarefas quando detecta um pedido ou compromisso.",
             orbit: .comunicacao, trigger: .event(.message), sources: [SourceRef(source: .whatsapp)],
-            filters: [.chat("120363000000000001@g.us"), .chat(ana)],
-            rules: [Rule(kind: .create, text: "Crie tarefa quando houver um pedido.")],
+            filters: [
+                .chat(ana), .chat(producao), .groupSenders(group: producao, senders: [thiago, ana]),
+                .chat(vip), .chat(thiago), .never(familia),
+            ],
+            rules: [
+                Rule(kind: .create, text: "Alguém me pede algo diretamente"),
+                Rule(kind: .create, text: "Há um prazo ou data combinada"),
+                Rule(kind: .create, text: "Marcam reunião ou ligação comigo"),
+                Rule(kind: .ignore, text: "Conversa casual, bom dia, memes"),
+                outraPessoa,
+                Rule(kind: .ignore, text: "Já existe uma tarefa igual aberta"),
+            ],
             model: sonnet, autonomy: .suggest, permissions: [.readMessages, .createTasks], outputs: [.task],
             isEnabled: true, createdAt: created, updatedAt: created
         )
@@ -154,14 +397,66 @@ struct DemoSystem: Sendable {
             isEnabled: true, createdAt: created.addingTimeInterval(180), updatedAt: created
         )
 
-        func decision(_ agent: AgentID, at offset: TimeInterval, _ verdict: Verdict, _ summary: String) -> Decision {
+        func decision(
+            _ agent: AgentID, at offset: TimeInterval, _ verdict: Verdict, _ summary: String,
+            confidence: Confidence = .high, steps: [ReasoningStep]? = nil, rules: [Rule] = [], correlation: UUID = UUID()
+        ) -> Decision {
             Decision(
-                agent: agent, input: UUID(), correlationID: UUID(), verdict: verdict, confidence: .high,
-                summary: summary, steps: [ReasoningStep(kind: .ok, text: summary)], rulesApplied: [],
-                usage: Usage(model: sonnet, inputTokens: 512, outputTokens: 64, latencyMs: 840),
+                agent: agent, input: UUID(), correlationID: correlation, verdict: verdict, confidence: confidence,
+                summary: summary, steps: steps ?? [ReasoningStep(kind: .ok, text: summary)], rulesApplied: rules.map(\.id),
+                usage: Usage(model: sonnet, inputTokens: 756, outputTokens: 64, latencyMs: 1_200),
                 outputs: [], createdAt: day.addingTimeInterval(offset)
             )
         }
+        func at(_ hour: Int, _ minute: Int) -> TimeInterval { TimeInterval(hour * 3600 + minute * 60) }
+        func message(
+            _ id: String, from sender: ContactID, _ name: String, in chat: ContactID? = nil, _ chatName: String? = nil,
+            at offset: TimeInterval, _ text: String, mentionsMe: Bool = false
+        ) -> IncomingMessage {
+            IncomingMessage(
+                id: id, chat: chat ?? sender, chatName: chatName ?? name, isGroup: chat != nil, sender: sender,
+                senderName: name, text: text, mentionsMe: mentionsMe, sentAt: day.addingTimeInterval(offset)
+            )
+        }
+
+        let loja = Project(name: "Loja", people: [ana, vip], signals: ["pedido", "orçamento", "arte", "entrega"])
+        let site = Project(name: "Site novo", people: [thiago], signals: ["deploy", "layout", "staging", "bug"])
+
+        let orcamento = message("m1", from: ana, "Ana", at: at(9, 12), "Consegue me mandar o orçamento revisado até amanhã?")
+        let bomDia = message("m2", from: thiago, "Thiago", in: producao, "Grupo Produção", at: at(10, 3), "Bom dia pessoal!")
+        let pedido = message("m3", from: marina, "Marina", in: vip, "Clientes VIP", at: at(11, 20), "O pedido 1043 ainda não chegou, consegue verificar?")
+        let layout = message("m4", from: thiago, "Thiago", at: at(13, 40), "Subi o layout novo no staging, dá uma olhada quando puder")
+        let arte = message("m5", from: ana, "Ana", in: producao, "Grupo Produção", at: at(13, 45), "O cliente da Loja mandou uma arte nova, tá no drive")
+        let mencao = message("m6", from: thiago, "Thiago", in: producao, "Grupo Produção", at: at(13, 47), "@Lucas consegue ver isso hoje?", mentionsMe: true)
+        let caixas = message("m7", from: thiago, "Thiago", in: producao, "Grupo Produção", at: at(14, 5), "Ana, separa as caixas pro envio de amanhã?")
+
+        let correlations = (orcamento: UUID(), pedido: UUID(), layout: UUID())
+        func task(
+            _ title: String, _ project: Project?, from sender: String? = nil, quote: String? = nil, due: Date? = nil,
+            code: Bool = false, urgency: Urgency? = nil, at offset: TimeInterval, correlation: UUID = UUID()
+        ) -> TaskItem {
+            TaskItem(
+                title: title, project: project?.id, due: due, urgency: urgency, needsCode: code,
+                origin: TaskOrigin(agents: [proxima.id], quote: quote, senderName: sender),
+                correlationID: correlation, createdAt: day.addingTimeInterval(offset)
+            )
+        }
+        let today = day.addingTimeInterval(at(18, 0))
+        let tomorrow = today.addingTimeInterval(86_400)
+        let friday = Calendar.current.nextDate(
+            after: tomorrow, matching: DateComponents(hour: 18, weekday: 6), matchingPolicy: .nextTime
+        )
+
+        let mencaoDecision = decision(
+            proxima.id, at: at(13, 47), .ignored, "Interpretado como conversa entre Thiago e Ana", confidence: .medium,
+            steps: [
+                ReasoningStep(kind: .ok, text: "Thiago está na lista de escuta do Grupo Produção."),
+                ReasoningStep(kind: .warning, text: "“isso” se refere à mensagem da Ana, então tratou como conversa entre os dois."),
+                ReasoningStep(kind: .info, text: "Não considerou a menção @Lucas."),
+            ],
+            rules: [outraPessoa]
+        )
+        let bannerDecision = decision(kepler.id, at: at(18, 2) - 86_400, .reclassified, "Tarefa “Trocar foto do banner”: Site novo → Loja", confidence: .medium)
         let keplerDecision = decision(kepler.id, at: 14 * 3600 + 5 * 60, .needsApproval, "Mover 2 tarefas para “Loja”")
 
         return DemoSystem(
@@ -182,7 +477,115 @@ struct DemoSystem: Sendable {
                 keplerDecision,
                 decision(proxima.id, at: 14 * 3600 + 2 * 60, .task, "“Enviar orçamento revisado”"),
                 decision(proxima.id, at: 13 * 3600 + 47 * 60, .ignored, "conversa casual"),
-            ]
+            ],
+            whatsapp: WhatsAppStatus(
+                state: .connected, me: "5511999990042:7@s.whatsapp.net", lastSyncAt: Date().addingTimeInterval(-12)
+            ),
+            chats: [
+                ChatSummary(id: ana, name: "Ana", isGroup: false, lastMessageAt: orcamento.sentAt),
+                ChatSummary(id: producao, name: "Grupo Produção", isGroup: true, participantCount: 14, lastMessageAt: caixas.sentAt),
+                ChatSummary(id: vip, name: "Clientes VIP", isGroup: true, participantCount: 31, lastMessageAt: pedido.sentAt),
+                ChatSummary(id: thiago, name: "Thiago", isGroup: false, lastMessageAt: layout.sentAt),
+                ChatSummary(id: familia, name: "Família", isGroup: true, participantCount: 9),
+                ChatSummary(id: marina, name: "Marina", isGroup: false, lastMessageAt: pedido.sentAt),
+                ChatSummary(id: carlos, name: "Carlos (fornecedor)", isGroup: false),
+            ],
+            preview: [
+                Preview(item: PreviewItem(message: orcamento, verdict: .task, detail: "Loja · “Enviar orçamento revisado” · amanhã")),
+                Preview(
+                    item: PreviewItem(message: bomDia, verdict: .ignored, detail: "conversa casual"),
+                    dependsOn: "casual", otherwise: "Caixa geral · “Responder o Thiago”"
+                ),
+                Preview(item: PreviewItem(message: pedido, verdict: .task, detail: "Loja · “Verificar entrega do pedido 1043”")),
+                Preview(item: PreviewItem(message: layout, verdict: .task, detail: "Site novo · “Revisar layout no staging”"), isLoose: true),
+                Preview(
+                    item: PreviewItem(message: caixas, verdict: .ignored, detail: "pedido para outra pessoa"),
+                    dependsOn: "outra pessoa", otherwise: "Loja · “Separar as caixas do envio” · amanhã"
+                ),
+            ],
+            projects: [loja, site],
+            tasks: [
+                task(
+                    "Trocar banner da home e mostrar frete grátis acima de R$ 199", loja, from: "Ana",
+                    quote: "o cliente pediu pra trocar o banner da home e colocar aviso de frete grátis acima de 199",
+                    due: today, code: true, at: at(16, 5)
+                ),
+                task(
+                    "Verificar entrega do pedido 1043", loja, from: "Marina", quote: pedido.text, due: today,
+                    urgency: .urgent, at: at(11, 20), correlation: correlations.pedido
+                ),
+                task("Revisar arte nova do cliente", loja, from: "Thiago", quote: arte.text, due: today, at: at(13, 50)),
+                task(
+                    "Enviar orçamento revisado", loja, from: "Ana", quote: orcamento.text, due: tomorrow,
+                    at: at(9, 12), correlation: correlations.orcamento
+                ),
+                task(
+                    "Revisar layout no staging", site, from: "Thiago", quote: layout.text, code: true,
+                    at: at(13, 40), correlation: correlations.layout
+                ),
+                task("Corrigir filtro de categorias no mobile", site, from: "Thiago", quote: "o filtro de categorias quebrou no mobile", code: true, at: at(10, 30)),
+                task("Ligar para fornecedor", nil, due: friday, at: at(8, 15)),
+            ],
+            log: [
+                DecisionDetail(
+                    entry: DecisionEntry(
+                        decision: decision(proxima.id, at: at(14, 5), .ignored, "Pedido para outra pessoa", rules: [outraPessoa]),
+                        message: caixas
+                    ),
+                    context: [mencao], rules: [outraPessoa]
+                ),
+                DecisionDetail(entry: DecisionEntry(decision: mencaoDecision, message: mencao), context: [arte], rules: [outraPessoa]),
+                DecisionDetail(
+                    entry: DecisionEntry(
+                        decision: decision(
+                            proxima.id, at: at(13, 40), .task, "Site novo · “Revisar layout no staging”",
+                            correlation: correlations.layout
+                        ),
+                        message: layout
+                    ),
+                    outputs: [OrbitEvent(emitter: .agent(proxima.id), payload: .task(TaskDraft(title: "Revisar layout no staging", projectHint: "Site novo")))]
+                ),
+                DecisionDetail(entry: DecisionEntry(decision: DemoSystem.keplerLogDecision(keplerDecision, at: day.addingTimeInterval(at(12, 30))))),
+                DecisionDetail(
+                    entry: DecisionEntry(
+                        decision: decision(
+                            proxima.id, at: at(11, 20), .task, "Loja · “Verificar entrega do pedido 1043”",
+                            correlation: correlations.pedido
+                        ),
+                        message: pedido
+                    ),
+                    outputs: [OrbitEvent(emitter: .agent(proxima.id), payload: .task(TaskDraft(title: "Verificar entrega do pedido 1043", projectHint: "Loja", urgency: .urgent)))]
+                ),
+                DecisionDetail(entry: DecisionEntry(decision: decision(proxima.id, at: at(10, 3), .ignored, "Conversa casual"), message: bomDia)),
+                DecisionDetail(
+                    entry: DecisionEntry(
+                        decision: decision(
+                            janssen.id, at: at(9, 58), .alert, "RAM acima de 85% por 5 min",
+                            steps: [ReasoningStep(kind: .warning, text: "Notificação · maior consumo: navegador")]
+                        )
+                    )
+                ),
+                DecisionDetail(
+                    entry: DecisionEntry(
+                        decision: decision(
+                            proxima.id, at: at(9, 12), .task, "Loja · “Enviar orçamento revisado” · amanhã",
+                            correlation: correlations.orcamento
+                        ),
+                        message: orcamento
+                    ),
+                    outputs: [OrbitEvent(emitter: .agent(proxima.id), payload: .task(TaskDraft(title: "Enviar orçamento revisado", projectHint: "Loja", due: tomorrow)))]
+                ),
+                DecisionDetail(
+                    entry: DecisionEntry(
+                        decision: bannerDecision,
+                        correction: Correction(
+                            decision: bannerDecision.id, expected: .task, reason: "Banner é sempre da Loja.",
+                            createdRule: UUID(), createdAt: day.addingTimeInterval(at(18, 30) - 86_400)
+                        )
+                    )
+                ),
+            ],
+            proposal: "Mensagens que me mencionam (@Lucas) nunca contam como pedido para outra pessoa."
         )
     }()
 }

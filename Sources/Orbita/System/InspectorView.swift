@@ -5,13 +5,15 @@ import OrbitaDesign
 /// Sistema: o grafo de órbitas e, à direita, o inspetor do planeta selecionado.
 struct SystemScreen: View {
     let model: SystemModel
+    var onConfigure: (AgentID) -> Void = { _ in }
+    var onLog: (AgentID) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 0) {
             OrbitsView(model: model)
             Group {
                 if let agent = model.selectedAgent {
-                    InspectorView(model: model, agent: agent)
+                    InspectorView(model: model, agent: agent, onConfigure: onConfigure, onLog: onLog)
                 } else {
                     VStack(alignment: .leading, spacing: Tokens.Space.s8) {
                         HUDLabel("Inspetor")
@@ -34,6 +36,13 @@ struct SystemScreen: View {
 struct InspectorView: View {
     let model: SystemModel
     let agent: AgentManifest
+    var onConfigure: (AgentID) -> Void = { _ in }
+    var onLog: (AgentID) -> Void = { _ in }
+
+    /// A tela de configuração desta fase é a de quem escuta o WhatsApp.
+    private var isConfigurable: Bool {
+        agent.sources.contains { $0.source == .whatsapp }
+    }
 
     private var status: AgentStatus { model.status(of: agent.id) }
     private var isBusy: Bool { model.busy.contains(agent.id) }
@@ -114,14 +123,16 @@ struct InspectorView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: Tokens.Space.s8) {
-                Button("Editar manifesto") {}
+                Button("Editar manifesto") { onConfigure(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))
-                    .help("A edição do manifesto chega numa próxima fase")
-                Button("Ver log") {}
+                    .disabled(!isConfigurable)
+                    .help(isConfigurable
+                        ? "Conexão, quem escutar, projetos e regras do \(agent.planet)"
+                        : "A edição deste tipo de agente chega numa próxima fase")
+                Button("Ver log") { onLog(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))
-                    .help("O log de decisões chega numa próxima fase")
+                    .help("Decisões do \(agent.planet), com correção")
             }
-            .disabled(true)
         }
         .padding(Tokens.Space.s20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
