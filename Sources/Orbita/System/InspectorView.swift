@@ -7,10 +7,12 @@ struct SystemScreen: View {
     let model: SystemModel
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
+    /// O que você digitou na barra do Lume: abre Lançar com essa mensagem.
+    var onLume: (String) -> Void = { _ in }
 
     var body: some View {
         HStack(spacing: 0) {
-            OrbitsView(model: model)
+            OrbitsView(model: model, onLume: onLume)
             Group {
                 if let agent = model.selectedAgent {
                     InspectorView(model: model, agent: agent, onConfigure: onConfigure, onLog: onLog)

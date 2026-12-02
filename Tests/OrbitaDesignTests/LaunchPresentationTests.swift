@@ -42,6 +42,11 @@ struct LaunchPresentationTests {
 
         var unknown = manifest
         unknown.filters = []
+        #expect(LaunchPresentation.asked(.filter, "Sensibilidade · Equilibrado") == "Sensibilidade · ?")
+        #expect(LaunchPresentation.asked(.output, "Notificação") == "Notificação · ?")
+        #expect(LaunchPresentation.asked(.source, "WhatsApp · ?") == "WhatsApp · ?")
+        let named = LaunchPresentation(chats: [ChatSummary(id: "1@g.us", name: "Grupo Produção", isGroup: true)], agents: [])
+        #expect(named.chatTitle("1@g.us") == "Grupo Produção")
         #expect(presentation.value(of: .source, in: unknown) == "WhatsApp · ?")
         #expect(presentation.isPending(.source, in: unknown))
     }

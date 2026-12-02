@@ -1,0 +1,358 @@
+import Foundation
+import Observation
+import OrbitaCore
+import OrbitaDesign
+
+/// Estado da tela Lançar: a conversa com o Lume, o rascunho e o que falta para lançar
+/// (fase 4, decisões 10 a 19). O Lume roda no Helper; aqui só se pede e se mostra.
+@Observable
+@MainActor
+final class LaunchModel {
+    enum Entry: Identifiable {
+        case user(id: UUID, text: String)
+        case lume(LumeMessage)
+
+        var id: UUID {
+            switch self {
+            case .user(let id, _): id
+            case .lume(let message): message.id
+            }
+        }
+    }
+
+    static let testDays = 7
+
+    private(set) var conversationID = UUID()
+    private(set) var entries: [Entry] = []
+    private(set) var draft: AgentManifest?
+    private(set) var inferred: Set<ManifestField> = []
+    private(set) var questions: [OpenQuestion] = []
+    private(set) var issues: [ManifestIssue] = []
+    /// Campos corrigidos à mão: nunca voltam a "deduzido".
+    private(set) var userDefined: Set<ManifestField> = []
+    private(set) var isThinking = false
+    private(set) var isTesting = false
+    private(set) var isLaunching = false
+    private(set) var testResult: [PreviewItem]?
+    /// O comportamento que o teste cobriu; mudou o rascunho, precisa testar de novo.
+    private(set) var tested: AgentManifestDraft?
+    /// Conexões sugeridas pelo Lume e as que você aceitou.
+    private(set) var suggested: [Trajectory] = []
+    private(set) var accepted: Set<UUID> = []
+    private(set) var declined: Set<UUID> = []
+    /// Respostas escolhidas nos cartões de pergunta, pela pergunta.
+    var answers: [String: String] = [:]
+    private(set) var chats: [ChatSummary] = []
+    private(set) var agents: [AgentManifest]
+    /// O Helper reiniciou e a conversa se perdeu (decisão 2).
+    private(set) var isLost = false
+    var notice: String?
+
+    @ObservationIgnored private let client: any RuntimeClient
+    @ObservationIgnored private let hub: UpdateHub?
+    @ObservationIgnored private var listener: Task<Void, Never>?
+    @ObservationIgnored private var script: [String] = []
+
+    init(client: any RuntimeClient, hub: UpdateHub? = nil, agents: [AgentManifest] = []) {
+        self.client = client
+        self.hub = hub
+        self.agents = agents
+    }
+
+    // MARK: Leitura
+
+    var presentation: LaunchPresentation { LaunchPresentation(chats: chats, agents: agents) }
+
+    var step: LaunchStepper.Step {
+        isReadyToLaunch ? .adjust : .describe
+    }
+
+    var isTested: Bool {
+        guard let draft, let tested else { return false }
+        return AgentManifestDraft(draft) == tested
+    }
+
+    var isReadyToLaunch: Bool {
+        draft != nil && issues.isEmpty && questions.isEmpty && isTested
+    }
+
+    /// As conexões que vão no lançamento.
+    var acceptedTrajectories: [Trajectory] {
+        suggested.filter { accepted.contains($0.id) }
+    }
+
+    func state(of field: ManifestField) -> ManifestFieldRow.State {
+        LaunchPresentation.state(
+            of: field, hasDraft: draft != nil, isThinking: isThinking, inferred: inferred,
+            asking: Set(questions.compactMap { ManifestField(rawValue: $0.field) }), userDefined: userDefined, issues: issues
+        )
+    }
+
+    func value(of field: ManifestField) -> String {
+        guard let draft else { return "" }
+        let value = presentation.value(of: field, in: draft, connections: acceptedTrajectories)
+        return state(of: field) == .answer ? LaunchPresentation.asked(field, value) : value
+    }
+
+    var definedCount: Int {
+        guard draft != nil else { return 0 }
+        return ManifestField.allCases.filter {
+            switch state(of: $0) {
+            case .defined, .inferred: true
+            default: false
+            }
+        }.count
+    }
+
+    /// Todas as perguntas abertas têm resposta escolhida.
+    var hasAllAnswers: Bool {
+        !questions.isEmpty && questions.allSatisfy { answers[$0.question] != nil }
+    }
+
+    // MARK: Ciclo
+
+    /// - Parameter script: mensagens mandadas em ordem, cada uma depois da resposta à anterior
+    ///   (a primeira vem da barra do Lume; as outras, da linha de comando nas capturas).
+    func start(script: [String] = []) {
+        guard listener == nil else { return }
+        if let hub {
+            let updates = hub.stream()
+            listener = Task { [weak self] in
+                for await update in updates { self?.apply(update) }
+            }
+        }
+        self.script = script
+        Task {
+            await loadContext()
+            sendNextScripted()
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
+
+    /// Esc: descarta a conversa no Helper, sem perguntar.
+    func cancel() {
+        stop()
+        let id = conversationID
+        let client = client
+        Task { _ = try? await client.send(.lumeCancel(conversationID: id)) }
+    }
+
+    private func loadContext() async {
+        if case .snapshot(let snapshot)? = try? await client.send(.snapshot) { agents = snapshot.agents }
+        // Sem WhatsApp conectado a lista fica vazia: a fonte mostra o fim do número.
+        if case .chats(let list)? = try? await client.send(.listChats(query: nil)) { chats = list }
+    }
+
+    func apply(_ update: RuntimeUpdate) {
+        switch update {
+        case .lumeMessage(let id, let message) where id == conversationID:
+            receive(message)
+        case .snapshot(let snapshot):
+            agents = snapshot.agents
+        default:
+            break
+        }
+    }
+
+    private func receive(_ message: LumeMessage) {
+        entries.append(.lume(message))
+        isThinking = false
+        guard message.error == nil else {
+            sendNextScripted()
+            return
+        }
+        if let manifest = message.manifestDraft {
+            draft = manifest
+            inferred = Set(message.inferredFields.compactMap(ManifestField.init(rawValue:)))
+            questions = message.questions
+            issues = message.issues
+            answers = answers.filter { key, _ in questions.contains { $0.question == key } }
+        }
+        if !message.connections.isEmpty { suggested = message.connections }
+        if let result = message.testResult, let manifest = message.manifestDraft ?? draft {
+            testResult = result
+            tested = AgentManifestDraft(manifest)
+        }
+        sendNextScripted()
+    }
+
+    private func sendNextScripted() {
+        guard !script.isEmpty, !isThinking else { return }
+        let next = script.removeFirst()
+        Task { await send(next) }
+    }
+
+    // MARK: Conversa
+
+    func send(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isThinking else { return }
+        entries.append(.user(id: UUID(), text: trimmed))
+        isThinking = true
+        notice = nil
+        do {
+            switch try await client.send(.lumeSend(conversationID: conversationID, text: trimmed)) {
+            case .ok: break
+            case .failure(let message): fail(message)
+            default: fail(RuntimeClientError.badReply.errorDescription ?? "")
+            }
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+
+    /// As respostas escolhidas nos cartões viram uma mensagem só ("Só o grupo Produção · Notificação + tarefa").
+    func confirmAnswers() async {
+        let text = questions.compactMap { answers[$0.question] }.joined(separator: " · ")
+        await send(text)
+    }
+
+    private func fail(_ message: String) {
+        isThinking = false
+        notice = message
+    }
+
+    // MARK: Correções
+
+    /// Uma correção à mão (campo, opção de nome ou JSON). O Helper valida e devolve os problemas.
+    @discardableResult
+    func update(_ manifest: AgentManifest) async -> Bool {
+        do {
+            let response = try await client.send(.lumeUpdateDraft(conversationID: conversationID, manifest))
+            switch response {
+            case .ok, .invalid:
+                let changed = ManifestField.changed(from: draft, to: manifest)
+                userDefined.formUnion(changed)
+                inferred.subtract(changed)
+                questions.removeAll { ManifestField(rawValue: $0.field).map(changed.contains) ?? false }
+                draft = manifest
+                if case .invalid(let found) = response { issues = found } else { issues = [] }
+                notice = nil
+                return issues.isEmpty
+            case .failure(let message):
+                if message.hasPrefix("A conversa com o Lume foi perdida") { isLost = true }
+                notice = message
+            default:
+                notice = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            notice = error.localizedDescription
+        }
+        return false
+    }
+
+    func choose(_ option: PlanetNameCandidate) async {
+        guard var manifest = draft else { return }
+        manifest.planet = option.name
+        manifest.planetMeaning = option.meaning
+        manifest.planetSource = option.source
+        await update(manifest)
+    }
+
+    /// Recomeça depois de o Helper perder a conversa, com o rascunho atual como primeira mensagem.
+    func restart() async {
+        guard let draft, let json = try? OrbitaJSON.encode(AgentManifestDraft(draft), pretty: true) else { return }
+        conversationID = UUID()
+        isLost = false
+        await send("Continue deste rascunho:\n" + String(decoding: json, as: UTF8.self))
+    }
+
+    // MARK: Conexões
+
+    func accept(_ trajectory: Trajectory) {
+        accepted.insert(trajectory.id)
+        declined.remove(trajectory.id)
+    }
+
+    func decline(_ trajectory: Trajectory) {
+        declined.insert(trajectory.id)
+        accepted.remove(trajectory.id)
+    }
+
+    // MARK: Teste e lançamento
+
+    func test() async {
+        guard let draft, !isTesting else { return }
+        isTesting = true
+        defer { isTesting = false }
+        do {
+            switch try await client.send(.testOnHistory(draft, days: Self.testDays)) {
+            case .testResult(let items):
+                testResult = items
+                tested = AgentManifestDraft(draft)
+                notice = nil
+            case .failure(let message): notice = message
+            default: notice = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            notice = error.localizedDescription
+        }
+    }
+
+    /// Lança e devolve o agente lançado. Só sai do botão "Lançar em órbita" (⌘↩).
+    func launch() async -> AgentManifest? {
+        guard isReadyToLaunch, let draft, !isLaunching else { return nil }
+        isLaunching = true
+        defer { isLaunching = false }
+        do {
+            switch try await client.send(.launch(draft, trajectories: acceptedTrajectories)) {
+            case .ok:
+                cancel()
+                var launched = draft
+                launched.isEnabled = true
+                return launched
+            case .invalid(let found):
+                issues = found
+                notice = found.map(\.message).joined(separator: " ")
+            case .failure(let message):
+                notice = message
+            default:
+                notice = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            notice = error.localizedDescription
+        }
+        return nil
+    }
+
+    // MARK: JSON
+
+    var json: String {
+        guard let draft, let data = try? OrbitaJSON.encode(AgentManifestDraft(draft), pretty: true) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Problemas do JSON digitado: fora do formato, ou o que o validador recusa.
+    func problems(inJSON text: String) -> [String] {
+        let draftFromText: AgentManifestDraft
+        do {
+            draftFromText = try OrbitaJSON.decode(AgentManifestDraft.self, from: text)
+        } catch {
+            return ["O JSON não está no formato do manifesto: \(Self.describe(error))"]
+        }
+        let manifest = draftFromText.manifest(now: Date(), previous: draft)
+        return ManifestValidator().validate(manifest, existing: agents, mode: .create).map(\.message)
+    }
+
+    func applyJSON(_ text: String) async -> Bool {
+        guard problems(inJSON: text).isEmpty, let decoded = try? OrbitaJSON.decode(AgentManifestDraft.self, from: text) else {
+            return false
+        }
+        return await update(decoded.manifest(now: Date(), previous: draft))
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        switch error {
+        case DecodingError.keyNotFound(let key, _): "falta o campo “\(key.stringValue)”."
+        case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context):
+            "valor errado em “\(context.codingPath.map(\.stringValue).joined(separator: "."))”."
+        case DecodingError.dataCorrupted(let context):
+            context.codingPath.isEmpty ? "texto que não é JSON." : "valor inválido em “\(context.codingPath.map(\.stringValue).joined(separator: "."))”."
+        default: error.localizedDescription
+        }
+    }
+}

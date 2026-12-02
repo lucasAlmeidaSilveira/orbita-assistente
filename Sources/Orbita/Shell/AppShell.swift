@@ -39,6 +39,8 @@ enum ShellDetail: Hashable, Sendable {
     /// Configuração de um agente que escuta o WhatsApp.
     case config(AgentID)
     case log
+    /// Lançar agente: a conversa com o Lume.
+    case launch
 }
 
 /// A janela inteira: cabeçalho de 52 pt, navegação à esquerda e a tela escolhida.
@@ -50,8 +52,14 @@ struct AppShell: View {
     @State private var tasks: TasksModel
     @State private var log: DecisionLogModel
     @State private var config: AgentConfigModel?
+    @State private var launch: LaunchModel?
+    private let lumeScript: [String]
 
-    init(model: SystemModel, providers: ProvidersModel, route: Route = .sistema, detail: ShellDetail? = nil) {
+    init(
+        model: SystemModel, providers: ProvidersModel, route: Route = .sistema, detail: ShellDetail? = nil,
+        lumeScript: [String] = []
+    ) {
+        self.lumeScript = lumeScript
         self.model = model
         self.providers = providers
         self._route = State(initialValue: detail == nil ? route : .sistema)
@@ -74,22 +82,57 @@ struct AppShell: View {
         detail = .config(id)
     }
 
+    /// Sair de Lançar pela navegação descarta a conversa, como o Esc.
+    private func leaveDetail() {
+        if detail == .launch { launch?.cancel(); launch = nil }
+        detail = nil
+    }
+
     private func openLog(agent: AgentID?, correlation: UUID? = nil) {
         log.show(agent: agent, correlation: correlation)
         route = .sistema
         detail = .log
     }
 
+    /// Abre Lançar com uma conversa nova. `first` vem da barra do Lume no Sistema.
+    private func openLaunch(_ script: [String]) {
+        launch?.cancel()
+        let fresh = LaunchModel(client: model.client, hub: model.hub, agents: model.agents)
+        launch = fresh
+        route = .sistema
+        detail = .launch
+        fresh.start(script: script)
+    }
+
+    private func closeLaunch() {
+        launch = nil
+        detail = nil
+    }
+
+    private func launched(_ agent: AgentManifest) {
+        closeLaunch()
+        model.selection = agent.id
+    }
+
+    private var system: some View {
+        SystemScreen(model: model, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLaunch([$0]) })
+    }
+
     @ViewBuilder private var screen: some View {
         switch (detail, route) {
+        case (.launch, _):
+            if let launch {
+                LaunchScreen(model: launch, onCancel: closeLaunch, onLaunched: launched)
+            } else {
+                system.task { openLaunch(lumeScript) }
+            }
         case (.config(let id), _):
             if let config, config.saved.id == id {
                 AgentConfigScreen(model: config, onBack: { detail = nil }, onLog: { openLog(agent: id) })
             } else {
                 // Aberta pela linha de comando antes de o sistema chegar: mostra o Sistema (que diz
                 // se o Helper está fora do ar) e abre assim que o agente existir.
-                SystemScreen(model: model, onConfigure: openConfig) { openLog(agent: $0) }
-                    .task(id: model.agents.count) { openConfig(id) }
+                system.task(id: model.agents.count) { openConfig(id) }
             }
         case (.log, _):
             DecisionLogScreen(model: log, agents: model.agents)
@@ -100,16 +143,22 @@ struct AppShell: View {
                 openLog(agent: task.origin.agents.first, correlation: task.correlationID)
             }
         case (nil, _):
-            SystemScreen(model: model, onConfigure: openConfig) { openLog(agent: $0) }
+            system
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBar(statusLine: model.statusLine, isOnline: model.connection == .connected)
+            HeaderBar(
+                statusLine: model.statusLine, isOnline: model.connection == .connected,
+                canLaunch: model.connection == .connected
+            ) {
+                // Já em Lançar, o botão não descarta a conversa em curso.
+                if detail != .launch || launch == nil { openLaunch([]) }
+            }
             HStack(spacing: 0) {
                 Sidebar(
-                    route: Binding(get: { route }, set: { route = $0; detail = nil }),
+                    route: Binding(get: { route }, set: { route = $0; leaveDetail() }),
                     pendingCount: model.snapshot.pendingApprovals.count, taskCount: tasks.openCount,
                     isOnline: model.connection == .connected
                 )
@@ -145,6 +194,8 @@ struct Hairline: View {
 struct HeaderBar: View {
     let statusLine: String
     let isOnline: Bool
+    var canLaunch = false
+    var onLaunch: () -> Void = {}
 
     var body: some View {
         HStack(spacing: Tokens.Space.s16) {
@@ -183,12 +234,12 @@ struct HeaderBar: View {
             .disabled(true)
             .help("A busca chega numa próxima fase")
 
-            Button {} label: {
+            Button(action: onLaunch) {
                 Label("Lançar agente", systemImage: "plus").labelStyle(.titleAndIcon)
             }
             .buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))
-            .disabled(true)
-            .help("Criar agentes chega com o Lume, numa próxima fase")
+            .disabled(!canLaunch)
+            .help(isOnline ? "Criar um agente conversando com o Lume" : "O Helper precisa estar no ar para criar agentes")
         }
         .padding(.leading, Tokens.Size.brandLeading)
         .padding(.trailing, Tokens.Space.s16)

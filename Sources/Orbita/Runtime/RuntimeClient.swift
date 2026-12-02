@@ -66,6 +66,7 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
     static func patience(for request: RuntimeRequest) -> Duration? {
         switch request {
         case .previewRules, .correct: .seconds(90)
+        case .testOnHistory: .seconds(120)
         case .proposeRule: .seconds(45)
         case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
         default: nil

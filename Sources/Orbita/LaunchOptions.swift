@@ -12,6 +12,9 @@ import OrbitaCore
 ///                                        pode repetir: os cliques acontecem na ordem
 ///     Orbita --screen=modelos            abre em outra tela (tarefas, modelos, log, config:<id do agente>)
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
+///     Orbita --screen=lancar             abre Lançar agente
+///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar; pode repetir:
+///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras)
 ///     Orbita --still                     sem animações em ciclo
 ///
@@ -30,6 +33,8 @@ struct LaunchOptions: Sendable {
     var size: CGSize?
     /// Seção da tela de configuração a mostrar no topo (conexao, quem, projetos, regras, privacidade).
     var scroll: String?
+    /// Mensagens ao Lume, em ordem, quando a tela Lançar abre pela linha de comando.
+    var lume: [String] = []
 
     static let current = LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst()))
 
@@ -47,6 +52,8 @@ struct LaunchOptions: Sendable {
                 let numbers = point.split(separator: ",").compactMap { Double($0) }
                 if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
             case ("--screen", "log"?): detail = .log
+            case ("--screen", "lancar"?): detail = .launch
+            case ("--lume", let text?): lume.append(text)
             case ("--screen", let name?) where name.hasPrefix("config:"):
                 detail = .config(AgentID(String(name.dropFirst("config:".count))))
             case ("--screen", let name?): route = Route(rawValue: name) ?? .sistema

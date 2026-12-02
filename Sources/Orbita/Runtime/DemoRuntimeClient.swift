@@ -19,8 +19,13 @@ actor DemoRuntimeClient: RuntimeClient {
     private var log: [DecisionDetail]
     private let proposal: String?
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
+    /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
+    private var lumeTurns: [UUID: Int] = [:]
+    private var lumeDrafts: [UUID: AgentManifest] = [:]
+    private let lumeDelay: Duration
 
-    init(sample: DemoSystem = .design) {
+    init(sample: DemoSystem = .design, lumeDelay: Duration = .milliseconds(350)) {
+        self.lumeDelay = lumeDelay
         agents = sample.agents
         trajectories = sample.trajectories
         approvals = sample.approvals
@@ -273,6 +278,51 @@ actor DemoRuntimeClient: RuntimeClient {
             }
             return .ok
 
+        case .lumeSend(let id, let text):
+            let turn = lumeTurns[id, default: 0]
+            lumeTurns[id] = turn + 1
+            let replies = DemoLume.replies(turn: turn, text: text, previous: lumeDrafts[id], agents: agents)
+            if let draft = replies.last?.manifestDraft { lumeDrafts[id] = draft }
+            let delay = lumeDelay
+            Task {
+                try? await Task.sleep(for: delay)
+                for reply in replies { self.send(.lumeMessage(conversationID: id, reply)) }
+            }
+            return .ok
+
+        case .lumeUpdateDraft(let id, let manifest):
+            guard lumeTurns[id] != nil else { return .failure(message: "A conversa com o Lume foi perdida. Comece de novo com o rascunho atual.") }
+            lumeDrafts[id] = manifest
+            let issues = ManifestValidator().validate(manifest, existing: agents, mode: .create)
+            return issues.isEmpty ? .ok : .invalid(issues)
+
+        case .lumeCancel(let id):
+            lumeTurns[id] = nil
+            lumeDrafts[id] = nil
+            return .ok
+
+        case .testOnHistory(let manifest, _):
+            return .testResult(manifest.trigger == .event(.message) ? DemoLume.testItems : [])
+
+        case .launch(let incoming, let proposed):
+            var manifest = incoming
+            let issues = ManifestValidator().validate(manifest, existing: agents, mode: .create)
+            guard issues.isEmpty else { return .invalid(issues) }
+            manifest.isEnabled = true
+            agents.append(manifest)
+            if manifest.sources.contains(where: { $0.source == .whatsapp }) {
+                trajectories.append(Trajectory(from: .source(.whatsapp), to: manifest.id, carries: [.message]))
+            }
+            trajectories += proposed
+            broadcast()
+            return .ok
+
+        case .deleteAgent(let id):
+            agents.removeAll { $0.id == id }
+            trajectories.removeAll { $0.to == id || $0.from == .agent(id) }
+            broadcast()
+            return .ok
+
         default:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
@@ -437,6 +487,13 @@ struct DemoSystem: Sendable {
             permissions: [.createTasks], outputs: [.task],
             isEnabled: true, createdAt: created.addingTimeInterval(120), updatedAt: created
         )
+        let galileo = AgentManifest(
+            id: AgentID("galileo"), planet: "Galileo", planetMeaning: "Galileu observou e descreveu com precisão.",
+            role: "Redator de prompts", summary: "Transforma tarefas que exigem código num prompt pronto para o Claude Code.",
+            orbit: .projetos, trigger: .event(.task), model: ModelRef(provider: .anthropic, model: "claude-fable-5-2"),
+            autonomy: .act, permissions: [.readMessages, .readRepository, .createCodePrompt], outputs: [.codePrompt],
+            isEnabled: true, isNative: true, createdAt: created.addingTimeInterval(150), updatedAt: created
+        )
         let janssen = AgentManifest(
             id: AgentID("janssen"), planet: "Janssen", planetMeaning: "Exoplaneta 55 Cancri e.",
             role: "Monitor de RAM", summary: "Acompanha a memória do Mac e avisa quando aperta.",
@@ -578,10 +635,11 @@ struct DemoSystem: Sendable {
         let keplerDecision = decision(kepler.id, at: 14 * 3600 + 5 * 60, .needsApproval, "Mover 2 tarefas para “Loja”")
 
         return DemoSystem(
-            agents: [proxima, hypatia, kepler, janssen],
+            agents: [proxima, hypatia, kepler, galileo, janssen],
             trajectories: [
                 Trajectory(from: .source(.whatsapp), to: proxima.id, carries: [.message]),
                 Trajectory(from: .agent(proxima.id), to: kepler.id, carries: [.task]),
+                Trajectory(from: .agent(kepler.id), to: galileo.id, carries: [.task]),
                 Trajectory(from: .source(.whatsapp), to: hypatia.id, carries: [.message]),
                 Trajectory(from: .source(.system), to: janssen.id, carries: [.metric]),
             ],

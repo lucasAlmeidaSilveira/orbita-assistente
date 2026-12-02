@@ -48,6 +48,14 @@ public struct LaunchPresentation: Sendable {
         return .defined
     }
 
+    /// O valor de um campo que espera sua resposta: o que já se sabe e "?" no lugar do resto
+    /// ("Sensibilidade · ?", "Notificação · ?").
+    public static func asked(_ field: ManifestField, _ value: String) -> String {
+        if value.hasSuffix("?") { return value }
+        if field == .filter { return "Sensibilidade · ?" }
+        return value.isEmpty ? "?" : "\(value) · ?"
+    }
+
     /// A linha do painel a que cada campo do validador pertence.
     public static func field(forIssue name: String) -> ManifestField? {
         switch name {
@@ -154,12 +162,18 @@ public struct LaunchPresentation: Sendable {
     /// "Grupo Produção", "Ana" ou, sem nome conhecido, o fim do número.
     public func chatTitle(_ id: ContactID) -> String {
         guard let chat = chats.first(where: { $0.id == id }) else { return Filter.chat(id).chipTitle }
-        return chat.isGroup ? "Grupo \(chat.name)" : chat.name
+        return chat.isGroup && !Self.namesItself(chat) ? "Grupo \(chat.name)" : chat.name
     }
 
     private func readPhrase(_ id: ContactID) -> String {
         guard let chat = chats.first(where: { $0.id == id }) else { return "de \(Filter.chat(id).chipTitle)" }
-        return chat.isGroup ? "do grupo \(chat.name)" : "de \(chat.name)"
+        guard chat.isGroup else { return "de \(chat.name)" }
+        return Self.namesItself(chat) ? "do \(chat.name)" : "do grupo \(chat.name)"
+    }
+
+    /// Grupo que já se chama "Grupo …": sem repetir a palavra.
+    private static func namesItself(_ chat: ChatSummary) -> Bool {
+        chat.name.foldedForMatching.hasPrefix("grupo ")
     }
 
     private func sourceText(_ manifest: AgentManifest) -> String {

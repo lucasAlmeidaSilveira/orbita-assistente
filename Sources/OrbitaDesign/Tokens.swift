@@ -330,6 +330,8 @@ public enum Tokens {
         public static let launchPlanet: CGFloat = 32
         public static let checkIcon: CGFloat = 14
         public static let skeleton = CGSize(width: 120, height: 10)
+        public static let jsonSheet = CGSize(width: 620, height: 560)
+        public static let fieldEditor: CGFloat = 300
     }
 
     /// Traços do grafo.
@@ -369,6 +371,8 @@ public enum Tokens {
         public static let protoplanetHalo: Double = 0.08
         /// Fundo do aviso com Desfazer (`Lancar3`).
         public static let toast: Double = 0.95
+        /// Luz quente do Lume no alto da conversa (`radial-gradient … rgba(255,190,90,.06)`).
+        public static let lumeWash: Double = 0.06
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.

@@ -6,6 +6,7 @@ import OrbitaDesign
 /// O céu é um `Canvas` parado; planetas e controles são Views de verdade por cima.
 struct OrbitsView: View {
     let model: SystemModel
+    var onLume: (String) -> Void = { _ in }
 
     var body: some View {
         GeometryReader { proxy in
@@ -75,7 +76,7 @@ struct OrbitsView: View {
         }
 
         HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
-            CommandBar()
+            CommandBar(isEnabled: model.connection == .connected, submit: onLume)
             if let approval = model.snapshot.pendingApprovals.first {
                 ApprovalCard(
                     approval: approval,
@@ -326,30 +327,46 @@ private struct ConnectionBanner: View {
     }
 }
 
-/// Barra de comando do Lume. A conversa chega na fase 4; por ora ocupa o lugar, desabilitada.
+/// Barra de comando do Lume: o que você digitar abre Lançar com essa primeira mensagem.
 private struct CommandBar: View {
+    var isEnabled: Bool
+    var submit: (String) -> Void
+    @State private var text = ""
+
     var body: some View {
         HStack(spacing: Tokens.Space.s12) {
             LumeStar(size: Tokens.Size.lumeBar)
-            Text("Lume, crie um agente que resuma as mensagens da Ana toda sexta…")
-                .font(Tokens.Fonts.bodyLarge)
-                .foregroundStyle(Tokens.Colors.textMuted)
-                .lineLimit(1)
+            TextField(
+                "", text: $text,
+                prompt: Text("Lume, crie um agente que resuma as mensagens da Ana toda sexta…").foregroundStyle(Tokens.Colors.textMuted)
+            )
+            .textFieldStyle(.plain)
+            .font(Tokens.Fonts.bodyLarge)
+            .lineLimit(1)
+            .onSubmit {
+                let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !message.isEmpty else { return }
+                text = ""
+                submit(message)
+            }
+            .accessibilityLabel("Comando para Lume")
             Spacer(minLength: 0)
             Image(systemName: "mic")
                 .font(Tokens.Fonts.iconBar)
                 .foregroundStyle(Tokens.Colors.textSecondary)
                 .frame(width: Tokens.Size.button, height: Tokens.Size.button)
                 .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+                .opacity(Tokens.Opacity.disabled)
+                .help("A voz chega numa próxima fase")
+                .accessibilityHidden(true)
         }
         .padding(.horizontal, Tokens.Space.s16)
         .frame(height: Tokens.Size.commandBar)
         .background(Tokens.Colors.commandBar, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-        .opacity(Tokens.Opacity.disabled)
-        .help("A conversa com o Lume chega numa próxima fase")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Comando para Lume, indisponível nesta versão")
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : Tokens.Opacity.disabled)
+        .help(isEnabled ? "Descreva o agente que você quer e tecle Enter" : "O Helper precisa estar no ar para conversar com o Lume")
     }
 }
 

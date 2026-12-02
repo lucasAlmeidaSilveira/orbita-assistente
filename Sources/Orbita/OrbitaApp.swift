@@ -24,7 +24,7 @@ struct OrbitaApp: App {
 
     var body: some Scene {
         Window("Órbita", id: "main") {
-            AppShell(model: model, providers: providers, route: options.route, detail: options.detail)
+            AppShell(model: model, providers: providers, route: options.route, detail: options.detail, lumeScript: options.lume)
                 .environment(\.orbitaMotionDisabled, options.still)
                 .task {
                     model.start()
