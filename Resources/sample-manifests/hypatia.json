@@ -1,0 +1,32 @@
+{
+  "id": "hypatia",
+  "planet": "Hypatia",
+  "planetMeaning": "Estudiosa de Alexandria; sintetiza conhecimento",
+  "role": "Resumo da Ana",
+  "summary": "Toda sexta às 18h resume o que a Ana pediu e combinou na semana.",
+  "orbit": "comunicacao",
+  "trigger": { "schedule": "0 18 * * 5" },
+  "sources": [{ "source": "whatsapp" }],
+  "filters": [
+    { "type": "chat", "contact": "5511900000001@s.whatsapp.net" }
+  ],
+  "rules": [
+    {
+      "id": "8E1B0C52-5B0A-4E0B-9C1D-0A6C1F3D2C01",
+      "kind": "create",
+      "text": "Resuma em até 5 tópicos os pedidos, prazos e decisões da semana.",
+      "origin": "user",
+      "isEnabled": true
+    }
+  ],
+  "sensitivity": "balanced",
+  "model": { "provider": "anthropic", "model": "claude-sonnet-5-5" },
+  "autonomy": "observe",
+  "permissions": ["readMessages", "createNotes"],
+  "outputs": ["summary"],
+  "budget": { "maxTokensPerDay": 200000, "maxCallsPerMinute": 20 },
+  "isEnabled": false,
+  "version": 1,
+  "createdAt": "2026-12-02T09:00:00-03:00",
+  "updatedAt": "2026-12-02T09:00:00-03:00"
+}

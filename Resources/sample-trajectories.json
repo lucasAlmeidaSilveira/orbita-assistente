@@ -1,0 +1,34 @@
+[
+  {
+    "id": "5A7E0C10-0000-4000-8000-000000000001",
+    "from": "source:whatsapp",
+    "to": "proxima",
+    "carries": ["message"],
+    "delivery": "immediate",
+    "isPaused": false
+  },
+  {
+    "id": "5A7E0C10-0000-4000-8000-000000000002",
+    "from": "agent:proxima",
+    "to": "kepler",
+    "carries": ["task"],
+    "delivery": "immediate",
+    "isPaused": false
+  },
+  {
+    "id": "5A7E0C10-0000-4000-8000-000000000003",
+    "from": "source:whatsapp",
+    "to": "hypatia",
+    "carries": ["message"],
+    "delivery": "immediate",
+    "isPaused": false
+  },
+  {
+    "id": "5A7E0C10-0000-4000-8000-000000000004",
+    "from": "source:system",
+    "to": "janssen",
+    "carries": ["metric"],
+    "delivery": "immediate",
+    "isPaused": false
+  }
+]

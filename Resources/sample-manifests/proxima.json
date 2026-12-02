@@ -1,0 +1,40 @@
+{
+  "id": "proxima",
+  "planet": "Proxima",
+  "planetMeaning": "O exoplaneta mais próximo de nós; sempre perto das suas conversas",
+  "role": "Escuta WhatsApp",
+  "summary": "Lê mensagens e cria tarefas quando detecta um pedido ou compromisso.",
+  "orbit": "comunicacao",
+  "trigger": { "event": "message" },
+  "sources": [{ "source": "whatsapp" }],
+  "filters": [
+    { "type": "chat", "contact": "120363000000000001@g.us" },
+    { "type": "chat", "contact": "5511900000001@s.whatsapp.net" }
+  ],
+  "rules": [
+    {
+      "id": "8E1B0C52-5B0A-4E0B-9C1D-0A6C1F3D2A01",
+      "kind": "create",
+      "text": "Crie tarefa quando houver um pedido dirigido a mim, um prazo combinado ou um compromisso.",
+      "origin": "user",
+      "isEnabled": true
+    },
+    {
+      "id": "8E1B0C52-5B0A-4E0B-9C1D-0A6C1F3D2A02",
+      "kind": "ignore",
+      "text": "Ignore conversa casual, cumprimentos e memes.",
+      "origin": "user",
+      "isEnabled": true
+    }
+  ],
+  "sensitivity": "balanced",
+  "model": { "provider": "anthropic", "model": "claude-sonnet-5-5" },
+  "autonomy": "suggest",
+  "permissions": ["readMessages", "createTasks"],
+  "outputs": ["task"],
+  "budget": { "maxTokensPerDay": 200000, "maxCallsPerMinute": 20 },
+  "isEnabled": true,
+  "version": 1,
+  "createdAt": "2026-12-02T09:00:00-03:00",
+  "updatedAt": "2026-12-02T09:00:00-03:00"
+}

@@ -1,0 +1,121 @@
+import Foundation
+
+public struct TaskItem: Codable, Sendable, Identifiable, Hashable {
+    public let id: UUID
+    public var title: String
+    /// `nil` = Caixa geral.
+    public var project: Project.ID?
+    public var due: Date?
+    public var urgency: Urgency?
+    public var needsCode: Bool
+    public var prompt: CodePrompt?
+    public var status: TaskStatus
+    public var origin: TaskOrigin
+    public let correlationID: UUID
+    public let createdAt: Date
+    public var completedAt: Date?
+
+    public init(
+        id: UUID = UUID(), title: String, project: Project.ID? = nil, due: Date? = nil,
+        urgency: Urgency? = nil, needsCode: Bool = false, prompt: CodePrompt? = nil,
+        status: TaskStatus = .open, origin: TaskOrigin = TaskOrigin(), correlationID: UUID = UUID(),
+        createdAt: Date = Date(), completedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.project = project
+        self.due = due
+        self.urgency = urgency
+        self.needsCode = needsCode
+        self.prompt = prompt
+        self.status = status
+        self.origin = origin
+        self.correlationID = correlationID
+        self.createdAt = createdAt
+        self.completedAt = completedAt
+    }
+}
+
+public enum TaskStatus: String, Codable, Sendable, CaseIterable {
+    case open, generatingPrompt, promptReady, inProgress, done
+}
+
+public struct TaskOrigin: Codable, Sendable, Hashable {
+    /// Ex.: ["proxima", "kepler", "galileo"].
+    public var agents: [AgentID]
+    public var messageIDs: [String]
+    /// Trecho exibido na tarefa.
+    public var quote: String?
+    public var senderName: String?
+
+    public init(agents: [AgentID] = [], messageIDs: [String] = [], quote: String? = nil, senderName: String? = nil) {
+        self.agents = agents
+        self.messageIDs = messageIDs
+        self.quote = quote
+        self.senderName = senderName
+    }
+}
+
+public struct CodePrompt: Codable, Sendable, Hashable {
+    public var version: Int
+    /// Seções fixas, ver AGENTS.md (Galileo).
+    public var markdown: String
+    public var gaps: [Gap]
+    public var context: [ContextRef]
+    public var startInPlanMode: Bool
+
+    public init(version: Int = 1, markdown: String, gaps: [Gap] = [], context: [ContextRef] = [], startInPlanMode: Bool = true) {
+        self.version = version
+        self.markdown = markdown
+        self.gaps = gaps
+        self.context = context
+        self.startInPlanMode = startInPlanMode
+    }
+}
+
+public struct Gap: Codable, Sendable, Identifiable, Hashable {
+    public let id: UUID
+    public var question: String
+    public var options: [String]
+    /// Marcador no markdown: "⟨local da arte: aguardando você⟩".
+    public var placeholder: String
+    public var answer: String?
+
+    public init(id: UUID = UUID(), question: String, options: [String], placeholder: String, answer: String? = nil) {
+        self.id = id
+        self.question = question
+        self.options = options
+        self.placeholder = placeholder
+        self.answer = answer
+    }
+}
+
+public enum ContextRef: Codable, Sendable, Hashable {
+    case repository(path: String)
+    case claudeMD(path: String)
+    case stack(String)
+    case conversation(correlationID: UUID)
+}
+
+public struct Project: Codable, Sendable, Identifiable, Hashable {
+    public let id: UUID
+    public var name: String
+    public var people: [ContactID]
+    public var signals: [String]
+    /// Caminho local, ex.: "~/Dev/loja".
+    public var repositoryPath: String?
+    /// Detectada ou digitada.
+    public var stack: String?
+
+    public init(
+        id: UUID = UUID(), name: String, people: [ContactID] = [], signals: [String] = [],
+        repositoryPath: String? = nil, stack: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.people = people
+        self.signals = signals
+        self.repositoryPath = repositoryPath
+        self.stack = stack
+    }
+}

@@ -1,0 +1,293 @@
+import Foundation
+
+/// Todo agente é um manifesto declarativo: criar um agente é gerar um manifesto válido.
+public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
+    public let id: AgentID
+    /// Nome exibido: "Proxima".
+    public var planet: String
+    /// Frase curta com o sentido do nome.
+    public var planetMeaning: String
+    /// Página que confirmou o nome (quando o Lume pesquisou).
+    public var planetSource: URL?
+    /// Função exibida: "Escuta WhatsApp".
+    public var role: String
+    /// Uma frase: o que o agente faz.
+    public var summary: String
+    public var orbit: Orbit
+    public var trigger: Trigger
+    public var sources: [SourceRef]
+    public var filters: [Filter]
+    public var rules: [Rule]
+    public var sensitivity: Sensitivity
+    public var model: ModelRef
+    public var autonomy: Autonomy
+    public var permissions: Set<Permission>
+    public var outputs: Set<PayloadKind>
+    public var widget: WidgetSpec?
+    public var budget: Budget
+    public var isEnabled: Bool
+    /// Incrementa a cada alteração salva.
+    public var version: Int
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: AgentID,
+        planet: String,
+        planetMeaning: String,
+        planetSource: URL? = nil,
+        role: String,
+        summary: String,
+        orbit: Orbit,
+        trigger: Trigger,
+        sources: [SourceRef] = [],
+        filters: [Filter] = [],
+        rules: [Rule] = [],
+        sensitivity: Sensitivity = .balanced,
+        model: ModelRef,
+        autonomy: Autonomy = .observe,
+        permissions: Set<Permission> = [],
+        outputs: Set<PayloadKind> = [],
+        widget: WidgetSpec? = nil,
+        budget: Budget = Budget(),
+        isEnabled: Bool = false,
+        version: Int = 1,
+        createdAt: Date,
+        updatedAt: Date
+    ) {
+        self.id = id
+        self.planet = planet
+        self.planetMeaning = planetMeaning
+        self.planetSource = planetSource
+        self.role = role
+        self.summary = summary
+        self.orbit = orbit
+        self.trigger = trigger
+        self.sources = sources
+        self.filters = filters
+        self.rules = rules
+        self.sensitivity = sensitivity
+        self.model = model
+        self.autonomy = autonomy
+        self.permissions = permissions
+        self.outputs = outputs
+        self.widget = widget
+        self.budget = budget
+        self.isEnabled = isEnabled
+        self.version = version
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+}
+
+public enum Orbit: String, Codable, Sendable, CaseIterable {
+    case comunicacao, projetos, maquina
+}
+
+/// Em JSON: `{"event":"message"}`, `{"schedule":"0 18 * * 5"}`, `{"continuousSeconds":60}` ou `{"manual":true}`.
+public enum Trigger: Sendable, Hashable {
+    /// Reage a eventos desse tipo que cheguem por trajetória.
+    case event(PayloadKind)
+    /// Cron de 5 campos, fuso do Mac.
+    case schedule(cron: String)
+    /// Ex.: 60 para métricas.
+    case continuous(everySeconds: Int)
+    case manual
+}
+
+extension Trigger: Codable {
+    private enum CodingKeys: String, CodingKey { case event, schedule, continuousSeconds, manual }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let kind = try container.decodeIfPresent(PayloadKind.self, forKey: .event) {
+            self = .event(kind)
+        } else if let cron = try container.decodeIfPresent(String.self, forKey: .schedule) {
+            self = .schedule(cron: cron)
+        } else if let seconds = try container.decodeIfPresent(Int.self, forKey: .continuousSeconds) {
+            self = .continuous(everySeconds: seconds)
+        } else if try container.decodeIfPresent(Bool.self, forKey: .manual) == true {
+            self = .manual
+        } else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: decoder.codingPath,
+                debugDescription: "Gatilho precisa de event, schedule, continuousSeconds ou manual"
+            ))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .event(let kind): try container.encode(kind, forKey: .event)
+        case .schedule(let cron): try container.encode(cron, forKey: .schedule)
+        case .continuous(let seconds): try container.encode(seconds, forKey: .continuousSeconds)
+        case .manual: try container.encode(true, forKey: .manual)
+        }
+    }
+}
+
+public enum Autonomy: String, Codable, Sendable, CaseIterable { case observe, suggest, act }
+public enum Sensitivity: String, Codable, Sendable, CaseIterable { case conservative, balanced, attentive }
+
+public struct SourceRef: Codable, Sendable, Hashable {
+    public var source: SourceID
+    public init(source: SourceID) { self.source = source }
+}
+
+/// Em JSON: `{"type":"chat","contact":"..."}`, `{"type":"groupSenders","contact":"...","senders":[...]}`,
+/// `{"type":"never","contact":"..."}` ou `{"type":"keyword","keyword":"..."}`.
+public enum Filter: Sendable, Hashable {
+    /// Conversa direta ou grupo escutado.
+    case chat(ContactID)
+    /// Em grupo, só estas pessoas.
+    case groupSenders(group: ContactID, senders: [ContactID])
+    /// "Nunca ler": vence qualquer outro filtro.
+    case never(ContactID)
+    /// Sinal extra, não substitui chat.
+    case keyword(String)
+}
+
+extension Filter: Codable {
+    private enum CodingKeys: String, CodingKey { case type, contact, senders, keyword }
+    private enum Kind: String, Codable { case chat, groupSenders, never, keyword }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decode(Kind.self, forKey: .type) {
+        case .chat:
+            self = .chat(try container.decode(ContactID.self, forKey: .contact))
+        case .groupSenders:
+            self = .groupSenders(
+                group: try container.decode(ContactID.self, forKey: .contact),
+                senders: try container.decode([ContactID].self, forKey: .senders)
+            )
+        case .never:
+            self = .never(try container.decode(ContactID.self, forKey: .contact))
+        case .keyword:
+            self = .keyword(try container.decode(String.self, forKey: .keyword))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .chat(let contact):
+            try container.encode(Kind.chat, forKey: .type)
+            try container.encode(contact, forKey: .contact)
+        case .groupSenders(let group, let senders):
+            try container.encode(Kind.groupSenders, forKey: .type)
+            try container.encode(group, forKey: .contact)
+            try container.encode(senders, forKey: .senders)
+        case .never(let contact):
+            try container.encode(Kind.never, forKey: .type)
+            try container.encode(contact, forKey: .contact)
+        case .keyword(let keyword):
+            try container.encode(Kind.keyword, forKey: .type)
+            try container.encode(keyword, forKey: .keyword)
+        }
+    }
+}
+
+public struct Rule: Codable, Sendable, Identifiable, Hashable {
+    public let id: UUID
+    public var kind: Kind
+    /// Linguagem natural, exibida e editável.
+    public var text: String
+    public var origin: Origin
+    public var isEnabled: Bool
+
+    public init(id: UUID = UUID(), kind: Kind, text: String, origin: Origin = .user, isEnabled: Bool = true) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+        self.origin = origin
+        self.isEnabled = isEnabled
+    }
+
+    public enum Kind: String, Codable, Sendable { case create, ignore, condition }
+
+    /// Em JSON: `"user"`, `"lume"` ou `{"correction":"<uuid da decisão>"}`.
+    public enum Origin: Sendable, Hashable {
+        case user, lume, correction(Decision.ID)
+    }
+}
+
+extension Rule.Origin: Codable {
+    private enum CodingKeys: String, CodingKey { case correction }
+
+    public init(from decoder: any Decoder) throws {
+        if let text = try? decoder.singleValueContainer().decode(String.self) {
+            switch text {
+            case "user": self = .user
+            case "lume": self = .lume
+            default:
+                throw DecodingError.dataCorrupted(.init(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "Origem de regra inválida: \(text)"
+                ))
+            }
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self = .correction(try container.decode(UUID.self, forKey: .correction))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .user:
+            var container = encoder.singleValueContainer()
+            try container.encode("user")
+        case .lume:
+            var container = encoder.singleValueContainer()
+            try container.encode("lume")
+        case .correction(let decision):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(decision, forKey: .correction)
+        }
+    }
+}
+
+public struct ModelRef: Codable, Sendable, Hashable {
+    public var provider: ProviderID
+    /// Id do modelo no provedor, configurável na tela Modelos.
+    public var model: String
+
+    public init(provider: ProviderID, model: String) {
+        self.provider = provider
+        self.model = model
+    }
+}
+
+public enum ProviderID: String, Codable, Sendable, CaseIterable { case anthropic, openai, local, agentSDK }
+
+public enum Permission: String, Codable, Sendable, CaseIterable {
+    case readMessages, readSystemMetrics, readRepository
+    case createTasks, createNotes, notify, createCodePrompt
+    /// Exclusivo do Lume.
+    case editSystem
+}
+
+public struct Budget: Codable, Sendable, Hashable {
+    public var maxTokensPerDay: Int
+    public var maxCallsPerMinute: Int
+
+    public init(maxTokensPerDay: Int = 200_000, maxCallsPerMinute: Int = 20) {
+        self.maxTokensPerDay = maxTokensPerDay
+        self.maxCallsPerMinute = maxCallsPerMinute
+    }
+}
+
+extension PayloadKind {
+    /// Permissão que o agente precisa ter para emitir uma saída deste tipo.
+    /// `nil` significa que o tipo não exige permissão própria.
+    public var requiredPermission: Permission? {
+        switch self {
+        case .task: .createTasks
+        case .alert: .notify
+        case .summary: .createNotes
+        case .codePrompt: .createCodePrompt
+        case .message, .metric, .tick: nil
+        }
+    }
+}
