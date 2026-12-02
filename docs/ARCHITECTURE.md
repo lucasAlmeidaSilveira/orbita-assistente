@@ -172,7 +172,7 @@ protocol LLMProvider: Sendable {
 
 - **Comunicação:** JSON-RPC por `stdin`/`stdout` (uma linha por mensagem).
 - **Ciclo de vida:** o Helper inicia, monitora e reinicia o sidecar se ele cair (com backoff).
-- **Distribuição:** o binário do Node e os pacotes vão dentro do bundle do app, para não depender do Node instalado.
+- **Distribuição:** os pacotes vão dentro do bundle (`Contents/Resources/Sidecars/<nome>`: código compilado e só as dependências de produção, copiadas). Por ora o Node é o instalado na máquina (22.18 ou mais novo): o `Scripts/build-app.sh` grava o caminho dele em `Contents/Resources/Sidecars/node-path` e o Helper chama esse caminho. Embutir o binário do Node, para não depender da instalação, fica para a fase 6. Sem Node ou pnpm na montagem, o app sai sem o conector e a tela do agente avisa.
 - **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como LaunchAgent via `SMAppService` (`RunAtLoad`: sobe no login, sem precisar abrir o app, para os agentes agendados não perderem o horário).
 
 **Chaves.** Usar chave de API em vez do login da assinatura Claude. As chaves ficam no Keychain, uma por provedor.
@@ -188,10 +188,16 @@ O caminho de uma mensagem, em ordem:
 1. O sidecar recebe a mensagem pelo protocolo de dispositivo vinculado.
 2. O `ListenFilter` aplica, em Swift e no Mac: bloqueados ("Nunca ler"), lista de conversas escutadas e filtro de remetentes por grupo.
 3. Mensagem que não passa é descartada em memória: não é gravada nem enviada a nenhum modelo.
-4. Mensagem que passa vira `OrbitEvent` e é gravada com a retenção configurada (ex.: 7 dias).
+4. Mensagem que passa vira `OrbitEvent` e é gravada com a retenção configurada (1, 3, 7, 14 ou 30 dias; padrão 7). Ela é entregue só aos agentes cujo filtro a aceita; "Nunca ler" de qualquer agente vale para todos.
 5. Áudios, se a transcrição estiver ligada, viram texto no próprio Mac (framework Speech com reconhecimento local, ou WhisperKit) antes da análise.
 
-**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco, com a chave no Keychain. "Desconectar" apaga a sessão e o histórico.
+**Retenção.** As mensagens ficam numa tabela à parte (`messages`), apagável, e não no log de eventos, que é só de inserção. A limpeza roda quando o Helper sobe e a cada 6 horas; além do prazo há um teto de 20.000 mensagens (as mais antigas saem primeiro) e o texto é cortado em 4.000 caracteres. A decisão continua no log depois que a mensagem sai: o detalhe só perde a citação. O bridge guarda em memória, sem disco, no máximo 8 dias, 300 mensagens por conversa e 10.000 no total, para atender a lista de conversas e a prévia.
+
+**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida. "Desconectar" apaga a sessão e as mensagens guardadas.
+
+**Prévia ao vivo.** `previewRules` roda o rascunho do manifesto sobre as mensagens de hoje das conversas que o rascunho escuta (banco + histórico do bridge, no máximo 20, 4 chamadas ao modelo por vez). Nada é gravado; o resultado fica num cache em memória por (prompt, modelo, mensagem, dia), então mudar só o filtro não gasta chamada.
+
+**Correção.** Corrigir uma decisão no log grava uma `Correction` e nunca altera a decisão. O efeito (criar, apagar ou pedir confirmação de uma tarefa) vira evento, pedido ou decisão novos. Com o toggle ligado, a regra proposta entra no manifesto do agente com origem na correção, e as decisões parecidas de hoje são reprocessadas. As correções recentes entram no prompt do agente como `<exemplos>`.
 
 **Risco.** Cliente não oficial pode levar a restrição do número, mesmo só lendo. Testar primeiro com um número secundário. O conector fica isolado atrás de `Source`, então dá para trocá-lo sem mexer nos agentes.
 
@@ -206,6 +212,10 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 | `AgentConfigFeature` | `Proxima.dc.html` | `AgentConfigModel` |
 | `DecisionLogFeature` | `Log.dc.html` | `DecisionLogModel` |
 | `TasksFeature` | `Tarefa.dc.html` | `TasksModel` |
+
+**Uma assinatura só.** O `SystemModel` é quem assina os avisos do Helper; ele os repassa por um `UpdateHub` às outras telas (configuração, tarefas, log), que não abrem uma segunda conexão.
+
+**Telas sem item na navegação.** A configuração de um agente e o log de decisões abrem por cima do Sistema: "Editar manifesto" e "Ver log" no inspetor, a aba "Log de decisões" da configuração e "Ver no log" de uma tarefa (que já abre na decisão que a criou).
 
 **Estrutura da janela.** Layout próprio, fiel ao design: barra de título escondida, cabeçalho de 52 pt em toda a largura (com os botões de janela centralizados nele), navegação de 244 pt (Sistema, Tarefas, Aguardando você, Fontes, Modelos), a tela no meio e o inspetor de 340 pt à direita. `NavigationSplitView` e `.inspector` não foram usados porque impõem a barra de ferramentas e as larguras do sistema, que não batem com `Orbital.dc.html`.
 
@@ -228,6 +238,7 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 | --- | --- | --- |
 | Manifestos, trajetórias, projetos, tarefas, aprovações | SQLite via GRDB, editável | Poucos registros, editados pela interface |
 | Eventos e decisões | SQLite via GRDB, só inserção (gatilhos do banco recusam alteração) | Volume alto, filtros do log, imutável |
+| Mensagens lidas | SQLite via GRDB, tabela `messages`, apagável | Contexto e citação no log; saem pela retenção, pelo teto e ao desconectar |
 | Correções | SQLite, ligadas à decisão | Alimentam regras e exemplos |
 | Chaves de API, chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
 

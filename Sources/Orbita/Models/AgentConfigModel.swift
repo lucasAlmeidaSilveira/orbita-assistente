@@ -63,7 +63,7 @@ final class AgentConfigModel {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var names: [ContactID: String] = [:]
 
-    init(agent: AgentManifest, client: any RuntimeClient, hub: UpdateHub? = nil, previewDelay: Duration = .milliseconds(600)) {
+    init(agent: AgentManifest, client: any RuntimeClient, hub: UpdateHub? = nil, previewDelay: Duration = .milliseconds(800)) {
         self.saved = agent
         self.draft = agent
         self.isEnabled = agent.isEnabled

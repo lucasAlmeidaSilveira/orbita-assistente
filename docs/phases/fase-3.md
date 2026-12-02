@@ -17,6 +17,15 @@ Um pedido no WhatsApp vira tarefa no projeto certo e, se exigir código, um prom
 ## Herdado da fase 1
 - `AgentOutput.Item` ainda não aceita `codePrompt`: hoje a saída do Galileo viraria decisão `failed`. Falta o item, o schema e a conversão de `{ markdown, gaps, context }` (o que o modelo devolve, `AGENTS.md`) para `CodePromptPayload` (que tem `taskID`).
 
+## Herdado da fase 2
+- O consumidor interno de tarefas já transforma cada evento `task` publicado em `TaskItem` e, quando outro agente publica uma tarefa da mesma correlação, atualiza a existente e acrescenta o agente à origem. Falta o Kepler do outro lado e a trajetória Proxima → Kepler; hoje o projeto vem só do `projectHint` do Proxima (nome do projeto, sem acento nem maiúsculas) ou cai na Caixa geral.
+- Projetos têm nome, pessoas e sinais, editados na tela do Proxima. `repositoryPath` e `stack` existem no tipo e no banco, mas nenhuma tela os edita ainda.
+- A tela de Tarefas mostra a lista por projeto e um detalhe simples (origem, prazo, concluir). `needsCode` já aparece como etiqueta; os estados `generatingPrompt`, `promptReady` e `inProgress` existem no tipo e ainda não têm texto na lista.
+- No log, a etiqueta de alerta não distingue URGENTE de ATENÇÃO: a `DecisionEntry` não leva a urgência da saída. Entra com o Draugr.
+- `ManifestFieldRow` (citado no "Ler antes" da fase 2) não foi criado: nenhuma tela da fase 2 o usa. Fica para o Lançar (fase 4).
+- "Lume propõe uma regra nova" é escrito pelo modelo do próprio agente corrigido; o cartão "Lume sugere: escutar Fulano" ficou de fora. Os dois passam ao Lume na fase 4.
+- A lista de pessoas de um grupo ("Só Thiago e Ana") oferece as conversas diretas conhecidas: o contrato do bridge não tem um método para listar participantes.
+
 ## Critérios de aceite
 - Tarefa com pessoas/sinais de um projeto cai nele; sem correspondência, Caixa geral.
 - Tarefa duplicada é ignorada com o motivo no log.

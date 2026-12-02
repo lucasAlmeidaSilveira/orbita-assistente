@@ -2,6 +2,22 @@
 
 Plano para `docs/phases/fase-2.md`. Cada etapa termina com `swift build`, os testes dela passando e um commit pequeno.
 
+## Situação (02/12/2026)
+
+As nove etapas estão implementadas e com testes. Falta o teste manual com o número secundário (roteiro em `fase-2.md`, "Verificação"): parear pelo QR e ver mensagens reais virarem tarefa só dá para conferir com um celular.
+
+O que saiu diferente deste plano:
+
+- **Contrato XPC, além da D1:** o aviso `taskRemoved` (corrigir para "ignorar" apaga a tarefa e a lista precisa saber) e o filtro `DecisionQuery.maxConfidence` (chip "Confiança média ou baixa"). Os dois estão em `CONTRACTS.md` seção 7.
+- **`ManifestFieldRow` não foi criado.** Nenhuma tela desta fase o usa; fica para o Lançar (fase 4).
+- **Desconectar apaga também as mensagens guardadas**, não só a sessão (a arquitetura dizia "a sessão e o histórico").
+- **A hora de conclusão da tarefa** é carimbada pelo runtime em `updateTask`, não pela tela.
+- **Nova regra na tela do Proxima** tem um seletor Criar/Ignorar ao lado do campo: sem o Lume para interpretar a frase, o tipo da regra é escolhido à mão.
+- **Pessoas de um grupo:** a escolha oferece as conversas diretas conhecidas, porque o contrato do bridge não lista participantes.
+- **Bloquear** uma conversa é pelo menu de contexto da linha ("Nunca ler esta conversa"); o design só mostra o estado bloqueado.
+- **Resumo do log** ("Hoje: N decisões · N ações · N corrigidas") é contado na tela sobre as 500 decisões mais recentes.
+- **Registro do Helper:** o app passou a registrar o Helper de novo sempre que o pacote é remontado. A assinatura ad hoc muda a cada montagem e o launchd recusava o Helper antigo (saída 78) até um novo registro.
+
 ## Dúvidas sobre a spec e o que ficou decidido (02/12/2026)
 
 | Dúvida | Decisão |
