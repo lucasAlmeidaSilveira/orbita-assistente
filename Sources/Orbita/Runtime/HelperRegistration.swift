@@ -12,20 +12,39 @@ enum HelperRegistration {
             return "O Helper só é registrado pelo app empacotado. Rode Scripts/build-app.sh e abra build/Orbita.app."
         }
         let service = SMAppService.agent(plistName: OrbitaXPC.launchAgentPlistName)
+        let bundled = bundledPlist()
         switch service.status {
         case .enabled:
-            return nil
+            // O launchd guarda o plist do momento do registro. Se o do pacote mudou (versão nova
+            // do app), o macOS recusa o Helper com "Launch Constraint Violation" até registrar de novo.
+            guard UserDefaults.standard.data(forKey: registeredPlistKey) != bundled else { return nil }
+            try? service.unregister()
+            return register(service, plist: bundled)
         case .requiresApproval:
             return "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."
         case .notRegistered, .notFound:
-            do {
-                try service.register()
-                return nil
-            } catch {
-                return "Não consegui registrar o Helper: \(error.localizedDescription)"
-            }
+            return register(service, plist: bundled)
         @unknown default:
             return nil
+        }
+    }
+
+    private static let registeredPlistKey = "helperPlistRegistrado"
+
+    private static func bundledPlist() -> Data? {
+        let url = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent(OrbitaXPC.launchAgentPlistName)
+        return try? Data(contentsOf: url)
+    }
+
+    private static func register(_ service: SMAppService, plist: Data?) -> String? {
+        do {
+            try service.register()
+            UserDefaults.standard.set(plist, forKey: registeredPlistKey)
+            return nil
+        } catch {
+            return "Não consegui registrar o Helper: \(error.localizedDescription)"
         }
     }
 }

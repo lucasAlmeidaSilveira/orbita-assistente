@@ -406,7 +406,7 @@ Catálogo fechado: um caso novo exige mudar este arquivo, o renderizador e os te
 
 ## 7. XPC entre app e Helper
 
-Serviço Mach: `dev.orbita.assistente.helper` (ajuste ao bundle id definitivo). O Helper é um LaunchAgent registrado com `SMAppService.agent(plistName:)`; o plist fica em `Orbita.app/Contents/Library/LaunchAgents/`.
+Serviço Mach: `dev.orbita.assistente.helper` (ajuste ao bundle id definitivo). O Helper é um LaunchAgent registrado com `SMAppService.agent(plistName:)`; o plist fica em `Orbita.app/Contents/Library/LaunchAgents/`. O launchd guarda o plist do momento do registro: quando o do pacote muda, o app desfaz e refaz o registro ao abrir, senão o macOS recusa o Helper ("Launch Constraint Violation").
 
 As mensagens são JSON (`Data`) para manter o protocolo Objective-C mínimo e os tipos Swift livres:
 
