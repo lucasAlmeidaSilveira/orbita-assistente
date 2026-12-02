@@ -60,6 +60,8 @@ public actor RuntimeService {
     var previewCache: [Int: PreviewItem] = [:]
     /// Conversas com o Lume, só na memória (fase 4, decisão 2).
     var lumeConversations: [UUID: LumeConversation] = [:]
+    /// Comportamentos testados no histórico: `launch` só aceita um deles (fase 4, decisão 14).
+    var testedBehaviours: Set<AgentManifestDraft> = []
     /// Agentes pausados que ainda terminam o evento em andamento.
     private var draining: [AgentID: Task<Void, Never>] = [:]
     /// Decisões parecidas sendo refeitas depois de uma correção, fora do pedido que as disparou.
@@ -344,7 +346,7 @@ public actor RuntimeService {
     private static func changesSystem(_ request: RuntimeRequest) -> Bool {
         switch request {
         case .setEnabled, .upsertManifest, .deleteAgent, .setTrajectories, .resolveApproval, .setProviderKey,
-             .correct, .whatsappConnect, .whatsappDisconnect:
+             .correct, .whatsappConnect, .whatsappDisconnect, .launch:
             true
         default:
             false
@@ -481,8 +483,11 @@ public actor RuntimeService {
         case .lumeSend, .lumeUpdateDraft, .lumeCancel:
             return try await respondToLume(request)
 
-        case .testOnHistory, .launch:
-            return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
+        case .testOnHistory(let manifest, let days):
+            return .testResult(try await testOnHistory(manifest, days: days))
+
+        case .launch(let manifest, let trajectories):
+            return try await launch(manifest, trajectories: trajectories)
         }
     }
 
@@ -515,7 +520,7 @@ public actor RuntimeService {
         await broadcastSnapshot()
     }
 
-    private func setTrajectories(_ list: [Trajectory]) async throws {
+    func setTrajectories(_ list: [Trajectory]) async throws {
         try await database.trajectories.replaceAll(list)
         trajectories = list
         await bus.setRoutes(list)

@@ -7,6 +7,23 @@ import OrbitaStore
 
 @Suite("AgentRunner")
 struct AgentRunnerTests {
+    @Test("rulesApplied com regra que não está ativa é saída inválida e vira decisão failed")
+    func unknownRuleIsInvalid() async throws {
+        let disabled = Rule(kind: .ignore, text: "Ignore memes.", isEnabled: false)
+        for cited in [UUID(), disabled.id] {
+            let manifest = makeManifest(rules: [Rule(kind: .create, text: "Crie tarefa quando houver um pedido."), disabled])
+            let harness = try RunnerHarness([.json(Outputs.task(rule: cited))])
+            await harness.bus.setRoutes([Trajectory(from: .source(.whatsapp), to: manifest.id, carries: [.message])])
+            let task = try await harness.start(manifest)
+            await harness.bus.publish(makeMessageEvent())
+            let decision = try #require(await harness.decisions.wait(for: 1).first)
+            task.cancel()
+            #expect(decision.verdict == .failed)
+            #expect(decision.outputs.isEmpty)
+            #expect(decision.error?.contains("rulesApplied") == true)
+        }
+    }
+
     @Test("Evento sintético no barramento vira Decision com steps e usage")
     func decidesOnSyntheticEvent() async throws {
         let rule = Rule(kind: .create, text: "Crie tarefa quando houver um pedido.")

@@ -58,8 +58,24 @@ extension RuntimeService {
     private func entries(for decisions: [Decision]) async throws -> [DecisionEntry] {
         let origins = try await database.messages.origins(of: decisions.map(\.correlationID))
         let corrections = try await database.corrections.latest(for: decisions.map(\.id))
-        return decisions.map {
-            DecisionEntry(decision: $0, message: origins[$0.correlationID], correction: corrections[$0.id])
+        let outputs = try await database.events.get(decisions.flatMap(\.outputs))
+        let urgencies = Dictionary(outputs.compactMap { event in Self.urgency(of: event).map { (event.id, $0) } },
+                                   uniquingKeysWith: { first, _ in first })
+        return decisions.map { decision in
+            let levels = decision.outputs.compactMap { urgencies[$0] }
+            return DecisionEntry(
+                decision: decision, message: origins[decision.correlationID], correction: corrections[decision.id],
+                urgency: levels.contains(.urgent) ? .urgent : levels.first
+            )
+        }
+    }
+
+    /// URGENTE ou ATENÇÃO no log: o nível do alerta ou a urgência da tarefa (fase 4, decisão 22).
+    static func urgency(of event: OrbitEvent) -> Urgency? {
+        switch event.payload {
+        case .alert(let alert): alert.level
+        case .task(let task): task.urgency
+        default: nil
         }
     }
 

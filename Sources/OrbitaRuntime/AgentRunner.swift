@@ -122,6 +122,14 @@ public actor AgentRunner {
 
     /// Chama o provedor e transforma a saída estruturada em decisão + eventos já filtrados
     /// pelo `PermissionGuard`.
+    /// `rulesApplied` só pode citar regra ativa do manifesto (fase 4, D3): id inventado é saída inválida.
+    static func checkRulesApplied(_ output: AgentOutput, manifest: AgentManifest) throws {
+        let active = Set(manifest.rules.filter(\.isEnabled).map(\.id))
+        if let unknown = output.rulesApplied.first(where: { !active.contains($0) }) {
+            throw ProviderError.invalidOutput("“rulesApplied” cita uma regra que não está ativa: \(unknown.uuidString)")
+        }
+    }
+
     private func decide(
         on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?
     ) async throws -> (Decision, [OrbitEvent]) {
@@ -142,6 +150,8 @@ public actor AgentRunner {
         guard output.verdict != .ignored || output.outputs.isEmpty else {
             throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
         }
+
+        try Self.checkRulesApplied(output, manifest: manifest)
 
         // `replaces` só vale para tarefa que o runtime mostrou ao agente, com id, neste pedido.
         let known = Set(context.knownTasks.map(\.id))

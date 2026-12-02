@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-4.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Etapas 1, 2 e 3 feitas (`cb8fe20`, `0fd5476` e o commit da etapa 3); `Scripts/test.sh` passa com 361 testes. Próxima: etapa 4, testar no histórico e lançar. Até lá, `testOnHistory` responde ao Lume que o teste ainda não está disponível (`RuntimeService.lumeTest`).
+Etapas 1 a 4 feitas (`cb8fe20`, `0fd5476`, `0611e10` e o commit da etapa 4); `Scripts/test.sh` passa com 368 testes. Próxima: etapa 5, os componentes do Lançar.
 
 Onde a implementação saiu diferente do plano:
 - A parte da etapa 4 que liga o prompt nativo a `isNative` (com a revisão 3 da carga inicial, o `save` que preserva o campo e a saída do `Prompts/draugr.md`) entrou na etapa 1: o contrato mudou ali, e sem a revisão os nativos instalados perderiam o prompt.
@@ -14,6 +14,8 @@ Onde a implementação saiu diferente do plano:
 - Os modelos ficam num catálogo em `OrbitaCore` (`ModelCatalog`), que a tela também vai usar no menu de modelo.
 - O prompt do Lume não leva a base dos agentes: a saída dele é o turno, não a saída de agente.
 - A autonomia `act` vinda do Lume (decisão 15) já é conferida na etapa 3, como problema do rascunho.
+- Teste no histórico com gatilho `event(task)`: a decisão 13 reproduzia os eventos `task` dos 7 dias, mas o resultado do teste (`PreviewItem`) é por mensagem. Ficou como os outros gatilhos sem mensagem: conta como testado, sem itens. Reproduzir tarefas passa para a herança da fase 5.
+- Teste em que todos os itens falharam (rede, chave) não conta como testado.
 
 ## O que o código de hoje faz e o que isso muda no plano
 

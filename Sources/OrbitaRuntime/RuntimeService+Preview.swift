@@ -12,11 +12,17 @@ extension RuntimeService {
     private static let previewCacheLimit = 200
 
     func preview(_ draft: AgentManifest) async throws -> RuntimeResponse {
+        .preview(try await previewItems(draft, since: today().start))
+    }
+
+    /// O que o rascunho decidiria sobre as mensagens a partir de `since` (até as 20 mais recentes).
+    /// Serve à prévia (hoje) e ao teste no histórico (7 dias).
+    func previewItems(_ draft: AgentManifest, since start: Date) async throws -> [PreviewItem] {
         guard let provider = providers[draft.model.provider] else {
-            return .failure(message: ProviderError.unavailable(draft.model.provider).localizedDescription)
+            throw ProviderError.unavailable(draft.model.provider)
         }
-        let messages = try await previewMessages(for: draft)
-        guard !messages.chosen.isEmpty else { return .preview([]) }
+        let messages = try await previewMessages(for: draft, since: start)
+        guard !messages.chosen.isEmpty else { return [] }
 
         let moment = now()
         let day = today().start
@@ -92,19 +98,18 @@ extension RuntimeService {
             // Falha não fica guardada: a próxima prévia tenta de novo.
             if item.verdict != .failed { previewCache[job.key] = item }
         }
-        return .preview(items.compactMap { $0 })
+        return items.compactMap { $0 }
     }
 
-    /// Mensagens de hoje das conversas que o rascunho escuta: as já gravadas mais as que o bridge
+    /// Mensagens desde `start` das conversas que o rascunho escuta: as já gravadas mais as que o bridge
     /// tem em memória (conversa recém-ligada na tela, ainda sem nada no banco). Sem as minhas.
-    private func previewMessages(for draft: AgentManifest) async throws -> (all: [IncomingMessage], chosen: [IncomingMessage]) {
+    private func previewMessages(for draft: AgentManifest, since start: Date) async throws -> (all: [IncomingMessage], chosen: [IncomingMessage]) {
         let others = agents.filter { $0.id != draft.id }
         let filter = ListenFilter(draft.filters, blocked: ListenFilter.blocked(in: others + [draft]))
         var chats: [ContactID] = []
         for case .chat(let chat) in draft.filters where filter.listens(to: chat) && !chats.contains(chat) {
             chats.append(chat)
         }
-        let start = today().start
         let stored = try await database.messages.messages(in: chats, since: start, limit: 400)
         // "Minha" vem do banco: não depende de o bridge estar no ar para dizer quem sou eu.
         let mine = Set(stored.filter(\.isMine).map { "\($0.message.chat)|\($0.message.id)" })
@@ -126,7 +131,7 @@ extension RuntimeService {
             .filter { seen.insert("\($0.chat)|\($0.id)").inserted }
             .filter { isMine($0) ? filter.listens(to: $0.chat) : filter.allows($0) }
             .sorted { $0.sentAt < $1.sentAt }
-        // O corte por data é refeito aqui: a prévia é sobre hoje, responda o bridge o que responder.
+        // O corte por data é refeito aqui, responda o bridge o que responder.
         let candidates = all.filter { $0.sentAt >= start && filter.allows($0) && !isMine($0) }
         return (all, Array(candidates.suffix(Self.previewLimit)))
     }
@@ -144,6 +149,7 @@ extension RuntimeService {
             guard output.verdict != .ignored || output.outputs.isEmpty else {
                 throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
             }
+            try AgentRunner.checkRulesApplied(output, manifest: draft)
             // As mesmas permissões valem na prévia: saída que o manifesto não permite aparece como bloqueada.
             let proposed = try output.outputs.map {
                 OrbitEvent(emitter: .agent(draft.id), payload: try $0.payload(), createdAt: now)

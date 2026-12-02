@@ -294,11 +294,15 @@ extension RuntimeService {
         return chats.filter { !blocked.contains($0.id) }
     }
 
-    /// `testOnHistory` chega na etapa 4; até lá o Lume é avisado de que não deu para testar.
+    /// `testOnHistory` pedido pelo Lume: só com o rascunho válido e sem perguntas abertas.
     func lumeTest(_ conversation: LumeConversation) async -> LumePromptInput.ToolResult {
-        guard conversation.draft != nil, conversation.issues.isEmpty, conversation.questions.isEmpty else {
+        guard let draft = conversation.draft, conversation.issues.isEmpty, conversation.questions.isEmpty else {
             return .testUnavailable("o rascunho ainda tem problemas ou perguntas abertas")
         }
-        return .testUnavailable("o teste no histórico ainda não está disponível")
+        do {
+            return .test(try await testOnHistory(draft, days: Self.testDays.upperBound))
+        } catch {
+            return .testUnavailable((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
     }
 }
