@@ -94,7 +94,7 @@ struct HeaderBar: View {
                 OrbitaGlyph()
                 Text("Órbita")
                     .font(Tokens.Fonts.brand)
-                    .tracking(0.16)
+                    .tracking(Tokens.Tracking.brand)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -110,7 +110,7 @@ struct HeaderBar: View {
             // Busca e lançamento de agentes chegam com o Lume (fase 4): os controles já ocupam o lugar.
             Button {} label: {
                 HStack(spacing: Tokens.Space.s8) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium))
+                    Image(systemName: "magnifyingglass").font(Tokens.Fonts.iconSearch)
                     Text("Buscar ou comandar").font(Tokens.Fonts.body)
                     Spacer()
                     Text("⌘K").font(Tokens.Fonts.mono11)
@@ -201,12 +201,12 @@ private struct NavItem: View {
             HStack(spacing: Tokens.Space.s10) {
                 Group {
                     if item == .sistema {
-                        OrbitaGlyph(size: 16, star: Tokens.Colors.accent)
+                        OrbitaGlyph(size: Tokens.Size.navIcon, star: Tokens.Colors.accent)
                     } else {
-                        Image(systemName: item.symbol).font(.system(size: 13))
+                        Image(systemName: item.symbol).font(Tokens.Fonts.iconNav)
                     }
                 }
-                .frame(width: 16, height: 16)
+                .frame(width: Tokens.Size.navIcon, height: Tokens.Size.navIcon)
                 Text(item.title).font(isSelected ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
                 Spacer(minLength: 0)
                 if badge > 0 {
@@ -214,7 +214,7 @@ private struct NavItem: View {
                         .font(Tokens.Fonts.badge)
                         .foregroundStyle(Tokens.Colors.onAttention)
                         .padding(.horizontal, Tokens.Space.s6)
-                        .frame(minWidth: 20, minHeight: 18)
+                        .frame(minWidth: Tokens.Size.badge.width, minHeight: Tokens.Size.badge.height)
                         .background(Tokens.Colors.attention, in: Capsule())
                 }
             }
@@ -226,7 +226,7 @@ private struct NavItem: View {
         }
         .buttonStyle(.plain)
         .disabled(!item.isAvailable)
-        .opacity(item.isAvailable ? 1 : 0.55)
+        .opacity(item.isAvailable ? 1 : Tokens.Opacity.disabled)
         .help(item.isAvailable ? item.title : "\(item.title) chega numa próxima fase")
         .accessibilityLabel(badge > 0 ? "\(item.title), \(badge) pendentes" : item.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

@@ -117,7 +117,7 @@ final class SkyLayerView: NSView {
         case .corona:
             let group = CALayer()
             group.frame = bounds
-            for (diameter, opacity) in [(Tokens.Size.coronaOuter, 0.10), (Tokens.Size.coronaInner, 0.16)] {
+            for (diameter, opacity) in [(Tokens.Size.coronaOuter, Tokens.Opacity.coronaOuter), (Tokens.Size.coronaInner, Tokens.Opacity.coronaInner)] {
                 let disc = CAShapeLayer()
                 disc.frame = CGRect(origin: .zero, size: bounds.size)
                 disc.path = CGPath(ellipseIn: centered(CGSize(width: diameter, height: diameter), in: bounds), transform: nil)

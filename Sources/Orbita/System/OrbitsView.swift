@@ -117,7 +117,7 @@ struct OrbitsView: View {
             let start = CGPoint(x: anchor.x + Tokens.Size.sourceStar + Tokens.Space.s3, y: anchor.y + Tokens.Space.s8 + 1)
             let isPaused = trajectory.isPaused || !agent.isEnabled
             return SkyLink(
-                start: start, end: end, control: layout.control(from: start, to: end, bend: 0.1),
+                start: start, end: end, control: layout.control(from: start, to: end, bend: OrbitLayout.sourceBend),
                 kind: isPaused ? .paused : .source(agent.orbit)
             )
         }
@@ -138,7 +138,7 @@ struct OrbitsView: View {
             else { return nil }
             let enabled = Set(model.agents.filter(\.isEnabled).map(\.id))
             return BeamPath(
-                id: trajectory.id, start: start, end: end, control: layout.control(from: start, to: end, bend: 0.3),
+                id: trajectory.id, start: start, end: end, control: layout.control(from: start, to: end, bend: OrbitLayout.trajectoryBend),
                 isFlowing: !trajectory.isPaused && enabled.contains(origin) && enabled.contains(trajectory.to)
             )
         }
@@ -151,15 +151,15 @@ private enum ViewMode: Hashable { case orbitas, fluxo }
 
 private struct LumeNode: View {
     /// A estrela fica no centro; o conjunto estrela + nome é deslocado para compensar o nome.
-    static let centerOffset: CGFloat = (Tokens.Space.s6 + 16) / 2
+    static let centerOffset: CGFloat = (Tokens.Space.s6 + Tokens.Size.planetNameLine) / 2
 
     var body: some View {
         VStack(spacing: Tokens.Space.s6) {
             LumeStar()
             Text("Lume")
-                .font(Tokens.Fonts.planetName(13))
+                .font(Tokens.Fonts.planetName())
                 .foregroundStyle(Tokens.Colors.lumeLabel)
-                .frame(height: 16)
+                .frame(height: Tokens.Size.planetNameLine)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Lume, orquestrador central")
@@ -195,11 +195,11 @@ private struct PlanetNode: View {
     /// Uma lua por tipo de saída, no canto de cima à direita da mira.
     private var moons: some View {
         ForEach(Array(manifest.outputs.sorted { $0.rawValue < $1.rawValue }.enumerated()), id: \.offset) { index, _ in
-            let angle = (-35.5 + Double(index) * 38) * .pi / 180
+            let angle = (OrbitLayout.moonStart + Double(index) * OrbitLayout.moonStep) * .pi / 180
             Circle()
                 .fill(Tokens.Colors.moon)
                 .frame(width: Tokens.Size.moon, height: Tokens.Size.moon)
-                .offset(x: 34.4 * cos(angle), y: 34.4 * sin(angle))
+                .offset(x: Tokens.Size.moonOrbit * cos(angle), y: Tokens.Size.moonOrbit * sin(angle))
         }
         .accessibilityHidden(true)
     }
@@ -214,7 +214,7 @@ private struct PlanetLabel: View {
         let isProminent = isSelected || status == .waitingForYou
         VStack(alignment: .leading, spacing: Tokens.Space.s2) {
             Text(manifest.planet)
-                .font(Tokens.Fonts.planetName(isProminent ? 14 : 13))
+                .font(Tokens.Fonts.planetName(isProminent: isProminent))
                 .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
             StateLabel(manifest: manifest, status: status)
         }
@@ -227,7 +227,7 @@ private struct PlanetLabel: View {
     /// Posiciona o texto em relação ao centro do planeta, com as distâncias do design.
     func placed(_ side: OrbitLayout.LabelSide, isWaiting: Bool, at point: CGPoint) -> some View {
         let reach = isWaiting ? Tokens.Size.flare.width / 2 + Tokens.Space.s10 + 1 : Tokens.Size.planetGraph / 2 + Tokens.Space.s8 + 1
-        let lift: CGFloat = isWaiting ? -25 : -12
+        let lift = isWaiting ? OrbitLayout.labelLiftWaiting : OrbitLayout.labelLift
         let drop = Tokens.Size.reticle / 2 + Tokens.Space.s6
         return Group {
             switch side {
@@ -247,7 +247,7 @@ private struct PlanetLabel: View {
     private var trailingAligned: some View {
         VStack(alignment: .trailing, spacing: Tokens.Space.s2) {
             Text(manifest.planet)
-                .font(Tokens.Fonts.planetName(14))
+                .font(Tokens.Fonts.planetName(isProminent: true))
                 .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
             StateLabel(manifest: manifest, status: status)
         }
@@ -319,7 +319,7 @@ private struct ConnectionBanner: View {
         }
         .padding(.horizontal, Tokens.Space.s14)
         .padding(.vertical, Tokens.Space.s10)
-        .frame(maxWidth: 420, alignment: .leading)
+        .frame(maxWidth: Tokens.Size.banner, alignment: .leading)
         .background(Tokens.Colors.attentionBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))
         .accessibilityElement(children: .combine)
@@ -337,7 +337,7 @@ private struct CommandBar: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             Image(systemName: "mic")
-                .font(.system(size: 14))
+                .font(Tokens.Fonts.iconBar)
                 .foregroundStyle(Tokens.Colors.textSecondary)
                 .frame(width: Tokens.Size.button, height: Tokens.Size.button)
                 .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
@@ -346,7 +346,7 @@ private struct CommandBar: View {
         .frame(height: Tokens.Size.commandBar)
         .background(Tokens.Colors.commandBar, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-        .opacity(0.6)
+        .opacity(Tokens.Opacity.disabled)
         .help("A conversa com o Lume chega numa próxima fase")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Comando para Lume, indisponível nesta versão")
@@ -374,7 +374,7 @@ private struct ApprovalCard: View {
                 .buttonStyle(.orbita(.attention, height: Tokens.Size.buttonBar))
             Button { resolve(false) } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(Tokens.Fonts.iconClose)
                     .foregroundStyle(Tokens.Colors.attention)
                     .frame(width: Tokens.Size.buttonBar, height: Tokens.Size.buttonBar)
                     .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))

@@ -43,7 +43,7 @@ struct InspectorView: View {
             header
             Text(agent.summary)
                 .font(Tokens.Fonts.body)
-                .lineSpacing(3)
+                .lineSpacing(Tokens.Space.s3)
                 .foregroundStyle(Tokens.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -61,7 +61,7 @@ struct InspectorView: View {
                 FlowLayout {
                     ForEach(listening, id: \.self) { Chip($0) }
                     Chip("+ Adicionar", isAction: true)
-                        .opacity(0.5)
+                        .opacity(Tokens.Opacity.disabled)
                         .help("Editar o que o agente escuta chega numa próxima fase")
                         .accessibilityHidden(true)
                 }
@@ -94,7 +94,7 @@ struct InspectorView: View {
                 ForEach(model.feeds(of: agent.id)) { target in
                     row {
                         Image(systemName: "arrow.right")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(Tokens.Fonts.iconArrow)
                             .foregroundStyle(Tokens.Colors.accent)
                         Text("Alimenta \(target.planet)")
                     }
@@ -136,7 +136,7 @@ struct InspectorView: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(agent.planet)
-                    .font(Tokens.Fonts.display(21))
+                    .font(Tokens.Fonts.inspectorName)
                     .accessibilityAddTraits(.isHeader)
                 StateLabel(status: status, orbit: agent.orbit)
             }
@@ -206,7 +206,7 @@ private struct DecisionRow: View {
                 .foregroundStyle(Tokens.Colors.textMuted)
             Text("\(Text(decision.verdict.title).fontWeight(.medium).foregroundStyle(tone)) · \(decision.error ?? decision.summary)")
                 .font(Tokens.Fonts.caption)
-                .lineSpacing(2)
+                .lineSpacing(Tokens.Space.s2)
                 .foregroundStyle(isQuiet ? Tokens.Colors.textTertiary : Tokens.Colors.textSecondary)
                 .lineLimit(3)
         }

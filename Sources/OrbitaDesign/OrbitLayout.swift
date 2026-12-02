@@ -59,6 +59,16 @@ public struct OrbitLayout: Sendable, Equatable {
     /// Espaço que o texto de um planeta precisa para não ser cortado.
     static let labelRoom: CGFloat = 220
 
+    /// Curvatura das linhas: quase retas a partir das fontes, em arco entre agentes.
+    public static let sourceBend: CGFloat = 0.1
+    public static let trajectoryBend: CGFloat = 0.3
+    /// Quanto o texto ao lado de um planeta sobe em relação ao centro dele (mais com o arco de "pede você").
+    public static let labelLift: CGFloat = -12
+    public static let labelLiftWaiting: CGFloat = -25
+    /// Luas do planeta selecionado: ângulo da primeira e passo entre elas, em graus.
+    public static let moonStart: Double = -35.5
+    public static let moonStep: Double = 38
+
     /// Ao lado da esfera; embaixo quando o planeta está selecionado (a mira ocupa os lados).
     public func labelSide(for point: CGPoint, isSelected: Bool) -> LabelSide {
         if isSelected {

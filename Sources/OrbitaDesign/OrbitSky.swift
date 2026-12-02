@@ -50,7 +50,7 @@ public struct OrbitSky: View {
                 let label = Text(orbit.displayName.uppercased())
                     .font(Tokens.Fonts.ringLabel)
                     .tracking(Tokens.Tracking.ring)
-                    .foregroundStyle(orbit.color.opacity(0.8))
+                    .foregroundStyle(orbit.color.opacity(Tokens.Opacity.ringLabel))
                 context.draw(label, at: layout.ringLabelAnchor(for: orbit), anchor: .bottom)
             }
 
@@ -59,8 +59,8 @@ public struct OrbitSky: View {
                 path.move(to: link.start)
                 path.addQuadCurve(to: link.end, control: link.control)
                 let color: Color = switch link.kind {
-                case .source(let orbit): orbit.color.opacity(0.45)
-                case .paused: Tokens.Colors.pausedLine.opacity(0.5)
+                case .source(let orbit): orbit.color.opacity(Tokens.Opacity.sourceLine)
+                case .paused: Tokens.Colors.pausedLine.opacity(Tokens.Opacity.pausedSourceLine)
                 }
                 context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: Tokens.Stroke.hairline, dash: Tokens.Stroke.sourceDash))
             }
@@ -80,11 +80,11 @@ public struct SkyBackdrop: View {
             ZStack {
                 Tokens.Colors.bg
                 EllipticalGradient(
-                    colors: [Tokens.Colors.lumeGlow.opacity(0.10), Tokens.Colors.lumeGlow.opacity(0)],
+                    colors: [Tokens.Colors.lumeGlow.opacity(Tokens.Opacity.halo), Tokens.Colors.lumeGlow.opacity(0)],
                     center: UnitPoint(x: 0.5, y: 0.47), startRadiusFraction: 0, endRadiusFraction: Tokens.Glow.lumeHalo
                 )
                 EllipticalGradient(
-                    colors: [Tokens.Colors.nebula.opacity(0.10), Tokens.Colors.nebula.opacity(0)],
+                    colors: [Tokens.Colors.nebula.opacity(Tokens.Opacity.halo), Tokens.Colors.nebula.opacity(0)],
                     center: UnitPoint(x: 0.85, y: 0.15), startRadiusFraction: 0, endRadiusFraction: Tokens.Glow.nebulaHalo
                 )
             }
@@ -114,7 +114,7 @@ public struct Beam: View {
             SkyLayer(animation: .beam(start: start, end: end, control: control))
         } else {
             BeamShape(start: start, end: end, control: control)
-                .fill(Tokens.Colors.pausedLine.opacity(0.6))
+                .fill(Tokens.Colors.pausedLine.opacity(Tokens.Opacity.pausedBeam))
                 .accessibilityHidden(true)
         }
     }

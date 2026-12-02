@@ -24,9 +24,9 @@ extension Orbit {
     /// Opacidade do traço do anel, do mais interno ao mais externo.
     public var ringOpacity: Double {
         switch self {
-        case .comunicacao: 0.35
-        case .projetos: 0.28
-        case .maquina: 0.22
+        case .comunicacao: Tokens.Opacity.ringComunicacao
+        case .projetos: Tokens.Opacity.ringProjetos
+        case .maquina: Tokens.Opacity.ringMaquina
         }
     }
 }

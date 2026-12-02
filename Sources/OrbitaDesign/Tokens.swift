@@ -79,10 +79,20 @@ public enum Tokens {
         public static func title(_ size: CGFloat = 16) -> Font {
             .custom(grotesk, fixedSize: size).weight(.semibold)
         }
-        /// Nome do planeta no grafo.
-        public static func planetName(_ size: CGFloat = 14) -> Font {
-            .custom(grotesk, fixedSize: size).weight(.semibold)
+        /// Nome do planeta no grafo: 14 pt no selecionado e no pedido de aprovação, 13 pt nos demais.
+        public static func planetName(isProminent: Bool = false) -> Font {
+            .custom(grotesk, fixedSize: isProminent ? 14 : 13).weight(.semibold)
         }
+        /// Nome do agente no topo do inspetor.
+        public static let inspectorName = Font.custom(grotesk, fixedSize: 21).weight(.semibold)
+        /// Texto dos botões preenchidos.
+        public static let button = Font.system(size: 13, weight: .semibold)
+        /// Ícones (SF Symbols).
+        public static let iconNav = Font.system(size: 13)
+        public static let iconSearch = Font.system(size: 12, weight: .medium)
+        public static let iconArrow = Font.system(size: 11, weight: .semibold)
+        public static let iconClose = Font.system(size: 10, weight: .bold)
+        public static let iconBar = Font.system(size: 14)
         public static let body = Font.system(size: 13)
         public static let bodyMedium = Font.system(size: 13, weight: .medium)
         public static let bodyLarge = Font.system(size: 14)
@@ -111,6 +121,8 @@ public enum Tokens {
         public static let planet: CGFloat = 0.6
         /// Nomes das órbitas nos anéis.
         public static let ring: CGFloat = 1.5
+        /// 0.01em: marca "Órbita".
+        public static let brand: CGFloat = 0.16
     }
 
     /// Grade de 4 pt.
@@ -153,6 +165,15 @@ public enum Tokens {
         public static let segmentCompact: CGFloat = 26
         public static let segment: CGFloat = 30
         public static let toggle = CGSize(width: 44, height: 26)
+        public static let toggleKnob: CGFloat = 20
+        /// Caixa do ícone nos itens de navegação.
+        public static let navIcon: CGFloat = 16
+        public static let badge = CGSize(width: 20, height: 18)
+        /// Altura da linha do nome de um astro no grafo.
+        public static let planetNameLine: CGFloat = 16
+        /// Largura máxima de um aviso sobre o grafo e de uma coluna de leitura.
+        public static let banner: CGFloat = 420
+        public static let readingColumn: CGFloat = 640
         public static let commandBar: CGFloat = 52
         public static let approvalCard: CGFloat = 320
 
@@ -166,6 +187,8 @@ public enum Tokens {
         public static let reticle: CGFloat = 92
         public static let dot: CGFloat = 8
         public static let moon: CGFloat = 8
+        /// Distância das luas ao centro do planeta selecionado.
+        public static let moonOrbit: CGFloat = 34.4
         public static let coronaOuter: CGFloat = 92
         public static let coronaInner: CGFloat = 68
         public static let sourceStar: CGFloat = 18
@@ -187,6 +210,23 @@ public enum Tokens {
         /// Um ciclo do feixe percorre 40 pt, como o `stroke-dashoffset` do design.
         public static let beamTravel: CGFloat = 40
         public static let sourceDash: [CGFloat] = [2, 4]
+    }
+
+    /// Opacidades com nome: o que está apagado e as linhas do céu.
+    public enum Opacity {
+        /// Controle que aparece mas ainda não funciona (fases seguintes) ou está desligado.
+        public static let disabled: Double = 0.55
+        public static let ringComunicacao: Double = 0.35
+        public static let ringProjetos: Double = 0.28
+        public static let ringMaquina: Double = 0.22
+        public static let ringLabel: Double = 0.8
+        public static let sourceLine: Double = 0.45
+        public static let pausedSourceLine: Double = 0.5
+        public static let pausedBeam: Double = 0.6
+        /// Centro dos dois brilhos do fundo.
+        public static let halo: Double = 0.10
+        public static let coronaOuter: Double = 0.10
+        public static let coronaInner: Double = 0.16
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.
@@ -212,6 +252,8 @@ public enum Tokens {
         public static let coronaRest: Double = 0.55
         public static let coronaPeak: Double = 0.9
         public static let coronaSwell: CGFloat = 1.06
+        /// Deslize do botão do interruptor.
+        public static let toggle: Double = 0.15
     }
 }
 

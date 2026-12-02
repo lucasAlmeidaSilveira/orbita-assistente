@@ -71,11 +71,11 @@ public struct OrbitaToggle: View {
                 .overlay(alignment: isOn ? .trailing : .leading) {
                     Circle()
                         .fill(isOn ? Tokens.Colors.bg : Tokens.Colors.textTertiary)
-                        .frame(width: Tokens.Size.toggle.height - 6, height: Tokens.Size.toggle.height - 6)
+                        .frame(width: Tokens.Size.toggleKnob, height: Tokens.Size.toggleKnob)
                         .padding(Tokens.Space.s3)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isOn)
-                .opacity(isEnabled ? 1 : 0.5)
+                .animation(reduceMotion ? nil : .easeOut(duration: Tokens.Motion.toggle), value: isOn)
+                .opacity(isEnabled ? 1 : Tokens.Opacity.disabled)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -134,7 +134,7 @@ public struct SegmentedControl<Value: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!option.isEnabled)
-                .opacity(option.isEnabled ? 1 : 0.55)
+                .opacity(option.isEnabled ? 1 : Tokens.Opacity.disabled)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -228,7 +228,7 @@ public struct OrbitaButtonStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control)
             configuration.label
-                .font(kind == .secondary || kind == .danger ? Tokens.Fonts.bodyMedium : Font.system(size: 13, weight: .semibold))
+                .font(kind == .secondary || kind == .danger ? Tokens.Fonts.bodyMedium : Tokens.Fonts.button)
                 .foregroundStyle(foreground)
                 .padding(.horizontal, Tokens.Space.s14)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)

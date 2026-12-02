@@ -15,7 +15,7 @@ struct ModelsScreen: View {
                         .accessibilityAddTraits(.isHeader)
                     Text("Os agentes chamam os modelos pelo Helper. A chave de API fica só no Keychain do seu Mac: depois de salva, nem esta tela consegue ler de volta.")
                         .font(Tokens.Fonts.body)
-                        .lineSpacing(3)
+                        .lineSpacing(Tokens.Space.s3)
                         .foregroundStyle(Tokens.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -31,7 +31,7 @@ struct ModelsScreen: View {
                 }
             }
             .padding(Tokens.Space.s32)
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: Tokens.Size.readingColumn, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Tokens.Colors.bg)
