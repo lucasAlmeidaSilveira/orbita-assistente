@@ -19,13 +19,7 @@ enum HelperRegistration {
             // mudou (versão nova do app, ou só remontado: a assinatura ad-hoc muda a cada montagem),
             // o macOS recusa o Helper ("Launch Constraint Violation", saída 78) até registrar de novo.
             guard UserDefaults.standard.data(forKey: registeredPlistKey) != bundled else { return nil }
-            // Espera o registro antigo sair de verdade. Registrar com o Helper antigo ainda de pé
-            // deixava o serviço novo preso à assinatura velha, e ele continuava sendo recusado.
-            try? await service.unregister()
-            for _ in 0..<40 where service.status == .enabled {
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-            return register(service, plist: bundled)
+            return await reregister(service, plist: bundled)
         case .requiresApproval:
             return "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."
         case .notRegistered, .notFound:
@@ -33,6 +27,27 @@ enum HelperRegistration {
         @unknown default:
             return nil
         }
+    }
+
+    /// O Helper está registrado e mesmo assim não respondeu: registra de novo. Depois de remontar
+    /// o app com o Helper antigo ainda de pé, o registro novo às vezes nasce preso à assinatura
+    /// velha e o launchd segue recusando (saída 78); com o Helper parado, registrar de novo resolve.
+    @MainActor
+    static func repair() async {
+        guard Bundle.main.bundleIdentifier == OrbitaXPC.appBundleID else { return }
+        let service = SMAppService.agent(plistName: OrbitaXPC.launchAgentPlistName)
+        guard service.status == .enabled else { return }
+        _ = await reregister(service, plist: fingerprint())
+    }
+
+    /// Tira o registro, espera ele sair de verdade e registra de novo.
+    @MainActor
+    private static func reregister(_ service: SMAppService, plist: Data?) async -> String? {
+        try? await service.unregister()
+        for _ in 0..<40 where service.status == .enabled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return register(service, plist: plist)
     }
 
     private static let registeredPlistKey = "helperPlistRegistrado"

@@ -55,6 +55,9 @@ final class SystemModel {
     @ObservationIgnored let hub = UpdateHub()
     @ObservationIgnored let client: any RuntimeClient
     @ObservationIgnored private let registerHelper: @MainActor () async -> String?
+    @ObservationIgnored private let repairHelper: (@MainActor () async -> Void)?
+    /// Já tentou consertar o registro desde a última conexão que deu certo.
+    @ObservationIgnored private var didRepair = false
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var loop: Task<Void, Never>?
 
@@ -63,10 +66,12 @@ final class SystemModel {
     init(
         client: any RuntimeClient,
         registerHelper: @escaping @MainActor () async -> String? = { nil },
+        repairHelper: (@MainActor () async -> Void)? = nil,
         retryDelay: Duration = .seconds(2)
     ) {
         self.client = client
         self.registerHelper = registerHelper
+        self.repairHelper = repairHelper
         self.retryDelay = retryDelay
     }
 
@@ -145,6 +150,7 @@ final class SystemModel {
             let updates = try await client.subscribe()
             try await refresh()
             connection = .connected
+            didRepair = false
             await loadProviders()
             await loadDecisions()
             for await update in updates {
@@ -154,6 +160,12 @@ final class SystemModel {
             return true
         } catch {
             connection = .unavailable(error.localizedDescription)
+            // Registrado e sem resposta: conserta o registro uma vez e tenta de novo na hora.
+            if let repairHelper, !didRepair {
+                didRepair = true
+                await repairHelper()
+                return await session()
+            }
             return false
         }
     }

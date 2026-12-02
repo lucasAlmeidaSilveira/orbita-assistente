@@ -75,6 +75,29 @@ struct SystemModelTests {
         model.stop()
     }
 
+    @Test("Helper registrado que não responde: o registro é consertado uma vez e a conexão volta")
+    func repairsTheRegistration() async {
+        let client = RepairableClient()
+        let model = SystemModel(client: client, repairHelper: { client.repair() }, retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.connection == .connected }
+        #expect(client.repairs == 1)
+        #expect(!model.agents.isEmpty)
+        model.stop()
+    }
+
+    @Test("Conserto que não adianta não é repetido a cada tentativa")
+    func repairsOnlyOnce() async {
+        let client = RepairableClient()
+        let model = SystemModel(client: client, repairHelper: { client.repairInVain() }, retryDelay: .milliseconds(5))
+        model.start()
+        await eventually { client.repairs == 1 }
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(client.repairs == 1)
+        #expect(model.connection == .unavailable("O Helper do Órbita não respondeu."))
+        model.stop()
+    }
+
     @Test("Helper que não responde: fica indisponível e as ações avisam")
     func deadHelper() async {
         let model = SystemModel(client: DeadRuntimeClient(), retryDelay: .milliseconds(20))

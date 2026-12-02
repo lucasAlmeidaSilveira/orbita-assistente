@@ -15,10 +15,10 @@ struct OrbitaApp: App {
         let options = LaunchOptions.current
         let client: any RuntimeClient = options.demo ? DemoRuntimeClient() : XPCRuntimeClient()
         let isDemo = options.demo
-        _model = State(initialValue: SystemModel(
-            client: client,
-            registerHelper: { isDemo ? nil : await HelperRegistration.ensureRegistered() }
-        ))
+        let register: @MainActor () async -> String? = { isDemo ? nil : await HelperRegistration.ensureRegistered() }
+        let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
+        let repair = isDemo ? nil : repairRegistration
+        _model = State(initialValue: SystemModel(client: client, registerHelper: register, repairHelper: repair))
         _providers = State(initialValue: ProvidersModel(client: client))
     }
 

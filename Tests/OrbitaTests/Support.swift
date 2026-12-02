@@ -65,3 +65,31 @@ final class StagedClient: RuntimeClient {
         await base.subscribe()
     }
 }
+
+/// Helper registrado que não responde até o registro ser consertado.
+@MainActor
+final class RepairableClient: RuntimeClient {
+    let base = DemoRuntimeClient()
+    var isHealthy = false
+    private(set) var repairs = 0
+
+    func repair() {
+        repairs += 1
+        isHealthy = true
+    }
+
+    /// Conta o conserto sem curar: o Helper continua fora do ar.
+    func repairInVain() {
+        repairs += 1
+    }
+
+    func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        guard isHealthy else { throw RuntimeClientError.unavailable }
+        return await base.send(request)
+    }
+
+    func subscribe() async throws -> AsyncStream<RuntimeUpdate> {
+        guard isHealthy else { throw RuntimeClientError.unavailable }
+        return await base.subscribe()
+    }
+}
