@@ -119,6 +119,7 @@ public struct LaunchPresentation: Sendable {
     }
 
     /// Cada linha: o texto citado, "Thiago · ter 15:12 · virou aviso" e a etiqueta (URGENTE, TAREFA…).
+    /// Para quem recebe tarefas, o título da tarefa; quem e quando vêm da mensagem de origem, se ela veio.
     public func testItems(_ items: [PreviewItem], timeZone: TimeZone = .current) -> [ListItem] {
         items.map { item in
             let outcome: String = switch item.verdict {
@@ -127,19 +128,32 @@ public struct LaunchPresentation: Sendable {
             case .ignored, .failed: Self.lowerFirst(item.detail)
             default: item.detail
             }
-            let meta = [item.message.senderName, Self.moment(item.message.sentAt, timeZone: timeZone), outcome]
-                .filter { !$0.isEmpty }.joined(separator: " · ")
-            return ListItem(title: "“\(item.message.text)”", detail: meta, tag: item.verdict.tagStyle(urgency: item.urgency).title)
+            var meta: [String] = []
+            if let message = item.message {
+                meta += [message.senderName, Self.moment(message.sentAt, timeZone: timeZone)]
+            } else if let hint = item.task?.projectHint {
+                meta.append(hint)
+            }
+            meta.append(outcome)
+            let quoted = item.task?.title ?? item.message?.text ?? ""
+            return ListItem(
+                title: "“\(quoted)”", detail: meta.filter { !$0.isEmpty }.joined(separator: " · "),
+                tag: item.verdict.tagStyle(urgency: item.urgency).title
+            )
         }
     }
 
     /// "Draugr · Grupo Produção".
     public func testTitle(_ manifest: AgentManifest) -> String {
+        if manifest.trigger == .event(.task) { return "\(manifest.planet) · Tarefas dos agentes" }
         let chats = listened(manifest).map(chatTitle)
         return ([manifest.planet] + chats.prefix(2)).joined(separator: " · ")
     }
 
     public func emptyTestText(_ manifest: AgentManifest, days: Int) -> String {
+        if manifest.trigger == .event(.task) {
+            return "Nenhuma tarefa publicada pelos agentes nos últimos \(days) dias: o teste conta como feito."
+        }
         guard manifest.trigger == .event(.message) else {
             return "Este gatilho não tem mensagens para reproduzir: o teste conta como feito."
         }

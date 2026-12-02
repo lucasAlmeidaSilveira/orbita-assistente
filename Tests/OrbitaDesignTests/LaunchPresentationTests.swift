@@ -100,6 +100,19 @@ struct LaunchPresentationTests {
         let widget = presentation.testWidget(draugr(), items: previews, days: 7, timeZone: zone)
         #expect(widget == .stack([.list(title: "Draugr · Grupo Produção · TESTE · 7 DIAS", items: items)]))
         #expect(presentation.testWidget(draugr(), items: [], days: 7) == .stack([.list(title: "Draugr · Grupo Produção · TESTE · 7 DIAS", items: [])]))
+
+        // Quem recebe tarefas: o título da tarefa; quem e quando vêm da origem, se ela veio.
+        let replayed = presentation.testItems([
+            PreviewItem(message: nil, task: TaskDraft(title: "Ligar para o Carlos", projectHint: "Loja"), verdict: .task, detail: "Loja"),
+            PreviewItem(message: message, task: TaskDraft(title: "Trocar a impressora"), verdict: .task, detail: "Loja"),
+        ], timeZone: zone)
+        #expect(replayed[0] == ListItem(title: "“Ligar para o Carlos”", detail: "Loja · virou tarefa", tag: "TAREFA"))
+        #expect(replayed[1].title == "“Trocar a impressora”")
+        #expect(replayed[1].detail?.hasPrefix("Thiago · ") == true)
+        var organizer = draugr()
+        organizer.trigger = .event(.task)
+        #expect(presentation.testTitle(organizer) == "Draugr · Tarefas dos agentes")
+        #expect(presentation.emptyTestText(organizer, days: 7) == "Nenhuma tarefa publicada pelos agentes nos últimos 7 dias: o teste conta como feito.")
         #expect(LaunchPresentation.moment(tuesday, timeZone: zone).range(of: #"^[a-zçáéíóú]{3} \d{2}:\d{2}$"#, options: .regularExpression) != nil)
         #expect(presentation.testTitle(draugr()) == "Draugr · Grupo Produção")
         #expect(presentation.emptyTestText(draugr(), days: 7) == "Nenhuma mensagem nos últimos 7 dias em Grupo Produção.")

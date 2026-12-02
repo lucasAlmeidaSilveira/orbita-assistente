@@ -366,7 +366,7 @@ struct PreviewTests {
         let draft = try #require(await harness.snapshot().agents.first)
 
         let first = items(await harness.service.handle(.previewRules(draft)))
-        #expect(first.map(\.message.id) == ["M1", "G1"])
+        #expect(first.map(\.message?.id) == ["M1", "G1"])
         #expect(first.map(\.verdict) == [.task, .task])
         #expect(first.map(\.detail) == ["Loja · “Enviar orçamento revisado” · amanhã", "Loja · “Enviar orçamento revisado” · amanhã"])
         #expect(harness.provider.requests.count == 3)
@@ -406,7 +406,7 @@ struct PreviewTests {
         var draft = try #require(await harness.snapshot().agents.first)
         draft.filters = [.chat(carlos), .chat(ana), .never(ana)]
         let preview = items(await harness.service.handle(.previewRules(draft)))
-        #expect(preview.map(\.message.id) == ["C1"])
+        #expect(preview.map(\.message?.id) == ["C1"])
         #expect(harness.provider.requests.count == 1)
         #expect(try await harness.database.messages.count() == 0)
         await harness.stop()

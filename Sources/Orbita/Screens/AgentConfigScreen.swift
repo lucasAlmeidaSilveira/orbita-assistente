@@ -986,17 +986,20 @@ struct PreviewCard: View {
     var body: some View {
         let isQuiet = item.verdict == .ignored
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HStack(spacing: Tokens.Space.s6) {
-                Text(item.message.senderName).fontWeight(.medium).foregroundStyle(Tokens.Colors.textSecondary)
-                if item.message.isGroup { Text("· \(item.message.chatName)") }
-                Spacer(minLength: Tokens.Space.s6)
-                Text(DayLabel.time(item.message.sentAt)).font(Tokens.Fonts.mono11)
+            // A prévia desta tela é sempre de mensagem; a tarefa só aparece no teste de quem recebe tarefas.
+            if let message = item.message {
+                HStack(spacing: Tokens.Space.s6) {
+                    Text(message.senderName).fontWeight(.medium).foregroundStyle(Tokens.Colors.textSecondary)
+                    if message.isGroup { Text("· \(message.chatName)") }
+                    Spacer(minLength: Tokens.Space.s6)
+                    Text(DayLabel.time(message.sentAt)).font(Tokens.Fonts.mono11)
+                }
+                .font(Tokens.Fonts.small)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .lineLimit(1)
             }
-            .font(Tokens.Fonts.small)
-            .foregroundStyle(Tokens.Colors.textMuted)
-            .lineLimit(1)
 
-            Text("“\(item.message.text)”")
+            Text("“\(item.task?.title ?? item.message?.text ?? "")”")
                 .font(Tokens.Fonts.body)
                 .lineSpacing(Tokens.Space.s3)
                 .foregroundStyle(isQuiet ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)

@@ -128,9 +128,15 @@ extension PromptAssembler {
         case .test(let items):
             lines.append("resultado_do_teste (últimos 7 dias):")
             if items.isEmpty { lines.append("(nenhuma mensagem para testar)") }
+            // Quem recebe tarefas: a tarefa reproduzida e, se veio, a mensagem de origem.
             lines += items.map { item in
-                "- \(item.verdict.rawValue) | \(Self.escape(Self.oneLine(item.message.senderName, limit: 40))) às \(item.message.sentAt.formatted(style))"
-                    + ": \(Self.escape(Self.oneLine(item.message.text, limit: 200))) → \(Self.escape(Self.oneLine(item.detail, limit: 160)))"
+                var line = "- \(item.verdict.rawValue)"
+                if let task = item.task { line += " | tarefa: \(Self.escape(Self.oneLine(task.title, limit: 200)))" }
+                if let message = item.message {
+                    line += " | \(Self.escape(Self.oneLine(message.senderName, limit: 40))) às \(message.sentAt.formatted(style))"
+                        + ": \(Self.escape(Self.oneLine(message.text, limit: 200)))"
+                }
+                return line + " → \(Self.escape(Self.oneLine(item.detail, limit: 160)))"
             }
         case .testUnavailable(let reason):
             lines.append("resultado_do_teste: não foi possível testar (\(Self.escape(Self.oneLine(reason, limit: 160))))")

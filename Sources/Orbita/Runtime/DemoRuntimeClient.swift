@@ -150,7 +150,9 @@ actor DemoRuntimeClient: RuntimeClient {
 
         case .previewRules(let draft):
             guard whatsapp.state == .connected else { return .preview([]) }
-            return .preview(messages.filter { Self.listens(draft.filters, to: $0.item.message) }.map { $0.decided(by: draft) })
+            return .preview(messages.filter { preview in
+                preview.item.message.map { Self.listens(draft.filters, to: $0) } ?? false
+            }.map { $0.decided(by: draft) })
 
         case .tasks(let query):
             return .tasks(tasks.filter { task in

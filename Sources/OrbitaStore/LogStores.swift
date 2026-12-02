@@ -60,6 +60,21 @@ public struct EventStore: Sendable {
         return ids.compactMap { byID[$0] }
     }
 
+    /// Eventos de um tipo publicados por agentes desde `start`, os `limit` mais recentes, do mais
+    /// antigo para o mais novo. Serve ao teste no histórico de quem recebe tarefas.
+    public func published(_ kind: PayloadKind, since start: Date, limit: Int) async throws -> [OrbitEvent] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: """
+                    SELECT json FROM events
+                    WHERE kind = ? AND emitter LIKE 'agent:%' AND createdAt >= ?
+                    ORDER BY createdAt DESC, rowid DESC LIMIT ?
+                    """,
+                arguments: [kind.rawValue, start.timeIntervalSince1970, limit]
+            ).map { try $0.decoded(OrbitEvent.self) }.reversed()
+        }
+    }
+
     /// Toda a cadeia que nasceu do mesmo evento de origem, em ordem.
     public func chain(_ correlationID: UUID) async throws -> [OrbitEvent] {
         try await queue.read { db in

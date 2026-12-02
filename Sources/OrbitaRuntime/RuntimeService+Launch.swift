@@ -14,11 +14,13 @@ extension RuntimeService {
             throw RuntimeFailure("Teste de \(Self.testDays.lowerBound) a \(Self.testDays.upperBound) dias.")
         }
         let manifest = AgentManifestDraft(incoming).manifest(now: now(), previous: incoming)
-        // Só gatilho de mensagem tem histórico a reproduzir; os outros contam o teste como feito, sem itens.
+        // Mensagem e tarefa têm histórico a reproduzir; os outros gatilhos contam o teste como feito, sem itens.
         var items: [PreviewItem] = []
+        let since = now().addingTimeInterval(-Double(days) * 86_400)
         if manifest.trigger == .event(.message) {
-            let since = now().addingTimeInterval(-Double(days) * 86_400)
             items = try await previewItems(manifest, since: since)
+        } else if manifest.trigger == .event(.task) {
+            items = try await taskPreviewItems(manifest, since: since)
         }
         // Teste em que tudo falhou (rede, chave) não vale como teste.
         if items.isEmpty || items.contains(where: { $0.verdict != .failed }) {

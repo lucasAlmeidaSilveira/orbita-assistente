@@ -45,7 +45,7 @@ struct LaunchTests {
         let message = try await harness.send("Quero um radar de atrasos do grupo Produção")
         let tested = try #require(message.testResult)
         #expect(tested.map(\.verdict) == [.alert])
-        #expect(tested.first?.message.chat == productionChat)
+        #expect(tested.first?.message?.chat == productionChat)
         let draft = try #require(message.manifestDraft)
 
         // O teste não grava nada.

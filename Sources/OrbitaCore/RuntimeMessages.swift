@@ -322,14 +322,19 @@ public struct ChatSummary: Codable, Sendable, Hashable {
 }
 
 public struct PreviewItem: Codable, Sendable, Hashable {
-    public let message: IncomingMessage
+    /// A mensagem decidida. No teste de quem recebe tarefas (`event(task)`), a mensagem de origem
+    /// da tarefa, e só quando o rascunho pode ler mensagens e o contato não está em "Nunca ler".
+    public let message: IncomingMessage?
+    /// A tarefa reproduzida, no teste de quem recebe tarefas.
+    public let task: TaskDraft?
     public let verdict: Verdict
     public let detail: String
     /// Nível do alerta ou urgência da tarefa que a saída teria: URGENTE ou ATENÇÃO no teste.
     public let urgency: Urgency?
 
-    public init(message: IncomingMessage, verdict: Verdict, detail: String, urgency: Urgency? = nil) {
+    public init(message: IncomingMessage?, task: TaskDraft? = nil, verdict: Verdict, detail: String, urgency: Urgency? = nil) {
         self.message = message
+        self.task = task
         self.verdict = verdict
         self.detail = detail
         self.urgency = urgency

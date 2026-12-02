@@ -135,7 +135,7 @@ struct AgentConfigModelTests {
         #expect(!model.isListening(vip))
         #expect(model.draft.filters.contains(.never(vip)))
         #expect(!model.draft.filters.contains(.chat(vip)))
-        await eventually { !model.preview.contains { $0.message.chat == vip } }
+        await eventually { !model.preview.contains { $0.message?.chat == vip } }
 
         model.setBlocked(vip, false)
         #expect(!model.isBlocked(vip))

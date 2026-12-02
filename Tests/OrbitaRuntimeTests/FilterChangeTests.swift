@@ -139,7 +139,7 @@ struct FilterChangeTests {
             Issue.record("sem prévia")
             return
         }
-        #expect(items.map(\.message.id) == ["M1"])
+        #expect(items.map(\.message?.id) == ["M1"])
         await harness.stop()
     }
 

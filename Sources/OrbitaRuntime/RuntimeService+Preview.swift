@@ -4,8 +4,9 @@ import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
 
-/// Prévia ao vivo: o que o rascunho do manifesto decidiria sobre as mensagens de hoje.
-/// Nada daqui é gravado: nem evento, nem decisão, nem tarefa.
+/// Prévia ao vivo: o que o rascunho do manifesto decidiria sobre as mensagens de hoje. Também
+/// serve ao teste no histórico, com mensagens ou tarefas. Nada daqui é gravado: nem evento, nem
+/// decisão, nem tarefa.
 extension RuntimeService {
     static let previewLimit = 20
     private static let previewConcurrency = 4
@@ -37,14 +38,8 @@ extension RuntimeService {
         let open = draft.outputs.contains(.task)
             ? try await database.tasks.open(limit: PromptContext.maxOpenTasks + Self.previewLimit) : []
 
-        struct Job: Sendable {
-            let index: Int
-            let key: Int
-            let message: IncomingMessage
-            let request: CompletionRequest
-        }
         var items = [PreviewItem?](repeating: nil, count: messages.chosen.count)
-        var jobs: [Job] = []
+        var jobs: [PreviewJob] = []
         for (index, message) in messages.chosen.enumerated() {
             shared.previous = Array(messages.all.filter {
                 $0.chat == message.chat && $0.sentAt <= message.sentAt && $0.id != message.id
@@ -64,16 +59,81 @@ extension RuntimeService {
             if let cached = previewCache[key] {
                 items[index] = cached
             } else {
-                jobs.append(Job(index: index, key: key, message: message, request: CompletionRequest(
+                jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, request: CompletionRequest(
                     model: draft.model.model, system: prompt.system, user: prompt.user, schema: AgentOutput.jsonSchema
                 )))
             }
         }
+        await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
+        return items.compactMap { $0 }
+    }
 
+    /// O que o rascunho decidiria sobre as tarefas que os agentes publicaram desde `start` (até as 20
+    /// mais recentes): o teste no histórico de quem tem gatilho `event(task)`. O contexto é o mesmo
+    /// do runtime, então a mensagem de origem só entra para quem pode ler mensagens e se o contato
+    /// não está em "Nunca ler". Nada é gravado.
+    func taskPreviewItems(_ draft: AgentManifest, since start: Date) async throws -> [PreviewItem] {
+        guard let provider = providers[draft.model.provider] else {
+            throw ProviderError.unavailable(draft.model.provider)
+        }
+        // Quem escreve prompt só trabalha em tarefa que exige código, como no runtime.
+        let published = try await database.events.published(.task, since: start, limit: Self.previewLimit * 3)
+        let events = Array(published.filter { event in
+            guard event.emitter != .agent(draft.id), case .task(let task) = event.payload else { return false }
+            return !Self.writesCode(draft) || task.needsCode
+        }.suffix(Self.previewLimit))
+        guard !events.isEmpty else { return [] }
+
+        let moment = now()
+        let day = today().start
+        let projects = try await database.projects.all()
+        let blocked = ListenFilter.blocked(in: agents.filter { $0.id != draft.id } + [draft])
+        var items = [PreviewItem?](repeating: nil, count: events.count)
+        var jobs: [PreviewJob] = []
+        for (index, event) in events.enumerated() {
+            guard case .task(let task) = event.payload else { continue }
+            let context = await Self.promptContext(
+                for: draft, event: event, database: database,
+                filter: ListenFilter(draft.filters, blocked: blocked), blocked: blocked
+            )
+            let prompt = assembler.assemble(manifest: draft, event: event, context: context, now: moment)
+            var hasher = Hasher()
+            hasher.combine(prompt.system)
+            hasher.combine(draft.model)
+            hasher.combine(event.id)
+            hasher.combine(context)
+            hasher.combine(day)
+            let key = hasher.finalize()
+            if let cached = previewCache[key] {
+                items[index] = cached
+            } else {
+                jobs.append(PreviewJob(index: index, key: key, message: context.origin, task: task, request: CompletionRequest(
+                    model: draft.model.model, system: prompt.system, user: prompt.user, schema: AgentOutput.jsonSchema
+                )))
+            }
+        }
+        await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
+        return items.compactMap { $0 }
+    }
+
+    /// Um pedido da prévia ou do teste: o que está sendo decidido e o pedido ao modelo.
+    struct PreviewJob: Sendable {
+        let index: Int
+        let key: Int
+        let message: IncomingMessage?
+        let task: TaskDraft?
+        let request: CompletionRequest
+    }
+
+    /// Roda os pedidos que não estavam no cache, 4 por vez, e guarda no cache o que não falhou.
+    private func run(
+        _ jobs: [PreviewJob], into items: inout [PreviewItem?], draft: AgentManifest,
+        provider: any LLMProvider, projects: [Project], now moment: Date
+    ) async {
         let guardian = self.guardian
         let calendar = self.calendar
-        let fresh = await withTaskGroup(of: (Job, PreviewItem).self) { group in
-            var results: [(Job, PreviewItem)] = []
+        let fresh = await withTaskGroup(of: (PreviewJob, PreviewItem).self) { group in
+            var results: [(PreviewJob, PreviewItem)] = []
             var running = 0
             for job in jobs {
                 if running >= Self.previewConcurrency, let done = await group.next() {
@@ -82,7 +142,7 @@ extension RuntimeService {
                 }
                 group.addTask {
                     (job, await Self.previewItem(
-                        for: job.message, request: job.request, draft: draft, provider: provider,
+                        message: job.message, task: job.task, request: job.request, draft: draft, provider: provider,
                         projects: projects, guardian: guardian, now: moment, calendar: calendar
                     ))
                 }
@@ -98,7 +158,6 @@ extension RuntimeService {
             // Falha não fica guardada: a próxima prévia tenta de novo.
             if item.verdict != .failed { previewCache[job.key] = item }
         }
-        return items.compactMap { $0 }
     }
 
     /// Mensagens desde `start` das conversas que o rascunho escuta: as já gravadas mais as que o bridge
@@ -137,7 +196,7 @@ extension RuntimeService {
     }
 
     private static func previewItem(
-        for message: IncomingMessage, request: CompletionRequest, draft: AgentManifest,
+        message: IncomingMessage?, task: TaskDraft?, request: CompletionRequest, draft: AgentManifest,
         provider: any LLMProvider, projects: [Project], guardian: PermissionGuard,
         now: Date, calendar: Calendar
     ) async -> PreviewItem {
@@ -156,13 +215,13 @@ extension RuntimeService {
             }
             let checked = guardian.check(proposed, manifest: draft)
             let levels = checked.allowed.compactMap(RuntimeService.urgency(of:))
-            return PreviewItem(message: message, verdict: output.verdict, detail: detail(
+            return PreviewItem(message: message, task: task, verdict: output.verdict, detail: detail(
                 output, allowed: checked.allowed, blocked: checked.blocked.first?.reason,
                 projects: projects, now: now, calendar: calendar
             ), urgency: levels.contains(.urgent) ? .urgent : levels.first)
         } catch {
             let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-            return PreviewItem(message: message, verdict: .failed, detail: text)
+            return PreviewItem(message: message, task: task, verdict: .failed, detail: text)
         }
     }
 

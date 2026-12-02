@@ -203,7 +203,7 @@ A cada rodada o Lume devolve um JSON só (`LumeTurn.jsonSchema`):
 
 `connections` sugere ligar o agente novo a um que existe (`out`: o novo alimenta o existente; `in`: o contrário); só vale se o usuário aceitar. `tool` pede ao runtime uma ferramenta, que ele executa antes de chamar o Lume de novo com o resultado. Lançar não é ferramenta do modelo: só o pedido `launch` da interface lança.
 
-`testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Só gatilho `event(message)` tem histórico a reproduzir; os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
+`testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Gatilho `event(task)` reproduz os eventos `task` publicados por agentes no período (até os 20 mais recentes; quem tem saída `codePrompt` só os com `needsCode`), com o mesmo contexto do runtime: a mensagem de origem só entra para quem tem `readMessages` e se o contato não está em "Nunca ler". Os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
 
 `launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória `source:whatsapp → agente` (`message`) para a fonte WhatsApp e as conexões aceitas. "Desfazer" é `deleteAgent`.
 
@@ -613,7 +613,12 @@ struct RuleProposal: Codable, Sendable { let rule: Rule; let similar: [Decision.
 struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio fica false até a transcrição existir
 struct TaskQuery: Codable, Sendable { var status: [TaskStatus]?; var needsCode: Bool?; var project: Project.ID? }
 struct ChatSummary: Codable, Sendable { let id: ContactID; let name: String; let isGroup: Bool; let participantCount: Int?; let lastMessageAt: Date? }
-struct PreviewItem: Codable, Sendable { let message: IncomingMessage; let verdict: Verdict; let detail: String; let urgency: Urgency? }   // urgency vem do alerta ou da tarefa permitidos; o teste no histórico mostra URGENTE e ATENÇÃO
+struct PreviewItem: Codable, Sendable {
+    let message: IncomingMessage?   // a mensagem decidida; no teste de event(task), a de origem (se pode ler e não está em "Nunca ler")
+    let task: TaskDraft?            // a tarefa reproduzida, no teste de event(task)
+    let verdict: Verdict; let detail: String
+    let urgency: Urgency?           // vem do alerta ou da tarefa permitidos; o teste no histórico mostra URGENTE e ATENÇÃO
+}
 struct WhatsAppStatus: Codable, Sendable { let state: State; let qrCode: String?; let me: String?; let lastSyncAt: Date?
     enum State: String, Codable, Sendable { case disconnected, waitingForQR, connecting, connected } }
 struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: String; let questions: [OpenQuestion]; let manifestDraft: AgentManifest?; let inferredFields: [String]
