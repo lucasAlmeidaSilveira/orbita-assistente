@@ -348,4 +348,7 @@ public enum ModelCatalog {
 
     /// O modelo do Lume: o mais capaz.
     public static let lume = ModelRef(provider: .anthropic, model: "claude-fable-5-2")
+    /// A busca de nomes de planetas (pesquisa na web e escolha dos candidatos): tarefa simples,
+    /// no modelo mais barato.
+    public static let planetNames = ModelRef(provider: .anthropic, model: "claude-haiku-5-5")
 }

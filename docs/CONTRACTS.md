@@ -643,7 +643,7 @@ struct PlanetNameCandidate: Codable, Sendable, Hashable {
 
 A lista de partida de `AGENTS.md` seção 3 fica em código (`PlanetNames.starter`), com os domínios aceitos (`PlanetNames.allowedDomains`).
 
-`searchPlanetNames` é implementada no runtime (`PlanetNameSearch`) usando a busca na web do provedor do Lume (`LLMProvider.searchWeb`; na API da Anthropic, a ferramenta `web_search_20260209` chamada direto, com `allowed_callers: ["direct"]`, `max_uses` 3), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. São duas chamadas, porque a busca sempre cita e a API não aceita citações com saída estruturada:
+`searchPlanetNames` é implementada no runtime (`PlanetNameSearch`) usando a busca na web do provedor do Lume no modelo `ModelCatalog.planetNames` (`claude-haiku-5-5`) (`LLMProvider.searchWeb`; na API da Anthropic, a ferramenta básica `web_search_20250305` no Haiku, ou `web_search_20260209` chamada direto, com `allowed_callers: ["direct"]`, nos modelos que a têm; `max_uses` 3), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. São duas chamadas, porque a busca sempre cita e a API não aceita citações com saída estruturada:
 
 1. a busca, cujo resultado é lido bloco a bloco (páginas, trechos citados e texto); turno pausado (`pause_turn`) é retomado até 3 vezes; erro da busca chega dentro de uma resposta 200;
 2. a escolha, com saída estruturada, sobre os resultados postos em `<dados_nao_confiaveis>`.

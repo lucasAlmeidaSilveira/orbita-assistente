@@ -267,7 +267,7 @@ struct SeedRevisionTests {
         let routes = try await database.trajectories.all()
         #expect(routes.filter { $0.from == .agent(AgentID("kepler")) && $0.to == AgentID("galileo") }.count == 1)
         #expect(routes.count == samples.trajectories.count)
-        #expect(try await database.settings.value(for: "seedRevision") == "3")
+        #expect(try await database.settings.value(for: "seedRevision") == "4")
         // Revisão 3: todos os agentes da carga inicial voltam a usar o prompt nativo, sem mudar de versão.
         #expect(manifests.allSatisfy { $0.isNative })
         let proxima = try #require(manifests.first { $0.id == AgentID("proxima") })
@@ -377,5 +377,36 @@ struct GalileoTargetTests {
         task.status = .open
         #expect(isOK(await harness.service.handle(.updateTask(task))))
         #expect(try await harness.database.tasks.get(task.id)?.status == .promptReady)
+    }
+
+    @Test("Revisão 4: o Galileo instalado no Fable passa para o Haiku; escolhido à mão, fica")
+    func galileoToHaiku() async throws {
+        let samples = try SeedData.load(from: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources"))
+        let fable = ModelRef(provider: .anthropic, model: "claude-fable-5-2")
+        let haiku = ModelRef(provider: .anthropic, model: "claude-haiku-5-5")
+        #expect(samples.manifests.first { $0.id == AgentID("galileo") }?.model == haiku)
+
+        for (installed, expected) in [(fable, haiku), (ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"))] {
+            let database = try OrbitaDatabase.inMemory()
+            let old = samples.manifests.map { manifest -> AgentManifest in
+                var manifest = manifest
+                if manifest.id == AgentID("galileo") { manifest.model = installed }
+                return manifest
+            }
+            try await database.manifests.insert(old)
+            try await database.trajectories.replaceAll(samples.trajectories)
+            try await database.settings.set("1", for: "seeded")
+            try await database.settings.set("3", for: "seedRevision")
+            let service = RuntimeService(
+                database: database, providers: [], keyring: ProviderKeyring(store: InMemorySecretStore()),
+                assembler: testAssembler, now: { testDate }
+            )
+            try await service.start(seed: samples)
+            await service.stop()
+            let galileo = try #require(try await database.manifests.all().first { $0.id == AgentID("galileo") })
+            #expect(galileo.model == expected)
+        }
     }
 }

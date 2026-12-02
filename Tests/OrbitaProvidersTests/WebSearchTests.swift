@@ -32,6 +32,16 @@ struct WebSearchTests {
         AnthropicProvider(transport: transport, sleep: { _ in }, apiKey: { "sk-ant-test" })
     }
 
+    @Test("No Haiku a busca usa a versão básica da ferramenta, sem allowed_callers")
+    func haikuUsesBasicTool() {
+        var request = search
+        request.model = "claude-haiku-5-5"
+        let tool = AnthropicProvider.webSearchTool(for: request)
+        #expect(tool["type"] as? String == "web_search_20250305")
+        #expect(tool["allowed_callers"] == nil)
+        #expect(tool["allowed_domains"] as? [String] == PlanetNames.allowedDomains)
+    }
+
     @Test("Pede a busca restrita aos domínios, chamada direto e sem saída estruturada")
     func requestShape() async throws {
         let transport = FixtureTransport([.init(body: searchMessage([toolUse, results([]), #"{"type":"text","text":"nada"}"#].joined(separator: ",")))])

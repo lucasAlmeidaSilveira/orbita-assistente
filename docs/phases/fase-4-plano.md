@@ -4,7 +4,13 @@ Plano para `docs/phases/fase-4.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Fase concluída: etapas 1 a 8 (`cb8fe20`, `0fd5476`, `0611e10`, `81e36ed`, `a88d91c`, `28f3b72`, `17c2108` e o commit de fechamento). `Scripts/test.sh` passa com 390 testes. Falta só o roteiro do teste manual abaixo, com o WhatsApp de verdade.
+Fase concluída: etapas 1 a 8 (`cb8fe20`, `0fd5476`, `0611e10`, `81e36ed`, `a88d91c`, `28f3b72`, `17c2108` e o commit de fechamento). `Scripts/test.sh` passa com 390 testes.
+
+Teste manual interrompido em 02/12/2026, para seguir depois (o usuário vai começar a fase 5):
+- a primeira mensagem ao Lume com a API de verdade falhou com "The compiled grammar is too large": o formato do Lume foi achatado (`d02d6d2`) e não foi conferido na API depois disso;
+- a busca de nomes e o Galileo passaram do Fable para o Haiku (revisão 4 da carga inicial), também sem conferir na API;
+- antes de retomar o roteiro abaixo, rodar `Scripts/check-schemas.sh` (lê a chave do Keychain; espera 5 linhas `ok`);
+- trocar o modelo de um agente que já existe continua fora: chega com o item 4 da fase 5.
 
 Onde a implementação saiu diferente do plano:
 - A parte da etapa 4 que liga o prompt nativo a `isNative` (com a revisão 3 da carga inicial, o `save` que preserva o campo e a saída do `Prompts/draugr.md`) entrou na etapa 1: o contrato mudou ali, e sem a revisão os nativos instalados perderiam o prompt.

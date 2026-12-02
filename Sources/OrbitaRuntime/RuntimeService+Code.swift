@@ -291,11 +291,12 @@ extension RuntimeService {
     // MARK: Carga inicial
 
     static let seedRevisionKey = "seedRevision"
-    static let seedRevision = 3
+    static let seedRevision = 4
 
     /// Leva ao banco já semeado o que a carga inicial ganhou depois. Cada revisão roda uma vez:
     /// - 2 (fase 3): o Galileo, a trajetória Kepler → Galileo e o Kepler em `act`, lendo a mensagem de origem;
-    /// - 3 (fase 4): `isNative` nos agentes da carga inicial, para continuarem com o prompt nativo.
+    /// - 3 (fase 4): `isNative` nos agentes da carga inicial, para continuarem com o prompt nativo;
+    /// - 4 (fase 4): o Galileo passa do Fable para o Haiku, se o modelo dele ainda for o da carga inicial.
     func reviseSeed(_ seed: SeedData) async throws {
         let stored = try await database.settings.value(for: Self.seedRevisionKey).flatMap(Int.init) ?? 1
         guard stored < Self.seedRevision else { return }
@@ -305,6 +306,15 @@ extension RuntimeService {
             let natives = Set(seed.manifests.filter(\.isNative).map(\.id))
             for var manifest in try await database.manifests.all() where natives.contains(manifest.id) && !manifest.isNative {
                 manifest.isNative = true
+                try await database.manifests.upsert(manifest)
+            }
+        }
+        if stored < 4 {
+            let galileo = AgentID("galileo")
+            if var manifest = try await database.manifests.all().first(where: { $0.id == galileo }),
+               manifest.model == ModelRef(provider: .anthropic, model: "claude-fable-5-2"),
+               let seeded = seed.manifests.first(where: { $0.id == galileo }) {
+                manifest.model = seeded.model
                 try await database.manifests.upsert(manifest)
             }
         }

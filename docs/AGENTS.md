@@ -159,7 +159,7 @@ Verdicts permitidos: task, reclassified, needsApproval, ignored.
 
 ### Galileo — Redator de prompts (órbita Projetos)
 
-Gatilho: `event(task)`, só com `needsCode == true` (conferido em código antes de chamar o modelo). Saídas: `codePrompt`. Permissões: `readMessages`, `readRepository`, `createCodePrompt`. Autonomia padrão: `act`. Modelo padrão: Anthropic, modelo mais capaz.
+Gatilho: `event(task)`, só com `needsCode == true` (conferido em código antes de chamar o modelo). Saídas: `codePrompt`. Permissões: `readMessages`, `readRepository`, `createCodePrompt`. Autonomia padrão: `act`. Modelo padrão: Anthropic, `claude-haiku-5-5` (até a fase 4 era o Fable; a revisão 4 da carga inicial troca no banco se o modelo ainda for o instalado).
 
 Contexto extra no USER:
 

@@ -10,7 +10,7 @@ struct SchemaShapeTests {
     static let all: [(name: String, model: String, schema: String)] = [
         ("lume", ModelCatalog.lume.model, LumeTurn.jsonSchema),
         ("agente", "claude-haiku-5-5", AgentOutput.jsonSchema),
-        ("nomes", ModelCatalog.lume.model, PlanetNameSearch.pickSchema),
+        ("nomes", ModelCatalog.planetNames.model, PlanetNameSearch.pickSchema),
         ("regra", "claude-sonnet-5-5", RuntimeService.RuleDraft.schema),
     ]
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Confere na API da Anthropic se cada schema de saída estruturada do Órbita compila
-# (ex.: "The compiled grammar is too large"). Cada pedido pede no máximo 16 tokens: custa centavos.
+# (ex.: "The compiled grammar is too large") e se a busca na web do buscador de nomes (Haiku,
+# ferramenta básica) é aceita. Cada pedido pede poucos tokens e uma busca só: custa centavos.
 # A chave sai do Keychain (a mesma que o app salvou) e não aparece na tela.
 #
 #   Scripts/check-schemas.sh
@@ -44,4 +45,17 @@ PY
     echo "FALHOU $name ($model): $code $message"
   fi
 done
+# A busca de nomes: Haiku com a versão básica da ferramenta, uma busca no máximo.
+search="$(curl -sS https://api.anthropic.com/v1/messages \
+  -H "x-api-key: $KEY" -H "anthropic-version: 2026-10-21" -H "content-type: application/json" \
+  -d '{"model":"claude-haiku-5-5","max_tokens":256,"messages":[{"role":"user","content":"Busque um exoplaneta com nome de músico."}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":1,"allowed_domains":["wikipedia.org"]}]}' \
+  -w $'\n%{http_code}')"
+code="${search##*$'\n'}"
+if [[ "$code" == "200" ]]; then
+  echo "ok     busca na web (claude-haiku-5-5)"
+else
+  status=1
+  message="$(printf '%s' "${search%$'\n'*}" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("error",{}).get("message","?"))' 2>/dev/null || echo "?")"
+  echo "FALHOU busca na web (claude-haiku-5-5): $code $message"
+fi
 exit $status

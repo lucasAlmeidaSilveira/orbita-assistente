@@ -10,7 +10,7 @@
   "filters": [],
   "rules": [],
   "sensitivity": "balanced",
-  "model": { "provider": "anthropic", "model": "claude-fable-5-2" },
+  "model": { "provider": "anthropic", "model": "claude-haiku-5-5" },
   "autonomy": "act",
   "permissions": ["readMessages", "readRepository", "createCodePrompt"],
   "outputs": ["codePrompt"],

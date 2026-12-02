@@ -134,7 +134,7 @@ extension RuntimeService {
                 break
             case .searchPlanetNames:
                 let query = PlanetNameQuery(idea: turn.idea ?? "", avoid: agents.map(\.planet))
-                switch await PlanetNameSearch(provider: provider, model: ModelCatalog.lume.model).run(query) {
+                switch await PlanetNameSearch(provider: provider, model: ModelCatalog.planetNames.model).run(query) {
                 case .found(let found):
                     toolResult = .names(found)
                     for candidate in found where !current.candidates.contains(candidate) {

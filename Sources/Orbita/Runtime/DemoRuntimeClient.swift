@@ -492,7 +492,7 @@ struct DemoSystem: Sendable {
         let galileo = AgentManifest(
             id: AgentID("galileo"), planet: "Galileo", planetMeaning: "Galileu observou e descreveu com precisão.",
             role: "Redator de prompts", summary: "Transforma tarefas que exigem código num prompt pronto para o Claude Code.",
-            orbit: .projetos, trigger: .event(.task), model: ModelRef(provider: .anthropic, model: "claude-fable-5-2"),
+            orbit: .projetos, trigger: .event(.task), model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"),
             autonomy: .act, permissions: [.readMessages, .readRepository, .createCodePrompt], outputs: [.codePrompt],
             isEnabled: true, isNative: true, createdAt: created.addingTimeInterval(150), updatedAt: created
         )

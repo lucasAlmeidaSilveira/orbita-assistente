@@ -119,6 +119,22 @@ public struct AnthropicProvider: LLMProvider {
     /// Ferramenta de busca do servidor, chamada direto pelo modelo (sem o filtro dinâmico, que
     /// traria blocos de execução de código). A resposta é lida bloco a bloco, sem saída estruturada:
     /// a API não aceita citações junto com ela, e a busca sempre cita.
+    /// A ferramenta de busca do modelo. `web_search_20260209` (com o filtro dinâmico desligado por
+    /// `allowed_callers`) só existe em Fable, Opus e Sonnet; o Haiku usa a versão básica, que busca
+    /// do mesmo jeito sem o filtro.
+    static func webSearchTool(for request: WebSearchRequest) -> [String: Any] {
+        var tool: [String: Any] = [
+            "name": "web_search", "max_uses": request.maxUses, "allowed_domains": request.allowedDomains,
+        ]
+        if request.model.contains("haiku") {
+            tool["type"] = "web_search_20250305"
+        } else {
+            tool["type"] = "web_search_20260209"
+            tool["allowed_callers"] = ["direct"]
+        }
+        return tool
+    }
+
     public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
         var messages: [[String: Any]] = [["role": "user", "content": request.user]]
         var hits: [WebSearchResult.Hit] = []
@@ -131,13 +147,7 @@ public struct AnthropicProvider: LLMProvider {
                 "max_tokens": request.maxTokens,
                 "system": request.system,
                 "messages": messages,
-                "tools": [[
-                    "type": "web_search_20260209",
-                    "name": "web_search",
-                    "max_uses": request.maxUses,
-                    "allowed_domains": request.allowedDomains,
-                    "allowed_callers": ["direct"],
-                ]],
+                "tools": [Self.webSearchTool(for: request)],
             ]
             let data = try await sendWithRetry(try makeRequest(body: body))
             guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
