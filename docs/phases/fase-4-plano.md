@@ -2,6 +2,15 @@
 
 Plano para `docs/phases/fase-4.md`. Cada etapa termina com `swift build`, os testes dela passando e um commit pequeno.
 
+## Situação (02/12/2026)
+
+Etapas 1 e 2 feitas (`cb8fe20`, `0fd5476`); `Scripts/test.sh` passa com 348 testes. Próxima: etapa 3, o Lume no runtime.
+
+Onde a implementação saiu diferente do plano:
+- A parte da etapa 4 que liga o prompt nativo a `isNative` (com a revisão 3 da carga inicial, o `save` que preserva o campo e a saída do `Prompts/draugr.md`) entrou na etapa 1: o contrato mudou ali, e sem a revisão os nativos instalados perderiam o prompt.
+- O id `lume` só é recusado ao criar: o validador continua aceitando o manifesto do próprio Lume.
+- A lista de partida é uma constante em `OrbitaCore` (`PlanetNames.starter`), não um recurso JSON.
+
 ## O que o código de hoje faz e o que isso muda no plano
 
 - **`lumeSend`, `testOnHistory` e `launch` existem no contrato** e o Helper responde "chega numa próxima fase". `LumeMessage`, `OpenQuestion` e `ManifestIssue` já existem em `OrbitaCore`; `RuntimeUpdate.lumeMessage` também.
