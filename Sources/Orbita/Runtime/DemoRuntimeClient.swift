@@ -292,6 +292,7 @@ actor DemoRuntimeClient: RuntimeClient {
 
         case .lumeUpdateDraft(let id, let manifest):
             guard lumeTurns[id] != nil else { return .failure(message: "A conversa com o Lume foi perdida. Comece de novo com o rascunho atual.") }
+            let manifest = AgentManifestDraft(manifest).manifest(now: Date(), previous: lumeDrafts[id])
             lumeDrafts[id] = manifest
             let issues = ManifestValidator().validate(manifest, existing: agents, mode: .create)
             return issues.isEmpty ? .ok : .invalid(issues)
@@ -305,7 +306,8 @@ actor DemoRuntimeClient: RuntimeClient {
             return .testResult(manifest.trigger == .event(.message) ? DemoLume.testItems : [])
 
         case .launch(let incoming, let proposed):
-            var manifest = incoming
+            // Como o Helper: o id sai do nome.
+            var manifest = AgentManifestDraft(incoming).manifest(now: Date(), previous: incoming)
             let issues = ManifestValidator().validate(manifest, existing: agents, mode: .create)
             guard issues.isEmpty else { return .invalid(issues) }
             manifest.isEnabled = true

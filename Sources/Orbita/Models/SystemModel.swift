@@ -245,8 +245,10 @@ final class SystemModel {
     /// Desfazer: apaga o agente e as trajetórias dele. As decisões ficam no log.
     func undoLaunch() async {
         guard let offer = undo else { return }
-        dismissUndo()
         await perform(on: offer.agent, .deleteAgent(offer.agent))
+        // Se o Helper recusou, o aviso fica para tentar de novo (o motivo aparece no inspetor).
+        guard !snapshot.agents.contains(where: { $0.id == offer.agent }) else { return }
+        dismissUndo()
         newAgents.remove(offer.agent)
     }
 

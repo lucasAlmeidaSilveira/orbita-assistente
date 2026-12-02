@@ -144,7 +144,7 @@ actor AgentRunner {
 - **Retentativa:** backoff exponencial só em erros transitórios (rede, 429, 5xx).
 - **Permissões checadas em código:** o runtime recusa saídas fora de `permissions` mesmo que o modelo as peça. O prompt nunca é a única barreira.
 
-**Lume (orquestrador)** é um agente especial cujas ferramentas editam o sistema: `createManifest`, `updateManifest`, `connect`, `testOnHistory`, `launch` e `searchPlanetNames` (pesquisa na web nomes de planetas reais quando a lista de partida não serve). Todo manifesto que ele gera passa pela validação de esquema antes de aparecer na tela.
+**Lume (orquestrador)** é um agente especial que conversa para criar agentes. A cada mensagem ele devolve um turno estruturado (`LumeTurn`, `CONTRACTS.md` seção 8) com o rascunho do manifesto, as perguntas, as conexões sugeridas e, se quiser, uma ferramenta: `searchPlanetNames` (pesquisa na web nomes de planetas reais quando a lista de partida não serve) ou `testOnHistory`. O runtime executa a ferramenta e devolve o resultado na rodada seguinte (até 3 por mensagem). Todo rascunho passa pelo `ManifestValidator` e pela conferência do nome antes de aparecer na tela. Lançar não é ferramenta do Lume: só o botão "Lançar em órbita" manda `launch`, e o Helper recusa um rascunho que não foi testado no histórico do jeito que está.
 
 ## Provedores de LLM e sidecars
 
@@ -217,7 +217,7 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 
 **Uma assinatura só.** O `SystemModel` é quem assina os avisos do Helper; ele os repassa por um `UpdateHub` às outras telas (configuração, tarefas, log), que não abrem uma segunda conexão.
 
-**Telas sem item na navegação.** A configuração de um agente e o log de decisões abrem por cima do Sistema: "Editar manifesto" e "Ver log" no inspetor, a aba "Log de decisões" da configuração e "Ver no log" de uma tarefa (que já abre na decisão que a criou).
+**Telas sem item na navegação.** A configuração de um agente, o log de decisões e o Lançar abrem por cima do Sistema: "Editar manifesto" e "Ver log" no inspetor, a aba "Log de decisões" da configuração, "Ver no log" de uma tarefa (que já abre na decisão que a criou), e "+ Lançar agente" no cabeçalho ou Enter na barra do Lume (que abre o Lançar com essa primeira mensagem). Sair do Lançar (Esc, Cancelar ou a navegação) descarta a conversa no Helper com `lumeCancel`; depois de lançar, o Sistema seleciona o planeta novo, mostra `● NOVO` até a primeira decisão e o aviso com Desfazer (`deleteAgent`) por 30 s ou até outro planeta ser escolhido.
 
 **Estrutura da janela.** Layout próprio, fiel ao design: barra de título escondida, cabeçalho de 52 pt em toda a largura (com os botões de janela centralizados nele), navegação de 244 pt (Sistema, Tarefas, Aguardando você, Fontes, Modelos), a tela no meio e o inspetor de 340 pt à direita. `NavigationSplitView` e `.inspector` não foram usados porque impõem a barra de ferramentas e as larguras do sistema, que não batem com `Orbital.dc.html`.
 

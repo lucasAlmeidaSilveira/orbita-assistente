@@ -579,7 +579,7 @@ struct RuleProposal: Codable, Sendable { let rule: Rule; let similar: [Decision.
 struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio fica false até a transcrição existir
 struct TaskQuery: Codable, Sendable { var status: [TaskStatus]?; var needsCode: Bool?; var project: Project.ID? }
 struct ChatSummary: Codable, Sendable { let id: ContactID; let name: String; let isGroup: Bool; let participantCount: Int?; let lastMessageAt: Date? }
-struct PreviewItem: Codable, Sendable { let message: IncomingMessage; let verdict: Verdict; let detail: String }
+struct PreviewItem: Codable, Sendable { let message: IncomingMessage; let verdict: Verdict; let detail: String; let urgency: Urgency? }   // urgency vem do alerta ou da tarefa permitidos; o teste no histórico mostra URGENTE e ATENÇÃO
 struct WhatsAppStatus: Codable, Sendable { let state: State; let qrCode: String?; let me: String?; let lastSyncAt: Date?
     enum State: String, Codable, Sendable { case disconnected, waitingForQR, connecting, connected } }
 struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: String; let questions: [OpenQuestion]; let manifestDraft: AgentManifest?; let inferredFields: [String]

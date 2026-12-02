@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-4.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Etapas 1 a 7 feitas (`cb8fe20`, `0fd5476`, `0611e10`, `81e36ed`, `a88d91c`, `28f3b72` e o commit da etapa 7); `Scripts/test.sh` passa com 386 testes. Próxima: etapa 8, fechar.
+Fase concluída: etapas 1 a 8 (`cb8fe20`, `0fd5476`, `0611e10`, `81e36ed`, `a88d91c`, `28f3b72`, `17c2108` e o commit de fechamento). `Scripts/test.sh` passa com 390 testes. Falta só o roteiro do teste manual abaixo, com o WhatsApp de verdade.
 
 Onde a implementação saiu diferente do plano:
 - A parte da etapa 4 que liga o prompt nativo a `isNative` (com a revisão 3 da carga inicial, o `save` que preserva o campo e a saída do `Prompts/draugr.md`) entrou na etapa 1: o contrato mudou ali, e sem a revisão os nativos instalados perderiam o prompt.
@@ -23,6 +23,8 @@ Onde a implementação saiu diferente do plano:
 - O `● NOVO` vale enquanto o agente não decidiu nada, e só nesta sessão do app: ele vem da tela, não do Helper.
 - Com o Galileo na órbita Projetos, o segundo planeta de cada órbita deixou de seguir o passo fixo de 212°: o segundo de Projetos sobe para o alto à esquerda (longe do Janssen), e o terceiro de Comunicação vai embaixo do Lume, como o Draugr de `lancar-3.png`. Sem espaço à esquerda, o rótulo vai embaixo do planeta.
 - A entrada do planeta novo cresce uma vez (0,8 s) em SwiftUI, não numa camada do Core Animation: não é ciclo, e com Reduzir movimento ele já aparece no lugar.
+- Revisão com o `spec-reviewer` (etapa 8), corrigido: trocar o nome no app agora recalcula o id como o Helper (as conexões sugeridas vão junto, e lançar e Desfazer acham o agente); o app só conta como testado o que o Helper conta (tudo falhando não vale, e o resultado do teste só acompanha a mensagem do Lume se valer para o rascunho final dela); o Helper que cai e volta marca a conversa como perdida e tira a tela do "pensando"; a entrada do planeta reage à marca de novo; a folha do JSON mostra o que o Helper recusou; o Desfazer só some quando o agente saiu de fato.
+- Ficou como está, de propósito: "Começar de novo" depois de perder a conversa manda o rascunho como mensagem (JSON compacto, dentro do limite de 2.000 caracteres para um rascunho comum) e a conversa nova conta 3 perguntas outra vez; o `launch` confere só o `ManifestValidator`, e o nome sem fonte e a autonomia `act` vinda do Lume ficam nos problemas do rascunho, que a tela exige vazios (um nome digitado à mão vale sem fonte, e o Helper não sabe quem digitou fora da conversa); uma ferramenta pedida na 3ª rodada é ignorada, e a mensagem sai com o turno como está.
 - A demonstração ganhou o Galileo e um Lume roteirizado (`DemoLume`), que serve às capturas: `--screen=lancar` e `--lume=<mensagem>`, que pode repetir.
 
 ## O que o código de hoje faz e o que isso muda no plano
@@ -167,6 +169,21 @@ A fase 2 deixou para o Lume a proposta de regra no log (hoje feita pelo modelo d
 ### 8. Fechar
 - `CONTRACTS.md`, `AGENTS.md`, `ARCHITECTURE.md`, a herança das fases 5 e 6, e a situação neste arquivo.
 - `Scripts/test.sh`, revisão com o `spec-reviewer` e o roteiro do teste manual: criar o Draugr do zero com WhatsApp real, pedir outro nome, testar, lançar, mandar uma mensagem de atraso no grupo, Desfazer.
+
+## Roteiro do teste manual
+
+Com o Helper de verdade (`Scripts/run.sh`), chave da Anthropic e o WhatsApp conectados, e um grupo de teste em que você possa mandar mensagens.
+
+1. No Sistema, digite na barra do Lume "Quero um agente que fique de olho no grupo <seu grupo> e me avise na hora se alguém falar de atraso, problema ou urgência" e tecle Enter. O Lançar abre com a mensagem e o Lume responde com um nome de planeta, o sentido e no máximo 3 perguntas. Os campos deduzidos aparecem com "deduzido" e os perguntados com "sua resposta".
+2. Peça "outro nome, mais ligado a música". O Lume pesquisa e oferece até 3 opções com a fonte; escolha uma. O nome, o sentido e a fonte mudam no painel sem nova resposta do Lume.
+3. Responda as perguntas nos cartões e confirme. O painel passa para o Ajustar com o modelo escolhido e o motivo, o cartão "TESTE · 7 DIAS" com as mensagens do grupo e as permissões.
+4. Clique no campo Modelo e troque o modelo. O cabeçalho passa a "FALTA TESTAR" e "Lançar em órbita" fica desligado. Clique em "Testar de novo" e o botão volta a valer.
+5. Abra "Ver manifesto em JSON", apague uma vírgula e veja o aviso de formato; troque o nome para "Kepler" e veja o aviso de nome repetido. Cancele.
+6. Se o Lume sugerir a conexão com o Kepler, aceite. Lance com ⌘↩. O Sistema mostra o planeta em âmbar, "● NOVO", a trajetória âmbar até o Kepler, o aviso "entrou em órbita · escutando …" com Desfazer e "Nenhuma mensagem nova desde o lançamento" no inspetor.
+7. Mande no grupo "A impressora parou, vamos atrasar o lote". Em segundos aparece a decisão no inspetor (o "NOVO" some) e o log mostra o alerta com URGENTE ou ATENÇÃO. Com a conexão, a tarefa chega ao Kepler.
+8. Lance outro agente qualquer e clique em Desfazer antes de 30 s. O agente e as trajetórias somem; as decisões que ele já tomou ficam no log.
+9. Sem internet, abra o Lançar e descreva um agente: o Lume escolhe da lista de partida e avisa "Sem acesso à internet".
+10. Feche o Lançar com Esc no meio de uma resposta: a conversa some e um novo Lançar começa do zero.
 
 ## Riscos
 - **Custo do Lume.** O modelo mais capaz a cada mensagem, mais até duas rodadas de ferramenta e o resumo do teste. Uma criação típica fica em torno de 5 a 8 chamadas. O teste custa até 20 chamadas do modelo escolhido para o agente (Haiku, no caso do Draugr), com o cache da prévia evitando repetir. O orçamento por agente só chega na fase 6.

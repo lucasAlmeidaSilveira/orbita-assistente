@@ -124,6 +124,9 @@ public enum Tokens {
         public static func planetName(isProminent: Bool = false) -> Font {
             .custom(grotesk, fixedSize: isProminent ? 14 : 13).weight(.semibold)
         }
+        /// "Lançar agente" no cabeçalho do Lançar e o nome do planeta no painel do Ajustar.
+        public static let launchTitle = Font.custom(grotesk, fixedSize: 18).weight(.semibold)
+        public static let launchPlanetName = Font.custom(grotesk, fixedSize: 20).weight(.semibold)
         /// Nome do agente no topo do inspetor.
         public static let inspectorName = Font.custom(grotesk, fixedSize: 21).weight(.semibold)
         /// Nome do planeta na tela de configuração.

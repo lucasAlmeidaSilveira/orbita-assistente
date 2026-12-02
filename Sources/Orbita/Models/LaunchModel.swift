@@ -63,8 +63,10 @@ final class LaunchModel {
 
     var presentation: LaunchPresentation { LaunchPresentation(chats: chats, agents: agents) }
 
+    /// Ajustar depois do primeiro teste de um rascunho completo. Uma correção que pede teste novo
+    /// não volta ao Descrever: o cabeçalho passa a "FALTA TESTAR".
     var step: LaunchStepper.Step {
-        isReadyToLaunch ? .adjust : .describe
+        draft != nil && issues.isEmpty && questions.isEmpty && testResult != nil ? .adjust : .describe
     }
 
     var isTested: Bool {
@@ -173,9 +175,10 @@ final class LaunchModel {
             answers = answers.filter { key, _ in questions.contains { $0.question == key } }
         }
         if !message.connections.isEmpty { suggested = message.connections }
+        // O Helper só manda o resultado quando ele vale para o rascunho que acompanha a mensagem.
         if let result = message.testResult, let manifest = message.manifestDraft ?? draft {
             testResult = result
-            tested = AgentManifestDraft(manifest)
+            if Self.counts(result) { tested = AgentManifestDraft(manifest) }
         }
         sendNextScripted()
     }
@@ -190,7 +193,7 @@ final class LaunchModel {
 
     func send(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isThinking else { return }
+        guard !trimmed.isEmpty, !isThinking, !isLost else { return }
         entries.append(.user(id: UUID(), text: trimmed))
         isThinking = true
         notice = nil
@@ -216,11 +219,23 @@ final class LaunchModel {
         notice = message
     }
 
+    /// O Helper caiu e voltou: a conversa dele se perdeu (decisão 2). Sem isso a tela ficaria
+    /// "pensando" para sempre, e a próxima mensagem começaria uma conversa vazia sem aviso.
+    func helperRestarted() {
+        guard !entries.isEmpty else { return }
+        isThinking = false
+        isLost = true
+        notice = nil
+    }
+
     // MARK: Correções
 
     /// Uma correção à mão (campo, opção de nome ou JSON). O Helper valida e devolve os problemas.
     @discardableResult
-    func update(_ manifest: AgentManifest) async -> Bool {
+    func update(_ incoming: AgentManifest) async -> Bool {
+        // O mesmo formato que o Helper guarda: o id sai do nome (decisão 9). Sem isso, trocar o nome
+        // deixaria o id antigo aqui, e as conexões e o Desfazer apontariam para um agente que não existe.
+        let manifest = AgentManifestDraft(incoming).manifest(now: Date(), previous: draft)
         do {
             let response = try await client.send(.lumeUpdateDraft(conversationID: conversationID, manifest))
             switch response {
@@ -229,6 +244,7 @@ final class LaunchModel {
                 userDefined.formUnion(changed)
                 inferred.subtract(changed)
                 questions.removeAll { ManifestField(rawValue: $0.field).map(changed.contains) ?? false }
+                if let old = draft?.id, old != manifest.id { renameConnections(from: old, to: manifest.id) }
                 draft = manifest
                 if case .invalid(let found) = response { issues = found } else { issues = [] }
                 notice = nil
@@ -255,13 +271,24 @@ final class LaunchModel {
 
     /// Recomeça depois de o Helper perder a conversa, com o rascunho atual como primeira mensagem.
     func restart() async {
-        guard let draft, let json = try? OrbitaJSON.encode(AgentManifestDraft(draft), pretty: true) else { return }
+        guard let draft, let json = try? OrbitaJSON.encode(AgentManifestDraft(draft)) else { return }
         conversationID = UUID()
         isLost = false
-        await send("Continue deste rascunho:\n" + String(decoding: json, as: UTF8.self))
+        await send("Continue deste rascunho: " + String(decoding: json, as: UTF8.self))
     }
 
     // MARK: Conexões
+
+    /// O nome mudou e o id junto: as conexões sugeridas seguem o agente, com o mesmo id de conexão.
+    private func renameConnections(from old: AgentID, to new: AgentID) {
+        suggested = suggested.map { trajectory in
+            Trajectory(
+                id: trajectory.id, from: trajectory.from == .agent(old) ? .agent(new) : trajectory.from,
+                to: trajectory.to == old ? new : trajectory.to, carries: trajectory.carries,
+                condition: trajectory.condition, delivery: trajectory.delivery, isPaused: trajectory.isPaused
+            )
+        }
+    }
 
     func accept(_ trajectory: Trajectory) {
         accepted.insert(trajectory.id)
@@ -283,8 +310,12 @@ final class LaunchModel {
             switch try await client.send(.testOnHistory(draft, days: Self.testDays)) {
             case .testResult(let items):
                 testResult = items
-                tested = AgentManifestDraft(draft)
-                notice = nil
+                if Self.counts(items) {
+                    tested = AgentManifestDraft(draft)
+                    notice = nil
+                } else {
+                    notice = "O teste não conseguiu decidir nenhuma mensagem. Confira a conexão e a chave e teste de novo."
+                }
             case .failure(let message): notice = message
             default: notice = RuntimeClientError.badReply.errorDescription
             }
@@ -317,6 +348,11 @@ final class LaunchModel {
             notice = error.localizedDescription
         }
         return nil
+    }
+
+    /// O mesmo critério do Helper: teste em que tudo falhou não vale como teste.
+    static func counts(_ items: [PreviewItem]) -> Bool {
+        items.isEmpty || items.contains { $0.verdict != .failed }
     }
 
     // MARK: JSON

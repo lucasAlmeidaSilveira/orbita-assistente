@@ -297,17 +297,32 @@ private struct Arrival: ViewModifier {
     let isNew: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.orbitaMotionDisabled) private var motionDisabled
-    @State private var hasArrived = false
+    @State private var scale: CGFloat = 1
+    @State private var opacity: Double = 1
 
     func body(content: Content) -> some View {
-        let still = !isNew || reduceMotion || motionDisabled
         content
-            .scaleEffect(still || hasArrived ? 1 : Tokens.Motion.arrivalScale)
-            .opacity(still || hasArrived ? 1 : 0)
-            .onAppear {
-                guard !still else { return }
-                withAnimation(.easeOut(duration: Tokens.Motion.arrival)) { hasArrived = true }
+            .scaleEffect(scale)
+            .opacity(opacity)
+            .onAppear { if isNew { enter() } }
+            // A marca de novo pode chegar depois de o planeta já estar na tela.
+            .onChange(of: isNew) { if isNew { enter() } }
+    }
+
+    private func enter() {
+        guard !reduceMotion, !motionDisabled else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            scale = Tokens.Motion.arrivalScale
+            opacity = 0
+        }
+        Task { @MainActor in
+            withAnimation(.easeOut(duration: Tokens.Motion.arrival)) {
+                scale = 1
+                opacity = 1
             }
+        }
     }
 }
 

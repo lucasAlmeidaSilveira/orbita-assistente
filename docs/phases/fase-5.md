@@ -16,6 +16,12 @@ Modo Fluxo com trajetórias editáveis, Janssen, widgets declarativos e mais pro
 - O runtime grava `Trajectory.condition` e `Delivery.batched`, mas ainda não os usa: tudo é entregue na hora e a condição não chega ao prompt do destino. Implementar junto com o inspetor da trajetória.
 - Só o laço direto (agente alimentando a si mesmo) é recusado. Ciclos maiores (A → B → A) com autonomia `.act` podem chamar o modelo sem parar até existir o orçamento da fase 6: decidir aqui se o Fluxo recusa ciclos.
 
+## Herdado da fase 4
+- O teste no histórico só reproduz mensagens. Um agente com gatilho `event(task)` conta como testado sem itens; reproduzir as tarefas dos últimos 7 dias pede um resultado de teste por tarefa (hoje `PreviewItem` é por mensagem).
+- A "interface gerada" do Lançar é o cartão do teste (`TestResultCard`). O `WidgetSpec` e o `WidgetRenderer` do item 3 entram nesse lugar.
+- A posição dos planetas segue tabelas fixas até cinco por órbita (`OrbitLayout.angle`). Com o modo Fluxo e mais agentes, conferir se os rótulos continuam sem se cruzar.
+- Da fase 3, sem tocar na fase 4: teste do contato posto em "Nunca ler" enquanto a tarefa esperava na fila; teste do `Shimmer` parado com Reduce Motion; o marcador ⟨…⟩ quebrando no fim da linha do editor; "Projeto Loja" em violeta no texto; mesclar tarefas descartando o prompt sem avisar; histórico de versões do prompt; correção pelo log de uma decisão do Kepler ou do Galileo; duplicata com confiança baixa.
+
 ## Critérios de aceite
 - Conectar e desconectar agentes no Fluxo muda o roteamento real do barramento (teste).
 - Conexão incompatível é recusada com explicação.

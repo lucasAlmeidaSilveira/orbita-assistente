@@ -280,7 +280,7 @@ public struct LaunchPlanetHeader: View {
                     "\(role.uppercased()) · \(isReady ? "PRONTO PARA LANÇAR" : "FALTA TESTAR")",
                     color: isReady ? Tokens.Colors.accent : Tokens.Colors.attention
                 )
-                Text(name).font(Tokens.Fonts.display(20)).foregroundStyle(Tokens.Colors.textPrimary)
+                Text(name).font(Tokens.Fonts.launchPlanetName).foregroundStyle(Tokens.Colors.textPrimary)
             }
         }
         .accessibilityElement(children: .combine)

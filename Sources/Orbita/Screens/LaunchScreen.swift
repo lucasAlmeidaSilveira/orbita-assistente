@@ -29,7 +29,7 @@ struct LaunchScreen: View {
     private var conversation: some View {
         VStack(spacing: 0) {
             HStack(spacing: Tokens.Space.s24) {
-                Text("Lançar agente").font(Tokens.Fonts.title(18)).accessibilityAddTraits(.isHeader)
+                Text("Lançar agente").font(Tokens.Fonts.launchTitle).accessibilityAddTraits(.isHeader)
                 LaunchStepper(current: model.step)
                 Spacer(minLength: Tokens.Space.s16)
                 Button {
@@ -525,9 +525,11 @@ private struct JSONSheet: View {
     @Binding var isPresented: Bool
     @State private var text = ""
     @State private var isApplying = false
+    /// O que o Helper recusou ao aplicar (ex.: a fonte não confirma o nome).
+    @State private var refused: [String] = []
 
     var body: some View {
-        let problems = model.problems(inJSON: text)
+        let problems = model.problems(inJSON: text) + refused
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
             HUDLabel("MANIFESTO EM JSON")
             TextEditor(text: $text)
@@ -537,6 +539,7 @@ private struct JSONSheet: View {
                 .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.card))
                 .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
                 .accessibilityLabel("Manifesto em JSON")
+                .onChange(of: text) { refused = [] }
             if problems.isEmpty {
                 Text("Sem problemas.").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.success)
             } else {
@@ -552,7 +555,11 @@ private struct JSONSheet: View {
                 Button("Aplicar") {
                     isApplying = true
                     Task {
-                        if await model.applyJSON(text) { isPresented = false }
+                        if await model.applyJSON(text) {
+                            isPresented = false
+                        } else {
+                            refused = model.issues.map(\.message) + [model.notice].compactMap { $0 }
+                        }
                         isApplying = false
                     }
                 }
@@ -585,6 +592,39 @@ struct LaunchScreen_Previews: PreviewProvider {
             .task { adjusted.start(script: ["Quero um radar de atrasos do grupo Produção.", "Só o grupo Produção · Notificação + tarefa · Só urgências claras"]) }
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
             .previewDisplayName("2 · Ajustar")
+        let lost = LaunchModel(client: client)
+        LaunchScreen(model: lost)
+            .task {
+                lost.start(script: ["Quero um radar de atrasos do grupo Produção."])
+                try? await Task.sleep(for: .milliseconds(200))
+                lost.helperRestarted()
+            }
+            .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
+            .previewDisplayName("Conversa perdida")
+        let offline = LaunchModel(client: DeadPreviewClient())
+        LaunchScreen(model: offline)
+            .task { await offline.send("Quero um radar de atrasos.") }
+            .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
+            .previewDisplayName("Sem Helper: aviso no envio")
+        FieldEditor(field: .model, draft: DemoLume.draugr(answered: true), chats: []) { _ in }
+            .previewDisplayName("Editar campo · modelo")
+        FieldEditor(field: .source, draft: DemoLume.draugr(answered: true), chats: [
+            ChatSummary(id: DemoLume.producao, name: "Grupo Produção", isGroup: true),
+            ChatSummary(id: "5511900000001@s.whatsapp.net", name: "Ana", isGroup: false),
+        ]) { _ in }
+            .previewDisplayName("Editar campo · fonte")
+        FieldEditor(field: .name, draft: DemoLume.draugr(answered: true), chats: []) { _ in }
+            .previewDisplayName("Editar campo · nome")
+        let sheet = LaunchModel(client: client)
+        JSONSheet(model: sheet, isPresented: .constant(true))
+            .task { sheet.start(script: ["Radar de atrasos.", "Só o grupo Produção · Notificação + tarefa · Só urgências claras"]) }
+            .previewDisplayName("Manifesto em JSON")
     }
+}
+
+/// Helper fora do ar, para a prévia do aviso.
+private struct DeadPreviewClient: RuntimeClient {
+    func send(_ request: RuntimeRequest) async throws -> RuntimeResponse { throw RuntimeClientError.unavailable }
+    func subscribe() async throws -> AsyncStream<RuntimeUpdate> { throw RuntimeClientError.unavailable }
 }
 #endif

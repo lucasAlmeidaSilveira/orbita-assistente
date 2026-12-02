@@ -79,7 +79,17 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `GapCard` | Fundo `attentionCard`, borda `attentionBorder`, label mono âmbar "LACUNAS · 1 DE 2 RESOLVIDA", uma pergunta por bloco com `ChoiceChip`s e o campo "Outra resposta…"; divisória `#2A2010`. Marcadores ⟨…⟩ âmbar sobre `#2A2010` dentro do prompt. |
 | `PromptEditor` | `NSTextView` editável: mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano. ⌘C sem seleção copia o prompt inteiro. |
 | `Shimmer` | "◌ gerando prompt…": opacidade de 0.25 a 0.7 em 1.4 s, numa camada do Core Animation; parado (0.7) com Reduce Motion. |
-| `CommandBar` | Barra inferior 52 pt com estrela, campo, microfone; placeholder fala com o Lume. |
+| `CommandBar` | Barra inferior 52 pt com estrela, campo, microfone; Enter abre o Lançar com o texto como primeira mensagem ao Lume. O microfone fica desligado até a voz existir. |
+| `LaunchStepper` | Descrever · Ajustar · Lançar: ponto de 10 pt (atual com anel ciano, feito cheio), ligações de 28 pt. |
+| `Protoplanet` | Disco de poeira 220×120 girando em 30 s (camada do Core Animation, parado com Reduce Motion), núcleo e halo; "PROTOPLANETA DRAUGR · 5 DE 9 DEFINIDOS". |
+| `ManifestCard` | Caixa das linhas do manifesto, linhas de 40 pt com divisórias. |
+| `QuestionCard` | Pergunta do Lume com 2 a 4 `ChoiceChip`s; "Confirmar respostas" manda as escolhas numa mensagem só. |
+| `NameOptionButton` | Opção de nome do planeta: nome, sentido e o domínio da fonte; escolher aplica nome, sentido e fonte sem chamar o Lume. |
+| `ReplyButton` | Resposta rápida em pílula de 32 pt ("Trocar modelo"). |
+| `TestResultCard` | "INTERFACE GERADA": cabeçalho "Draugr · Grupo Produção · TESTE · 7 DIAS" e uma linha por mensagem com `VerdictTag`, citação e "Thiago · ter 15:12 · virou aviso"; sem mensagens, diz onde não achou. |
+| `PermissionList` | "PERMISSÕES": o que pode (check ciano) e o que não pode (✕ cinza). |
+| `NewPlanetSphere` | Esfera âmbar do planeta recém-lançado, com brilho; aparece no Lançar, no grafo e no inspetor até a primeira decisão. |
+| `UndoToast` | "Draugr entrou em órbita · escutando Grupo Produção" + Desfazer, no alto do grafo, por 30 s. |
 
 ## Estados de agente
 
@@ -93,7 +103,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 
 ## Movimento
 
-Órbitas e mira: rotação lenta (18–24 s). Coroa do Lume: 4 s. Feixes: 1.6 s. Erupção: 1.8 s. Shimmer: 1.4 s. Com Reduce Motion: tudo parado, só mudanças de estado (sem animação de posição).
+Órbitas e mira: rotação lenta (18–24 s). Coroa do Lume: 4 s. Feixes: 1.6 s (âmbar na trajetória de um planeta novo). Erupção: 1.8 s. Shimmer: 1.4 s. Disco do protoplaneta: 30 s. Entrada do planeta novo: cresce uma vez em 0.8 s. Com Reduce Motion: tudo parado, só mudanças de estado (sem animação de posição).
 
 ## Telas
 

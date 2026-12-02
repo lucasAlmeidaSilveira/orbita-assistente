@@ -86,6 +86,7 @@ struct LaunchModelTests {
         #expect(model.userDefined.contains(.model))
         #expect(!model.isTested)
         #expect(!model.isReadyToLaunch)
+        #expect(model.step == .adjust)
         #expect(await model.launch() == nil)
 
         await model.test()
@@ -142,9 +143,75 @@ struct LaunchModelTests {
         let option = PlanetNameCandidate(name: "Dimidium", meaning: "Metade, em latim.", source: URL(string: "https://exoplanets.nasa.gov/x")!)
         await model.choose(option)
         #expect(model.draft?.planet == "Dimidium")
+        #expect(model.draft?.id == AgentID("dimidium"))
         #expect(model.draft?.planetSource == option.source)
         #expect(model.userDefined.contains(.name))
         #expect(model.entries.count == before)
+    }
+
+    @Test("Trocar o nome no Ajustar leva o id e as conexões junto; lançar e desfazer acham o agente")
+    func renameThenLaunchAndUndo() async throws {
+        let client = DemoRuntimeClient(lumeDelay: .zero)
+        let hub = UpdateHub()
+        let updates = await client.subscribe()
+        Task { @MainActor in for await update in updates { hub.send(update) } }
+        let system = SystemModel(client: client, retryDelay: .milliseconds(20))
+        system.start()
+        await eventually { system.connection == .connected }
+        let model = LaunchModel(client: client, hub: hub)
+        model.start(script: ["Radar de atrasos.", "Só o grupo Produção · Notificação + tarefa · Só urgências claras"])
+        await eventually { !model.suggested.isEmpty }
+        model.accept(try #require(model.suggested.first))
+
+        await model.choose(PlanetNameCandidate(name: "Dimidium", meaning: "Metade, em latim.", source: URL(string: "https://exoplanets.nasa.gov/x")!))
+        let dimidium = AgentID("dimidium")
+        #expect(model.acceptedTrajectories.map(\.from) == [.agent(dimidium)])
+        #expect(!model.isTested)
+        await model.test()
+        let launched = try #require(await model.launch())
+        #expect(launched.id == dimidium)
+
+        await system.didLaunch(launched, detail: "entrou em órbita")
+        #expect(system.selection == dimidium)
+        #expect(system.feeds(of: dimidium).map(\.planet) == ["Kepler"])
+        await system.undoLaunch()
+        await eventually { !system.agents.contains { $0.id == dimidium } }
+        #expect(system.undo == nil)
+        system.stop()
+    }
+
+    @Test("Teste em que tudo falhou não conta como testado")
+    func failedTestDoesNotCount() async throws {
+        let failing = FailingTestClient(base: DemoRuntimeClient(lumeDelay: .zero))
+        let hub = UpdateHub()
+        let updates = try await failing.subscribe()
+        Task { @MainActor in for await update in updates { hub.send(update) } }
+        let model = LaunchModel(client: failing, hub: hub)
+        model.start(script: ["Radar de atrasos.", "Só o grupo Produção · Notificação + tarefa · Só urgências claras"])
+        await eventually { model.isReadyToLaunch }
+        var changed = try #require(model.draft)
+        changed.model = ModelRef(provider: .anthropic, model: "claude-sonnet-5-5")
+        await model.update(changed)
+
+        await model.test()
+        #expect(model.testResult?.allSatisfy { $0.verdict == .failed } == true)
+        #expect(!model.isTested)
+        #expect(!model.isReadyToLaunch)
+        #expect(model.notice != nil)
+    }
+
+    @Test("O Helper reiniciou: a tela para de pensar, avisa que a conversa se perdeu e não manda nada até recomeçar")
+    func helperRestart() async throws {
+        let client = DemoRuntimeClient(lumeDelay: .seconds(60))
+        let model = LaunchModel(client: client)
+        await model.send("Radar de atrasos.")
+        #expect(model.isThinking)
+        model.helperRestarted()
+        #expect(!model.isThinking)
+        #expect(model.isLost)
+        let count = model.entries.count
+        await model.send("Mais uma")
+        #expect(model.entries.count == count)
     }
 
     @Test("O JSON aponta formato errado e o que o validador recusa; aplicar troca o rascunho")
@@ -260,4 +327,20 @@ struct LaunchedTests {
 
 private struct RuntimeFailureForTests: Error {
     let response: String
+}
+
+/// Responde ao teste no histórico como se todas as chamadas tivessem falhado (rede, chave).
+private struct FailingTestClient: RuntimeClient {
+    let base: DemoRuntimeClient
+
+    func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        if case .testOnHistory = request {
+            return .testResult(DemoLume.testItems.map { PreviewItem(message: $0.message, verdict: .failed, detail: "Sem rede") })
+        }
+        return await base.send(request)
+    }
+
+    func subscribe() async throws -> AsyncStream<RuntimeUpdate> {
+        await base.subscribe()
+    }
 }

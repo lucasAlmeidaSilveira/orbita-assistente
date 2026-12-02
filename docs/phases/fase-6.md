@@ -15,6 +15,14 @@ Acesso rápido, notificações, limites de gasto e acessibilidade revisada.
 - `Budget` (`maxCallsPerMinute`, `maxTokensPerDay`) existe no manifesto e nada o confere. O item 4 precisa valer para tudo o que chama o modelo em nome do agente: a decisão, a prévia ao vivo, a proposta de regra e o reprocessamento depois de uma correção.
 - A fila de cada agente guarda 200 eventos e a da fonte WhatsApp 1.000; numa rajada maior as mais antigas ficam gravadas sem decisão e sem aviso. Com o orçamento, decidir o que o log mostra nesse caso.
 
+## Herdado da fase 4
+- "Lume propõe uma regra" no log (hoje feita pelo modelo do agente corrigido) e o cartão "Lume sugere: escutar Fulano" ficaram para esta fase, junto com o painel ⌥Espaço, que também fala com o Lume.
+- O alerta do Draugr só aparece no log (URGENTE / ATENÇÃO). A notificação do item 3 é quem o leva até você; o `level` do alerta já vem na saída.
+- O Lume roda no modelo mais capaz a cada mensagem, com até 3 rodadas, e o teste no histórico faz até 20 chamadas do modelo do agente. O orçamento do item 4 precisa cobrir as duas coisas.
+- O microfone da barra do Lume e do Lançar está desligado; entra com a transcrição do item 6.
+- A busca ⌘K do cabeçalho continua desligada.
+- O `● NOVO` de um planeta recém-lançado vale só na sessão do app; ao reabrir, some. Decidir se o Helper guarda "ainda sem decisão".
+
 ## Convivência com o Orbita antigo
 Até a fase 7 o app `../orbita` continua instalado e rodando ao lado deste, com o próprio item na barra de menus. Ver "Até lá: os dois apps convivem" em `fase-7.md`.
 

@@ -255,6 +255,24 @@ struct InspectorView_Previews: PreviewProvider {
         screen(select: "kepler").previewDisplayName("Inspetor · pede você")
         screen(select: "hypatia").previewDisplayName("Inspetor · eclipse")
         screen(select: "janssen").previewDisplayName("Inspetor · provedor indisponível")
+        launched().previewDisplayName("Sistema · Draugr recém-lançado, com Desfazer")
+    }
+
+    /// Lançar · 3: o Draugr entra em órbita ligado ao Kepler.
+    @MainActor
+    private static func launched() -> some View {
+        let client = DemoRuntimeClient()
+        let model = SystemModel(client: client)
+        model.start()
+        return SystemScreen(model: model)
+            .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
+            .task {
+                var draugr = DemoLume.draugr(answered: true)
+                draugr.isEnabled = true
+                let kepler = Trajectory(from: .agent(draugr.id), to: AgentID("kepler"), carries: [.task])
+                _ = await client.send(.launch(draugr, trajectories: [kepler]))
+                await model.didLaunch(draugr, detail: "entrou em órbita · escutando Grupo Produção")
+            }
     }
 }
 #endif

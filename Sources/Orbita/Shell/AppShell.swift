@@ -111,8 +111,11 @@ struct AppShell: View {
 
     private func launched(_ agent: AgentManifest) {
         let detail = launch?.presentation.launchedDetail(agent) ?? "entrou em órbita"
-        closeLaunch()
-        Task { await model.didLaunch(agent, detail: detail) }
+        // Marca como novo antes de voltar ao Sistema: o planeta já aparece em âmbar, entrando.
+        Task {
+            await model.didLaunch(agent, detail: detail)
+            closeLaunch()
+        }
     }
 
     private var system: some View {
@@ -165,6 +168,10 @@ struct AppShell: View {
                 )
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .onChange(of: model.connection) { old, new in
+            // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
+            if new == .connected, old != .connected { launch?.helperRestarted() }
         }
         .frame(minWidth: Tokens.Size.windowMin.width, minHeight: Tokens.Size.windowMin.height)
         .background(Tokens.Colors.bg)

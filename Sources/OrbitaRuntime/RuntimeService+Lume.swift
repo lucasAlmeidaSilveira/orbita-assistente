@@ -161,7 +161,11 @@ extension RuntimeService {
             role: .lume, text: text, questions: conversation.questions, manifestDraft: conversation.draft,
             inferredFields: conversation.inferred.map(\.rawValue), issues: conversation.issues, nameOptions: options,
             connections: lumeTrajectories(last.connections, draft: conversation.draft), replies: last.replies,
-            testResult: testResult
+            // O resultado só acompanha o rascunho que ele testou de verdade: se a rodada seguinte mudou o
+            // rascunho, ou se tudo falhou, o app não pode mostrá-lo como pronto para lançar.
+            testResult: testResult.flatMap { items in
+                conversation.draft.map { testedBehaviours.contains(AgentManifestDraft($0)) } == true ? items : nil
+            }
         )
         if searchFailed, var stored = lumeConversations[id], let index = stored.lines.lastIndex(where: { $0.role == .lume }) {
             stored.lines[index] = .init(role: .lume, text: text)
