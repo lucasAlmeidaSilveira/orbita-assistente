@@ -74,8 +74,20 @@ public struct OrbitLayout: Sendable, Equatable {
         if isSelected {
             return point.x < Self.labelRoom ? .belowLeading : .belowTrailing
         }
-        return point.x > size.width - Self.labelRoom ? .leading : .trailing
+        if point.x > size.width - Self.labelRoom { return .leading }
+        // À esquerda do Lume e na altura dele, o texto à direita passaria por cima da estrela.
+        let clearance = Self.lumeClearance
+        let crossesLume = point.x < center.x
+            && point.x + Self.labelRoom > center.x - clearance.width
+            && abs(point.y - center.y) < clearance.height
+        return crossesLume ? .leading : .trailing
     }
+
+    /// Meia largura e meia altura da área do Lume (coroa e nome) que o texto de um planeta não cruza.
+    static let lumeClearance = CGSize(
+        width: Tokens.Size.coronaOuter / 2,
+        height: Tokens.Size.coronaOuter / 2 + Tokens.Size.planetNameLine
+    )
 
     /// Ângulo (graus, sentido horário a partir da direita) do planeta de índice `index` entre `count` da mesma órbita.
     /// Os ângulos de partida reproduzem a composição do design; até cinco planetas o passo de 212°

@@ -84,6 +84,11 @@ struct OrbitLayoutTests {
         #expect(layout.labelSide(for: CGPoint(x: 800, y: 300), isSelected: false) == .leading)
         #expect(layout.labelSide(for: CGPoint(x: 800, y: 300), isSelected: true) == .belowTrailing)
         #expect(layout.labelSide(for: CGPoint(x: 100, y: 300), isSelected: true) == .belowLeading)
+        // O Proxima fica à esquerda do Lume, na mesma altura: o texto vai para fora, não por cima da estrela.
+        let proxima = layout.position(orbit: .comunicacao, index: 0, count: 2)
+        #expect(layout.labelSide(for: proxima, isSelected: false) == .leading)
+        let janssen = layout.position(orbit: .maquina, index: 0, count: 1)
+        #expect(layout.labelSide(for: janssen, isSelected: false) == .trailing)
     }
 
     @Test("A curva das linhas se afasta do Lume")
