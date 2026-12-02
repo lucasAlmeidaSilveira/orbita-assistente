@@ -20,6 +20,14 @@ enum SkyAnimation: Equatable, Sendable {
     case flowBeam(FlowGraphLayout.Curve, color: Color, isSelected: Bool)
 }
 
+/// Quando uma animação em ciclo pode rodar: com movimento permitido no sistema, sem `--still` e
+/// com a janela ativa. Vale para o céu, o feixe e o `Shimmer`.
+enum MotionGate {
+    static func allows(reduceMotion: Bool, motionDisabled: Bool, activeState: ControlActiveState) -> Bool {
+        !reduceMotion && !motionDisabled && activeState != .inactive
+    }
+}
+
 /// Uma camada animada. O ciclo roda no Core Animation (servidor de renderização), então o app
 /// não gasta CPU por quadro. Para de verdade com Reduce Motion, com a janela inativa ou quando
 /// `orbitaMotionDisabled` está ligado: aí sobra só o desenho parado.
@@ -33,7 +41,7 @@ struct SkyLayer: View {
     var body: some View {
         SkyLayerRepresentable(
             animation: animation,
-            isAnimating: !reduceMotion && !motionDisabled && activeState != .inactive
+            isAnimating: MotionGate.allows(reduceMotion: reduceMotion, motionDisabled: motionDisabled, activeState: activeState)
         )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -286,7 +294,7 @@ public struct Shimmer<Content: View>: View {
     }
 
     public var body: some View {
-        let isAnimating = !reduceMotion && !motionDisabled && activeState != .inactive
+        let isAnimating = MotionGate.allows(reduceMotion: reduceMotion, motionDisabled: motionDisabled, activeState: activeState)
         content
             .hidden()
             .overlay { ShimmerRepresentable(content: content, isAnimating: isAnimating) }
@@ -318,6 +326,8 @@ final class ShimmerView<Content: View>: NSView {
         hosting = NSHostingView(rootView: rootView)
         super.init(frame: .zero)
         wantsLayer = true
+        // Nasce parado na opacidade alta: com Reduzir movimento, `setAnimating(false)` não muda nada.
+        layer?.opacity = Float(Tokens.Motion.shimmerHigh)
         hosting.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hosting)
         NSLayoutConstraint.activate([

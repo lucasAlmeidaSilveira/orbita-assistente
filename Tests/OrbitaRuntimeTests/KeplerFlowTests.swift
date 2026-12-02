@@ -218,6 +218,37 @@ struct KeplerFlowTests {
         await harness.service.stop()
     }
 
+    @Test("Contato posto em Nunca ler enquanto a tarefa esperava na fila: a origem não vai ao Kepler")
+    func originBlockedWhileQueued() async throws {
+        let harness = try FlowHarness([.json(Outputs.task()), .json(keplerReply(project: nil)), .json(keplerReply(project: nil))])
+        try await harness.startProximaKepler()
+        await harness.service.publish(makeMessageEvent())
+        try await harness.waitForDecision(of: "kepler")
+        let first = try #require(harness.provider.requests.last).user
+        #expect(first.contains("mensagem_de_origem"))
+        #expect(first.contains("Consegue me mandar o orçamento"))
+
+        // O evento de tarefa que o Kepler recebeu, como se ainda estivesse esperando a vez dele.
+        let decision = try #require(try await harness.decisions(of: "kepler").first)
+        let queued = try #require(try await harness.database.events.get(decision.input))
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot),
+              var proxima = snapshot.agents.first(where: { $0.id == AgentID("proxima") }) else {
+            Issue.record("sem snapshot")
+            return
+        }
+        proxima.filters.append(.never(anaJID))
+        #expect(isOK(await harness.service.handle(.upsertManifest(proxima))))
+
+        // A fila chama o mesmo `handle` quando chega a vez do evento.
+        let runner = try #require(await harness.service.runners[AgentID("kepler")]).runner
+        _ = await runner.handle(queued)
+        #expect(harness.provider.requests.count == 3)
+        let second = try #require(harness.provider.requests.last).user
+        #expect(!second.contains("mensagem_de_origem"))
+        #expect(!second.contains("Consegue me mandar o orçamento"))
+        await harness.service.stop()
+    }
+
     @Test("Tarefa concluída antes de o Kepler decidir não chega ao modelo")
     func finishedTaskIsNotOrganized() async throws {
         let harness = try FlowHarness([])
