@@ -123,8 +123,10 @@ public actor AgentRunner {
     /// Chama o provedor e transforma a saída estruturada em decisão + eventos já filtrados
     /// pelo `PermissionGuard`.
     /// `rulesApplied` só pode citar regra ativa do manifesto (fase 4, D3): id inventado é saída inválida.
-    static func checkRulesApplied(_ output: AgentOutput, manifest: AgentManifest) throws {
-        let active = Set(manifest.rules.filter(\.isEnabled).map(\.id))
+    /// A condição da trajetória por onde o evento chegou também conta como regra ativa (fase 5, D3).
+    static func checkRulesApplied(_ output: AgentOutput, manifest: AgentManifest, condition: TrajectoryCondition? = nil) throws {
+        var active = Set(manifest.rules.filter(\.isEnabled).map(\.id))
+        if let condition, condition.rule.isEnabled { active.insert(condition.rule.id) }
         if let unknown = output.rulesApplied.first(where: { !active.contains($0) }) {
             throw ProviderError.invalidOutput("“rulesApplied” cita uma regra que não está ativa: \(unknown.uuidString)")
         }
@@ -151,7 +153,7 @@ public actor AgentRunner {
             throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
         }
 
-        try Self.checkRulesApplied(output, manifest: manifest)
+        try Self.checkRulesApplied(output, manifest: manifest, condition: context.condition)
 
         // `replaces` só vale para tarefa que o runtime mostrou ao agente, com id, neste pedido.
         let known = Set(context.knownTasks.map(\.id))

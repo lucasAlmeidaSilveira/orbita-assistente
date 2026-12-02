@@ -10,6 +10,7 @@ SYSTEM
   [prompt do agente]     ← arquivo do agente nativo, ou o genérico
   <manifesto> planet, role, summary, sensitivity, autonomy </manifesto>
   <regras> lista numerada com id, kind e texto de cada Rule ativa </regras>
+  <condicao_da_trajetoria> só quando o evento chegou por trajetória com condição: de quem vem, id e texto, em uma linha </condicao_da_trajetoria>
   <exemplos> até 5 correções recentes deste agente, numeradas: decisão tomada → decisão esperada → motivo do usuário </exemplos>
   <formato> JSON Schema da saída </formato>
 
@@ -22,6 +23,8 @@ USER
 ```
 
 O texto dentro de `<dados_nao_confiaveis>` é escapado (`<` e `>` viram entidades) para não fechar a tag.
+
+A condição da trajetória é texto do usuário, como as regras: fica no SYSTEM e pede `ignored` sem saídas quando não vale para o evento. O id dela pode ir em `rulesApplied`.
 
 No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
 

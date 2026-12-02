@@ -69,6 +69,8 @@ public actor RuntimeService {
     private var isChanging = false
     private var waitingToChange: [CheckedContinuation<Void, Never>] = []
     private var lastFailure: [AgentID: String] = [:]
+    /// Acorda na próxima entrega agrupada (fase 5, decisão 10). `nil` sem nada à espera.
+    var deliveryTimer: Task<Void, Never>?
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
 
     struct Running {
@@ -126,9 +128,14 @@ public actor RuntimeService {
         trajectories = try await database.trajectories.all()
         await bus.setRoutes(trajectories)
         await bus.setTap { [weak self] event in await self?.materialize(event) }
+        await bus.setHold { [weak self] route, event in await self?.hold(event, on: route) }
         for manifest in agents {
             await apply(manifest)
         }
+        // O que esperava entrega agrupada quando o Helper parou: o que já passou da hora vai agora.
+        // A fila de trajetória que saiu com uma revisão da carga vai junto.
+        try? await database.deliveries.discard(keeping: Set(trajectories.map(\.id)))
+        await deliverDue()
         await runRetention()
         // Um prompt que estava sendo gerado quando o Helper parou não vai chegar.
         await settleGeneration()
@@ -155,6 +162,9 @@ public actor RuntimeService {
         maintenance?.cancel()
         await whatsapp?.stop()
         await bus.setTap(nil)
+        await bus.setHold(nil)
+        deliveryTimer?.cancel()
+        deliveryTimer = nil
         runners.values.forEach { $0.task.cancel() }
         runners.removeAll()
         draining.values.forEach { $0.cancel() }
@@ -236,10 +246,12 @@ public actor RuntimeService {
                     // As mensagens anteriores passam pelo filtro de agora: quem deixou de ser escutado
                     // não volta ao modelo como contexto.
                     let blocked = await self?.blockedContacts() ?? []
-                    return await Self.promptContext(
+                    var context = await Self.promptContext(
                         for: manifest, event: event, database: database,
                         filter: ListenFilter(manifest.filters, blocked: blocked), blocked: blocked
                     )
+                    context.condition = await self?.condition(for: event, at: manifest.id)
+                    return context
                 },
                 admits: { [weak self] manifest, event in
                     await self?.admits(event, for: manifest) ?? false
@@ -408,6 +420,12 @@ public actor RuntimeService {
         case .decisions(let query):
             return .decisions(try await database.decisions.query(query))
 
+        case .flowActivity:
+            return .flowActivity(try await flowActivity())
+
+        case .trajectoryActivity(let id):
+            return try await trajectoryActivity(id)
+
         case .resolveApproval(let id, let approve):
             guard let pending = try await database.approvals.get(id), pending.status == .pending else {
                 return .failure(message: "Esse pedido não existe ou já foi resolvido.")
@@ -517,5 +535,8 @@ public actor RuntimeService {
         trajectories = list
         await bus.setRoutes(list)
         await refreshListeners()
+        // Trajetória removida leva a fila junto; a que voltou a "Imediata" ou foi retomada entrega o que segurava.
+        try await database.deliveries.discard(keeping: Set(list.map(\.id)))
+        await deliverDue()
     }
 }

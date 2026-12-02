@@ -236,3 +236,63 @@ public struct DecisionStore: Sendable {
         }
     }
 }
+
+// MARK: Atividade do dia no Fluxo
+
+extension DecisionStore {
+    /// Decisões do agente, desde `start`, cuja entrada veio do emissor com um destes tipos: é o que
+    /// passou por uma trajetória. A mensagem do WhatsApp mora em `messages`; os outros eventos, em `events`.
+    public func arrivals(
+        at agent: AgentID, from emitter: EmitterID, kinds: Set<PayloadKind>, since start: Date, limit: Int = 20
+    ) async throws -> [Decision] {
+        let (sql, arguments) = Self.arrivalQuery(select: "d.json", agent: agent, emitter: emitter, kinds: kinds, since: start)
+        return try await queue.read { db in
+            try Row.fetchAll(db, sql: sql + " ORDER BY d.createdAt DESC, d.rowid DESC LIMIT ?", arguments: arguments + [limit])
+                .map { try $0.decoded(Decision.self) }
+        }
+    }
+
+    public func arrivalCount(at agent: AgentID, from emitter: EmitterID, kinds: Set<PayloadKind>, since start: Date) async throws -> Int {
+        let (sql, arguments) = Self.arrivalQuery(select: "COUNT(*)", agent: agent, emitter: emitter, kinds: kinds, since: start)
+        return try await queue.read { db in try Int.fetchOne(db, sql: sql, arguments: arguments) ?? 0 }
+    }
+
+    private static func arrivalQuery(
+        select: String, agent: AgentID, emitter: EmitterID, kinds: Set<PayloadKind>, since start: Date
+    ) -> (String, StatementArguments) {
+        let names = kinds.map(\.rawValue).sorted()
+        var sources = ["EXISTS (SELECT 1 FROM events e WHERE e.id = json_extract(d.json, '$.input') AND e.emitter = ? AND e.kind IN (\(placeholders(max(names.count, 1)))))"]
+        var arguments: [any DatabaseValueConvertible] = [agent.rawValue, start.timeIntervalSince1970, emitter.wireValue]
+        arguments += names.isEmpty ? [""] : names
+        if emitter == .source(.whatsapp), kinds.contains(.message) {
+            sources.append("EXISTS (SELECT 1 FROM messages m WHERE m.eventID = json_extract(d.json, '$.input'))")
+        }
+        let sql = """
+            SELECT \(select) FROM decisions d
+            WHERE d.agent = ? AND d.createdAt >= ? AND (\(sources.joined(separator: " OR ")))
+            """
+        return (sql, StatementArguments(arguments))
+    }
+}
+
+extension EventStore {
+    /// Eventos que cada agente publicou desde `start`, por tipo (o que chega às saídas fixas).
+    public func produced(since start: Date) async throws -> [AgentID: [PayloadKind: Int]] {
+        try await queue.read { db in
+            var result: [AgentID: [PayloadKind: Int]] = [:]
+            let rows = try Row.fetchAll(
+                db, sql: """
+                    SELECT emitter, kind, COUNT(*) AS total FROM events
+                    WHERE createdAt >= ? AND emitter LIKE 'agent:%' GROUP BY emitter, kind
+                    """,
+                arguments: [start.timeIntervalSince1970]
+            )
+            for row in rows {
+                guard case .agent(let agent) = EmitterID(wireValue: row["emitter"]),
+                      let kind = PayloadKind(rawValue: row["kind"]) else { continue }
+                result[agent, default: [:]][kind] = row["total"]
+            }
+            return result
+        }
+    }
+}

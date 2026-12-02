@@ -106,6 +106,7 @@ extension RuntimeService {
             try await whatsapp.disconnect()
             // Desconectar leva junto o que foi lido: sessão no bridge, mensagens no banco.
             try await database.messages.purgeAll()
+            try await database.deliveries.discardMessages()
             previewCache.removeAll()
             return .whatsapp(await whatsapp.status)
 
@@ -144,8 +145,10 @@ extension RuntimeService {
     func runRetention() async {
         let days = await privacy().retentionDays
         do {
-            try await database.messages.purge(olderThan: now().addingTimeInterval(-Double(days) * 86_400))
+            let cutoff = now().addingTimeInterval(-Double(days) * 86_400)
+            try await database.messages.purge(olderThan: cutoff)
             try await database.messages.enforceCap()
+            try await database.deliveries.discard(heldBefore: cutoff)
         } catch {
             Self.log.error("Retenção falhou: \(String(describing: type(of: error)), privacy: .public)")
         }

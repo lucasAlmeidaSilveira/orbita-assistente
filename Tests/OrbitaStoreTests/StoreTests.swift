@@ -447,4 +447,77 @@ struct MessageStoreTests {
         #expect(counts.total == 2)
         #expect(counts.actions == 1)
     }
+
+    @Test("Fila da entrega agrupada: ordem de chegada, descarte por trajetória, retenção e desconexão")
+    func deliveries() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let first = UUID(), second = UUID()
+        let tick = OrbitEvent(emitter: .source(.system), payload: .tick(ScheduledTick(firedAt: baseDate, label: "t")), createdAt: baseDate)
+        try await db.deliveries.hold(event("um"), trajectory: first, at: baseDate)
+        try await db.deliveries.hold(event("dois"), trajectory: first, at: baseDate.addingTimeInterval(60))
+        try await db.deliveries.hold(tick, trajectory: second, at: baseDate.addingTimeInterval(30))
+
+        let pending = try await db.deliveries.pending()
+        #expect(pending.map(\.trajectory) == [first, second])
+        #expect(pending.map(\.count) == [2, 1])
+        #expect(pending.first?.oldest == baseDate)
+
+        let taken = try await db.deliveries.take(first)
+        #expect(taken.compactMap { if case .message(let m) = $0.payload { m.text } else { nil } } == ["um", "dois"])
+        #expect(try await db.deliveries.take(first).isEmpty)
+
+        // Desconectar leva as mensagens; o resto fica.
+        try await db.deliveries.hold(event("três"), trajectory: second, at: baseDate)
+        try await db.deliveries.discardMessages()
+        #expect(try await db.deliveries.pending().map(\.count) == [1])
+
+        // Retenção: o que espera desde antes do corte sai.
+        try await db.deliveries.discard(heldBefore: baseDate.addingTimeInterval(31))
+        #expect(try await db.deliveries.pending().isEmpty)
+
+        // Trajetória removida: a fila dela vai junto.
+        try await db.deliveries.hold(event("quatro"), trajectory: first, at: baseDate)
+        try await db.deliveries.hold(event("cinco"), trajectory: second, at: baseDate)
+        try await db.deliveries.discard(keeping: [second])
+        #expect(try await db.deliveries.pending().map(\.trajectory) == [second])
+        try await db.deliveries.discard(keeping: [])
+        #expect(try await db.deliveries.pending().isEmpty)
+    }
+
+    @Test("Eventos de hoje por agente e tipo; chegadas por emissor contam só o que veio por ele")
+    func flowCounts() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        let input = message("M1", text: "Atrasou")
+        try await db.messages.insert(input)
+        let task = OrbitEvent(
+            emitter: .agent(AgentID("draugr")),
+            payload: .task(TaskDraft(title: "Ver", projectHint: nil, due: nil, needsCode: false, sourceMessageIDs: [])),
+            correlationID: input.correlationID, createdAt: baseDate
+        )
+        let old = OrbitEvent(
+            emitter: .agent(AgentID("draugr")),
+            payload: .task(TaskDraft(title: "Antiga", projectHint: nil, due: nil, needsCode: false, sourceMessageIDs: [])),
+            createdAt: baseDate.addingTimeInterval(-86_400)
+        )
+        func made(_ agent: String, input: OrbitEvent.ID, summary: String, at date: Date = baseDate) -> Decision {
+            Decision(
+                agent: AgentID(agent), input: input, correlationID: input, verdict: .task, confidence: .high, summary: summary,
+                steps: [], rulesApplied: [],
+                usage: Usage(model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"), inputTokens: 1, outputTokens: 1, latencyMs: 1),
+                outputs: [], createdAt: date
+            )
+        }
+        try await db.decisions.record(made("draugr", input: input.id, summary: "Do WhatsApp"), outputs: [task, old])
+        try await db.events.append([task])
+        try await db.decisions.append(made("kepler", input: task.id, summary: "Da tarefa", at: baseDate.addingTimeInterval(10)))
+
+        #expect(try await db.events.produced(since: baseDate.addingTimeInterval(-1)) == [AgentID("draugr"): [.task: 1]])
+        let fromWhatsApp = try await db.decisions.arrivals(at: AgentID("draugr"), from: .source(.whatsapp), kinds: [.message], since: baseDate)
+        #expect(fromWhatsApp.map(\.summary) == ["Do WhatsApp"])
+        #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("draugr")), kinds: [.task], since: baseDate) == 1)
+        // Outro emissor ou outro tipo não conta.
+        #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("proxima")), kinds: [.task], since: baseDate) == 0)
+        #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("draugr")), kinds: [.alert], since: baseDate) == 0)
+        #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("draugr")), kinds: [.task], since: baseDate.addingTimeInterval(11)) == 0)
+    }
 }

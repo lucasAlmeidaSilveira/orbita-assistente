@@ -113,12 +113,16 @@ public struct PromptContext: Sendable, Hashable {
     public var codeTask: CodePromptTarget?
     /// Respostas já dadas às lacunas do prompt atual, ao gerar de novo.
     public var answers: [Answer]
+    /// Condição da trajetória por onde o evento chegou (fase 5, D3): vai no SYSTEM, depois das regras.
+    public var condition: TrajectoryCondition?
 
     public init(
         projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = [],
         knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil,
-        repository: RepositoryReader.Snapshot? = nil, codeTask: CodePromptTarget? = nil, answers: [Answer] = []
+        repository: RepositoryReader.Snapshot? = nil, codeTask: CodePromptTarget? = nil, answers: [Answer] = [],
+        condition: TrajectoryCondition? = nil
     ) {
+        self.condition = condition
         self.repository = repository
         self.codeTask = codeTask
         self.answers = answers
@@ -134,6 +138,18 @@ public struct PromptContext: Sendable, Hashable {
     public static let maxExamples = 5
     public static let maxPrevious = 5
     public static let maxOpenTasks = 20
+}
+
+/// A condição de uma trajetória, escrita pelo usuário, e de quem a trajetória vem.
+public struct TrajectoryCondition: Sendable, Hashable {
+    public var rule: Rule
+    /// Nome de quem alimenta a trajetória ("Draugr", "WhatsApp").
+    public var origin: String
+
+    public init(rule: Rule, origin: String) {
+        self.rule = rule
+        self.origin = origin
+    }
 }
 
 /// Monta o prompt de um agente para um evento, na ordem definida em `docs/AGENTS.md`.
@@ -155,20 +171,23 @@ public struct PromptAssembler: Sendable {
 
     public func assemble(manifest: AgentManifest, event: OrbitEvent, context: PromptContext = .empty, now: Date) -> Prompt {
         Prompt(
-            system: system(for: manifest, examples: context.examples),
+            system: system(for: manifest, examples: context.examples, condition: context.condition),
             user: user(for: event, context: context, now: now)
         )
     }
 
     // MARK: SYSTEM
 
-    func system(for manifest: AgentManifest, examples: [PromptContext.Example] = []) -> String {
+    func system(for manifest: AgentManifest, examples: [PromptContext.Example] = [], condition: TrajectoryCondition? = nil) -> String {
         var sections = [
             library.base,
             agentPrompt(for: manifest),
             tag("manifesto", manifestLines(manifest)),
             tag("regras", ruleLines(manifest)),
         ]
+        if let condition, condition.rule.isEnabled {
+            sections.append(tag("condicao_da_trajetoria", conditionLines(condition)))
+        }
         if !examples.isEmpty {
             sections.append(tag("exemplos", exampleLines(examples)))
         }
@@ -226,6 +245,16 @@ public struct PromptAssembler: Sendable {
             autonomy: \(manifest.autonomy.rawValue)
             permissions: \(permissions.isEmpty ? "nenhuma" : permissions)
             outputs: \(outputs.isEmpty ? "nenhuma" : outputs)
+            """
+    }
+
+    /// Texto do usuário, como as regras: vai no SYSTEM, em uma linha.
+    private func conditionLines(_ condition: TrajectoryCondition) -> String {
+        let rule = condition.rule
+        return """
+            Este evento chegou pela trajetória vinda de \(Self.oneLine(condition.origin, limit: 40)), que tem uma condição escrita pelo usuário:
+            id=\(rule.id.uuidString) kind=condition texto: \(Self.oneLine(rule.text, limit: 200))
+            Quando a condição não vale para este evento, devolva "ignored" sem saídas. Se ela pesou na decisão, cite o id em "rulesApplied".
             """
     }
 

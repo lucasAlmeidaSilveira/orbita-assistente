@@ -118,6 +118,29 @@ struct JSONCodingTests {
         #expect(issues == [ManifestIssue(field: "id", message: "ruim")])
     }
 
+    @Test("A atividade do Fluxo vai e volta pelo XPC")
+    func flowActivity() throws {
+        let trajectory = UUID()
+        let activity = FlowActivity(
+            trajectories: [trajectory: 3],
+            outputs: [AgentID("kepler"): [.task: 2, .alert: 1]],
+            pending: [trajectory: PendingDelivery(count: 4, deliverAt: Fixtures.date)]
+        )
+        guard case .flowActivity(let decoded) = try OrbitaJSON.decode(RuntimeResponse.self, from: try json(RuntimeResponse.flowActivity(activity))) else {
+            Issue.record("resposta decodificada para outro caso"); return
+        }
+        #expect(decoded == activity)
+        let passages = [TrajectoryPassage(at: Fixtures.date, text: "Tarefa criada")]
+        guard case .trajectoryActivity(let back) = try OrbitaJSON.decode(RuntimeResponse.self, from: try json(RuntimeResponse.trajectoryActivity(passages))) else {
+            Issue.record("resposta decodificada para outro caso"); return
+        }
+        #expect(back == passages)
+        guard case .trajectoryActivity(let id) = try OrbitaJSON.decode(RuntimeRequest.self, from: try json(RuntimeRequest.trajectoryActivity(trajectory))) else {
+            Issue.record("pedido decodificado para outro caso"); return
+        }
+        #expect(id == trajectory)
+    }
+
     @Test("Id do agente sai do nome do planeta")
     func agentIDFromPlanet() {
         #expect(AgentID(planet: "Proxima") == AgentID("proxima"))

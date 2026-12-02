@@ -273,7 +273,7 @@ struct Trajectory: Codable, Sendable, Identifiable, Hashable {
     let from: EmitterID
     let to: AgentID
     var carries: Set<PayloadKind>
-    var condition: Rule?                // avaliada pelo agente de destino como regra extra
+    var condition: Rule?                // texto no SYSTEM do destino, depois de <regras> (AGENTS.md seção 1)
     var delivery: Delivery
     var isPaused: Bool
 
@@ -294,6 +294,13 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 - Nenhum ciclo entre agentes (A → B → A, ou maior): um agente em `act` num ciclo chamaria o modelo sem parar até existir o orçamento da fase 6.
 - Tipo e repetição são conferidos só nas trajetórias novas ou religadas (origem, destino ou carga diferentes da gravada com o mesmo id), para uma ligação gravada antes destas regras não travar as outras mudanças. O ciclo é procurado a partir de cada ligação nova.
 - A recusa vem com o motivo, que a tela mostra como está: "Kepler produz tarefa; Draugr só recebe mensagem.", "Kepler já alimenta Vesta.", "Isso fecharia o ciclo Vesta → Kepler → Vesta. …".
+
+### Condição e entrega
+
+- **Condição**: o runtime acha a trajetória pelo emissor do evento (uma origem por destino) e passa a condição ao prompt do destino. O id dela vale em `rulesApplied` só para o evento que chegou por essa trajetória; citado em outro, é saída inválida (`failed`).
+- **`batched(everySeconds:)`**: o evento espera na tabela `deliveries` e sai na primeira marca do relógio depois do mais antigo da fila, contada da meia-noite local (com 900: :00, :15, :30, :45; a última do dia é a meia-noite; mínimo de 60 s). Na marca, a fila sai inteira, na ordem de chegada.
+- A fila sobrevive a reinício do Helper: ao subir, o que já passou da hora sai. Pausar guarda a fila (e o que chega pausado não entra, como em `accepts`); retomar ou voltar a `immediate` entrega o que esperava; remover a trajetória (ou o agente) descarta a fila.
+- Mensagem do WhatsApp à espera segue as regras de `messages`: sai pela retenção e ao desconectar.
 
 `TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
 
@@ -519,6 +526,8 @@ enum RuntimeRequest: Codable, Sendable {
     case launch(AgentManifest, trajectories: [Trajectory])   // só do botão “Lançar em órbita”
     // Log e aprovações
     case decisions(DecisionQuery)
+    case flowActivity                   // .flowActivity: contagem de hoje por trajetória e por agente e tipo, e a fila agrupada
+    case trajectoryActivity(Trajectory.ID)   // .trajectoryActivity: o que passou hoje (até 20, mais recente primeiro)
     case decisionLog(DecisionQuery)     // o log com a mensagem de origem e a correção de cada decisão
     case decisionDetail(Decision.ID)
     case proposeRule(Correction)        // regra que resultaria da correção e as decisões parecidas de hoje; não grava nada
@@ -564,8 +573,20 @@ enum RuntimeResponse: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     case providers([ProviderStatus])
     case invalid([ManifestIssue])
+    case flowActivity(FlowActivity)
+    case trajectoryActivity([TrajectoryPassage])
     case failure(message: String)
 }
+
+/// "Hoje" começa à meia-noite do fuso do Mac. Uma decisão do destino conta para a trajetória
+/// quando a entrada dela veio do emissor da trajetória com um dos tipos que ela leva.
+struct FlowActivity: Codable, Sendable, Hashable {
+    var trajectories: [Trajectory.ID: Int]          // decisões que entraram por cada trajetória
+    var outputs: [AgentID: [PayloadKind: Int]]      // eventos que cada agente publicou (as saídas fixas)
+    var pending: [Trajectory.ID: PendingDelivery]   // fila da entrega agrupada
+}
+struct PendingDelivery: Codable, Sendable, Hashable { let count: Int; let deliverAt: Date }
+struct TrajectoryPassage: Codable, Sendable, Hashable { let at: Date; let text: String }   // hora e resumo da decisão do destino
 
 enum RuntimeUpdate: Codable, Sendable {
     case snapshot(SystemSnapshot)

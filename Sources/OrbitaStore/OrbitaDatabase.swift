@@ -19,6 +19,7 @@ public final class OrbitaDatabase: Sendable {
     public let messages: MessageStore
     public let projects: ProjectStore
     public let corrections: CorrectionStore
+    public let deliveries: DeliveryStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -48,6 +49,7 @@ public final class OrbitaDatabase: Sendable {
         self.messages = MessageStore(queue: queue)
         self.projects = ProjectStore(queue: queue)
         self.corrections = CorrectionStore(queue: queue)
+        self.deliveries = DeliveryStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -171,6 +173,23 @@ public final class OrbitaDatabase: Sendable {
             // Mensagem enviada por mim numa conversa escutada: só contexto. Fica marcada aqui para
             // não depender de o bridge estar no ar para saber quem sou eu.
             try db.execute(sql: "ALTER TABLE messages ADD COLUMN mine INTEGER NOT NULL DEFAULT 0")
+        }
+        migrator.registerMigration("v5") { db in
+            try db.execute(sql: """
+                -- Eventos à espera da entrega agrupada de uma trajetória (fase 5, decisão 10). Ficam no
+                -- banco para não se perderem se o Helper reiniciar; saem na entrega.
+                CREATE TABLE deliveries (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    trajectory TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    heldAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX deliveries_trajectory ON deliveries(trajectory, seq);
+
+                -- A contagem do dia do Fluxo olha os eventos de hoje.
+                CREATE INDEX events_created ON events(createdAt);
+                """)
         }
         return migrator
     }

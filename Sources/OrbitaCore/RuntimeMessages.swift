@@ -8,6 +8,10 @@ public enum RuntimeRequest: Codable, Sendable {
     case upsertManifest(AgentManifest)
     case deleteAgent(AgentID)
     case setTrajectories([Trajectory])
+    /// Contagem do dia por trajetória e por agente e tipo, e o que espera entrega agrupada (Fluxo).
+    case flowActivity
+    /// O que passou hoje por uma trajetória, da mais recente para a mais antiga (até 20).
+    case trajectoryActivity(Trajectory.ID)
     // Lume
     /// Responde `.ok` ao aceitar; o Lume responde por `RuntimeUpdate.lumeMessage`.
     case lumeSend(conversationID: UUID, text: String)
@@ -71,6 +75,8 @@ public enum RuntimeResponse: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     case providers([ProviderStatus])
     case invalid([ManifestIssue])
+    case flowActivity(FlowActivity)
+    case trajectoryActivity([TrajectoryPassage])
     case failure(message: String)
 }
 
@@ -151,6 +157,46 @@ extension AgentStatus: Codable {
         case .budgetExceeded: "budgetExceeded"
         case .failing: "failing"
         }
+    }
+}
+
+/// Atividade do dia no Fluxo (fase 5, decisões 4 e 5). "Hoje" começa à meia-noite do fuso do Mac.
+public struct FlowActivity: Codable, Sendable, Hashable {
+    /// Decisões do destino que entraram por cada trajetória.
+    public var trajectories: [Trajectory.ID: Int]
+    /// Eventos que cada agente publicou, por tipo (o que vai às saídas fixas).
+    public var outputs: [AgentID: [PayloadKind: Int]]
+    /// O que espera a próxima entrega numa trajetória agrupada.
+    public var pending: [Trajectory.ID: PendingDelivery]
+
+    public init(trajectories: [Trajectory.ID: Int] = [:], outputs: [AgentID: [PayloadKind: Int]] = [:], pending: [Trajectory.ID: PendingDelivery] = [:]) {
+        self.trajectories = trajectories
+        self.outputs = outputs
+        self.pending = pending
+    }
+
+    public static let empty = FlowActivity()
+}
+
+public struct PendingDelivery: Codable, Sendable, Hashable {
+    public let count: Int
+    /// Hora da próxima entrega (marca fixa do relógio).
+    public let deliverAt: Date
+
+    public init(count: Int, deliverAt: Date) {
+        self.count = count
+        self.deliverAt = deliverAt
+    }
+}
+
+/// Uma linha de "Passou por aqui hoje": a hora e o resumo da decisão do destino.
+public struct TrajectoryPassage: Codable, Sendable, Hashable {
+    public let at: Date
+    public let text: String
+
+    public init(at: Date, text: String) {
+        self.at = at
+        self.text = text
     }
 }
 
