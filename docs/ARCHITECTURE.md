@@ -187,17 +187,19 @@ O caminho de uma mensagem, em ordem:
 
 1. O sidecar recebe a mensagem pelo protocolo de dispositivo vinculado.
 2. O `ListenFilter` aplica, em Swift e no Mac: bloqueados ("Nunca ler"), lista de conversas escutadas e filtro de remetentes por grupo.
-3. Mensagem que não passa é descartada em memória: não é gravada nem enviada a nenhum modelo.
+3. Mensagem que não passa é descartada em memória: não é gravada nem enviada a nenhum modelo. O filtro roda de novo na hora de o agente decidir (a mensagem pode ter esperado na fila, ou estar sendo refeita por uma correção, depois de o filtro mudar) e sobre as mensagens anteriores que iriam como contexto.
 4. Mensagem que passa vira `OrbitEvent` e é gravada com a retenção configurada (1, 3, 7, 14 ou 30 dias; padrão 7). Ela é entregue só aos agentes cujo filtro a aceita; "Nunca ler" de qualquer agente vale para todos.
 5. Áudios, se a transcrição estiver ligada, viram texto no próprio Mac (framework Speech com reconhecimento local, ou WhisperKit) antes da análise.
 
 **Retenção.** As mensagens ficam numa tabela à parte (`messages`), apagável, e não no log de eventos, que é só de inserção. A limpeza roda quando o Helper sobe e a cada 6 horas; além do prazo há um teto de 20.000 mensagens (as mais antigas saem primeiro) e o texto é cortado em 4.000 caracteres. A decisão continua no log depois que a mensagem sai: o detalhe só perde a citação. O bridge guarda em memória, sem disco, no máximo 8 dias, 300 mensagens por conversa e 10.000 no total, para atender a lista de conversas e a prévia.
 
-**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida. "Desconectar" apaga a sessão e as mensagens guardadas.
+**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida. "Desconectar" apaga a sessão e as mensagens guardadas; o mesmo acontece quando o telefone remove o dispositivo.
+
+**Mensagens minhas.** O que eu envio numa conversa escutada é gravado com a marca `mine` e serve só de contexto: nunca dispara decisão nem aparece como item da prévia.
 
 **Prévia ao vivo.** `previewRules` roda o rascunho do manifesto sobre as mensagens de hoje das conversas que o rascunho escuta (banco + histórico do bridge, no máximo 20, 4 chamadas ao modelo por vez). Nada é gravado; o resultado fica num cache em memória por (prompt, modelo, mensagem, dia), então mudar só o filtro não gasta chamada.
 
-**Correção.** Corrigir uma decisão no log grava uma `Correction` e nunca altera a decisão. O efeito (criar, apagar ou pedir confirmação de uma tarefa) vira evento, pedido ou decisão novos. Com o toggle ligado, a regra proposta entra no manifesto do agente com origem na correção, e as decisões parecidas de hoje são reprocessadas. As correções recentes entram no prompt do agente como `<exemplos>`.
+**Correção.** Corrigir uma decisão no log grava uma `Correction` e nunca altera a decisão. O efeito (criar, apagar ou pedir confirmação de uma tarefa) vira evento, pedido ou decisão novos. Com o toggle ligado, a regra proposta entra no manifesto do agente com origem na correção, e as decisões parecidas de hoje são reprocessadas depois da resposta (o que a decisão antiga criou só sai quando a nova é gravada sem falha). Uma decisão já contrariada não aceita outra correção. As correções recentes entram no prompt do agente como `<exemplos>`.
 
 **Risco.** Cliente não oficial pode levar a restrição do número, mesmo só lendo. Testar primeiro com um número secundário. O conector fica isolado atrás de `Source`, então dá para trocá-lo sem mexer nos agentes.
 

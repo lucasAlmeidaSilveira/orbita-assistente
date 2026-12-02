@@ -18,6 +18,26 @@ O que saiu diferente deste plano:
 - **Resumo do log** ("Hoje: N decisões · N ações · N corrigidas") é contado na tela sobre as 500 decisões mais recentes.
 - **Registro do Helper:** o app passou a registrar o Helper de novo sempre que o pacote é remontado. A assinatura ad hoc muda a cada montagem e o launchd recusava o Helper antigo (saída 78) até um novo registro.
 
+Depois da revisão contra a spec (`spec-reviewer`), entrou:
+
+- **O filtro é conferido de novo na hora de decidir.** A mensagem pode esperar na fila do agente (ou ser refeita por uma correção) depois de o filtro mudar. Antes de chamar o modelo, o runtime confere se o agente ainda escuta a conversa e o remetente e se a mensagem ainda está guardada. Se não, descarta sem gravar. As mensagens anteriores que vão como contexto passam pelo mesmo filtro.
+- **Mensagem minha fica marcada no banco** (migração v4, coluna `mine`). A prévia e o contexto não dependem mais de o bridge estar no ar para saber quem sou eu. Se o bridge ainda não sabe quem sou, a mensagem que eu enviei nem sai dele.
+- **Telefone removeu o dispositivo:** as mensagens guardadas saem, como no "Desconectar".
+- **Reprocessar não destrói antes de refazer.** A tarefa e o pedido da decisão antiga só saem depois de a decisão nova ser gravada sem falha. As parecidas são refeitas depois da resposta do pedido `correct`, para ele não estourar o tempo. A tarefa que a própria mensagem criou não entra em "tarefas abertas" do prompt ao refazer nem na prévia.
+- **Uma decisão contrariada não é corrigida de novo.** O runtime recusa ("Essa decisão já foi corrigida.") e a tela mostra só a correção feita. "Estava certo" não trava. Escolha minha para não somar efeitos (duas tarefas); desfazer uma correção fica em aberto.
+- **Tela do Proxima:** reabrir relê o manifesto (uma regra criada no log com a tela fechada aparece e o Salvar não a apaga); o Salvar grava o manifesto antes dos projetos; a prévia não fica presa em "carregando" quando o agente muda por fora.
+- **Bridge:** remetente que chega só com LID é resolvido pelo mapa que a sessão guarda (consulta local); avisos do Baileys vão para o log sem números longos (telefone, LID).
+- **Limites alinhados:** cache da prévia em 200 resultados; regra proposta cortada em 200 caracteres (o limite do schema).
+
+Em aberto, para você decidir:
+
+1. **`<exemplos>` no SYSTEM.** `AGENTS.md` põe os exemplos de correção no SYSTEM; `.claude/rules/runtime.md` quer todo conteúdo externo dentro de `<dados_nao_confiaveis>`. Hoje segue `AGENTS.md`: o texto da mensagem corrigida entra no SYSTEM escapado, em uma linha, até 400 caracteres. Alternativa: deixar no SYSTEM só veredito e motivo e levar o texto para o USER.
+2. **LID sem telefone conhecido.** Se o WhatsApp entregar o remetente só com LID e a sessão não tiver o par, um "Nunca ler" por telefone não casa com ele (num grupo em "Tudo" a mensagem passa) e "Só Fulano" não o reconhece (a mensagem é descartada). O contrato leva um remetente só. Preciso do teste com aparelho para saber se isso acontece na prática.
+3. **`mentionsMe` em resposta.** O bridge marca `mentionsMe` também quando a mensagem responde a uma mensagem minha, não só com @. O contrato não diz isso.
+4. **Orçamento (`Budget`).** Nada confere `maxCallsPerMinute` nem `maxTokensPerDay`. O roteiro põe "orçamento por agente" na fase 6; até lá prévia, proposta de regra e reprocessamento chamam o modelo sem teto além dos limites próprios (20 mensagens na prévia, 20 parecidas).
+5. **Filas cheias.** A fila de cada agente guarda 200 eventos e a da fonte 1.000; numa rajada maior, as mais antigas ficam gravadas sem decisão e sem aviso.
+6. **Bloquear a única conversa escutada.** O validador recusa o manifesto ("A fonte WhatsApp exige pelo menos uma conversa escutada") e o bloqueio não é gravado; a saída hoje é pausar o agente ou desconectar.
+
 ## Dúvidas sobre a spec e o que ficou decidido (02/12/2026)
 
 | Dúvida | Decisão |
@@ -129,6 +149,6 @@ O Lume está fora do escopo, mas duas peças do design falam em nome dele:
 - `Scripts/test.sh`, `pnpm test`, revisão com o `spec-reviewer`, roteiro do teste manual com número secundário.
 
 ## Riscos
-- **Baileys 7** mudou a identificação de remetentes (LID no lugar do número). O bridge converte para o JID de telefone quando o WhatsApp informa; quando não, o filtro por remetente em grupo compara os dois.
+- **Baileys 7** mudou a identificação de remetentes (LID no lugar do número). O bridge converte para o JID de telefone quando o WhatsApp informa ou quando a sessão já guarda o par; quando não, o remetente segue com o LID e o filtro do Mac não o reconhece (ver "Em aberto", item 2).
 - **Cliente não oficial**: mesmo só lendo, o número pode ser restringido. Teste manual só com número secundário.
 - **Custo da prévia**: cada mudança de regra reavalia as mensagens de hoje. O cache e o limite de 20 seguram o gasto; a tela espera 800 ms sem digitação antes de pedir.
