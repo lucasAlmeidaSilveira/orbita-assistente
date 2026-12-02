@@ -15,6 +15,7 @@ App macOS nativo (SwiftUI) em que agentes de IA ("planetas") orbitam um orquestr
 - Build: `swift build`
 - Testes: `Scripts/test.sh` (um arquivo: `Scripts/test.sh --filter <NomeDoTeste>`). Só com Command Line Tools, `swift test` puro compila mas não executa nenhum teste e sai com 0
 - App empacotado: `Scripts/build-app.sh` (criado na fase 1; só Command Line Tools, sem Xcode)
+- Rodar a versão atual: `Scripts/run.sh` (monta e abre; opções do app depois de `--`, ex.: `Scripts/run.sh -- --demo`)
 - Sidecars: `cd Sidecars/<nome> && pnpm install && pnpm test`
 
 ## Convenções
