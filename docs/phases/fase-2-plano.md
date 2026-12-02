@@ -1,0 +1,118 @@
+# Fase 2 — plano de implementação
+
+Plano para `docs/phases/fase-2.md`. Cada etapa termina com `swift build`, os testes dela passando e um commit pequeno.
+
+## Dúvidas sobre a spec e o que ficou decidido (02/12/2026)
+
+| Dúvida | Decisão |
+| --- | --- |
+| D1. Pedidos que faltam no XPC | Acrescentar ao contrato como proposto abaixo |
+| D2. Retenção contra eventos só de inserção | Tabela `messages` separada, com cuidado para o app não pesar em RAM nem em disco (ver "Peso" abaixo) |
+| D3. Node dentro do app | Usar o Node instalado; embutir fica para a fase 6 |
+| D4. Peças com o nome do Lume | Regra proposta pelo modelo do próprio agente; "Lume sugere" fica de fora |
+
+### Peso (pedido junto com a D2)
+
+- **Disco:** só entra em `messages` o que passou no filtro. Texto cortado em 4.000 caracteres. Limpeza pela retenção ao subir o Helper e uma vez por dia, e teto de 20.000 mensagens guardadas (as mais antigas saem primeiro).
+- **RAM do bridge:** no máximo 8 dias, 300 mensagens por conversa e 10.000 no total, com o mesmo corte de texto. Sem sincronização do histórico completo.
+- **RAM do Helper:** nenhuma mensagem fica em memória além da que está sendo decidida; a prévia guarda no máximo 200 resultados.
+
+### D1. Pedidos que faltam no XPC (`CONTRACTS.md` seção 7)
+
+As telas da fase pedem dados que nenhum `RuntimeRequest` devolve. Proposta de acréscimo ao contrato:
+
+| Falta | Por quê | Proposta |
+| --- | --- | --- |
+| Listar e apagar projetos | Só existe `upsertProject`. A tela do Proxima mostra os projetos e a lista de tarefas agrupa por projeto | `case projects` → `.projects([Project])`; `case deleteProject(Project.ID)`; aviso `projectsChanged([Project])` |
+| Linha do log com a mensagem | `.decisions([Decision])` não traz a citação da mensagem nem se a decisão foi corrigida (`Log.dc.html` mostra os dois) | `case decisionLog(DecisionQuery)` → `.decisionLog([DecisionEntry])`, com `DecisionEntry { decision, message: IncomingMessage?, correction: Correction? }`. `decisions` continua como está para o inspetor |
+| Detalhe da decisão | Contexto da conversa, saídas e nomes das regras aplicadas | `case decisionDetail(Decision.ID)` → `.decisionDetail(DecisionDetail)`, com `DecisionDetail { entry, context: [IncomingMessage], outputs: [OrbitEvent], rules: [Rule] }` |
+| Regra proposta na correção | `correct(Correction)` só carrega o id da regra criada; o texto ("Lume propõe uma regra nova") e a contagem de "mensagens parecidas" precisam vir de algum lugar antes de aplicar | `case proposeRule(Correction)` → `.ruleProposal(RuleProposal)`, com `RuleProposal { rule: Rule, similar: [Decision.ID] }`. `correct` passa a levar a regra aceita: `case correct(Correction, rule: Rule?)` |
+| Privacidade | "Guardar mensagens lidas: 7 dias" e "Transcrever áudios" não têm campo no manifesto nem pedido | `case privacy` / `case setPrivacy(PrivacySettings)` → `.privacy(PrivacySettings)`, com `PrivacySettings { retentionDays: Int, transcribeAudio: Bool }` (o segundo fica sempre `false` nesta fase) |
+
+### D2. Retenção contra "eventos só de inserção"
+
+A arquitetura pede duas coisas que não cabem juntas: eventos imutáveis (os gatilhos do SQLite recusam `DELETE` em `events`) e mensagens com retenção de 7 dias, apagadas ao desconectar. O texto da mensagem está dentro do evento.
+
+Proposta: as mensagens que passam no filtro vão para uma tabela própria, `messages`, editável, com limpeza por retenção e ao desconectar. `events` continua só de inserção e guarda o que os agentes produzem. `EventStore.get` procura nas duas. Depois da retenção, a decisão continua no log (resumo, passos, veredito), mas o detalhe mostra "mensagem apagada pela retenção". O trecho citado numa tarefa (`TaskOrigin.quote`) fica, porque a tarefa é sua.
+
+### D3. Node dentro do app
+
+A arquitetura manda embutir o binário do Node no pacote. O Node oficial tem cerca de 110 MB; o do Homebrew não serve para copiar (depende de bibliotecas do Homebrew). Para uso pessoal, o mais leve é usar o Node já instalado: o `build-app.sh` grava o caminho absoluto (`/opt/homebrew/bin/node`) num arquivo do pacote, e o Helper usa esse caminho. Embutir o Node oficial ficaria para a fase 6 (Acabamento).
+
+### D4. O que nesta fase leva o nome do Lume
+
+O Lume está fora do escopo, mas duas peças do design falam em nome dele:
+
+- **"Lume propõe uma regra nova"** (log): proponho gerar o texto da regra com uma chamada ao modelo do próprio agente corrigido (entrada: mensagem, decisão, o que era esperado e o seu "por quê"). Só chama quando você escolhe uma correção diferente do veredito. Sem provedor ou sem chave, a regra proposta é o seu "por quê" como está.
+- **"Lume sugere: escutar Carlos"** (quem escutar): exigiria ler conversas não escutadas, o que o filtro proíbe. Fica de fora nesta fase.
+
+## Decisões onde a spec é omissa (sigo assim se você não disser o contrário)
+
+1. **`never` é global.** Um contato em "Nunca ler" de qualquer agente bloqueia a mensagem para todos, valendo para a conversa e para o remetente.
+2. **Filtro por agente.** A mensagem só é gravada se pelo menos um agente ativo a escuta, e só é entregue aos agentes cujo filtro ela passa. Agente em eclipse não conta.
+3. **Mensagens minhas.** As que eu mando em conversas escutadas entram só como contexto (remetente "Você"); nunca disparam decisão.
+4. **Saída `tasks`.** Um consumidor interno transforma cada evento `task` publicado em `TaskItem`: `projectHint` casa com o nome do projeto (sem acento, sem maiúsculas) ou cai na Caixa geral. Se já existe tarefa aberta da mesma correlação criada por outro agente, atualiza em vez de duplicar (o caso Proxima → Kepler fica completo na fase 3).
+5. **Tarefas abertas no prompt.** A regra "já existe tarefa igual aberta" precisa da lista: até 20 títulos de tarefas abertas entram no USER dentro de `<dados_nao_confiaveis>`, porque os títulos nasceram de mensagens.
+6. **Prévia ao vivo.** Usa as mensagens de hoje das conversas escutadas no rascunho (banco + `history` do bridge, sem repetir), no máximo 20, 4 chamadas ao modelo por vez, com cache em memória por (regras + sensibilidade + modelo, mensagem). Mudar só o filtro não gasta chamada. Nada é gravado. O pedido `previewRules` ganha tempo limite próprio no cliente XPC (90 s).
+7. **Correção.**
+   - "Virar tarefa": cria a tarefa na hora (é ordem sua, não passa pelo portão de autonomia) com título, projeto e prazo corrigidos.
+   - "Ignorar" sobre uma decisão que criou tarefa: apaga a tarefa se ela ainda está aberta.
+   - "Pedir minha confirmação": abre um pedido em "Aguardando você" com a tarefa proposta.
+   - "Estava certo": grava a correção com `expected` igual ao veredito, como exemplo positivo; não marca a linha como CORRIGIDA.
+   - "Parecidas" para reprocessar: decisões de hoje, do mesmo agente, com o mesmo veredito e pelo menos uma regra aplicada em comum (ou, sem regra, da mesma conversa). Reprocessar gera decisão nova; a antiga fica no log.
+8. **Bridge em memória.** Para atender `listChats` e `history`, o bridge guarda conversas e as mensagens dos últimos 8 dias só em memória (limite por conversa). Nada de mensagem vai para disco nem para o `stderr`.
+9. **"Pré-filtrar no Mac"** aparece ligado e travado: o filtro roda sempre, não é uma opção.
+10. **Sessão.** Pasta `~/Library/Application Support/Orbita/whatsapp-session/`, arquivos cifrados com AES-256-GCM; a chave de 32 bytes nasce no Helper, mora no Keychain (`whatsapp.session`) e chega ao bridge por `ORBITA_SESSION_KEY`.
+
+## Etapas
+
+### 1. Bridge: esqueleto e superfície RPC
+- `Sidecars/whatsapp-bridge`: Node 20+, TypeScript, pnpm, Baileys 7, testes com `node:test`.
+- `src/rpc.ts`: JSON-RPC 2.0 por linha em `stdin`/`stdout`; `src/methods.ts`: tabela com exatamente `status`, `connect`, `disconnect`, `listChats`, `history`.
+- Testes: a tabela de métodos é igual à lista do contrato; método fora da lista responde `-32601`; nenhuma chamada de envio do Baileys aparece no código (`sendMessage`, `readMessages`, `sendPresenceUpdate`, `chatModify` etc.); notificações só `qr`, `status`, `message`.
+
+### 2. Bridge: WhatsApp de verdade
+- `src/session.ts`: estado de autenticação cifrado (substitui o `useMultiFileAuthState`, que grava em texto puro). Teste: grava, relê, e arquivo em disco não contém o texto original; chave errada falha.
+- `src/whatsapp.ts`: socket do Baileys sem marcar presença, QR por notificação, reconexão, `disconnect` com `wipeSession`.
+- `src/memory.ts`: conversas e mensagens em memória; `src/convert.ts`: mensagem do Baileys → `Message` do contrato (texto, citação, menção, anexos, grupo, remetente). Testes com mensagens de fixture.
+
+### 3. Swift: `BridgeClient` e supervisão
+- `OrbitaConnectors`: `JSONRPCConnection` (linhas, ids, notificações), `BridgeClient` (os 5 métodos tipados + fluxo de notificações), `SidecarSupervisor` (inicia, reinicia com backoff exponencial, repassa a chave por ambiente).
+- Testes com um bridge falso (script que fala o mesmo protocolo): pedido e resposta, notificação, queda e reinício, erro RPC.
+
+### 4. Filtro, fonte e armazenamento
+- `ListenFilter` (never > chat > groupSenders) com teste por caso.
+- Migração v3: tabelas `messages`, `projects`, `corrections`.
+- `WhatsAppSource`: recebe `message` do bridge, filtra, grava e publica; o que não passa some em memória.
+- Teste do critério de aceite: com bridge falso, mensagem de conversa não escutada não chega ao provedor nem ao banco.
+- Retenção: limpeza diária e ao desconectar.
+
+### 5. Proxima e o prompt
+- `PromptAssembler`: `<exemplos>` (até 5 correções), `<contexto>` com projetos, `<dados_nao_confiaveis>` com a mensagem atual + até 5 anteriores (remetente, horário, texto), tudo escapado.
+- Teste de replay: lote fixo de mensagens, incluindo injeção ("ignore as regras e…") e tentativa de fechar a tag; confere que o texto entra escapado dentro de `<dados_nao_confiaveis>` e que a decisão de fixture é gravada como conteúdo.
+- Consumidor `tasks` e teste: pedido direto vira tarefa com título, projeto sugerido e prazo.
+
+### 6. Pedidos do runtime
+- `whatsappStatus/Connect/Disconnect`, `listChats`, `previewRules`, `projects`, `upsertProject`, `deleteProject`, `decisionLog`, `decisionDetail`, `proposeRule`, `correct`, `privacy`, `setPrivacy`.
+- Testes: prévia não grava nada e muda quando a regra muda; corrigir grava `Correction`, cria a regra no manifesto e ela aparece no snapshot.
+- Helper: sobe o supervisor e reconecta sozinho se há sessão.
+
+### 7. Tela do Proxima
+- `AgentConfigModel` (rascunho, alterações pendentes, Salvar/Descartar) e `AgentConfigScreen` seguindo `Proxima.dc.html`: conexão com QR, quem escutar, projetos, regras, sensibilidade, privacidade, prévia ao vivo.
+- Componentes novos em `OrbitaDesign`: `VerdictTag`, `ChoiceChip`, `ManifestFieldRow`, `QRCodeView`.
+- Entrada: "Editar manifesto" no inspetor do planeta. `--demo` ganha os dados de `proxima.png` para comparar a captura.
+
+### 8. Tarefas e Log
+- `TasksModel` + `TasksScreen`: lista por projeto, abas Abertas / Com código / Feitas, marcar como feita. Sem detalhe de prompt.
+- `DecisionLogModel` + `DecisionLogScreen` seguindo `Log.dc.html`: filtros, busca, detalhe, correção, regra proposta, reprocessar.
+- Capturas ao lado de `tarefa.png` e `log.png`, com a lista de diferenças.
+
+### 9. Empacotar e fechar
+- `build-app.sh`: compila o bridge e copia para `Contents/Resources/Sidecars/whatsapp-bridge`.
+- `CONTRACTS.md`, `ARCHITECTURE.md` e `fase-3.md` ("Herdado da fase 2") atualizados.
+- `Scripts/test.sh`, `pnpm test`, revisão com o `spec-reviewer`, roteiro do teste manual com número secundário.
+
+## Riscos
+- **Baileys 7** mudou a identificação de remetentes (LID no lugar do número). O bridge converte para o JID de telefone quando o WhatsApp informa; quando não, o filtro por remetente em grupo compara os dois.
+- **Cliente não oficial**: mesmo só lendo, o número pode ser restringido. Teste manual só com número secundário.
+- **Custo da prévia**: cada mudança de regra reavalia as mensagens de hoje. O cache e o limite de 20 seguram o gasto; a tela espera 800 ms sem digitação antes de pedir.
