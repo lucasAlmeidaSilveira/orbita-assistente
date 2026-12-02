@@ -107,3 +107,13 @@ test('a sessão do Baileys sobrevive a fechar e abrir, sem texto puro em disco',
   const third = await openSession(new Vault(folder, key))
   assert.deepEqual(await third.state.keys.get('pre-key', ['7']), {})
 })
+
+test('o telefone de um LID sai do mapa que a sessão guarda, sem rede', async (t) => {
+  const folder = await temporaryFolder(t)
+  const session = await openSession(new Vault(folder, randomBytes(32)))
+  assert.equal(await session.phoneOfLid('222222222222222'), null)
+  // É assim que o Baileys grava o par: `<telefone>` → LID e `<lid>_reverse` → telefone.
+  await session.state.keys.set({ 'lid-mapping': { '5511900000001': '222222222222222', '222222222222222_reverse': '5511900000001' } })
+  assert.equal(await session.phoneOfLid('222222222222222'), '5511900000001')
+  assert.equal(await session.phoneOfLid('333333333333333'), null)
+})

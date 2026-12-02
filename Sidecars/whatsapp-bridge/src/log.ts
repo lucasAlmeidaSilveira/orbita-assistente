@@ -13,7 +13,7 @@ export function quietLogger(): ILogger {
   const drop = () => {}
   const keep = (level: string) => (object: unknown, message?: string) => {
     const text = typeof message === 'string' ? message : typeof object === 'string' ? object : null
-    if (text) log(`baileys ${level}: ${text.slice(0, 160)}`)
+    if (text) log(`baileys ${level}: ${scrub(text.slice(0, 160))}`)
   }
   const logger: ILogger = {
     level: 'warn',
@@ -25,6 +25,11 @@ export function quietLogger(): ILogger {
     error: keep('erro'),
   }
   return logger
+}
+
+/** Tira o que pode identificar alguém num aviso do Baileys: telefones, LIDs e outros números longos. */
+export function scrub(text: string): string {
+  return text.replace(/\d{5,}/g, '…')
 }
 
 /** Nenhuma biblioteca escreve no `stdout` por `console`: quebraria o protocolo e poderia vazar conteúdo. */

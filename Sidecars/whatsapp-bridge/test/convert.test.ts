@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { WAMessage } from 'baileys'
 import { convertMessage, displayNumber, type Directory } from '../src/convert.ts'
+import { scrub } from '../src/log.ts'
 import { Memory } from '../src/memory.ts'
 import type { Message } from '../src/protocol.ts'
 
@@ -85,6 +86,17 @@ test('mensagem minha sai com remetente "Você"', () => {
   assert.equal(mine?.sender, ME)
   assert.equal(mine?.senderName, 'Você')
   assert.equal(mine?.mentionsMe, false)
+})
+
+test('mensagem minha antes de eu saber quem sou não sai', () => {
+  const unknown: Directory = { ...directory, me: () => ({ pn: null, lid: null }) }
+  const mine = convertMessage(raw({ key: { remoteJid: ANA, id: 'M8b', fromMe: true }, message: { conversation: 'mando sim' } }), unknown)
+  assert.equal(mine, null)
+})
+
+test('aviso do Baileys sai sem telefone nem LID', () => {
+  assert.equal(scrub('Invalid LID-PN mapping: 5511900000001@s.whatsapp.net, 222222222222222@lid'), 'Invalid LID-PN mapping: …@s.whatsapp.net, …@lid')
+  assert.equal(scrub('timeout 408'), 'timeout 408')
 })
 
 test('anexos com legenda, documento e áudio', () => {

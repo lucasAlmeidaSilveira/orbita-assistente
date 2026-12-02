@@ -20,6 +20,8 @@ export type Session = {
   saveCreds: () => Promise<void>
   /** Já pareado com um telefone (não precisa de QR). */
   isRegistered: () => boolean
+  /** Telefone de um LID, pelo mapa que o Baileys guarda nesta sessão. Consulta local, sem rede. */
+  phoneOfLid: (lidUser: string) => Promise<string | null>
 }
 
 export async function openSession(vault: Vault): Promise<Session> {
@@ -62,5 +64,10 @@ export async function openSession(vault: Vault): Promise<Session> {
     state: { creds, keys: makeCacheableSignalKeyStore(keys) },
     saveCreds: () => write(CREDS, creds),
     isRegistered: () => creds.me !== undefined,
+    phoneOfLid: async (lidUser) => {
+      const name = `${lidUser}_reverse`
+      const found = (await keys.get('lid-mapping', [name]))[name]
+      return typeof found === 'string' && found !== '' ? found : null
+    },
   }
 }

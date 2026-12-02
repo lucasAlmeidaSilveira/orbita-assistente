@@ -61,7 +61,10 @@ export function convertMessage(raw: WAMessage, directory: Directory): Message | 
 
   let sender: string
   if (key.fromMe) {
-    sender = me.pn ?? me.lid ?? 'me'
+    // Sem saber quem sou eu, o Mac não teria como separar esta mensagem das recebidas: fica de fora.
+    const mine = me.pn ?? me.lid
+    if (!mine) return null
+    sender = mine
   } else if (isGroup) {
     sender = preferPhone(key.participant, key.participantAlt, directory) ?? 'desconhecido'
   } else {

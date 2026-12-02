@@ -5,6 +5,9 @@ import {
   DisconnectReason,
   fetchLatestWaWebVersion,
   isJidGroup,
+  isLidUser,
+  isPnUser,
+  jidDecode,
   jidNormalizedUser,
   makeWASocket,
   type GroupMetadata,
@@ -16,7 +19,7 @@ import { log, quietLogger } from './log.ts'
 import { Memory } from './memory.ts'
 import type { Backend, ChatSummary, ConnectionState, Message, Notify, Status } from './protocol.ts'
 import { ErrorCode, RpcError } from './rpc.ts'
-import { openSession } from './session.ts'
+import { openSession, type Session } from './session.ts'
 import { Vault } from './vault.ts'
 
 const RETRY_BASE_MS = 2_000
@@ -39,6 +42,7 @@ export class WhatsAppBackend implements Backend {
   private wanted = false
   private attempt = 0
   private retry: NodeJS.Timeout | null = null
+  private pending: Promise<void> = Promise.resolve()
   private generation = 0
 
   constructor(key: Buffer | null, notify: Notify) {
@@ -165,13 +169,13 @@ export class WhatsAppBackend implements Backend {
         })
       }
       // Histórico entra só na memória: serve à prévia e ao contexto, não vira decisão.
-      for (const raw of messages) this.ingest(raw, false)
+      this.enqueue(socket, session, messages, false)
       this.touch()
     })
 
     socket.ev.on('messages.upsert', ({ messages, type }) => {
       if (!current()) return
-      for (const raw of messages) this.ingest(raw, type === 'notify')
+      this.enqueue(socket, session, messages, type === 'notify')
       this.touch()
     })
 
@@ -237,6 +241,43 @@ export class WhatsAppBackend implements Backend {
     me: () => this.me,
     phoneOf: (lid) => this.lidToPhone.get(lid) ?? null,
     nameOf: (jid) => this.names.get(jid) ?? this.memory.nameOf(jid),
+  }
+
+  /** Um lote por vez, na ordem em que chegou: resolver um LID é assíncrono e não pode embaralhar a conversa. */
+  private enqueue(socket: WASocket, session: Session, messages: WAMessage[], live: boolean): void {
+    this.pending = this.pending
+      .then(async () => {
+        for (const raw of messages) {
+          await this.resolveSender(session, raw)
+          if (this.socket === socket) this.ingest(raw, live)
+        }
+      })
+      .catch(() => log('não consegui ler um lote de mensagens'))
+  }
+
+  /**
+   * Remetente que veio só com o LID: procura o telefone no mapa que a sessão guarda (consulta local,
+   * sem rede). O filtro do Mac compara telefones; sem isto um "Nunca ler" podia não casar.
+   */
+  private async resolveSender(session: Session, raw: WAMessage): Promise<void> {
+    const key = raw.key
+    const candidates: [string | null | undefined, string | null | undefined][] = [
+      [key.participant, key.participantAlt],
+      [key.remoteJid, key.remoteJidAlt],
+    ]
+    for (const [jid, alt] of candidates) {
+      if (!jid || !isLidUser(jid) || (alt && isPnUser(alt))) continue
+      const lid = jidNormalizedUser(jid)
+      if (this.lidToPhone.has(lid)) continue
+      const user = jidDecode(lid)?.user
+      if (!user) continue
+      try {
+        const phone = await session.phoneOfLid(user)
+        if (phone) this.rememberMapping(lid, `${phone}@s.whatsapp.net`)
+      } catch {
+        // Sem mapa: a mensagem segue com o LID.
+      }
+    }
   }
 
   private ingest(raw: WAMessage, live: boolean): void {
