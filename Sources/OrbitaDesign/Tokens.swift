@@ -91,6 +91,16 @@ public enum Tokens {
         public static let corona = Color(hex: 0xFFB547)
         public static let nebula = Color(red: 120 / 255, green: 90 / 255, blue: 220 / 255)
         public static let eclipseBorder = Color(hex: 0x6B7B8E)
+
+        // Fluxo
+        /// Nome do agente no cartão do Fluxo.
+        public static let cardName = Color(hex: 0xF2F6FA)
+        /// Fundo do rótulo da trajetória selecionada.
+        public static let flowLabelSelected = Color(hex: 0x0B1D24)
+        /// Ponto da saída fixa: acesa (`moon`) ou sem nada chegando.
+        public static let outputIdle = Color(hex: 0x3A4A5C)
+        /// Balão do arraste.
+        public static let hintBg = Color(hex: 0x07121A, opacity: 0.96)
     }
 
     /// Gradientes das esferas: luz, cor da órbita e sombra.
@@ -177,6 +187,8 @@ public enum Tokens {
         public static let planet: CGFloat = 0.6
         /// 0.05em: etiquetas de veredito.
         public static let tag: CGFloat = 0.5
+        /// Rótulo da trajetória (0,04 em de 10 pt).
+        public static let label: CGFloat = 0.4
         /// Nomes das órbitas nos anéis.
         public static let ring: CGFloat = 1.5
         /// 0.01em: marca "Órbita".
@@ -319,6 +331,13 @@ public enum Tokens {
         public static let flowLabel: CGFloat = 22
         /// Faixa de órbita sem nenhum nó: só o nome.
         public static let flowLaneCollapsed: CGFloat = 32
+        /// Esferas do cabeçalho do inspetor da trajetória.
+        public static let flowHeaderSphere: CGFloat = 24
+        public static let flowArrow = CGSize(width: 40, height: 10)
+        /// Menu da condição.
+        public static let flowField: CGFloat = 34
+        public static let zoomStep: CGFloat = 30
+        public static let zoomValue: CGFloat = 40
         public static let flare = CGSize(width: 72, height: 18)
         public static let searchField: CGFloat = 260
         /// Posição dos botões de janela dentro do cabeçalho.
@@ -360,6 +379,15 @@ public enum Tokens {
         public static let checkbox: CGFloat = 1.5
         /// Anel do passo atual do andamento.
         public static let stepCurrent: CGFloat = 2
+
+        // Fluxo
+        public static let flowSelected: CGFloat = 2.2
+        public static let flowHalo: CGFloat = 6
+        public static let flowBeamDash: [CGFloat] = [6, 10]
+        public static let flowSelectedDash: [CGFloat] = [6, 8]
+        public static let flowPausedDash: [CGFloat] = [3, 5]
+        public static let port: CGFloat = 2
+        public static let cardSelected: CGFloat = 1.5
     }
 
     /// Opacidades com nome: o que está apagado e as linhas do céu.
@@ -386,6 +414,14 @@ public enum Tokens {
         public static let toast: Double = 0.95
         /// Luz quente do Lume no alto da conversa (`radial-gradient … rgba(255,190,90,.06)`).
         public static let lumeWash: Double = 0.06
+
+        // Fluxo
+        public static let flowLine: Double = 0.6
+        public static let flowBeam: Double = 0.75
+        public static let flowHalo: Double = 0.18
+        /// Fundo da faixa de órbita e a borda de cima dela.
+        public static let laneFill: Double = 0.025
+        public static let laneEdge: Double = 0.55
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.

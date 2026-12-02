@@ -217,3 +217,48 @@ struct FlowGraphLayoutTests {
         #expect(curve.control2.x == 430)
     }
 }
+
+@Suite("Textos do Fluxo")
+struct FlowTextTests {
+    @Test("Estado do cartão com o modelo; pede você e falha sem modelo")
+    func cardState() {
+        let draugr = agent("Draugr", orbit: .comunicacao)
+        #expect(FlowText.cardState(draugr, status: .orbiting) == "● EM ÓRBITA · HAIKU")
+        #expect(FlowText.cardState(draugr, status: .eclipse) == "○ ECLIPSE · HAIKU")
+        #expect(FlowText.cardState(draugr, status: .waitingForYou) == "◐ PEDE VOCÊ")
+        #expect(FlowText.cardState(draugr, status: .failing("sem chave")) == "✕ FALHANDO")
+    }
+
+    @Test("Frase do inspetor: chega a cada evento; só dado diz quando é lido")
+    func sentence() {
+        #expect(FlowText.sentence(from: "Draugr", to: Seed.kepler, destinationName: "Kepler", kinds: [.task])
+            == "Cada tarefa de Draugr chega a Kepler.")
+        #expect(FlowText.sentence(from: "WhatsApp", to: Seed.hypatia, destinationName: "Hypatia", kinds: [.message])
+            == "Hypatia lê cada mensagem de WhatsApp quando roda (sexta 18:00).")
+    }
+
+    @Test("Rótulos do VoiceOver, fila agrupada e balão")
+    func spokenAndHints() {
+        #expect(FlowText.spokenEdge(from: "Draugr", to: "Kepler", kinds: [.task], count: 2, isPaused: false)
+            == "Trajetória de Draugr para Kepler, tarefa, 2 hoje")
+        #expect(FlowText.spokenEdge(from: "WhatsApp", to: "Hypatia", kinds: [.message], count: nil, isPaused: true)
+            == "Trajetória de WhatsApp para Hypatia, mensagem, pausada")
+        #expect(FlowText.spokenOutput(from: "Galileo", to: .tasks, kinds: [.codePrompt], count: 3) == "Saída de Galileo para Tarefas, prompt, 3 hoje")
+        let saoPaulo = TimeZone(identifier: "America/Sao_Paulo")!
+        // 19:30 UTC são 16:30 em São Paulo.
+        let pending = PendingDelivery(count: 3, deliverAt: Date(timeIntervalSince1970: 1_796_239_800))
+        #expect(FlowText.pending(pending, timeZone: saoPaulo) == "3 esperando a entrega das 16:30")
+        #expect(FlowText.dropHint(destination: "Kepler", accepts: [.alert, .task]).detail == "Kepler aceita: tarefa, alerta")
+        #expect(FlowText.dropHint(destination: nil, accepts: []).detail == nil)
+    }
+
+    @Test("Carga e frases prontas por tipo")
+    func payloadAndPresets() {
+        #expect(PayloadKind.message.payloadFields == ["texto da mensagem", "remetente", "conversa"])
+        #expect(PayloadKind.message.payloadExtra == "+ anexos")
+        #expect(PayloadKind.task.conditionPresets.count == 3)
+        #expect(PayloadKind.alert.conditionPresets == ["Só quando o nível for URGENTE"])
+        #expect(PayloadKind.summary.conditionPresets.isEmpty)
+        #expect(ModelRef(provider: .anthropic, model: "claude-sonnet-5-5").shortTag == "SONNET")
+    }
+}
