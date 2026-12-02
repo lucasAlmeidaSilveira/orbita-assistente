@@ -103,6 +103,19 @@ extension RuntimeService {
             guard !existing.contains(where: { $0.id != project.id && $0.name.foldedForMatching == name }) else {
                 return .failure(message: "Já existe um projeto chamado “\(project.name)”.")
             }
+            let reader = RepositoryReader()
+            let typedPath = project.repositoryPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let typedStack = project.stack?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            project.repositoryPath = nil
+            project.stack = typedStack.isEmpty ? nil : typedStack
+            if !typedPath.isEmpty {
+                guard reader.isDirectory(typedPath) else {
+                    return .failure(message: "A pasta “\(typedPath)” não existe.")
+                }
+                project.repositoryPath = RepositoryReader.display(typedPath)
+                // Stack digitada vale; em branco, é detectada pelos arquivos da raiz.
+                if project.stack == nil { project.stack = reader.detectStack(at: typedPath) }
+            }
             try await database.projects.upsert(project)
             broadcast(.projectsChanged(try await database.projects.all()))
             return .ok
