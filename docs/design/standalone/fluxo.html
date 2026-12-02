@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<!-- Versão standalone gerada a partir de ../source/Fluxo.dc.html (accent = #5FD4E6). Abre em qualquer navegador. -->
+<meta charset="utf-8">
+<title>Sistema · modo Fluxo</title>
+
+</head>
+<body>
+<div class="x-dc">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#020407}
+a{color:#5FD4E6}a:hover{color:#9BE7F2}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes corona{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.9;transform:scale(1.06)}}
+@keyframes flare{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes travel{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
+.reticle{animation:spin 18s linear infinite;transform-origin:50% 50%}
+.corona{animation:corona 4s ease-in-out infinite;transform-origin:50% 50%}
+.flare{animation:flare 1.8s ease-in-out infinite}
+.beam{animation:travel 1.6s linear infinite}
+@media (prefers-reduced-motion: reduce){.reticle,.corona,.flare,.beam{animation:none}}
+@keyframes ping{0%{transform:scale(1);opacity:.9}100%{transform:scale(2.4);opacity:0}}
+.ping{animation:ping 1.4s ease-out infinite;transform-origin:50% 50%}
+@media (prefers-reduced-motion: reduce){.ping{animation:none}}
+</style>
+
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #04070C; color: #E6EDF3; font-family: Inter, -apple-system, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #1A2430; border-radius: 12px">
+
+<header style="height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #121B25; background: #060A10">
+<div aria-hidden="true" style="display: flex; gap: 8px">
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; margin-left: 12px">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"></ellipse><circle cx="11" cy="11" r="4" fill="#FFD27A"></circle><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"></circle></svg>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 16px; letter-spacing: .01em">Órbita</span>
+</div>
+<span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: #8796A8; letter-spacing: .08em">LUME ONLINE · 4 EM ÓRBITA · 1 EM ECLIPSE</span>
+<div style="flex: 1"></div>
+<button style="height: 32px; min-width: 260px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017; color: #8796A8; font: 13px Inter, sans-serif; cursor: pointer">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+<span style="flex: 1; text-align: left">Buscar ou comandar</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px">⌘K</span>
+</button>
+<a href="lancar-1.html" style="text-decoration: none; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 8px; border: none; background: #5FD4E6; color: #031317; font: 600 13px Inter, sans-serif; cursor: pointer">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"></path></svg>
+Lançar agente
+</a>
+</header>
+<div style="flex: 1; display: flex; min-height: 0">
+<nav aria-label="Navegação" style="width: 220px; flex-shrink: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid #121B25; background: #05090E">
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; background: #0E1822; color: #E6EDF3; text-decoration: none; font-size: 13px; font-weight: 500">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="1.6"><ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-20 12 12)"></ellipse><circle cx="12" cy="12" r="3.5" fill="#5FD4E6"></circle></svg>
+Sistema
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l2 2 4-4"></path><rect x="4" y="4" width="16" height="16" rx="3"></rect></svg>
+Tarefas
+<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">12</span>
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"></path></svg>
+Aguardando você
+<span style="margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 9px; background: #F2B04C; color: #1B1203; font: 600 11px Inter, sans-serif; display: flex; align-items: center; justify-content: center">1</span>
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 5.2H19l-4.2 3.1 1.6 5.2L12 13.4l-4.4 3.1 1.6-5.2L5 8.2h5.2z"></path></svg>
+Fontes
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path></svg>
+Modelos
+</a>
+
+<div style="margin-top: 20px; display: flex; flex-direction: column; gap: 8px; padding: 0 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">ÓRBITAS</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #5FD4E6"></span>Comunicação</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #B49BFF"></span>Projetos</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #7CE3A6"></span>Máquina</span>
+</div>
+
+<div style="flex: 1"></div>
+<div style="padding: 12px; border-radius: 10px; border: 1px solid #121B25; display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF3D1 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 14px rgba(255,190,90,.55)"></span>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 12px; font-weight: 600">Lume</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #8796A8">ORQUESTRADOR · PRONTO</span>
+</div>
+</div>
+</nav>
+<main style="flex: 1; position: relative; min-width: 0; overflow: hidden; background: #04070C">
+<div style="position: absolute; left: 0; right: 0; top: 56px; height: 312px; background: rgba(95,212,230,.025); border-top: 1px solid rgba(95,212,230,.55)">
+<span style="position: absolute; left: 16px; top: 8px; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: rgba(95,212,230,.55)">ÓRBITA · COMUNICAÇÃO</span>
+</div><div style="position: absolute; left: 0; right: 0; top: 376px; height: 148px; background: rgba(180,155,255,.025); border-top: 1px solid rgba(180,155,255,.55)">
+<span style="position: absolute; left: 16px; top: 8px; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: rgba(180,155,255,.55)">ÓRBITA · PROJETOS</span>
+</div><div style="position: absolute; left: 0; right: 0; top: 532px; height: 176px; background: rgba(124,227,166,.025); border-top: 1px solid rgba(124,227,166,.55)">
+<span style="position: absolute; left: 16px; top: 8px; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: rgba(124,227,166,.55)">ÓRBITA · MÁQUINA</span>
+</div><div style="position: absolute; left: 0; right: 0; top: 716px; display: flex; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">
+<span style="position: absolute; left: 44px">FONTES</span><span style="position: absolute; left: 270px">AGENTES</span><span style="position: absolute; left: 520px">AGENTES</span><span style="position: absolute; left: 752px">SAÍDAS</span>
+</div><svg aria-hidden="true" width="880" height="848" style="position: absolute; inset: 0">
+<g fill="none" stroke-width="1.6" stroke-linecap="round">
+<path d="M144 206 C 172 206, 172 120, 200 120" stroke="#5FD4E6" stroke-opacity=".6"></path>
+<path d="M144 206 C 172 206, 172 208, 200 208" stroke="#5FD4E6" stroke-opacity=".6"></path>
+<path d="M144 206 C 172 206, 172 296, 200 296" stroke="#5B6B7E" stroke-dasharray="3 5"></path>
+<path class="beam" d="M400 120 C 520 120, 400 450, 460 450" stroke="#5FD4E6" stroke-opacity=".75" stroke-dasharray="6 10"></path>
+<path d="M400 208 L 712 206" stroke="#F2B04C" stroke-opacity=".6"></path>
+<path d="M400 296 L 712 296" stroke="#5B6B7E" stroke-dasharray="3 5"></path>
+<path d="M660 450 L 712 450" stroke="#B49BFF" stroke-opacity=".8"></path>
+<path d="M144 616 L 200 616" stroke="#7CE3A6" stroke-opacity=".6"></path>
+<path class="beam" d="M400 616 L 712 616" stroke="#7CE3A6" stroke-opacity=".75" stroke-dasharray="6 10"></path>
+</g>
+<path d="M400 208 C 430 208, 430 450, 460 450" fill="none" stroke="#5FD4E6" stroke-width="6" stroke-opacity=".18"></path>
+<path class="beam" d="M400 208 C 430 208, 430 450, 460 450" fill="none" stroke="#5FD4E6" stroke-width="2.2" stroke-dasharray="6 8"></path>
+<path d="M400 616 C 470 616, 500 556, 560 548" fill="none" stroke="#5FD4E6" stroke-width="1.6" stroke-dasharray="2 5"></path>
+<circle class="ping" cx="460" cy="450" r="7" fill="none" stroke="#5FD4E6" stroke-width="1.5"></circle>
+</svg><div style="position: absolute; left: 24px; top: 182px; width: 120px; height: 48px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 24px; border: 1px solid #2A3A4C; background: #070C12">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="#E6EDF3"><path d="M12 2l1.6 8.4L22 12l-8.4 1.6L12 22l-1.6-8.4L2 12l8.4-1.6z"></path></svg>
+<span style="font-size: 12px; font-weight: 500; color: #C9D4E0">WhatsApp</span>
+</div><div style="position: absolute; left: 24px; top: 592px; width: 120px; height: 48px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 24px; border: 1px solid #2A3A4C; background: #070C12">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="#E6EDF3"><path d="M12 2l1.6 8.4L22 12l-8.4 1.6L12 22l-1.6-8.4L2 12l8.4-1.6z"></path></svg>
+<span style="font-size: 12px; font-weight: 500; color: #C9D4E0">Sistema</span>
+</div><button aria-label="Proxima, Escuta WhatsApp, ● ATIVO" style="position: absolute; left: 200px; top: 88px; width: 200px; height: 64px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 12px; border: 1px solid #2A3A4C; background: #0A1017; color: inherit; text-align: left; cursor: pointer">
+<span aria-hidden="true" style="width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #DFFBFF 0, #5FD4E6 45%, #0E5866 100%); box-shadow: 0 0 10px rgba(255,255,255,.12);"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 14px; font-weight: 600; color: #F2F6FA">Proxima</span><span style="font-size: 11px; color: #8796A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Escuta WhatsApp</span></span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .05em; color: #5FD4E6">● ATIVO · SONNET</span>
+</span>
+</button><button aria-label="Draugr, Radar de urgências, ● ATIVO" style="position: absolute; left: 200px; top: 176px; width: 200px; height: 64px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 12px; border: 1px solid #2A3A4C; background: #0A1017; color: inherit; text-align: left; cursor: pointer">
+<span aria-hidden="true" style="width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FFF4E0 0, #F2B04C 45%, #7A3D0A 100%); box-shadow: 0 0 10px rgba(255,255,255,.12);"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 14px; font-weight: 600; color: #F2F6FA">Draugr</span><span style="font-size: 11px; color: #8796A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Radar de urgências</span></span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .05em; color: #5FD4E6">● ATIVO · HAIKU</span>
+</span>
+</button><button aria-label="Hypatia, Resumo da Ana, ○ ECLIPSE" style="position: absolute; left: 200px; top: 264px; width: 200px; height: 64px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 12px; border: 1px dashed #1E2A37; background: #0A1017; color: inherit; text-align: left; cursor: pointer">
+<span aria-hidden="true" style="width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 70% 70%, #2A3644 0, #0A1017 70%);  border: 1px solid #6B7B8E;"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 14px; font-weight: 600; color: #A9B6C6">Hypatia</span><span style="font-size: 11px; color: #8796A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Resumo da Ana</span></span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .05em; color: #8796A8">○ ECLIPSE · GPT</span>
+</span>
+</button><button aria-label="Kepler, Organizador, ◐ PEDE VOCÊ" style="position: absolute; left: 460px; top: 418px; width: 200px; height: 64px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 12px; border: 1px solid #2A3A4C; background: #0A1017; color: inherit; text-align: left; cursor: pointer">
+<span aria-hidden="true" style="width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #EEE6FF 0, #B49BFF 45%, #4B3596 100%); box-shadow: 0 0 10px rgba(255,255,255,.12);"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 14px; font-weight: 600; color: #F2F6FA">Kepler</span><span style="font-size: 11px; color: #8796A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Organizador</span></span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .05em; color: #F2B04C">◐ PEDE VOCÊ</span>
+</span>
+</button><button aria-label="Janssen, Monitor de RAM, ● ATIVO · 70%" style="position: absolute; left: 200px; top: 584px; width: 200px; height: 64px; box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 12px; border: 1px solid #2A3A4C; background: #0A1017; color: inherit; text-align: left; cursor: pointer">
+<span aria-hidden="true" style="width: 26px; height: 26px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #E6FFF0 0, #7CE3A6 45%, #1D6B45 100%); box-shadow: 0 0 10px rgba(255,255,255,.12);"></span>
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 14px; font-weight: 600; color: #F2F6FA">Janssen</span><span style="font-size: 11px; color: #8796A8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Monitor de RAM</span></span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .05em; color: #7CE3A6">● ATIVO · 70% · LOCAL</span>
+</span>
+</button><div style="position: absolute; left: 712px; top: 184px; width: 140px; height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: #070C12; font-size: 12px; color: #C9D4E0">
+<span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #BFEFF6"></span>Notificações<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">2</span>
+</div><div style="position: absolute; left: 712px; top: 274px; width: 140px; height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px dashed #2A3A4C; background: #070C12; font-size: 12px; color: #8796A8">
+<span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #3A4A5C"></span>Notas<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8"></span>
+</div><div style="position: absolute; left: 712px; top: 428px; width: 140px; height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: #070C12; font-size: 12px; color: #C9D4E0">
+<span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #BFEFF6"></span>Tarefas<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">12</span>
+</div><div style="position: absolute; left: 712px; top: 594px; width: 140px; height: 44px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: #070C12; font-size: 12px; color: #C9D4E0">
+<span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #BFEFF6"></span>Widget · RAM<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8"></span>
+</div><span aria-hidden="true" style="position: absolute; left: 139px; top: 201px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 139px; top: 611px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #7CE3A6"></span><span aria-hidden="true" style="position: absolute; left: 195px; top: 115px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 395px; top: 115px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 195px; top: 203px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 395px; top: 203px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 195px; top: 291px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #3A4A5C"></span><span aria-hidden="true" style="position: absolute; left: 395px; top: 291px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #3A4A5C"></span><span aria-hidden="true" style="position: absolute; left: 455px; top: 445px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6; box-shadow: 0 0 10px #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 655px; top: 445px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #B49BFF"></span><span aria-hidden="true" style="position: absolute; left: 195px; top: 611px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #7CE3A6"></span><span aria-hidden="true" style="position: absolute; left: 395px; top: 611px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6"></span><span aria-hidden="true" style="position: absolute; left: 707px; top: 201px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #2A3A4C"></span><span aria-hidden="true" style="position: absolute; left: 707px; top: 291px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #2A3A4C"></span><span aria-hidden="true" style="position: absolute; left: 707px; top: 445px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #B49BFF"></span><span aria-hidden="true" style="position: absolute; left: 707px; top: 611px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #7CE3A6"></span><span style="position: absolute; left: 470px; top: 262px; transform: translate(-50%, -50%); height: 22px; padding: 0 8px; border-radius: 11px; border: 1px solid #1E2A37; background: #070C12; color: #A9B6C6; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .04em; display: flex; align-items: center; white-space: nowrap">tarefa candidata · 3</span><span style="position: absolute; left: 430px; top: 330px; transform: translate(-50%, -50%); height: 22px; padding: 0 8px; border-radius: 11px; border: 1px solid #5FD4E6; background: #0B1D24; color: #E6EDF3; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .04em; display: flex; align-items: center; white-space: nowrap">urgência · 2</span><span style="position: absolute; left: 556px; top: 207px; transform: translate(-50%, -50%); height: 22px; padding: 0 8px; border-radius: 11px; border: 1px solid #1E2A37; background: #070C12; color: #A9B6C6; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .04em; display: flex; align-items: center; white-space: nowrap">alerta · 2</span><span style="position: absolute; left: 556px; top: 616px; transform: translate(-50%, -50%); height: 22px; padding: 0 8px; border-radius: 11px; border: 1px solid #1E2A37; background: #070C12; color: #A9B6C6; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .04em; display: flex; align-items: center; white-space: nowrap">métrica · 1/min</span><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" style="position: absolute; left: 556px; top: 544px"><path d="M4 2l14 9-6 1.5L8.5 19z" fill="#E6EDF3" stroke="#04070C" stroke-width="1.2"></path></svg>
+<div role="status" style="position: absolute; left: 580px; top: 512px; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid #1B3442; background: rgba(7,18,26,.96); box-shadow: 0 8px 20px rgba(0,0,0,.5)">
+<span style="font-size: 12px; color: #E6EDF3">Solte numa entrada para conectar</span>
+<span style="font-size: 11px; color: #8796A8">Kepler aceita: alerta, tarefa</span>
+</div><div style="position: absolute; left: 16px; right: 16px; top: 12px; display: flex; align-items: center; gap: 10px">
+<div role="group" aria-label="Visualização" style="display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #0A1017; border: 1px solid #1E2A37">
+<a href="orbital.html" style="height: 26px; padding: 0 12px; border-radius: 6px; display: flex; align-items: center; color: #8796A8; text-decoration: none; font: 500 12px Inter, sans-serif">Órbitas</a>
+<span aria-current="true" style="height: 26px; padding: 0 12px; border-radius: 6px; display: flex; align-items: center; background: #15212D; color: #E6EDF3; font: 500 12px Inter, sans-serif">Fluxo</span>
+</div>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017; color: #C9D4E0; font: 12px Inter, sans-serif; display: flex; align-items: center; gap: 6px; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="7" height="6" rx="1.5"></rect><rect x="14" y="4" width="7" height="6" rx="1.5"></rect><rect x="8.5" y="14" width="7" height="6" rx="1.5"></rect></svg>Auto-organizar</button>
+<button aria-pressed="true" style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017; color: #C9D4E0; font: 12px Inter, sans-serif; cursor: pointer">Mostrar em eclipse</button>
+<div style="flex: 1"></div>
+<div style="height: 32px; display: flex; align-items: center; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017">
+<button aria-label="Diminuir zoom" style="width: 30px; height: 30px; border: none; background: none; color: #C9D4E0; font: 15px Inter, sans-serif; cursor: pointer">−</button>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #A9B6C6; min-width: 40px; text-align: center">100%</span>
+<button aria-label="Aumentar zoom" style="width: 30px; height: 30px; border: none; background: none; color: #C9D4E0; font: 15px Inter, sans-serif; cursor: pointer">+</button>
+</div>
+</div><div style="position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 8px 0 16px; border-radius: 12px; border: 1px solid #1E2A37; background: rgba(10,16,23,.95)">
+<span aria-hidden="true" style="width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF6DC 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 10px rgba(255,190,90,.6)"></span>
+<label for="cmdF" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Comando para Lume</label>
+<input id="cmdF" placeholder="Lume, ligue o Janssen ao Kepler quando a RAM passar de 90%…" style="flex: 1; background: none; border: none; outline: none; color: #E6EDF3; font: 14px Inter, sans-serif">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">⌘K</span>
+</div>
+</main>
+<aside aria-label="Inspetor da trajetória" style="width: 340px; flex-shrink: 0; border-left: 1px solid #121B25; background: #060A10; padding: 20px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px; overflow: hidden">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8; color: #5FD4E6">TRAJETÓRIA SELECIONADA</span>
+<div style="display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FFF4E0 0, #F2B04C 45%, #7A3D0A 100%)"></span>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 16px; font-weight: 600">Draugr</span>
+<svg aria-hidden="true" width="40" height="10" viewBox="0 0 40 10"><path d="M0 5h34" stroke="#5FD4E6" stroke-width="1.6" stroke-dasharray="4 3"></path><path d="M32 1l6 4-6 4" fill="none" stroke="#5FD4E6" stroke-width="1.6"></path></svg>
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #EEE6FF 0, #B49BFF 45%, #4B3596 100%)"></span>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-size: 16px; font-weight: 600">Kepler</span>
+</div>
+<p style="margin: 0; font-size: 13px; color: #A9B6C6; line-height: 1.45">Cada urgência detectada pelo Draugr chega ao Kepler, que cria a tarefa no projeto certo.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">CARGA · O QUE VIAJA</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #2A3A4C; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #C9D4E0">texto da mensagem</span><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #2A3A4C; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #C9D4E0">remetente</span><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #2A3A4C; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #C9D4E0">nível de urgência</span><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #2A3A4C; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #C9D4E0">projeto sugerido</span><span style="height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #1E2A37; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8796A8">+ anexos</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">CONDIÇÃO</span>
+<button style="height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017; color: #E6EDF3; font: 13px Inter, sans-serif; cursor: pointer">Só quando a urgência for URGENTE<svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#8796A8" stroke-width="2.4"><path d="M6 9l6 6 6-6"></path></svg></button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">ENTREGA</span>
+<div role="group" aria-label="Entrega" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; padding: 3px; border-radius: 8px; background: #0A1017; border: 1px solid #1E2A37">
+<button aria-pressed="true" style="height: 30px; border-radius: 6px; border: none; background: #15212D; color: #E6EDF3; font: 600 12px Inter, sans-serif; cursor: pointer">Imediata</button>
+<button aria-pressed="false" style="height: 30px; border-radius: 6px; border: none; background: none; color: #8796A8; font: 500 12px Inter, sans-serif; cursor: pointer">Agrupar a cada 15 min</button>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">PASSOU POR AQUI HOJE</span>
+<div style="display: flex; gap: 10px; font-size: 12px; line-height: 1.45"><span style="font-family: 'JetBrains Mono', monospace; color: #8796A8">15:12</span><span style="color: #C9D4E0">Impressora 2 parou → tarefa em <strong style="color: #C9B8FF; font-weight: 500">Loja</strong></span></div>
+<div style="display: flex; gap: 10px; font-size: 12px; line-height: 1.45"><span style="font-family: 'JetBrains Mono', monospace; color: #8796A8">11:20</span><span style="color: #C9D4E0">Pedido 1043 atrasado → tarefa em <strong style="color: #C9B8FF; font-weight: 500">Loja</strong></span></div>
+</div>
+<div style="flex: 1"></div>
+<div style="display: flex; gap: 8px">
+<button style="flex: 1; height: 36px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #E6EDF3; font: 500 13px Inter, sans-serif; cursor: pointer">Pausar trajetória</button>
+<button style="flex: 1; height: 36px; border-radius: 8px; border: 1px solid #4A2A2A; background: none; color: #FF9B8A; font: 500 13px Inter, sans-serif; cursor: pointer">Remover</button>
+</div>
+</aside>
+</div>
+</div>
+</div>
+
+</body>
+</html>

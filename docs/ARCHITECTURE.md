@@ -1,0 +1,245 @@
+# Órbita — Arquitetura em Swift
+
+Exportado do documento de arquitetura em 02/12/2026. Os tipos completos estão em `CONTRACTS.md`, que prevalece em caso de conflito.
+
+## Visão geral
+
+O Órbita roda em dois processos Swift e dois sidecars Node: a janela pode fechar que os agentes continuam trabalhando no `OrbitaHelper`.
+
+```
+┌──────────────────┐        ┌─────────────────────────┐  JSON-RPC  ┌──────────────────┐
+│ Órbita.app       │  XPC   │ OrbitaHelper            │◄──────────►│ Sidecars Node    │
+│ Interface SwiftUI│◄──────►│ Runtime em 2º plano     │   stdio    │  whatsapp-bridge │
+│  Sistema · Fluxo │        │  Lume · orquestrador    │            │  agent-bridge    │
+│  Lançar agente   │        │  EventBus · trajetórias │            └──────────────────┘
+│  Tarefas · Log   │        │  Agentes · um actor cada│   HTTPS    ┌──────────────────┐
+│  Configurações   │        │  Store · SwiftData/SQLite├──────────►│ Fora do Helper   │
+│  Painel ⌥Espaço  │        └─────────────────────────┘            │  Anthropic·OpenAI│
+│  Menu bar        │                                               │  Ollama local    │
+└──────────────────┘                                               │  Keychain·Termin.│
+                                                                   └──────────────────┘
+```
+
+A interface só fala com o Helper (XPC). O Helper concentra o runtime e conversa com os sidecars (JSON-RPC) e com os provedores (HTTPS).
+
+Quatro princípios guiam o resto do documento:
+
+- **Agente é dado, não código:** todo agente é um manifesto JSON; o Lume cria agentes gerando manifestos.
+- **Tudo é evento:** fontes, agentes e saídas se ligam por trajetórias no barramento; o grafo da tela é esse barramento.
+- **Confiança antes de autonomia:** toda decisão é registrada com raciocínio, e ações com impacto passam por você.
+- **Local primeiro:** filtro, histórico e chaves ficam no Mac; só o necessário vai para o modelo.
+
+## Módulos
+
+O código fica num pacote SwiftPM com vários targets. O `OrbitaCore` não depende de nada, e a interface nunca fala direto com provedores ou conectores: tudo passa pelo runtime.
+
+| Módulo | Responsabilidade | Depende de |
+| --- | --- | --- |
+| `OrbitaCore` | Modelos de domínio (manifesto, eventos, decisões, tarefas, projetos) e protocolos | — |
+| `OrbitaRuntime` | Barramento de eventos, scheduler, execução dos agentes, Lume (orquestrador), fila de aprovação | Core, Store, Providers, Connectors |
+| `OrbitaProviders` | Protocolo `LLMProvider` e adaptadores (Anthropic, OpenAI, Ollama/MLX, Agent SDK) | Core |
+| `OrbitaConnectors` | Fontes de eventos: WhatsApp, métricas do sistema, arquivos | Core |
+| `OrbitaStore` | Persistência: manifestos, tarefas, log de decisões, retenção | Core |
+| `OrbitaDesign` | Tokens, componentes (planeta, órbitas, linhas de manifesto) e renderizador de widgets | Core |
+| `Orbita` (app) | Interface SwiftUI, painel ⌥Espaço, menu bar | Design, cliente XPC |
+| `OrbitaHelper` | Processo em segundo plano que roda o runtime com a janela fechada | Runtime |
+| `whatsapp-bridge` | Sidecar Node (Baileys), somente leitura | — |
+| `agent-bridge` | Sidecar Node com o Claude Agent SDK, para tarefas agênticas | — |
+
+## Modelo de domínio
+
+Todo agente é um `AgentManifest` declarativo: criar um agente novo é gerar um manifesto válido, nunca escrever código novo. Todos os tipos são `Codable` e `Sendable` (Swift 6, concorrência estrita). Definições completas em `CONTRACTS.md`.
+
+```swift
+struct AgentManifest: Codable, Sendable, Identifiable {
+    let id: AgentID
+    var planet: String              // "Proxima"
+    var role: String                // "Escuta WhatsApp"
+    var orbit: Orbit                // .comunicacao, .projetos, .maquina
+    var trigger: Trigger
+    var sources: [SourceRef]
+    var filters: [Filter]           // contatos, grupos, remetentes
+    var rules: [Rule]               // texto em linguagem natural
+    var model: ModelRef             // provedor + modelo
+    var autonomy: Autonomy
+    var permissions: Set<Permission>
+    var outputs: Set<PayloadKind>
+    var widget: WidgetSpec?
+    var isEnabled: Bool
+    var version: Int
+}
+```
+
+Eventos são o que viaja entre fontes, agentes e saídas. A `Trajectory` é a aresta do grafo: uma assinatura com condição. Cada decisão é um registro imutável; as correções ficam ao lado e alimentam regras e exemplos. Tarefas podem carregar um `CodePrompt` gerado pelo Galileo, e projetos podem ter um repositório vinculado.
+
+## Runtime
+
+O runtime roda no `OrbitaHelper`, com um `actor` por agente: cada agente processa seus eventos em série e nunca bloqueia os outros.
+
+**Barramento de eventos.** Um `actor` guarda as trajetórias e entrega cada evento só aos agentes que o assinam.
+
+```swift
+actor EventBus {
+    private var inboxes: [AgentID: AsyncStream<OrbitEvent>.Continuation] = [:]
+    private var routes: [Trajectory] = []
+
+    func subscribe(_ agent: AgentID) -> AsyncStream<OrbitEvent> {
+        let (stream, inbox) = AsyncStream.makeStream(
+            of: OrbitEvent.self,
+            bufferingPolicy: .bufferingNewest(200)
+        )
+        inboxes[agent] = inbox
+        return stream
+    }
+
+    func publish(_ event: OrbitEvent) {
+        for route in routes where route.accepts(event) {
+            inboxes[route.to]?.yield(event)
+        }
+    }
+
+    func setRoutes(_ routes: [Trajectory]) { self.routes = routes }
+}
+```
+
+**Execução de um agente.** O `AgentRunner` consome a caixa de entrada e, para cada evento:
+
+1. monta o contexto (regras do manifesto, correções recentes como exemplos, dados do projeto);
+2. chama o provedor pedindo saída estruturada (`verdict`, `confidence`, `steps`, `outputs`);
+3. grava a `Decision` no log;
+4. passa as saídas pelo portão de autonomia: em `.observe` só registra, em `.suggest` vai para "Aguardando você", em `.act` publica no barramento;
+5. publica os eventos aprovados para os próximos agentes.
+
+```swift
+actor AgentRunner {
+    let manifest: AgentManifest
+    let provider: any LLMProvider
+    let bus: EventBus
+    let store: DecisionStore
+    let gate: AutonomyGate
+
+    func run() async {
+        for await event in await bus.subscribe(manifest.id) {
+            guard !Task.isCancelled else { return }
+            do {
+                let decision = try await decide(on: event)
+                try await store.append(decision)
+                for output in try await gate.release(decision, autonomy: manifest.autonomy) {
+                    await bus.publish(output)
+                }
+            } catch {
+                await store.recordFailure(error, event: event, agent: manifest.id)
+            }
+        }
+    }
+}
+```
+
+**Gatilhos e limites.**
+
+- **Scheduler:** gatilhos `schedule` e `continuous` viram `Task`s com `ContinuousClock` e publicam um evento sintético, como "sexta 18:00".
+- **Orçamento por agente:** tokens por dia e chamadas por minuto. Ao estourar, o agente entra em eclipse e avisa.
+- **Retentativa:** backoff exponencial só em erros transitórios (rede, 429, 5xx).
+- **Permissões checadas em código:** o runtime recusa saídas fora de `permissions` mesmo que o modelo as peça. O prompt nunca é a única barreira.
+
+**Lume (orquestrador)** é um agente especial cujas ferramentas editam o sistema: `createManifest`, `updateManifest`, `connect`, `testOnHistory`, `launch` e `searchPlanetNames` (pesquisa na web nomes de planetas reais quando a lista de partida não serve). Todo manifesto que ele gera passa pela validação de esquema antes de aparecer na tela.
+
+## Provedores de LLM e sidecars
+
+Cada agente escolhe seu modelo pelo `ModelRef`; o runtime só conhece o protocolo `LLMProvider`. Trocar de modelo é mudar um campo do manifesto.
+
+```swift
+protocol LLMProvider: Sendable {
+    var id: ProviderID { get }
+    func complete<Output: Decodable & Sendable>(
+        _ request: CompletionRequest,
+        returning: Output.Type
+    ) async throws -> Completion<Output>
+    func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, Error>
+}
+```
+
+| Adaptador | Uso típico | Como fala |
+| --- | --- | --- |
+| `AnthropicProvider` | Proxima, Draugr, Kepler, Galileo, Lume | API Messages via `URLSession`, saída estruturada por ferramenta/JSON |
+| `OpenAIProvider` | Agentes que você quiser testar com GPT | API via `URLSession` |
+| `LocalProvider` | Janssen e tarefas simples, sem custo | Ollama (HTTP local) ou MLX |
+| `AgentSDKProvider` | Tarefas agênticas com ferramentas e MCP | Sidecar `agent-bridge` (Node) |
+
+**Sidecars.** O Claude Agent SDK e o Baileys são TypeScript, então rodam como processos filhos do `OrbitaHelper`:
+
+- **Comunicação:** JSON-RPC por `stdin`/`stdout` (uma linha por mensagem).
+- **Ciclo de vida:** o Helper inicia, monitora e reinicia o sidecar se ele cair (com backoff).
+- **Distribuição:** o binário do Node e os pacotes vão dentro do bundle do app, para não depender do Node instalado.
+- **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como login item via `SMAppService`.
+
+**Chaves.** Usar chave de API em vez do login da assinatura Claude. As chaves ficam no Keychain, uma por provedor.
+
+**Abrir no Claude Code.** O botão da tarefa grava o prompt num arquivo temporário e abre o Terminal na pasta do repositório. Lá roda `claude` com o conteúdo do prompt e, se "modo plano" estiver ligado, com `--permission-mode plan`.
+
+## Conector WhatsApp e privacidade
+
+O `whatsapp-bridge` é somente leitura por construção: a interface RPC dele não tem nenhum método de envio.
+
+O caminho de uma mensagem, em ordem:
+
+1. O sidecar recebe a mensagem pelo protocolo de dispositivo vinculado.
+2. O `ListenFilter` aplica, em Swift e no Mac: bloqueados ("Nunca ler"), lista de conversas escutadas e filtro de remetentes por grupo.
+3. Mensagem que não passa é descartada em memória: não é gravada nem enviada a nenhum modelo.
+4. Mensagem que passa vira `OrbitEvent` e é gravada com a retenção configurada (ex.: 7 dias).
+5. Áudios, se a transcrição estiver ligada, viram texto no próprio Mac (framework Speech com reconhecimento local, ou WhisperKit) antes da análise.
+
+**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco, com a chave no Keychain. "Desconectar" apaga a sessão e o histórico.
+
+**Risco.** Cliente não oficial pode levar a restrição do número, mesmo só lendo. Testar primeiro com um número secundário. O conector fica isolado atrás de `Source`, então dá para trocá-lo sem mexer nos agentes.
+
+## Interface (SwiftUI)
+
+Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo cliente XPC. Nenhuma View chama provedor ou banco direto.
+
+| Feature | Tela (ver `design/source/`) | Modelo |
+| --- | --- | --- |
+| `SystemFeature` | `Orbital.dc.html` + `Fluxo.dc.html` | `SystemModel` |
+| `LaunchFeature` | `Lancar1/2/3.dc.html` | `LaunchModel` |
+| `AgentConfigFeature` | `Proxima.dc.html` | `AgentConfigModel` |
+| `DecisionLogFeature` | `Log.dc.html` | `DecisionLogModel` |
+| `TasksFeature` | `Tarefa.dc.html` | `TasksModel` |
+
+**Estrutura da janela.** `NavigationSplitView` com a sidebar (Sistema, Tarefas, Aguardando você, Fontes, Modelos) e o detalhe à direita. O inspetor usa `.inspector(isPresented:)`.
+
+**Grafo.**
+
+- **Órbitas:** `Canvas` dentro de `TimelineView(.animation)` para as elipses, o brilho da estrela e os feixes animados.
+- **Planetas:** Views sobrepostas ao `Canvas`, o que dá clique, foco de teclado e VoiceOver.
+- **Fluxo:** layout em camadas (faixa por órbita, coluna por profundidade) calculado fora da main thread; trajetórias com `Path` (Bézier) e conexão por arraste com `DragGesture`.
+- **Movimento:** com `accessibilityReduceMotion` ligado, as órbitas param e só os estados mudam.
+
+**Interfaces geradas pelos agentes.** O agente devolve um `WidgetSpec` de um catálogo fechado, e um único renderizador desenha com componentes nativos e Swift Charts.
+
+**Design tokens.** Ver `DESIGN.md`. Fontes: Space Grotesk (títulos) e JetBrains Mono (labels de HUD), embutidas; texto corrido em SF Pro.
+
+**Acesso rápido.** Painel de comando em `NSPanel` com atalho global (⌥Espaço), `MenuBarExtra` com status do Lume e fila "Aguardando você", notificações acionáveis com `UNNotificationCategory` (Aprovar / Recusar).
+
+## Persistência, segurança e testes
+
+| Dado | Onde | Por quê |
+| --- | --- | --- |
+| Manifestos, trajetórias, projetos, tarefas | SwiftData | Poucos registros, editados pela interface |
+| Eventos e decisões | SQLite via GRDB, só inserção | Volume alto, filtros do log, imutável |
+| Correções | SQLite, ligadas à decisão | Alimentam regras e exemplos |
+| Chaves de API, chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
+
+**Segurança.** Permissões checadas em código; mensagens externas delimitadas como dados não confiáveis; ações com impacto pela fila "Aguardando você", exceto agentes com autonomia `.act`; distribuição fora da App Store (assinatura ad hoc para uso pessoal; Developer ID + notarização se um dia for distribuído).
+
+**Testes (Swift Testing).** Unidade (roteamento do `EventBus`, `ListenFilter`, validação de manifesto, portão de autonomia); contrato de provedores com fixtures, sem rede; replay de agentes sobre lotes fixos de mensagens (o mesmo mecanismo da prévia ao vivo e do "testar antes de lançar"); previews do SwiftUI para cada estado.
+
+## Roadmap de implementação
+
+Detalhes e critérios de aceite em `phases/`.
+
+1. **Fundação.** Core, EventBus, Store, AnthropicProvider, Helper com XPC, visão de Órbitas lendo manifestos JSON.
+2. **Proxima no ar.** whatsapp-bridge somente leitura, ListenFilter, configuração com prévia ao vivo, tarefas, log com correção.
+3. **Kepler e Galileo.** Projetos com repositório, classificação, prompt com lacunas, "Copiar" e "Abrir no Claude Code".
+4. **Lume.** Lançar agente conversando, geração e validação de manifesto, testar no histórico.
+5. **Sistema completo.** Modo Fluxo editável, Janssen, widgets declarativos, OpenAI e provedor local.
+6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente, acessibilidade revisada.

@@ -1,0 +1,22 @@
+# Fase 5 — Sistema completo
+
+## Objetivo
+Modo Fluxo com trajetórias editáveis, Janssen, widgets declarativos e mais provedores.
+
+## Ler antes
+`docs/CONTRACTS.md` seções 3 e 6, `docs/AGENTS.md` (Janssen, genérico), `docs/DESIGN.md` (Trajectory, Port, AgentCard), `docs/design/source/Fluxo.dc.html`.
+
+## Escopo
+1. Modo Fluxo: faixas por órbita, colunas por profundidade (layout em camadas fora da main thread), trajetórias com rótulo e contagem do dia, arrastar de uma saída a uma entrada compatível, inspetor da trajetória (carga, condição, entrega imediata/agrupada, eventos do dia, pausar, remover), auto-organizar.
+2. Fonte `system` (memória, CPU, processos) e agente Janssen (coleta determinística, LLM só para o alerta).
+3. `WidgetRenderer` com o catálogo de `CONTRACTS.md` 6 usando Swift Charts.
+4. `OpenAIProvider` e `LocalProvider` (Ollama), escolha por agente na tela Modelos.
+
+## Critérios de aceite
+- Conectar e desconectar agentes no Fluxo muda o roteamento real do barramento (teste).
+- Conexão incompatível é recusada com explicação.
+- Janssen alerta só após 5 minutos acima do limite (teste com relógio controlado).
+- Trocar o modelo de um agente não exige reiniciar o app.
+
+## Prompt sugerido
+> Leia `docs/phases/fase-5.md` e os arquivos citados e planeje em `docs/phases/fase-5-plano.md`.

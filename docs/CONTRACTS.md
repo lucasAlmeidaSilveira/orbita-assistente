@@ -1,0 +1,544 @@
+# Contratos
+
+Fonte da verdade para nomes, campos e protocolos. Se algo aqui conflitar com `ARCHITECTURE.md`, vale este arquivo. Mudou um contrato? Atualize este arquivo no mesmo commit.
+
+Todos os tipos ficam em `OrbitaCore`, são `Codable`, `Sendable` e `Hashable` quando fizer sentido. Datas em JSON: ISO 8601 com fuso. Enums codificam como string em `camelCase`.
+
+## 1. Identificadores
+
+```swift
+struct AgentID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }   // "proxima", "draugr"
+struct SourceID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }  // "whatsapp", "system"
+typealias ContactID = String   // JID do WhatsApp: "5511999999999@s.whatsapp.net" (pessoa) ou "...@g.us" (grupo)
+
+enum EmitterID: Hashable, Codable, Sendable {
+    case source(SourceID)
+    case agent(AgentID)
+    case lume
+    case user
+}
+```
+
+`AgentID` é o nome do planeta em minúsculas, sem acento (`"hypatia"`). É único no sistema.
+
+## 2. Manifesto do agente
+
+```swift
+struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
+    let id: AgentID
+    var planet: String                  // nome exibido: "Proxima"
+    var planetMeaning: String           // frase curta com o sentido do nome, ver AGENTS.md seção 3
+    var planetSource: URL?              // página que confirmou o nome (quando o Lume pesquisou)
+    var role: String                    // função exibida: "Escuta WhatsApp"
+    var summary: String                 // uma frase: o que o agente faz
+    var orbit: Orbit
+    var trigger: Trigger
+    var sources: [SourceRef]
+    var filters: [Filter]
+    var rules: [Rule]
+    var sensitivity: Sensitivity        // padrão .balanced
+    var model: ModelRef
+    var autonomy: Autonomy              // padrão .observe ao criar
+    var permissions: Set<Permission>
+    var outputs: Set<PayloadKind>
+    var widget: WidgetSpec?
+    var budget: Budget
+    var isEnabled: Bool
+    var version: Int                    // incrementa a cada alteração salva
+    var createdAt: Date
+    var updatedAt: Date
+}
+
+enum Orbit: String, Codable, Sendable, CaseIterable { case comunicacao, projetos, maquina }
+
+enum Trigger: Codable, Sendable, Hashable {
+    case event(PayloadKind)             // reage a eventos desse tipo que cheguem por trajetória
+    case schedule(cron: String)         // cron de 5 campos, fuso do Mac
+    case continuous(everySeconds: Int)  // ex.: 60 para métricas
+    case manual
+}
+
+enum Autonomy: String, Codable, Sendable { case observe, suggest, act }
+enum Sensitivity: String, Codable, Sendable { case conservative, balanced, attentive }
+
+struct SourceRef: Codable, Sendable, Hashable { var source: SourceID }
+
+enum Filter: Codable, Sendable, Hashable {
+    case chat(ContactID)                                  // conversa direta ou grupo escutado
+    case groupSenders(group: ContactID, senders: [ContactID]) // em grupo, só estas pessoas
+    case never(ContactID)                                 // "Nunca ler": vence qualquer outro filtro
+    case keyword(String)                                  // sinal extra, não substitui chat
+}
+
+struct Rule: Codable, Sendable, Identifiable, Hashable {
+    let id: UUID
+    var kind: Kind
+    var text: String                    // linguagem natural, exibida e editável
+    var origin: Origin
+    var isEnabled: Bool
+    enum Kind: String, Codable, Sendable { case create, ignore, condition }
+    enum Origin: Codable, Sendable, Hashable { case user, lume, correction(Decision.ID) }
+}
+
+struct ModelRef: Codable, Sendable, Hashable {
+    var provider: ProviderID
+    var model: String                   // id do modelo no provedor, configurável na tela Modelos
+}
+enum ProviderID: String, Codable, Sendable { case anthropic, openai, local, agentSDK }
+
+enum Permission: String, Codable, Sendable {
+    case readMessages, readSystemMetrics, readRepository
+    case createTasks, createNotes, notify, createCodePrompt
+    case editSystem                     // exclusivo do Lume
+}
+
+struct Budget: Codable, Sendable, Hashable {
+    var maxTokensPerDay: Int            // padrão 200_000
+    var maxCallsPerMinute: Int          // padrão 20
+}
+```
+
+### Regras de validação (`ManifestValidator`)
+
+- `id` casa com `^[a-z][a-z0-9-]{1,31}$` e não existe outro agente com o mesmo `id`.
+- `editSystem` só no manifesto do Lume (que não é editável pela interface).
+- `outputs` precisa ser coberto por `permissions`: `.task` exige `createTasks`, `.alert` exige `notify`, `.summary` exige `createNotes`, `.codePrompt` exige `createCodePrompt`.
+- Fonte `whatsapp` exige `readMessages` e pelo menos um `Filter.chat`.
+- Cron inválido ou `everySeconds < 10` é erro.
+- `planet` não pode repetir o de outro agente (comparação sem acento e sem diferenciar maiúsculas).
+- Erros voltam como lista `[ManifestIssue(field: String, message: String)]`, exibida no manifesto da tela de lançamento.
+
+### JSON Schema do manifesto (o que o Lume gera)
+
+O Lume devolve este JSON; o app converte para `AgentManifest` preenchendo `id` (do `planet`), `version`, datas e `isEnabled = false` até o lançamento.
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AgentManifestDraft",
+  "type": "object",
+  "required": ["planet", "planetMeaning", "role", "summary", "orbit", "trigger", "sources", "filters", "rules", "sensitivity", "model", "autonomy", "permissions", "outputs"],
+  "additionalProperties": false,
+  "properties": {
+    "planet": { "type": "string", "minLength": 2, "maxLength": 24 },
+    "planetMeaning": { "type": "string", "maxLength": 160 },
+    "planetSource": { "type": "string", "format": "uri" },
+    "role": { "type": "string", "maxLength": 40 },
+    "summary": { "type": "string", "maxLength": 200 },
+    "orbit": { "enum": ["comunicacao", "projetos", "maquina"] },
+    "trigger": {
+      "oneOf": [
+        { "type": "object", "required": ["event"], "properties": { "event": { "$ref": "#/$defs/payloadKind" } }, "additionalProperties": false },
+        { "type": "object", "required": ["schedule"], "properties": { "schedule": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["continuousSeconds"], "properties": { "continuousSeconds": { "type": "integer", "minimum": 10 } }, "additionalProperties": false },
+        { "type": "object", "required": ["manual"], "properties": { "manual": { "const": true } }, "additionalProperties": false }
+      ]
+    },
+    "sources": { "type": "array", "items": { "enum": ["whatsapp", "system"] } },
+    "filters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type"],
+        "properties": {
+          "type": { "enum": ["chat", "groupSenders", "never", "keyword"] },
+          "contact": { "type": "string" },
+          "senders": { "type": "array", "items": { "type": "string" } },
+          "keyword": { "type": "string" }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "text"],
+        "properties": { "kind": { "enum": ["create", "ignore", "condition"] }, "text": { "type": "string", "maxLength": 200 } },
+        "additionalProperties": false
+      }
+    },
+    "sensitivity": { "enum": ["conservative", "balanced", "attentive"] },
+    "model": {
+      "type": "object",
+      "required": ["provider", "model"],
+      "properties": { "provider": { "enum": ["anthropic", "openai", "local", "agentSDK"] }, "model": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "autonomy": { "enum": ["observe", "suggest", "act"] },
+    "permissions": { "type": "array", "items": { "enum": ["readMessages", "readSystemMetrics", "readRepository", "createTasks", "createNotes", "notify", "createCodePrompt"] } },
+    "outputs": { "type": "array", "items": { "$ref": "#/$defs/payloadKind" } },
+    "inferredFields": { "type": "array", "items": { "type": "string" }, "description": "Campos que o Lume deduziu sem o usuário dizer; a interface marca como 'deduzido'." },
+    "openQuestions": {
+      "type": "array", "maxItems": 3,
+      "items": { "type": "object", "required": ["field", "question", "options"], "properties": { "field": { "type": "string" }, "question": { "type": "string" }, "options": { "type": "array", "items": { "type": "string" }, "maxItems": 4 } } }
+    }
+  },
+  "$defs": { "payloadKind": { "enum": ["message", "task", "alert", "metric", "summary", "codePrompt", "tick"] } }
+}
+```
+
+## 3. Eventos e trajetórias
+
+```swift
+enum PayloadKind: String, Codable, Sendable, CaseIterable {
+    case message, task, alert, metric, summary, codePrompt, tick
+}
+
+struct OrbitEvent: Codable, Sendable, Identifiable {
+    let id: UUID
+    let kind: PayloadKind               // sempre igual ao case de `payload`
+    let emitter: EmitterID
+    let payload: EventPayload
+    let correlationID: UUID             // nasce na mensagem; segue para decisão, tarefa e prompt
+    let createdAt: Date
+}
+
+enum EventPayload: Codable, Sendable {
+    case message(IncomingMessage)
+    case task(TaskDraft)
+    case alert(AlertPayload)
+    case metric(MetricSample)
+    case summary(SummaryPayload)
+    case codePrompt(CodePromptPayload)
+    case tick(ScheduledTick)
+}
+
+struct IncomingMessage: Codable, Sendable, Hashable {
+    let id: String                      // id da mensagem no WhatsApp
+    let chat: ContactID
+    let chatName: String
+    let isGroup: Bool
+    let sender: ContactID
+    let senderName: String
+    let text: String                    // texto ou transcrição do áudio
+    let mentionsMe: Bool
+    let quoted: QuotedMessage?
+    let attachments: [AttachmentInfo]
+    let sentAt: Date
+}
+struct QuotedMessage: Codable, Sendable, Hashable { let id: String; let senderName: String; let text: String }
+struct AttachmentInfo: Codable, Sendable, Hashable { let type: String; let mimeType: String?; let fileName: String?; let size: Int? }
+
+enum Urgency: String, Codable, Sendable { case urgent, attention }
+
+struct TaskDraft: Codable, Sendable, Hashable {
+    var title: String
+    var projectHint: String?            // nome do projeto sugerido
+    var due: Date?
+    var needsCode: Bool
+    var urgency: Urgency?
+    var sourceMessageIDs: [String]
+}
+struct AlertPayload: Codable, Sendable, Hashable { var title: String; var body: String; var level: Urgency; var relatedMessageID: String? }
+struct MetricSample: Codable, Sendable, Hashable { var name: String; var value: Double; var unit: String; var at: Date }
+struct SummaryPayload: Codable, Sendable, Hashable { var title: String; var bullets: [String]; var periodStart: Date; var periodEnd: Date }
+struct CodePromptPayload: Codable, Sendable, Hashable { var taskID: UUID; var prompt: CodePrompt }
+struct ScheduledTick: Codable, Sendable, Hashable { let firedAt: Date; let label: String }
+
+struct Trajectory: Codable, Sendable, Identifiable, Hashable {
+    let id: UUID
+    let from: EmitterID
+    let to: AgentID
+    var carries: Set<PayloadKind>
+    var condition: Rule?                // avaliada pelo agente de destino como regra extra
+    var delivery: Delivery
+    var isPaused: Bool
+
+    /// Determinístico, sem LLM: emissor bate, tipo está em `carries`, não pausada.
+    func accepts(_ event: OrbitEvent) -> Bool
+}
+enum Delivery: Codable, Sendable, Hashable { case immediate, batched(everySeconds: Int) }
+```
+
+Fontes e saídas fixas (não são agentes): fontes `whatsapp`, `system`; saídas `tasks`, `notifications`, `notes`, `widgets`. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
+
+## 4. Decisões, correções e aprovações
+
+```swift
+struct Decision: Codable, Sendable, Identifiable {
+    let id: UUID
+    let agent: AgentID
+    let input: OrbitEvent.ID
+    let correlationID: UUID
+    let verdict: Verdict
+    let confidence: Confidence
+    let summary: String                 // uma linha para a lista do log
+    let steps: [ReasoningStep]
+    let rulesApplied: [Rule.ID]
+    let usage: Usage
+    let outputs: [OrbitEvent.ID]
+    let error: String?                  // preenchido quando verdict == .failed
+    let createdAt: Date
+}
+
+enum Verdict: String, Codable, Sendable {
+    case task, ignored, alert, summary, metric, needsApproval, reclassified, promptGenerated, failed
+}
+enum Confidence: String, Codable, Sendable { case high, medium, low }
+
+struct ReasoningStep: Codable, Sendable, Hashable {
+    enum Kind: String, Codable, Sendable { case ok, warning, info }
+    let kind: Kind
+    let text: String
+}
+
+struct Usage: Codable, Sendable, Hashable {
+    let model: ModelRef
+    let inputTokens: Int
+    let outputTokens: Int
+    let latencyMs: Int
+}
+
+struct Correction: Codable, Sendable, Identifiable {
+    let id: UUID
+    let decision: Decision.ID
+    let expected: Verdict               // .task, .ignored ou .needsApproval ("pedir minha confirmação")
+    let taskOverride: TaskDraft?        // título, projeto e prazo corrigidos
+    let reason: String?
+    let createdRule: Rule.ID?
+    let reprocessSimilar: Bool
+    let createdAt: Date
+}
+
+struct ApprovalRequest: Codable, Sendable, Identifiable {
+    let id: UUID
+    let agent: AgentID
+    let decision: Decision.ID
+    let title: String                   // "Mover 2 tarefas para “Loja”"
+    let proposed: [OrbitEvent]
+    var status: Status
+    let createdAt: Date
+    enum Status: String, Codable, Sendable { case pending, approved, rejected, expired }
+}
+```
+
+### Saída estruturada de todo agente (o que o LLM devolve)
+
+```json
+{
+  "verdict": "task | ignored | alert | summary | metric | needsApproval | reclassified | promptGenerated",
+  "confidence": "high | medium | low",
+  "summary": "uma linha",
+  "steps": [{ "kind": "ok | warning | info", "text": "..." }],
+  "rulesApplied": ["<uuid da regra>"],
+  "outputs": [
+    { "kind": "task", "task": { "title": "...", "projectHint": "Loja", "due": "2026-12-03T18:00:00-03:00", "needsCode": false, "urgency": null, "sourceMessageIDs": ["..."] } },
+    { "kind": "alert", "alert": { "title": "...", "body": "...", "level": "urgent", "relatedMessageID": "..." } }
+  ]
+}
+```
+
+O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `correlationID` da entrada) e passa por `PermissionGuard` e `AutonomyGate`. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`.
+
+## 5. Tarefas, prompts e projetos
+
+```swift
+struct TaskItem: Codable, Sendable, Identifiable {
+    let id: UUID
+    var title: String
+    var project: Project.ID?            // nil = Caixa geral
+    var due: Date?
+    var urgency: Urgency?
+    var needsCode: Bool
+    var prompt: CodePrompt?
+    var status: TaskStatus
+    var origin: TaskOrigin
+    let correlationID: UUID
+    let createdAt: Date
+    var completedAt: Date?
+}
+enum TaskStatus: String, Codable, Sendable { case open, generatingPrompt, promptReady, inProgress, done }
+struct TaskOrigin: Codable, Sendable, Hashable {
+    var agents: [AgentID]               // ex.: ["proxima", "kepler", "galileo"]
+    var messageIDs: [String]
+    var quote: String?                  // trecho exibido na tarefa
+    var senderName: String?
+}
+
+struct CodePrompt: Codable, Sendable, Hashable {
+    var version: Int
+    var markdown: String                // seções fixas, ver AGENTS.md (Galileo)
+    var gaps: [Gap]
+    var context: [ContextRef]
+    var startInPlanMode: Bool           // padrão true
+}
+struct Gap: Codable, Sendable, Identifiable, Hashable {
+    let id: UUID
+    var question: String
+    var options: [String]
+    var placeholder: String             // marcador no markdown: "⟨local da arte: aguardando você⟩"
+    var answer: String?
+}
+enum ContextRef: Codable, Sendable, Hashable {
+    case repository(path: String)
+    case claudeMD(path: String)
+    case stack(String)
+    case conversation(correlationID: UUID)
+}
+
+struct Project: Codable, Sendable, Identifiable, Hashable {
+    let id: UUID
+    var name: String
+    var people: [ContactID]
+    var signals: [String]
+    var repositoryPath: String?         // caminho local, ex.: "~/Dev/loja"
+    var stack: String?                  // detectada ou digitada
+}
+```
+
+## 6. Widgets declarativos
+
+```swift
+indirect enum WidgetSpec: Codable, Sendable, Hashable {
+    case metric(title: String, value: Double, unit: String, limit: Double?)
+    case line(title: String, points: [DataPoint])
+    case list(title: String, items: [ListItem])
+    case task(TaskItem.ID)
+    case stack([WidgetSpec])
+}
+struct DataPoint: Codable, Sendable, Hashable { let at: Date; let value: Double }
+struct ListItem: Codable, Sendable, Hashable { let title: String; let detail: String?; let tag: String? }
+```
+
+Catálogo fechado: um caso novo exige mudar este arquivo, o renderizador e os testes.
+
+## 7. XPC entre app e Helper
+
+Serviço Mach: `dev.orbita.assistente.helper` (ajuste ao bundle id definitivo). O Helper é um LaunchAgent registrado com `SMAppService.agent(plistName:)`; o plist fica em `Orbita.app/Contents/Library/LaunchAgents/`.
+
+As mensagens são JSON (`Data`) para manter o protocolo Objective-C mínimo e os tipos Swift livres:
+
+```swift
+@objc protocol OrbitaHelperXPC {
+    func send(_ request: Data, reply: @escaping @Sendable (Data) -> Void)   // RuntimeRequest → RuntimeResponse
+    func subscribe(reply: @escaping @Sendable (Bool) -> Void)              // passa a receber pushes
+}
+@objc protocol OrbitaAppXPC {
+    func push(_ update: Data)                                              // RuntimeUpdate
+}
+```
+
+O app exporta `OrbitaAppXPC` na mesma conexão (`exportedInterface`), e o Helper chama `push` via `remoteObjectProxy`.
+
+```swift
+enum RuntimeRequest: Codable, Sendable {
+    // Sistema
+    case snapshot
+    case setEnabled(AgentID, Bool)
+    case upsertManifest(AgentManifest)
+    case deleteAgent(AgentID)
+    case setTrajectories([Trajectory])
+    // Lume
+    case lumeSend(conversationID: UUID, text: String)
+    case testOnHistory(AgentManifest, days: Int)
+    case launch(AgentManifest)
+    // Log e aprovações
+    case decisions(DecisionQuery)
+    case correct(Correction)
+    case resolveApproval(ApprovalRequest.ID, approve: Bool)
+    // Tarefas
+    case tasks(TaskQuery)
+    case updateTask(TaskItem)
+    case answerGap(task: UUID, gap: UUID, answer: String)
+    case regeneratePrompt(task: UUID)
+    case openInClaudeCode(task: UUID)
+    // Projetos
+    case upsertProject(Project)
+    // WhatsApp
+    case whatsappStatus
+    case whatsappConnect
+    case whatsappDisconnect
+    case listChats(query: String?)
+    case previewRules(AgentManifest)    // prévia ao vivo: decisões sobre as mensagens de hoje, sem gravar
+}
+
+enum RuntimeResponse: Codable, Sendable {
+    case ok
+    case snapshot(SystemSnapshot)
+    case decisions([Decision])
+    case tasks([TaskItem])
+    case chats([ChatSummary])
+    case preview([PreviewItem])
+    case testResult([PreviewItem])
+    case whatsapp(WhatsAppStatus)
+    case invalid([ManifestIssue])
+    case failure(message: String)
+}
+
+enum RuntimeUpdate: Codable, Sendable {
+    case snapshot(SystemSnapshot)
+    case decisionAppended(Decision)
+    case approvalChanged(ApprovalRequest)
+    case taskChanged(TaskItem)
+    case lumeMessage(conversationID: UUID, LumeMessage)
+    case whatsapp(WhatsAppStatus)
+}
+
+struct SystemSnapshot: Codable, Sendable {
+    let agents: [AgentManifest]
+    let trajectories: [Trajectory]
+    let agentStatus: [AgentID: AgentStatus]
+    let pendingApprovals: [ApprovalRequest]
+}
+enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded }
+struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
+struct TaskQuery: Codable, Sendable { var status: [TaskStatus]?; var needsCode: Bool?; var project: Project.ID? }
+struct ChatSummary: Codable, Sendable { let id: ContactID; let name: String; let isGroup: Bool; let participantCount: Int?; let lastMessageAt: Date? }
+struct PreviewItem: Codable, Sendable { let message: IncomingMessage; let verdict: Verdict; let detail: String }
+struct WhatsAppStatus: Codable, Sendable { let state: State; let qrCode: String?; let me: String?; let lastSyncAt: Date?
+    enum State: String, Codable, Sendable { case disconnected, waitingForQR, connecting, connected } }
+struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: String; let questions: [OpenQuestion]; let manifestDraft: AgentManifest?; let inferredFields: [String]
+    enum Role: String, Codable, Sendable { case user, lume } }
+struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
+struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
+```
+
+## 8. Ferramenta de pesquisa de nomes do Lume
+
+```swift
+struct PlanetNameQuery: Codable, Sendable { var idea: String; var avoid: [String] }   // avoid = nomes em uso
+struct PlanetNameCandidate: Codable, Sendable, Hashable {
+    var name: String
+    var meaning: String                 // uma frase
+    var source: URL
+}
+```
+
+`searchPlanetNames` é implementada no runtime usando a ferramenta de busca na web do provedor do Lume (na API da Anthropic, a ferramenta nativa de web search), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. Devolve até 5 candidatos. Sem rede, ou se a busca falhar, o Lume usa só a lista de partida e avisa.
+
+## 9. JSON-RPC com os sidecars
+
+JSON-RPC 2.0, uma mensagem por linha em `stdin`/`stdout`. `stderr` é log (sem conteúdo de mensagens). O Helper é o cliente; notificações não têm `id`.
+
+### `whatsapp-bridge` (somente leitura)
+
+Métodos (Helper → bridge). **Esta é a lista completa; um teste falha se o bridge expuser qualquer outro.**
+
+| Método | Parâmetros | Resultado |
+| --- | --- | --- |
+| `status` | — | `{ "state": "disconnected|waitingForQR|connecting|connected", "me": "jid|null", "lastSyncAt": "iso|null" }` |
+| `connect` | `{ "sessionDir": "path" }` | `{ "ok": true }` (o QR chega por notificação) |
+| `disconnect` | `{ "wipeSession": true }` | `{ "ok": true }` |
+| `listChats` | `{ "query": "texto|null", "limit": 50 }` | `[{ "id", "name", "isGroup", "participantCount", "lastMessageAt" }]` |
+| `history` | `{ "chat": "jid", "since": "iso", "limit": 200 }` | `[Message]` |
+
+Notificações (bridge → Helper):
+
+| Notificação | Parâmetros |
+| --- | --- |
+| `qr` | `{ "code": "string para renderizar como QR" }` |
+| `status` | mesmo formato do resultado de `status` |
+| `message` | `Message` |
+
+`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": "path|null", "sentAt": "iso" }`. O Swift converte em `IncomingMessage` (transcrevendo `audioPath` se ligado).
+
+A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge.
+
+### `agent-bridge` (Claude Agent SDK)
+
+| Método | Parâmetros | Resultado |
+| --- | --- | --- |
+| `run` | `{ "runId", "prompt", "system", "model", "cwd": "path|null", "allowedTools": [string], "maxTurns": 10 }` | `{ "ok": true }` |
+| `cancel` | `{ "runId" }` | `{ "ok": true }` |
+
+Notificações: `runEvent` `{ "runId", "type": "text|toolUse|toolResult|error", "data" }` e `runDone` `{ "runId", "result": "texto final", "usage": { "inputTokens", "outputTokens" } }`. A chave de API chega por variável de ambiente.

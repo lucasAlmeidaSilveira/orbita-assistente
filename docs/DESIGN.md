@@ -1,0 +1,115 @@
+# Design — Observatório orbital
+
+Identidade: um observatório escuro em que os agentes são planetas orbitando o Lume (estrela). O HUD futurista fica na camada de presença (orbe, órbitas, labels mono); o trabalho acontece em cards legíveis. Todo estado tem texto além da cor.
+
+Referências: as imagens em `design/*.png`, as versões que abrem no navegador em `design/standalone/` e as fontes com os valores exatos em `design/source/*.dc.html`. Na dúvida entre este arquivo e o HTML, vale o HTML.
+
+## Tokens
+
+Implementar em `OrbitaDesign` como `enum Tokens` (cores num asset catalog ou como `Color` estáticas). App só em tema escuro na v1.
+
+### Cores
+
+| Token | Hex | Uso |
+| --- | --- | --- |
+| `bg` | `#04070C` | Fundo do canvas e das áreas principais |
+| `bgChrome` | `#060A10` | Barra de título, sidebar, inspetor |
+| `surface` | `#070C12` | Cards de seção, nós de fonte e saída |
+| `surfaceRaised` | `#0A1017` | Campos, chips, linhas, cards internos |
+| `surfaceSelected` | `#0B1820` / `#0E1822` | Item selecionado (lista, nav) |
+| `borderSubtle` | `#121B25` | Divisórias |
+| `border` | `#1E2A37` | Bordas de campos e controles |
+| `borderStrong` | `#2A3A4C` | Bordas de botões secundários e chips |
+| `textPrimary` | `#E6EDF3` | Texto principal |
+| `textSecondary` | `#C9D4E0` | Texto de apoio forte |
+| `textTertiary` | `#A9B6C6` | Descrições |
+| `textMuted` | `#8796A8` | Labels mono, horários (contraste ≥ 4.5:1 sobre `bg`) |
+| `accent` | `#5FD4E6` | Ciano: ativo, seleção, ação primária (texto sobre ele: `#031317`) |
+| `attention` | `#F2B04C` | Âmbar: "pede você", urgência (texto sobre ele: `#1B1203`) |
+| `attentionBg` / `attentionBorder` | `#15110A` / `#5C4518` | Cards de aprovação e lacunas |
+| `orbitComunicacao` | `#5FD4E6` | Planetas e anel da órbita Comunicação |
+| `orbitProjetos` | `#B49BFF` | Órbita Projetos; chips de projeto (`#C9B8FF` texto, `#3D3366` borda) |
+| `orbitMaquina` | `#7CE3A6` | Órbita Máquina |
+| `inferred` | `#C9B8FF` sobre borda `#4B3F7A` | Badge "deduzido" |
+| `danger` | `#FF9B8A` sobre borda `#4A2A2A` | Remover |
+| `star` | gradiente radial `#FFF6DC → #FFD27A → #F29B38` | Lume (com brilho `rgba(255,190,90,.55)`) |
+
+Esferas dos planetas: gradiente radial com ponto de luz em 35%/30%. Ciano `#DFFBFF → #5FD4E6 → #0E5866`; violeta `#EEE6FF → #B49BFF → #4B3596`; verde `#E6FFF0 → #7CE3A6 → #1D6B45`; âmbar `#FFF4E0 → #F2B04C → #7A3D0A`; eclipse `#2A3644 → #0A1017` com borda `#6B7B8E`. A cor do planeta segue a órbita; agentes de urgência (Draugr) usam âmbar.
+
+### Tipografia
+
+| Estilo | Fonte | Tamanho / peso | Uso |
+| --- | --- | --- | --- |
+| `display` | Space Grotesk | 22–26 / 600 | Título de tela (ex.: "Proxima", "Tarefas") |
+| `title` | Space Grotesk | 16–18 / 600 | Títulos de seção e de inspetor |
+| `planetName` | Space Grotesk | 13–14 / 600 | Nome do planeta no grafo |
+| `body` | SF Pro (sistema) | 13–14 / 400–500 | Texto corrido, campos, botões |
+| `caption` | SF Pro | 11–12 / 400 | Metadados |
+| `hudLabel` | JetBrains Mono | 10 / 400–500, espaçamento 0.12em, CAIXA ALTA | Labels de seção, estados ("● EM ÓRBITA") |
+| `mono` | JetBrains Mono | 11–12 | Horários, prompt, atalhos |
+
+Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
+
+### Espaço, raios e tamanhos
+
+- Grade de 4 pt; espaçamentos usados: 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32.
+- Raios: 4 (tags), 6 (botões pequenos), 8 (botões, campos), 10–12 (cards), 14–16 (chips pill = altura/2).
+- Janela mínima 1280×800. Sidebar 220. Inspetor 340 (detalhe de decisão: 480; manifesto: 440).
+- Botões: 32 (barra), 36 (padrão), 40 (ação final). Toggle 40×24. Chips 28–34 de altura.
+
+## Componentes
+
+| Componente | Descrição |
+| --- | --- |
+| `PlanetView` | Esfera com gradiente da órbita. Tamanhos 14 (lista), 24–28 (cards, inspetor), 30–36 (grafo), 48 (cabeçalho). Brilho suave ao redor quando ativo. |
+| `LumeStar` | Estrela central (48 no grafo, 18–28 em avatares) com coroa pulsando. |
+| `OrbitRings` | Elipses concêntricas (rx/ry ≈ 2.1) com traço 1 pt na cor da órbita a 22–35% de opacidade e o nome da órbita em `hudLabel` no topo de cada anel. |
+| `Reticle` | Mira de HUD (quatro cantos) ao redor do planeta selecionado; gira em 18 s. |
+| `StateLabel` | Símbolo + texto em `hudLabel` na cor do estado. Nunca só cor. |
+| `Trajectory` | Linha tracejada (6/10–14) animada no sentido do fluxo; selecionada: 2.2 pt + halo de 6 pt a 18%. Pausada: tracejado 3/5 cinza. Rótulo em pílula mono no meio ("urgência · 2"). |
+| `Port` | Círculo de 10 pt com borda de 2 pt na cor da trajetória; entrada compatível acende durante o arraste. |
+| `AgentCard` (Fluxo) | 200×64, esfera 26, nome + função, estado + modelo em mono. Pausado: borda tracejada. |
+| `ManifestFieldRow` | Label mono 96 pt · valor · estado: `definido` (check ciano), `deduzido` (badge violeta), `sua resposta` (ponto âmbar), `deduzindo…` (barra shimmer). |
+| `LumeMessage` | Avatar estrela 28 + label "LUME" em `#FFD27A` + texto 14/1.55. Perguntas em cards com chips de resposta. |
+| `UserBubble` | Alinhada à direita, fundo `#10202B`, borda `#1B3442`, cantos 16/16/4/16. |
+| `ChoiceChip` | Pill; selecionado: borda `accent`, fundo `accent` a 12%, check. |
+| `Segmented` | Fundo `surfaceRaised`, item ativo `#15212D`. |
+| `VerdictTag` | Mono 10, raio 4, largura mínima 84: TAREFA (ciano), IGNORADA (cinza), URGENTE (âmbar), ATENÇÃO (`#8FE3EF`), PEDE VOCÊ (âmbar sobre `#2A2010`), ALERTA (verde), CORRIGIDA (violeta). |
+| `ApprovalCard` | Fundo `attentionBg`, borda `attentionBorder`, label mono âmbar, botão Aprovar âmbar + Recusar. |
+| `GapCard` | Igual ao ApprovalCard; marcadores ⟨…⟩ âmbar dentro do prompt. |
+| `PromptEditor` | Mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano. |
+| `CommandBar` | Barra inferior 52 pt com estrela, campo, microfone; placeholder fala com o Lume. |
+
+## Estados de agente
+
+| Estado | Visual | Texto |
+| --- | --- | --- |
+| Em órbita (ativo) | Planeta colorido com brilho | `● EM ÓRBITA` (ou função + modelo) |
+| Pede você | Anel âmbar inclinado pulsando (erupção) | `◐ PEDE VOCÊ` |
+| Eclipse (pausado) | Esfera escura, borda tracejada | `○ ECLIPSE` |
+| Novo | Mira + trajetória de entrada âmbar | `● NOVO` |
+| Falhando / orçamento | Esfera com contorno `danger` | `✕ FALHANDO` / `ORÇAMENTO ESGOTADO` |
+
+## Movimento
+
+Órbitas e mira: rotação lenta (18–24 s). Coroa do Lume: 4 s. Feixes: 1.6 s. Erupção: 1.8 s. Shimmer: 1.4 s. Com Reduce Motion: tudo parado, só mudanças de estado (sem animação de posição).
+
+## Telas
+
+| Tela | Fonte | Pontos-chave |
+| --- | --- | --- |
+| Sistema · Órbitas | `Orbital.dc.html` | Lume no centro, 3 anéis, planetas por órbita, fontes como estrelas fixas, legenda de estados, seletor Órbitas/Fluxo, inspetor do planeta (autonomia, luas/saídas, raciocínio recente), barra do Lume, card de aprovação. |
+| Sistema · Fluxo | `Fluxo.dc.html` | Faixas por órbita, colunas Fontes → Agentes → Saídas, trajetórias com rótulo, arrastar para conectar, inspetor da trajetória (carga, condição, entrega, eventos do dia). |
+| Lançar · 1 Descrever | `Lancar1.dc.html` | Conversa com o Lume, até 3 perguntas com chips, manifesto em formação com estados por campo, protoplaneta. |
+| Lançar · 2 Ajustar | `Lancar2.dc.html` | Modelo escolhido com motivo, teste nos últimos 7 dias, interface gerada, sugestão de conexão, permissões (pode / não pode), "Lançar em órbita". |
+| Lançar · 3 Em órbita | `Lancar3.dc.html` | Planeta novo entra no anel com trajetória, aviso com Desfazer, inspetor do novo agente. |
+| Configuração do Proxima | `Proxima.dc.html` | Conexão, quem escutar (pessoas, grupos, filtro por remetente, bloqueados, sugestão do Lume), projetos, regras criar/ignorar, sensibilidade, privacidade, prévia ao vivo com Salvar/Descartar. |
+| Log de decisões | `Log.dc.html` | Linha do tempo com filtros, detalhe com contexto, raciocínio passo a passo, correção que vira regra e reprocessamento. |
+| Tarefas | `Tarefa.dc.html` | Lista por projeto com marca `</> código`, detalhe com origem, andamento, prompt editável, lacunas, contexto usado, Copiar / Abrir no Claude Code / modo plano. |
+
+## Acessibilidade
+
+- Contraste mínimo 4.5:1 para texto (3:1 a partir de 24 pt).
+- Todo controle é `Button`/`Toggle`/`TextField` real, com `accessibilityLabel` em botões só de ícone.
+- Planetas têm rótulo VoiceOver completo: "Proxima, escuta WhatsApp, em órbita".
+- Navegação por teclado no grafo (Tab entre planetas, Enter abre o inspetor), ⌘K busca/comando, ⌥Espaço painel global.

@@ -1,0 +1,23 @@
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved
+
+# App bundle produzido por Scripts/build-app.sh
+build/
+
+# Xcode
+*.xcodeproj
+xcuserdata/
+DerivedData/
+
+# Sidecars
+node_modules/
+
+# Segredos e dados locais
+.env
+.env.*
+secrets/
+
+# macOS
+.DS_Store

@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<!-- Versão standalone gerada a partir de ../source/Lancar2.dc.html (accent = #5FD4E6). Abre em qualquer navegador. -->
+<meta charset="utf-8">
+<title>Lançar agente · 2 Ajustar</title>
+
+</head>
+<body>
+<div class="x-dc">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#020407}
+a{color:#5FD4E6}a:hover{color:#9BE7F2}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes corona{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.9;transform:scale(1.06)}}
+@keyframes flare{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes travel{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
+.reticle{animation:spin 18s linear infinite;transform-origin:50% 50%}
+.corona{animation:corona 4s ease-in-out infinite;transform-origin:50% 50%}
+.flare{animation:flare 1.8s ease-in-out infinite}
+.beam{animation:travel 1.6s linear infinite}
+@media (prefers-reduced-motion: reduce){.reticle,.corona,.flare,.beam{animation:none}}
+
+@keyframes shimmer{0%{opacity:.25}50%{opacity:.7}100%{opacity:.25}}
+.shimmer{animation:shimmer 1.4s ease-in-out infinite}
+@keyframes drift{to{transform:rotate(-360deg)}}
+.disk{animation:drift 30s linear infinite;transform-origin:50% 50%}
+@media (prefers-reduced-motion: reduce){.shimmer,.disk{animation:none}}
+</style>
+
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #04070C; color: #E6EDF3; font-family: Inter, -apple-system, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #1A2430; border-radius: 12px">
+
+<header style="height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #121B25; background: #060A10">
+<div aria-hidden="true" style="display: flex; gap: 8px">
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; margin-left: 12px">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"></ellipse><circle cx="11" cy="11" r="4" fill="#FFD27A"></circle><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"></circle></svg>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 16px; letter-spacing: .01em">Órbita</span>
+</div>
+<span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: #8796A8; letter-spacing: .08em">LUME ONLINE · 4 EM ÓRBITA · 1 EM ECLIPSE</span>
+<div style="flex: 1"></div>
+<button style="height: 32px; min-width: 260px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017; color: #8796A8; font: 13px Inter, sans-serif; cursor: pointer">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+<span style="flex: 1; text-align: left">Buscar ou comandar</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px">⌘K</span>
+</button>
+<a href="lancar-1.html" style="text-decoration: none; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 8px; border: none; background: #5FD4E6; color: #031317; font: 600 13px Inter, sans-serif; cursor: pointer">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"></path></svg>
+Lançar agente
+</a>
+</header>
+<div style="flex: 1; display: flex; min-height: 0">
+<nav aria-label="Navegação" style="width: 220px; flex-shrink: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid #121B25; background: #05090E">
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; background: #0E1822; color: #E6EDF3; text-decoration: none; font-size: 13px; font-weight: 500">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="1.6"><ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-20 12 12)"></ellipse><circle cx="12" cy="12" r="3.5" fill="#5FD4E6"></circle></svg>
+Sistema
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l2 2 4-4"></path><rect x="4" y="4" width="16" height="16" rx="3"></rect></svg>
+Tarefas
+<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">12</span>
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"></path></svg>
+Aguardando você
+<span style="margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 9px; background: #F2B04C; color: #1B1203; font: 600 11px Inter, sans-serif; display: flex; align-items: center; justify-content: center">1</span>
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 5.2H19l-4.2 3.1 1.6 5.2L12 13.4l-4.4 3.1 1.6-5.2L5 8.2h5.2z"></path></svg>
+Fontes
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path></svg>
+Modelos
+</a>
+
+<div style="margin-top: 20px; display: flex; flex-direction: column; gap: 8px; padding: 0 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">ÓRBITAS</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #5FD4E6"></span>Comunicação</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #B49BFF"></span>Projetos</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #7CE3A6"></span>Máquina</span>
+</div>
+
+<div style="flex: 1"></div>
+<div style="padding: 12px; border-radius: 10px; border: 1px solid #121B25; display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF3D1 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 14px rgba(255,190,90,.55)"></span>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 12px; font-weight: 600">Lume</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #8796A8">ORQUESTRADOR · PRONTO</span>
+</div>
+</div>
+</nav>
+<main style="flex: 1; display: flex; min-width: 0">
+<section aria-label="Conversa com Lume" style="flex: 1; min-width: 0; display: flex; flex-direction: column; background-color: #04070C; background-image: radial-gradient(ellipse at 20% 0%, rgba(255,190,90,.06) 0, rgba(255,190,90,0) 40%)">
+<div style="height: 64px; flex-shrink: 0; display: flex; align-items: center; gap: 24px; padding: 0 32px; border-bottom: 1px solid #121B25">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 18px; font-weight: 600">Lançar agente</h1>
+<ol aria-label="Etapas" style="display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; list-style: none"><li style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #E6EDF3"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #5FD4E6"></span>Descrever</li><li aria-hidden="true" style="width: 28px; height: 1px; background: #2A3A4C"></li><li style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #E6EDF3"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #04070C; border: 2px solid #5FD4E6; box-shadow: 0 0 10px rgba(95,212,230,.5)"></span>Ajustar</li><li aria-hidden="true" style="width: 28px; height: 1px; background: #2A3A4C"></li><li style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8796A8"><span aria-hidden="true" style="width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 1px solid #3A4A5C"></span>Lançar</li></ol>
+<div style="flex: 1"></div>
+<a href="orbital.html" style="height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; color: #A9B6C6; text-decoration: none; font-size: 13px">Cancelar <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">esc</span></a>
+</div>
+<div style="flex: 1; min-height: 0; overflow: hidden; padding: 28px 48px; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; justify-content: flex-end">
+<p style="margin: 0; max-width: 520px; padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: #10202B; border: 1px solid #1B3442; font-size: 14px; line-height: 1.5; color: #E6EDF3">Quero um agente que fique de olho no grupo Produção e me avise na hora se alguém falar de atraso, problema ou urgência.</p>
+</div><div style="display: flex; justify-content: flex-end">
+<p style="margin: 0; max-width: 520px; padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: #10202B; border: 1px solid #1B3442; font-size: 14px; line-height: 1.5; color: #E6EDF3">Só o grupo Produção · Notificação + tarefa · Só urgências claras</p>
+</div><div style="display: flex; gap: 12px; align-items: flex-start">
+<span aria-hidden="true" style="width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF6DC 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 14px rgba(255,190,90,.55)"></span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8; color: #FFD27A">LUME</span>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #C9D4E0">Pronto. Escolhi o <strong style="color: #E6EDF3">Claude Haiku</strong>: ele roda a cada mensagem, então precisa ser rápido e barato. Testei com as mensagens dos últimos 7 dias do grupo, e o resultado está ao lado: 2 avisos, 1 mensagem ignorada.</p><div style="display: flex; flex-wrap: wrap; gap: 8px"><button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #C9D4E0; font: 13px Inter, sans-serif; cursor: pointer">Trocar modelo</button><button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #C9D4E0; font: 13px Inter, sans-serif; cursor: pointer">Ajustar o que é urgente</button></div>
+</div>
+</div><div style="display: flex; gap: 12px; align-items: flex-start">
+<span aria-hidden="true" style="width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF6DC 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 14px rgba(255,190,90,.55)"></span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8; color: #FFD27A">LUME</span>
+<p style="margin: 0; font-size: 14px; line-height: 1.55; color: #C9D4E0">Uma sugestão: o <strong style="color: #E6EDF3">Kepler</strong>, seu organizador, já distribui tarefas por projeto. Quer que as tarefas do Draugr passem por ele?</p><div style="display: flex; flex-wrap: wrap; gap: 8px"><button aria-pressed="true" style="height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 17px; border: 1px solid #5FD4E6; background: rgba(95,212,230,.12); color: #E6EDF3; font: 500 13px Inter, sans-serif; cursor: pointer"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="3"><path d="M5 12l5 5 9-10"></path></svg>Conectar ao Kepler</button><button aria-pressed="false" style="height: 34px; display: flex; align-items: center; padding: 0 14px; border-radius: 17px; border: 1px solid #2A3A4C; background: none; color: #C9D4E0; font: 13px Inter, sans-serif; cursor: pointer">Manter separado</button></div>
+</div>
+</div>
+</div>
+<div style="flex-shrink: 0; padding: 16px 32px 24px">
+<div style="display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 8px 0 16px; border-radius: 12px; border: 1px solid #1E2A37; background: #0A1017">
+<label for="cmdL" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Mensagem para Lume</label>
+<input id="cmdL" placeholder="Peça um ajuste ao Lume…" style="flex: 1; background: none; border: none; outline: none; color: #E6EDF3; font: 14px Inter, sans-serif">
+<button aria-label="Falar com Lume" style="width: 36px; height: 36px; border-radius: 50%; border: 1px solid #2A3A4C; background: none; color: #C9D4E0; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+<button aria-label="Enviar" style="width: 36px; height: 36px; border-radius: 50%; border: none; background: #5FD4E6; color: #031317; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+</div>
+</div>
+</section>
+<aside aria-label="Revisão do agente" style="width: 440px; flex-shrink: 0; border-left: 1px solid #121B25; background: #060A10; display: flex; flex-direction: column; gap: 14px">
+<div style="padding: 20px 20px 0; display: flex; align-items: center; gap: 14px">
+<svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44"><defs><radialGradient id="pg2" cx="35%" cy="30%" r="75%"><stop offset="0" stop-color="#FFF4E0"></stop><stop offset=".45" stop-color="#F2B04C"></stop><stop offset="1" stop-color="#7A3D0A"></stop></radialGradient></defs><circle cx="22" cy="22" r="16" fill="url(#pg2)"></circle></svg>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8; color: #5FD4E6">RADAR DE URGÊNCIAS · PRONTO PARA LANÇAR</span>
+<h2 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 20px; font-weight: 600">Draugr</h2>
+</div>
+</div>
+<div style="margin: 0 20px; border-radius: 12px; border: 1px solid #121B25; background: #070C12; overflow: hidden">
+<div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 40px; padding: 0 14px; border-bottom: 1px solid #101821">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">FONTE</span>
+<span style="font-size: 13px; color: #E6EDF3">WhatsApp · Grupo Produção</span>
+<span style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: #5FD4E6"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="2.6"><path d="M5 12l5 5 9-10"></path></svg></span>
+</div><div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 40px; padding: 0 14px; border-bottom: 1px solid #101821">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">GATILHO</span>
+<span style="font-size: 13px; color: #E6EDF3">Cada nova mensagem</span>
+<span style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: #5FD4E6"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="2.6"><path d="M5 12l5 5 9-10"></path></svg></span>
+</div><div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 40px; padding: 0 14px; border-bottom: 1px solid #101821">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">MODELO</span>
+<span style="font-size: 13px; color: #E6EDF3">Claude Haiku</span>
+<span style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: #5FD4E6"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="2.6"><path d="M5 12l5 5 9-10"></path></svg></span>
+</div><div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 40px; padding: 0 14px; border-bottom: 1px solid #101821">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">SAÍDA</span>
+<span style="font-size: 13px; color: #E6EDF3">Notificação + tarefa → Kepler</span>
+<span style="display: flex; align-items: center; gap: 4px; font-size: 11px; color: #5FD4E6"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="2.6"><path d="M5 12l5 5 9-10"></path></svg></span>
+</div>
+</div>
+<div style="padding: 0 20px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">INTERFACE GERADA</span></div>
+<div style="margin: 0 20px; padding: 14px 16px 6px; border-radius: 12px; border: 1px solid #1B3442; background: #07121A; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 8px; padding-bottom: 8px">
+<span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #FFF4E0 0, #F2B04C 45%, #7A3D0A 100%)"></span>
+<span style="font-size: 13px; font-weight: 600">Draugr · Grupo Produção</span>
+<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">TESTE · 7 DIAS</span>
+</div>
+<div style="display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid #101821">
+<span style="flex-shrink: 0; height: 20px; padding: 0 8px; border-radius: 4px; background: #F2B04C; color: #1B1203; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">URGENTE</span>
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+<span style="font-size: 13px; line-height: 1.4; color: #E6EDF3">“A impressora 2 parou de novo, vamos atrasar o lote.”</span>
+<span style="font-size: 11px; color: #8796A8">Thiago · ter 15:12 · virou tarefa</span>
+</div>
+</div>
+<div style="display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid #101821">
+<span style="flex-shrink: 0; height: 20px; padding: 0 8px; border-radius: 4px; background: #5FD4E6; color: #031317; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">ATENÇÃO</span>
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+<span style="font-size: 13px; line-height: 1.4; color: #E6EDF3">“Cliente cobrando o pedido 1043.”</span>
+<span style="font-size: 11px; color: #8796A8">Ana · qui 10:40 · virou tarefa</span>
+</div>
+</div>
+<div style="display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid #101821">
+<span style="flex-shrink: 0; height: 20px; padding: 0 8px; border-radius: 4px; background: #16212C; color: #A9B6C6; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">IGNORADO</span>
+<div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+<span style="font-size: 13px; line-height: 1.4; color: #8796A8">“Atrasei 5 min pro almoço kkk”</span>
+<span style="font-size: 11px; color: #8796A8">Bruno · sex 12:05 · não é urgência</span>
+</div>
+</div>
+</div>
+<div style="margin: 0 20px; display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">PERMISSÕES</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #C9D4E0"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="2.6"><path d="M5 12l5 5 9-10"></path></svg>Ler mensagens do grupo Produção</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #C9D4E0"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="2.6"><path d="M5 12l5 5 9-10"></path></svg>Criar tarefas e notificações</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #A9B6C6"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8796A8" stroke-width="2.4"><path d="M6 6l12 12M18 6 6 18"></path></svg>Enviar mensagens ou ler outras conversas</span>
+</div>
+<div style="flex: 1"></div>
+<div style="padding: 16px 20px; display: flex; align-items: center; gap: 10px; border-top: 1px solid #121B25">
+<button style="height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #E6EDF3; font: 500 13px Inter, sans-serif; cursor: pointer">Testar de novo</button>
+<div style="flex: 1"></div>
+<a href="lancar-3.html" style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 18px; border-radius: 8px; background: #5FD4E6; color: #031317; text-decoration: none; font-weight: 600; font-size: 14px">Lançar em órbita <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px">⌘↵</span></a>
+</div>
+</aside>
+</main>
+</div>
+</div>
+</div>
+
+</body>
+</html>

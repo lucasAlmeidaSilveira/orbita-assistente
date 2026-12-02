@@ -1,0 +1,21 @@
+# Fase 6 — Acabamento
+
+## Objetivo
+Acesso rápido, notificações, limites de gasto e acessibilidade revisada.
+
+## Escopo
+1. Painel de comando em `NSPanel` com atalho global ⌥Espaço, falando com o Lume.
+2. `MenuBarExtra` com estado do Lume, agentes ativos e fila "Aguardando você".
+3. Notificações acionáveis (Aprovar / Recusar) para `ApprovalRequest` e alertas urgentes.
+4. Orçamento por agente (tokens/dia, chamadas/minuto) com eclipse automático e aviso.
+5. Revisão de VoiceOver, navegação por teclado no grafo e Reduce Motion em todas as telas.
+6. Transcrição local de áudio (Speech ou WhisperKit) ligada ao toggle da configuração do Proxima.
+
+## Critérios de aceite
+- ⌥Espaço abre o painel de qualquer app; Esc fecha.
+- Aprovar pela notificação tem o mesmo efeito que no app.
+- Agente que estoura o orçamento entra em eclipse e aparece no log com o motivo.
+- Todas as telas navegáveis só pelo teclado; VoiceOver lê planetas e estados.
+
+## Prompt sugerido
+> Leia `docs/phases/fase-6.md` e planeje em `docs/phases/fase-6-plano.md`. Depois use o subagente spec-reviewer para revisar o app inteiro contra as fases 1 a 6.

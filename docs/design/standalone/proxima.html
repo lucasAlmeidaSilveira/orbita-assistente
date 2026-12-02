@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<!-- Versão standalone gerada a partir de ../source/Proxima.dc.html (accent = #5FD4E6). Abre em qualquer navegador. -->
+<meta charset="utf-8">
+<title>Proxima · configuração do Escuta WhatsApp</title>
+
+</head>
+<body>
+<div class="x-dc">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#020407}
+a{color:#5FD4E6}a:hover{color:#9BE7F2}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes corona{0%,100%{opacity:.55;transform:scale(1)}50%{opacity:.9;transform:scale(1.06)}}
+@keyframes flare{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes travel{from{stroke-dashoffset:0}to{stroke-dashoffset:-40}}
+.reticle{animation:spin 18s linear infinite;transform-origin:50% 50%}
+.corona{animation:corona 4s ease-in-out infinite;transform-origin:50% 50%}
+.flare{animation:flare 1.8s ease-in-out infinite}
+.beam{animation:travel 1.6s linear infinite}
+@media (prefers-reduced-motion: reduce){.reticle,.corona,.flare,.beam{animation:none}}
+</style>
+
+<div style="width: 1440px; height: 2040px; box-sizing: border-box; background: #04070C; color: #E6EDF3; font-family: Inter, -apple-system, system-ui, sans-serif; display: flex; flex-direction: column; overflow: hidden; border: 1px solid #1A2430; border-radius: 12px">
+
+<header style="height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 16px; padding: 0 16px; border-bottom: 1px solid #121B25; background: #060A10">
+<div aria-hidden="true" style="display: flex; gap: 8px">
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #FF5F57"></span>
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #FEBC2E"></span>
+<span style="width: 12px; height: 12px; border-radius: 50%; background: #28C840"></span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; margin-left: 12px">
+<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"></ellipse><circle cx="11" cy="11" r="4" fill="#FFD27A"></circle><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"></circle></svg>
+<span style="font-family: 'Space Grotesk', Inter, sans-serif; font-weight: 700; font-size: 16px; letter-spacing: .01em">Órbita</span>
+</div>
+<span style="font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: #8796A8; letter-spacing: .08em">LUME ONLINE · 4 EM ÓRBITA · 1 EM ECLIPSE</span>
+<div style="flex: 1"></div>
+<button style="height: 32px; min-width: 260px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017; color: #8796A8; font: 13px Inter, sans-serif; cursor: pointer">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+<span style="flex: 1; text-align: left">Buscar ou comandar</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px">⌘K</span>
+</button>
+<a href="lancar-1.html" style="text-decoration: none; height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 8px; border: none; background: #5FD4E6; color: #031317; font: 600 13px Inter, sans-serif; cursor: pointer">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14"></path></svg>
+Lançar agente
+</a>
+</header>
+<div style="flex: 1; display: flex; min-height: 0">
+<nav aria-label="Navegação" style="width: 220px; flex-shrink: 0; padding: 16px 12px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid #121B25; background: #05090E">
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; background: #0E1822; color: #E6EDF3; text-decoration: none; font-size: 13px; font-weight: 500">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5FD4E6" stroke-width="1.6"><ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-20 12 12)"></ellipse><circle cx="12" cy="12" r="3.5" fill="#5FD4E6"></circle></svg>
+Sistema
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 11l2 2 4-4"></path><rect x="4" y="4" width="16" height="16" rx="3"></rect></svg>
+Tarefas
+<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #8796A8">12</span>
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"></path></svg>
+Aguardando você
+<span style="margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; box-sizing: border-box; border-radius: 9px; background: #F2B04C; color: #1B1203; font: 600 11px Inter, sans-serif; display: flex; align-items: center; justify-content: center">1</span>
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 5.2H19l-4.2 3.1 1.6 5.2L12 13.4l-4.4 3.1 1.6-5.2L5 8.2h5.2z"></path></svg>
+Fontes
+</a>
+<a href="#" style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 8px; color: #A9B6C6; text-decoration: none; font-size: 13px">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"></rect><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"></path></svg>
+Modelos
+</a>
+
+<div style="margin-top: 20px; display: flex; flex-direction: column; gap: 8px; padding: 0 12px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">ÓRBITAS</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #5FD4E6"></span>Comunicação</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #B49BFF"></span>Projetos</span>
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C9D4E0"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #7CE3A6"></span>Máquina</span>
+</div>
+
+<div style="flex: 1"></div>
+<div style="padding: 12px; border-radius: 10px; border: 1px solid #121B25; display: flex; align-items: center; gap: 10px">
+<span aria-hidden="true" style="width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF3D1 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 14px rgba(255,190,90,.55)"></span>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 12px; font-weight: 600">Lume</span>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: #8796A8">ORQUESTRADOR · PRONTO</span>
+</div>
+</div>
+</nav>
+<main style="flex: 1; display: flex; min-width: 0">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; padding: 20px 32px 0; border-bottom: 1px solid #121B25">
+<a href="orbital.html" style="display: flex; align-items: center; gap: 6px; font-size: 12px; text-decoration: none; color: #A9B6C6"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 6l-6 6 6 6"></path></svg>Sistema</a>
+<div style="display: flex; align-items: center; gap: 16px">
+<span aria-hidden="true" style="width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #DFFBFF 0, #5FD4E6 45%, #0E5866 100%); box-shadow: 0 0 22px rgba(95,212,230,.45)"></span>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; font-weight: 600">Proxima</h1>
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; letter-spacing: .08em; color: #5FD4E6">ESCUTA WHATSAPP · ÓRBITA COMUNICAÇÃO · CLAUDE SONNET</span>
+</div>
+<span style="font-size: 13px; color: #A9B6C6">Em órbita</span>
+<button aria-label="Proxima em órbita (ativo)" aria-pressed="true" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: none; background: #5FD4E6; position: relative; cursor: pointer"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #04070C"></span></button>
+</div>
+<nav aria-label="Seções" style="display: flex; gap: 24px">
+<a href="#conexao" style="padding: 10px 0; border-bottom: 2px solid #5FD4E6; color: #E6EDF3; text-decoration: none; font-size: 13px; font-weight: 500">Conexão</a>
+<a href="#quem" style="padding: 10px 0; color: #A9B6C6; text-decoration: none; font-size: 13px">Quem escutar</a>
+<a href="#projetos" style="padding: 10px 0; color: #A9B6C6; text-decoration: none; font-size: 13px">Projetos</a>
+<a href="#regras" style="padding: 10px 0; color: #A9B6C6; text-decoration: none; font-size: 13px">O que vira tarefa</a>
+<a href="#privacidade" style="padding: 10px 0; color: #A9B6C6; text-decoration: none; font-size: 13px">Privacidade</a>
+<a href="#" style="padding: 10px 0; color: #A9B6C6; text-decoration: none; font-size: 13px">Log de decisões</a>
+</nav>
+</div>
+<div style="padding: 24px 32px; display: flex; flex-direction: column; gap: 16px">
+<section id="conexao" aria-labelledby="conexao-t" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 14px; border: 1px solid #121B25; background: #070C12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 id="conexao-t" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">Conexão</h2>
+<p style="margin: 0; font-size: 13px; color: #A9B6C6; line-height: 1.45">Como o Proxima lê o seu WhatsApp.</p>
+</div>
+<div style="display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 12px; background: #0A1017; border: 1px solid #16212C">
+<span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #7CE3A6; box-shadow: 0 0 8px rgba(124,227,166,.6)"></span>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 500">Conectado como dispositivo vinculado</span>
+<span style="font-size: 12px; color: #8796A8">+55 11 •••• ••42 · somente leitura · sincronizado há 12 s</span>
+</div>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #E6EDF3; font: 500 12px Inter, sans-serif; cursor: pointer">Reconectar</button>
+<button style="height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #E6EDF3; font: 500 12px Inter, sans-serif; cursor: pointer">Desconectar</button>
+</div>
+<p style="margin: 0; display: flex; gap: 8px; font-size: 12px; color: #C9A766; line-height: 1.45"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink: 0; margin-top: 1px"><path d="M12 3 2 21h20z"></path><path d="M12 10v5M12 18v.5"></path></svg>Conexão não oficial. Proxima nunca envia mensagens, mas o WhatsApp pode restringir números que usam clientes de terceiros.</p>
+</section>
+<section id="quem" aria-labelledby="quem-t" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 14px; border: 1px solid #121B25; background: #070C12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 id="quem-t" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">Quem escutar</h2>
+<p style="margin: 0; font-size: 13px; color: #A9B6C6; line-height: 1.45">Só as conversas ligadas aqui são analisadas. Em grupos, escolha se ouve todos ou só algumas pessoas.</p>
+</div>
+<div style="display: flex; align-items: center; gap: 12px">
+<div role="group" aria-label="Filtrar lista" style="display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #0A1017; border: 1px solid #1E2A37">
+<button aria-pressed="true" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: #15212D; color: #E6EDF3; font: 500 12px Inter, sans-serif; cursor: pointer">Escutando · 4</button>
+<button aria-pressed="false" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: none; color: #8796A8; font: 500 12px Inter, sans-serif; cursor: pointer">Pessoas</button>
+<button aria-pressed="false" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: none; color: #8796A8; font: 500 12px Inter, sans-serif; cursor: pointer">Grupos</button>
+<button aria-pressed="false" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: none; color: #8796A8; font: 500 12px Inter, sans-serif; cursor: pointer">Bloqueados</button>
+</div>
+<div style="flex: 1; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 8px; border: 1px solid #1E2A37; background: #0A1017">
+<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8796A8" stroke-width="2"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+<label for="buscaContato" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Buscar contato ou grupo</label>
+<input id="buscaContato" placeholder="Buscar contato ou grupo" style="flex: 1; background: none; border: none; outline: none; color: #E6EDF3; font: 13px Inter, sans-serif">
+</div>
+</div><div style="display: flex; flex-direction: column"><div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 4px; border-top: 1px solid #101821">
+<span aria-hidden="true" style="width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; background: #5FD4E6; color: #04070C; font: 600 13px Inter, sans-serif; display: flex; align-items: center; justify-content: center">A</span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 500; color: #E6EDF3">Ana</span>
+<span style="font-size: 12px; color: #8796A8">Pessoa · última mensagem 09:12</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px"><span style="height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid #3D3366; color: #C9B8FF; font-size: 12px; display: flex; align-items: center; white-space: nowrap">Loja</span><button aria-label="Escutar Ana" aria-pressed="true" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: none; background: #5FD4E6; position: relative; cursor: pointer"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #04070C"></span></button></div>
+</div><div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 4px; border-top: 1px solid #101821">
+<span aria-hidden="true" style="width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; background: #7CE3A6; color: #04070C; font: 600 13px Inter, sans-serif; display: flex; align-items: center; justify-content: center">GP</span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 500; color: #E6EDF3">Grupo Produção</span>
+<span style="font-size: 12px; color: #8796A8">Grupo · 14 pessoas · ouvir:</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px"><button style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid #1E2A37; background: #0A1017; color: #C9D4E0; font: 12px Inter, sans-serif; cursor: pointer; white-space: nowrap">Só Thiago e Ana<svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9l6 6 6-6"></path></svg></button><button aria-label="Escutar Grupo Produção" aria-pressed="true" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: none; background: #5FD4E6; position: relative; cursor: pointer"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #04070C"></span></button></div>
+</div><div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 4px; border-top: 1px solid #101821">
+<span aria-hidden="true" style="width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; background: #B49BFF; color: #04070C; font: 600 13px Inter, sans-serif; display: flex; align-items: center; justify-content: center">VIP</span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 500; color: #E6EDF3">Clientes VIP</span>
+<span style="font-size: 12px; color: #8796A8">Grupo · 31 pessoas · ouvir:</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px"><button style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid #1E2A37; background: #0A1017; color: #C9D4E0; font: 12px Inter, sans-serif; cursor: pointer; white-space: nowrap">Tudo<svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9l6 6 6-6"></path></svg></button><span style="height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid #3D3366; color: #C9B8FF; font-size: 12px; display: flex; align-items: center; white-space: nowrap">Loja</span><button aria-label="Escutar Clientes VIP" aria-pressed="true" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: none; background: #5FD4E6; position: relative; cursor: pointer"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #04070C"></span></button></div>
+</div><div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 4px; border-top: 1px solid #101821">
+<span aria-hidden="true" style="width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; background: #FFD27A; color: #04070C; font: 600 13px Inter, sans-serif; display: flex; align-items: center; justify-content: center">T</span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 500; color: #E6EDF3">Thiago</span>
+<span style="font-size: 12px; color: #8796A8">Pessoa · última mensagem 13:40</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px"><span style="height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid #3D3366; color: #C9B8FF; font-size: 12px; display: flex; align-items: center; white-space: nowrap">Site novo</span><button aria-label="Escutar Thiago" aria-pressed="true" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: none; background: #5FD4E6; position: relative; cursor: pointer"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #04070C"></span></button></div>
+</div><div style="display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 4px; border-top: 1px solid #101821">
+<span aria-hidden="true" style="width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; background: #3A4A5C; color: #04070C; font: 600 13px Inter, sans-serif; display: flex; align-items: center; justify-content: center">F</span>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 14px; font-weight: 500; color: #A9B6C6">Família</span>
+<span style="font-size: 12px; color: #8796A8">Grupo · bloqueado por você</span>
+</div>
+<div style="display: flex; align-items: center; gap: 10px"><span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #8796A8"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>Nunca ler</span></div>
+</div></div><div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px dashed #5C4518; background: #120F09">
+<span aria-hidden="true" style="width: 22px; height: 22px; flex-shrink: 0; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF6DC 0, #FFD27A 40%, #F29B38 100%); box-shadow: 0 0 10px rgba(255,190,90,.5)"></span>
+<span style="flex: 1; font-size: 13px; color: #E6EDF3; line-height: 1.4"><strong style="font-weight: 600; color: #FFD27A">Lume sugere:</strong> Carlos (fornecedor) mandou 3 pedidos com prazo esta semana. Escutar também?</span>
+<button style="height: 30px; padding: 0 12px; border-radius: 8px; border: none; background: #F2B04C; color: #1B1203; font: 600 12px Inter, sans-serif; cursor: pointer">Escutar Carlos</button>
+<button style="height: 30px; padding: 0 10px; border-radius: 8px; border: none; background: none; color: #A9B6C6; font: 12px Inter, sans-serif; cursor: pointer">Ignorar</button>
+</div>
+</section>
+<section id="projetos" aria-labelledby="projetos-t" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 14px; border: 1px solid #121B25; background: #070C12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 id="projetos-t" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">Projetos</h2>
+<p style="margin: 0; font-size: 13px; color: #A9B6C6; line-height: 1.45">Proxima classifica cada tarefa no projeto certo pelas pessoas e pelos sinais da conversa.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid #2A2350; background: #0B0A16">
+<div style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #B49BFF"></span><span style="font-size: 14px; font-weight: 600">Loja</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">PESSOAS</span><span style="font-size: 12px; color: #C9D4E0">Ana, Clientes VIP</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">SINAIS</span><span style="font-size: 12px; color: #C9D4E0">pedido, orçamento, arte, entrega</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; border: 1px solid #2A2350; background: #0B0A16">
+<div style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: #B49BFF"></span><span style="font-size: 14px; font-weight: 600">Site novo</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">PESSOAS</span><span style="font-size: 12px; color: #C9D4E0">Thiago</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">SINAIS</span><span style="font-size: 12px; color: #C9D4E0">deploy, layout, staging, bug</span></div>
+</div>
+<button style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 120px; border-radius: 12px; border: 1px dashed #3A4A5C; background: none; color: #5FD4E6; font: 500 13px Inter, sans-serif; cursor: pointer"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"></path></svg>Novo projeto</button>
+</div>
+<span style="font-size: 12px; color: #8796A8">Mensagens que não combinam com nenhum projeto viram tarefa na <strong style="color: #C9D4E0; font-weight: 500">Caixa geral</strong>.</span>
+</section>
+<section id="regras" aria-labelledby="regras-t" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 14px; border: 1px solid #121B25; background: #070C12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 id="regras-t" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">O que vira tarefa</h2>
+<p style="margin: 0; font-size: 13px; color: #A9B6C6; line-height: 1.45">Regras em linguagem natural. O Lume interpreta e você pode corrigir a qualquer momento.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8; color: #5FD4E6">CRIAR TAREFA QUANDO</span>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #0A1017">
+<span style="flex: 1; font-size: 13px; color: #E6EDF3">Alguém me pede algo diretamente</span>
+<button aria-label="Editar regra" style="width: 28px; height: 28px; border-radius: 6px; border: none; background: none; color: #8796A8; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #0A1017">
+<span style="flex: 1; font-size: 13px; color: #E6EDF3">Há um prazo ou data combinada</span>
+<button aria-label="Editar regra" style="width: 28px; height: 28px; border-radius: 6px; border: none; background: none; color: #8796A8; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #0A1017">
+<span style="flex: 1; font-size: 13px; color: #E6EDF3">Marcam reunião ou ligação comigo</span>
+<button aria-label="Editar regra" style="width: 28px; height: 28px; border-radius: 6px; border: none; background: none; color: #8796A8; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">IGNORAR QUANDO</span>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #0A1017">
+<span style="flex: 1; font-size: 13px; color: #A9B6C6">Conversa casual, bom dia, memes</span>
+<button aria-label="Editar regra" style="width: 28px; height: 28px; border-radius: 6px; border: none; background: none; color: #8796A8; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #0A1017">
+<span style="flex: 1; font-size: 13px; color: #A9B6C6">O pedido é para outra pessoa</span>
+<button aria-label="Editar regra" style="width: 28px; height: 28px; border-radius: 6px; border: none; background: none; color: #8796A8; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #0A1017">
+<span style="flex: 1; font-size: 13px; color: #A9B6C6">Já existe uma tarefa igual aberta</span>
+<button aria-label="Editar regra" style="width: 28px; height: 28px; border-radius: 6px; border: none; background: none; color: #8796A8; display: flex; align-items: center; justify-content: center; cursor: pointer"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg></button>
+</div>
+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 8px 0 14px; border-radius: 10px; border: 1px solid #1E2A37; background: #0A1017">
+<label for="novaRegra" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Nova regra</label>
+<input id="novaRegra" placeholder="Nova regra em linguagem natural, ex.: “áudios do Thiago sempre viram tarefa”" style="flex: 1; background: none; border: none; outline: none; color: #E6EDF3; font: 13px Inter, sans-serif">
+<button style="height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid #2A3A4C; background: none; color: #E6EDF3; font: 500 12px Inter, sans-serif; cursor: pointer">Adicionar</button>
+</div>
+<div style="display: flex; align-items: center; gap: 16px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8">SENSIBILIDADE</span>
+<div role="group" aria-label="Sensibilidade" style="display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #0A1017; border: 1px solid #1E2A37">
+<button aria-pressed="false" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: none; color: #8796A8; font: 500 12px Inter, sans-serif; cursor: pointer">Conservador</button>
+<button aria-pressed="true" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: #15212D; color: #E6EDF3; font: 600 12px Inter, sans-serif; cursor: pointer">Equilibrado</button>
+<button aria-pressed="false" style="height: 28px; padding: 0 12px; border-radius: 6px; border: none; background: none; color: #8796A8; font: 500 12px Inter, sans-serif; cursor: pointer">Atento</button>
+</div>
+<span style="font-size: 12px; color: #8796A8">Na dúvida, pergunta antes de criar.</span>
+</div>
+</section>
+<section id="privacidade" aria-labelledby="privacidade-t" style="display: flex; flex-direction: column; gap: 14px; padding: 20px; border-radius: 14px; border: 1px solid #121B25; background: #070C12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 id="privacidade-t" style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">Privacidade</h2>
+</div>
+<div style="display: flex; flex-direction: column"><div style="display: flex; align-items: center; gap: 14px; min-height: 52px; border-top: 1px solid #101821">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px">Pré-filtrar no Mac</span><span style="font-size: 12px; color: #8796A8">Mensagens de quem você não escuta nunca saem do seu computador</span></div>
+<button aria-label="Pré-filtrar no Mac" aria-pressed="true" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: none; background: #5FD4E6; position: relative; cursor: pointer"><span style="position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #04070C"></span></button>
+</div><div style="display: flex; align-items: center; gap: 14px; min-height: 52px; border-top: 1px solid #101821">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px">Guardar mensagens lidas</span><span style="font-size: 12px; color: #8796A8">Usado para contexto e para o log de decisões</span></div>
+<button style="height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 6px; border: 1px solid #1E2A37; background: #0A1017; color: #C9D4E0; font: 12px Inter, sans-serif; cursor: pointer; white-space: nowrap">7 dias<svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 9l6 6 6-6"></path></svg></button>
+</div><div style="display: flex; align-items: center; gap: 14px; min-height: 52px; border-top: 1px solid #101821">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px">Transcrever áudios</span><span style="font-size: 12px; color: #8796A8">Áudios das pessoas escutadas viram texto antes da análise</span></div>
+<button aria-label="Transcrever áudios" aria-pressed="false" style="width: 40px; height: 24px; flex-shrink: 0; border-radius: 12px; border: 1px solid #2A3A4C; background: #0A1017; position: relative; cursor: pointer"><span style="position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #5B6B7E"></span></button>
+</div></div>
+</section>
+</div>
+</div>
+<aside aria-label="Prévia ao vivo" style="width: 400px; flex-shrink: 0; border-left: 1px solid #121B25; background: #060A10; display: flex; flex-direction: column">
+<div style="padding: 20px 20px 12px; display: flex; flex-direction: column; gap: 4px">
+<span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .12em; color: #8796A8; color: #5FD4E6">PRÉVIA AO VIVO</span>
+<h2 style="margin: 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; font-weight: 600">Mensagens de hoje com as regras atuais</h2>
+<span style="font-size: 12px; color: #8796A8">Mude qualquer regra ao lado e veja a decisão mudar aqui.</span>
+</div>
+<div style="padding: 0 20px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #0A1017; border: 1px solid #121B25">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8796A8"><span style="color: #C9D4E0; font-weight: 500">Ana</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace">09:12</span></div>
+<span style="font-size: 13px; line-height: 1.45; color: #E6EDF3">“Consegue me mandar o orçamento revisado até amanhã?”</span>
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span style="height: 20px; padding: 0 8px; border-radius: 4px; background: #5FD4E6; color: #031317; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">TAREFA</span>
+<span style="font-size: 12px; color: #A9B6C6">Loja · “Enviar orçamento revisado” · amanhã</span>
+</div>
+</div><div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #0A1017; border: 1px solid #121B25">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8796A8"><span style="color: #C9D4E0; font-weight: 500">Thiago</span> · Grupo Produção<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace">10:03</span></div>
+<span style="font-size: 13px; line-height: 1.45; color: #A9B6C6">“Bom dia pessoal!”</span>
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span style="height: 20px; padding: 0 8px; border-radius: 4px; background: #16212C; color: #A9B6C6; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">IGNORADA</span>
+<span style="font-size: 12px; color: #A9B6C6">conversa casual</span>
+</div>
+</div><div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #0A1017; border: 1px solid #121B25">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8796A8"><span style="color: #C9D4E0; font-weight: 500">Marina</span> · Clientes VIP<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace">11:20</span></div>
+<span style="font-size: 13px; line-height: 1.45; color: #E6EDF3">“O pedido 1043 ainda não chegou, consegue verificar?”</span>
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span style="height: 20px; padding: 0 8px; border-radius: 4px; background: #5FD4E6; color: #031317; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">TAREFA</span>
+<span style="font-size: 12px; color: #A9B6C6">Loja · “Verificar entrega do pedido 1043”</span>
+</div>
+</div><div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #0A1017; border: 1px solid #121B25">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8796A8"><span style="color: #C9D4E0; font-weight: 500">Thiago</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace">13:40</span></div>
+<span style="font-size: 13px; line-height: 1.45; color: #E6EDF3">“Subi o layout novo no staging, dá uma olhada quando puder”</span>
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span style="height: 20px; padding: 0 8px; border-radius: 4px; background: #5FD4E6; color: #031317; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">TAREFA</span>
+<span style="font-size: 12px; color: #A9B6C6">Site novo · “Revisar layout no staging”</span>
+</div>
+</div><div style="display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; background: #0A1017; border: 1px solid #121B25">
+<div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #8796A8"><span style="color: #C9D4E0; font-weight: 500">Bruno</span> · Grupo Produção<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace">14:05</span></div>
+<span style="font-size: 13px; line-height: 1.45; color: #A9B6C6">“Ana, separa as caixas pro envio de amanhã?”</span>
+<div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+<span style="height: 20px; padding: 0 8px; border-radius: 4px; background: #16212C; color: #A9B6C6; font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .06em; display: flex; align-items: center">IGNORADA</span>
+<span style="font-size: 12px; color: #A9B6C6">pedido para outra pessoa</span>
+</div>
+</div>
+</div>
+<div style="padding: 16px 20px; border-top: 1px solid #121B25; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; justify-content: space-between; font-size: 13px"><span style="color: #A9B6C6">Hoje</span><span><strong style="color: #5FD4E6; font-weight: 600">3 tarefas</strong> <span style="color: #8796A8">· 2 ignoradas</span></span></div>
+<div style="display: flex; align-items: center; gap: 10px">
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #F2B04C"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: #F2B04C"></span>2 alterações</span>
+<div style="flex: 1"></div>
+<button style="height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid #2A3A4C; background: none; color: #E6EDF3; font: 500 13px Inter, sans-serif; cursor: pointer">Descartar</button>
+<button style="height: 36px; padding: 0 16px; border-radius: 8px; border: none; background: #5FD4E6; color: #031317; font: 600 13px Inter, sans-serif; cursor: pointer">Salvar</button>
+</div>
+</div>
+</aside>
+</main>
+</div>
+</div>
+</div>
+
+</body>
+</html>
