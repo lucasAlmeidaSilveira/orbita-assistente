@@ -6,7 +6,7 @@ import OrbitaProviders
 import OrbitaRuntime
 import OrbitaStore
 
-/// Processo em segundo plano do Órbita. O launchd sobe sob demanda quando o app conecta no
+/// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
 /// serviço Mach; é o único que abre o banco, chama os provedores e toca no Keychain.
 @main
 enum OrbitaHelper {
