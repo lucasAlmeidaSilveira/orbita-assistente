@@ -85,6 +85,39 @@ public struct OrbitaToggle: View {
     }
 }
 
+/// Campo de texto sem moldura, com o exemplo em cinza. No macOS o exemplo de um `TextField`
+/// simples herda a cor do texto e fica tão forte quanto o que foi digitado; aqui ele é desenhado à parte.
+public struct PromptField: View {
+    private let label: String
+    @Binding private var text: String
+    private let prompt: String
+    private let font: Font
+
+    public init(_ label: String, text: Binding<String>, prompt: String, font: Font = Tokens.Fonts.body) {
+        self.label = label
+        self._text = text
+        self.prompt = prompt
+        self.font = font
+    }
+
+    public var body: some View {
+        ZStack(alignment: .leading) {
+            if text.isEmpty {
+                Text(prompt)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            TextField("", text: $text)
+                .textFieldStyle(.plain)
+                .foregroundStyle(Tokens.Colors.textPrimary)
+                .accessibilityLabel(label)
+        }
+        .font(font)
+    }
+}
+
 /// Controle segmentado do design: trilho escuro, segmento ativo mais claro.
 public struct SegmentedControl<Value: Hashable>: View {
     public struct Option: Identifiable {
@@ -123,6 +156,7 @@ public struct SegmentedControl<Value: Hashable>: View {
                     Text(option.title)
                         .font(isSelected && fillsWidth ? Tokens.Fonts.captionSemibold : Tokens.Fonts.captionMedium)
                         .foregroundStyle(isSelected ? Tokens.Colors.textPrimary : Tokens.Colors.textMuted)
+                        .lineLimit(1)
                         .padding(.horizontal, Tokens.Space.s12)
                         .frame(maxWidth: fillsWidth ? .infinity : nil)
                         .frame(height: fillsWidth ? Tokens.Size.segment : Tokens.Size.segmentCompact)
@@ -141,6 +175,8 @@ public struct SegmentedControl<Value: Hashable>: View {
         .padding(Tokens.Space.s3)
         .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+        // Compacto, o controle não cede largura ao vizinho: os títulos não podem ser cortados.
+        .fixedSize(horizontal: !fillsWidth, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }

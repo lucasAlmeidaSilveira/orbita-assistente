@@ -37,6 +37,37 @@ public enum Tokens {
         public static let danger = Color(hex: 0xFF9B8A)
         public static let dangerBorder = Color(hex: 0x4A2A2A)
 
+        public static let success = Color(hex: 0x7CE3A6)
+        public static let onSuccess = Color(hex: 0x06170D)
+        /// Aviso discreto em texto corrido ("Conexão não oficial…").
+        public static let warningText = Color(hex: 0xC9A766)
+        /// Fundo do cartão tracejado âmbar (regra proposta).
+        public static let attentionCard = Color(hex: 0x120F09)
+        public static let lumeTitle = Color(hex: 0xFFD27A)
+
+        // Listas e cartões das telas de configuração, tarefas e log
+        public static let rowDivider = Color(hex: 0x101821)
+        public static let cardBorder = Color(hex: 0x16212C)
+        public static let rowSelected = Color(hex: 0x0B1820)
+        public static let contextHighlight = Color(hex: 0x10202B)
+        public static let correctionBorder = Color(hex: 0x1B3442)
+        public static let correctionBg = Color(hex: 0x07121A)
+        public static let projectBorder = Color(hex: 0x2A2350)
+        public static let projectBg = Color(hex: 0x0B0A16)
+        public static let projectChipBorder = Color(hex: 0x3D3366)
+        public static let projectChipText = Color(hex: 0xC9B8FF)
+        public static let codeTagBorder = Color(hex: 0x2A4A55)
+        public static let codeTagText = Color(hex: 0x8FE3EF)
+
+        // Etiquetas de veredito
+        public static let tagQuiet = Color(hex: 0x16212C)
+        public static let tagNotice = Color(hex: 0x8FE3EF)
+        public static let tagAskBg = Color(hex: 0x2A2010)
+        public static let tagCorrectedBg = Color(hex: 0x1E1838)
+
+        /// Avatares de contato, em rodízio.
+        public static let avatars: [Color] = [Color(hex: 0x5FD4E6), Color(hex: 0x7CE3A6), Color(hex: 0xB49BFF), Color(hex: 0xFFD27A)]
+
         // Órbitas
         public static let orbitComunicacao = Color(hex: 0x5FD4E6)
         public static let orbitProjetos = Color(hex: 0xB49BFF)
@@ -85,6 +116,10 @@ public enum Tokens {
         }
         /// Nome do agente no topo do inspetor.
         public static let inspectorName = Font.custom(grotesk, fixedSize: 21).weight(.semibold)
+        /// Nome do planeta na tela de configuração.
+        public static let configName = Font.custom(grotesk, fixedSize: 26).weight(.semibold)
+        /// Título dos cartões de seção e da prévia ao vivo.
+        public static let sectionTitle = Font.custom(grotesk, fixedSize: 17).weight(.semibold)
         /// Texto dos botões preenchidos.
         public static let button = Font.system(size: 13, weight: .semibold)
         /// Ícones (SF Symbols).
@@ -100,6 +135,13 @@ public enum Tokens {
         public static let captionMedium = Font.system(size: 12, weight: .medium)
         public static let captionSemibold = Font.system(size: 12, weight: .semibold)
         public static let badge = Font.system(size: 11, weight: .semibold)
+        /// Segunda linha das listas, metadados.
+        public static let small = Font.system(size: 11)
+        public static let smallMedium = Font.system(size: 11, weight: .medium)
+        public static let bodyLargeMedium = Font.system(size: 14, weight: .medium)
+        public static let bodyLargeSemibold = Font.system(size: 14, weight: .semibold)
+        public static let avatar = Font.system(size: 13, weight: .semibold)
+        public static let avatarSmall = Font.system(size: 11, weight: .semibold)
         /// Labels de seção e estados ("● EM ÓRBITA"). Sempre em CAIXA ALTA.
         public static let hudLabel = Font.custom(mono, fixedSize: 10)
         /// Nomes das órbitas sobre os anéis.
@@ -119,6 +161,8 @@ public enum Tokens {
         public static let status: CGFloat = 0.88
         /// 0.06em: estado dos planetas no grafo.
         public static let planet: CGFloat = 0.6
+        /// 0.05em: etiquetas de veredito.
+        public static let tag: CGFloat = 0.5
         /// Nomes das órbitas nos anéis.
         public static let ring: CGFloat = 1.5
         /// 0.01em: marca "Órbita".
@@ -148,6 +192,9 @@ public enum Tokens {
         public static let control: CGFloat = 8
         public static let card: CGFloat = 10
         public static let panel: CGFloat = 12
+        /// Cartões de seção das telas de configuração.
+        public static let section: CGFloat = 14
+        public static let checkbox: CGFloat = 5
     }
 
     public enum Size {
@@ -176,6 +223,46 @@ public enum Tokens {
         public static let readingColumn: CGFloat = 640
         public static let commandBar: CGFloat = 52
         public static let approvalCard: CGFloat = 320
+
+        // Configuração do agente, tarefas e log
+        public static let planetConfig: CGFloat = 52
+        public static let planetDetail: CGFloat = 32
+        public static let previewAside: CGFloat = 400
+        public static let logAside: CGFloat = 480
+        public static let taskList: CGFloat = 340
+        /// Campo de busca das listas.
+        public static let field: CGFloat = 34
+        public static let fieldSmall: CGFloat = 30
+        public static let avatar: CGFloat = 36
+        public static let avatarSmall: CGFloat = 24
+        public static let contactRow: CGFloat = 56
+        public static let ruleRow: CGFloat = 40
+        public static let settingRow: CGFloat = 52
+        public static let ruleField: CGFloat = 44
+        public static let iconButton: CGFloat = 28
+        public static let projectCard: CGFloat = 120
+        public static let verdictTag = CGSize(width: 84, height: 20)
+        public static let codeTag: CGFloat = 18
+        public static let pill: CGFloat = 24
+        public static let choiceChip: CGFloat = 30
+        public static let logRow: CGFloat = 54
+        public static let logTime: CGFloat = 44
+        public static let logAgent: CGFloat = 104
+        public static let logVerdict: CGFloat = 92
+        public static let logConfidence: CGFloat = 64
+        public static let logSearch: CGFloat = 220
+        public static let checkbox: CGFloat = 16
+        public static let stepLine: CGFloat = 24
+        public static let stepIcon: CGFloat = 14
+        public static let ruleEditor: CGFloat = 54
+        public static let statusDot: CGFloat = 10
+        public static let changeDot: CGFloat = 6
+        public static let qrCode: CGFloat = 196
+        public static let popover: CGFloat = 320
+        public static let popoverList: CGFloat = 280
+        public static let sectionTab: CGFloat = 38
+        public static let tabUnderline: CGFloat = 2
+        public static let filterDivider: CGFloat = 20
 
         public static let planetList: CGFloat = 14
         public static let planetGraph: CGFloat = 28
@@ -210,12 +297,16 @@ public enum Tokens {
         /// Um ciclo do feixe percorre 40 pt, como o `stroke-dashoffset` do design.
         public static let beamTravel: CGFloat = 40
         public static let sourceDash: [CGFloat] = [2, 4]
+        public static let cardDash: [CGFloat] = [4, 3]
+        public static let checkbox: CGFloat = 1.5
     }
 
     /// Opacidades com nome: o que está apagado e as linhas do céu.
     public enum Opacity {
         /// Controle que aparece mas ainda não funciona (fases seguintes) ou está desligado.
         public static let disabled: Double = 0.55
+        /// Fundo de item selecionado: a cor de destaque a 12%.
+        public static let selectedFill: Double = 0.12
         public static let ringComunicacao: Double = 0.35
         public static let ringProjetos: Double = 0.28
         public static let ringMaquina: Double = 0.22
