@@ -1,16 +1,18 @@
 # Fase 5 — Sistema completo
 
 ## Objetivo
-Modo Fluxo com trajetórias editáveis, Janssen, widgets declarativos e mais provedores.
+Modo Fluxo com trajetórias editáveis, widgets declarativos e a troca do modelo de cada agente.
+
+Decidido em 02/12/2026 (detalhes em `fase-5-plano.md`): o Janssen e a fonte `system` saem do app, e o `OpenAIProvider` e o `LocalProvider` saem da fase.
 
 ## Ler antes
-`docs/CONTRACTS.md` seções 3 e 6, `docs/AGENTS.md` (Janssen, genérico), `docs/DESIGN.md` (Trajectory, Port, AgentCard), `docs/design/source/Fluxo.dc.html`.
+`docs/CONTRACTS.md` seções 3 e 6, `docs/AGENTS.md` (genérico), `docs/DESIGN.md` (Trajectory, Port, AgentCard), `docs/design/source/Fluxo.dc.html`.
 
 ## Escopo
 1. Modo Fluxo: faixas por órbita, colunas por profundidade (layout em camadas fora da main thread), trajetórias com rótulo e contagem do dia, arrastar de uma saída a uma entrada compatível, inspetor da trajetória (carga, condição, entrega imediata/agrupada, eventos do dia, pausar, remover), auto-organizar.
-2. Fonte `system` (memória, CPU, processos) e agente Janssen (coleta determinística, LLM só para o alerta). A fonte `claude-code` da fase 7 segue este mesmo molde: uma fonte que publica `MetricSample` sem LLM. Não amarre o código da fonte ao Janssen.
+2. Tirar o Janssen (carga inicial, prompt, demonstração) e a fonte `system`. A fase 7 cria a primeira fonte que publica `MetricSample` (a `claude-code`).
 3. `WidgetRenderer` com o catálogo de `CONTRACTS.md` 6 usando Swift Charts.
-4. `OpenAIProvider` e `LocalProvider` (Ollama), escolha por agente na tela Modelos.
+4. Escolha do modelo de cada agente na tela Modelos, entre os do `ModelCatalog`. `OpenAIProvider` e `LocalProvider` ficam fora.
 
 ## Herdado da fase 1
 - O runtime grava `Trajectory.condition` e `Delivery.batched`, mas ainda não os usa: tudo é entregue na hora e a condição não chega ao prompt do destino. Implementar junto com o inspetor da trajetória.
@@ -25,7 +27,8 @@ Modo Fluxo com trajetórias editáveis, Janssen, widgets declarativos e mais pro
 ## Critérios de aceite
 - Conectar e desconectar agentes no Fluxo muda o roteamento real do barramento (teste).
 - Conexão incompatível é recusada com explicação.
-- Janssen alerta só após 5 minutos acima do limite (teste com relógio controlado).
+- Ciclos (A → B → A) são recusados com o caminho na explicação.
+- O Janssen nativo sai do banco instalado e as decisões dele continuam no log.
 - Trocar o modelo de um agente não exige reiniciar o app.
 
 ## Prompt sugerido
