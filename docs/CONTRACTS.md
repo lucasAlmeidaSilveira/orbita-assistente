@@ -450,6 +450,9 @@ enum RuntimeRequest: Codable, Sendable {
     case whatsappDisconnect
     case listChats(query: String?)
     case previewRules(AgentManifest)    // prévia ao vivo: decisões sobre as mensagens de hoje, sem gravar
+    // Modelos
+    case providerStatus                 // estado de cada provedor; a chave nunca volta para a interface
+    case setProviderKey(ProviderID, key: String?)   // grava no Keychain do Helper; nil remove
 }
 
 enum RuntimeResponse: Codable, Sendable {
@@ -461,6 +464,7 @@ enum RuntimeResponse: Codable, Sendable {
     case preview([PreviewItem])
     case testResult([PreviewItem])
     case whatsapp(WhatsAppStatus)
+    case providers([ProviderStatus])
     case invalid([ManifestIssue])
     case failure(message: String)
 }
@@ -491,7 +495,30 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
     enum Role: String, Codable, Sendable { case user, lume } }
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
+struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; let isAvailable: Bool; let hasKey: Bool }   // isAvailable: há adaptador nesta versão
 ```
+
+**Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
+
+**Quem pode conectar.** O Helper só aceita a conexão do executável `Contents/MacOS/Orbita` do mesmo pacote `.app` (checado pelo caminho do processo). Com assinatura ad hoc não há identidade de equipe para exigir; com Developer ID, trocar por `setCodeSigningRequirement`.
+
+**Pedidos de fases futuras.** Enquanto um pedido não é implementado, o Helper responde `.failure(message:)` com um texto que a interface pode mostrar.
+
+### Formas JSON
+
+`RuntimeRequest`, `RuntimeResponse` e `RuntimeUpdate` usam a codificação sintetizada do Swift (`{"setEnabled":{"_0":"proxima","_1":false}}`): só o app e o Helper, sempre da mesma versão, leem isso. Os tipos que vão para o banco, para os manifestos em disco e para o modelo têm forma fixa, escrita à mão:
+
+| Tipo | JSON |
+| --- | --- |
+| `EmitterID` | `"source:whatsapp"`, `"agent:proxima"`, `"lume"`, `"user"` |
+| `Trigger` | `{"event":"message"}`, `{"schedule":"0 18 * * 5"}`, `{"continuousSeconds":60}`, `{"manual":true}` |
+| `Filter` | `{"type":"chat","contact":"…"}`, `{"type":"groupSenders","contact":"…","senders":[…]}`, `{"type":"never","contact":"…"}`, `{"type":"keyword","keyword":"…"}` |
+| `Rule.Origin` | `"user"`, `"lume"`, `{"correction":"<uuid da decisão>"}` |
+| `EventPayload` | `{"kind":"task","task":{…}}` (a chave do conteúdo é o próprio `kind`) |
+| `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
+| `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
+
+Datas em ISO 8601 com fuso. Chaves ordenadas.
 
 ## 8. Ferramenta de pesquisa de nomes do Lume
 

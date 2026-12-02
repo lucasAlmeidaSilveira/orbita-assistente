@@ -1,0 +1,215 @@
+import Foundation
+import Observation
+import OrbitaCore
+
+/// Estado da tela Sistema: os agentes, a conexão com o Helper, o planeta selecionado
+/// e as ações do inspetor. Tudo que muda passa pelo Helper e volta por aviso.
+@Observable
+@MainActor
+final class SystemModel {
+    enum Connection: Equatable {
+        case connecting
+        case connected
+        case unavailable(String)
+    }
+
+    private(set) var snapshot = SystemSnapshot.empty
+    private(set) var connection = Connection.connecting
+    private(set) var recentDecisions: [Decision] = []
+    private(set) var providers: [ProviderStatus] = []
+    /// Agentes com uma alteração a caminho do Helper.
+    private(set) var busy: Set<AgentID> = []
+    /// Mensagem curta da última ação que não deu certo.
+    var notice: String?
+
+    var selection: AgentID? {
+        didSet {
+            guard selection != oldValue else { return }
+            recentDecisions = []
+            Task { await loadDecisions() }
+        }
+    }
+
+    @ObservationIgnored private let client: any RuntimeClient
+    @ObservationIgnored private let registerHelper: @MainActor () -> String?
+    @ObservationIgnored private let retryDelay: Duration
+    @ObservationIgnored private var loop: Task<Void, Never>?
+
+    static let recentLimit = 5
+
+    init(
+        client: any RuntimeClient,
+        registerHelper: @escaping @MainActor () -> String? = { nil },
+        retryDelay: Duration = .seconds(2)
+    ) {
+        self.client = client
+        self.registerHelper = registerHelper
+        self.retryDelay = retryDelay
+    }
+
+    // MARK: Leitura
+
+    var agents: [AgentManifest] { snapshot.agents }
+
+    var selectedAgent: AgentManifest? {
+        snapshot.agents.first { $0.id == selection }
+    }
+
+    func status(of id: AgentID) -> AgentStatus {
+        snapshot.agentStatus[id] ?? .eclipse
+    }
+
+    func agents(in orbit: Orbit) -> [AgentManifest] {
+        snapshot.agents.filter { $0.orbit == orbit }
+    }
+
+    /// Agentes que este agente alimenta, pelas trajetórias.
+    func feeds(of id: AgentID) -> [AgentManifest] {
+        let targets = snapshot.trajectories.filter { $0.from == .agent(id) }.map(\.to)
+        return snapshot.agents.filter { targets.contains($0.id) }
+    }
+
+    func isProviderAvailable(_ provider: ProviderID) -> Bool {
+        providers.first { $0.provider == provider }?.isAvailable ?? true
+    }
+
+    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE".
+    var statusLine: String {
+        switch connection {
+        case .connecting:
+            return "CONECTANDO AO HELPER"
+        case .unavailable:
+            return "HELPER INDISPONÍVEL"
+        case .connected:
+            let paused = snapshot.agents.filter { !$0.isEnabled }.count
+            let active = snapshot.agents.count - paused
+            var parts = ["LUME ONLINE", "\(active) EM ÓRBITA"]
+            if paused > 0 { parts.append("\(paused) EM ECLIPSE") }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    // MARK: Conexão
+
+    /// Liga ao Helper e fica ouvindo os avisos; se a conexão cair, tenta de novo com espera crescente.
+    func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            var attempt = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let connected = await self.session()
+                attempt = connected ? 0 : attempt + 1
+                let wait = self.retryDelay * min(1 << min(attempt, 4), 15)
+                try? await Task.sleep(for: wait)
+            }
+        }
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+    }
+
+    /// Uma conexão do começo ao fim. Devolve se chegou a conectar.
+    private func session() async -> Bool {
+        if let problem = registerHelper() {
+            connection = .unavailable(problem)
+            return false
+        }
+        do {
+            // Assina antes de pedir o estado, para não perder mudança entre um e outro.
+            let updates = try await client.subscribe()
+            try await refresh()
+            connection = .connected
+            await loadProviders()
+            await loadDecisions()
+            for await update in updates {
+                apply(update)
+            }
+            connection = .unavailable("A conexão com o Helper caiu. Tentando de novo.")
+            return true
+        } catch {
+            connection = .unavailable(error.localizedDescription)
+            return false
+        }
+    }
+
+    private func refresh() async throws {
+        guard case .snapshot(let fresh) = try await client.send(.snapshot) else {
+            throw RuntimeClientError.badReply
+        }
+        adopt(fresh)
+    }
+
+    private func adopt(_ fresh: SystemSnapshot) {
+        snapshot = fresh
+        if selection == nil || !fresh.agents.contains(where: { $0.id == selection }) {
+            selection = fresh.agents.first?.id
+        }
+    }
+
+    private func apply(_ update: RuntimeUpdate) {
+        switch update {
+        case .snapshot(let fresh):
+            adopt(fresh)
+        case .decisionAppended(let decision):
+            guard decision.agent == selection else { return }
+            recentDecisions = Array(([decision] + recentDecisions).prefix(Self.recentLimit))
+        case .approvalChanged, .taskChanged, .lumeMessage, .whatsapp:
+            // Aprovações chegam dentro do snapshot; o resto entra nas próximas fases.
+            break
+        }
+    }
+
+    // MARK: Ações
+
+    /// Liga ou pausa um agente. O estado na tela só muda quando o Helper confirma e avisa.
+    func setEnabled(_ id: AgentID, _ isEnabled: Bool) async {
+        await perform(on: id, .setEnabled(id, isEnabled))
+    }
+
+    func setAutonomy(_ id: AgentID, _ autonomy: Autonomy) async {
+        guard var manifest = snapshot.agents.first(where: { $0.id == id }), manifest.autonomy != autonomy else { return }
+        manifest.autonomy = autonomy
+        await perform(on: id, .upsertManifest(manifest))
+    }
+
+    func resolve(_ approval: ApprovalRequest, approve: Bool) async {
+        await perform(on: approval.agent, .resolveApproval(approval.id, approve: approve))
+    }
+
+    private func perform(on id: AgentID, _ request: RuntimeRequest) async {
+        guard !busy.contains(id) else { return }
+        busy.insert(id)
+        defer { busy.remove(id) }
+        do {
+            switch try await client.send(request) {
+            case .ok:
+                notice = nil
+                // O aviso do Helper costuma chegar antes; isto cobre a conexão sem assinatura.
+                try await refresh()
+            case .invalid(let issues):
+                notice = issues.map(\.message).joined(separator: " ")
+            case .failure(let message):
+                notice = message
+            default:
+                notice = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            notice = error.localizedDescription
+        }
+    }
+
+    private func loadDecisions() async {
+        guard let agent = selection, connection == .connected else { return }
+        let query = DecisionQuery(agents: [agent], limit: Self.recentLimit)
+        guard case .decisions(let decisions)? = try? await client.send(.decisions(query)), agent == selection else { return }
+        recentDecisions = decisions
+    }
+
+    func loadProviders() async {
+        guard case .providers(let fresh)? = try? await client.send(.providerStatus) else { return }
+        providers = fresh
+    }
+}

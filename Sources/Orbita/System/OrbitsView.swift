@@ -1,0 +1,419 @@
+import SwiftUI
+import OrbitaCore
+import OrbitaDesign
+
+/// Sistema · Órbitas: o Lume no centro, os anéis e um planeta por agente.
+/// O céu é um `Canvas` parado; planetas e controles são Views de verdade por cima.
+struct OrbitsView: View {
+    let model: SystemModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = OrbitLayout(size: proxy.size)
+            let positions = layout.positions(for: model.agents)
+
+            ZStack(alignment: .topLeading) {
+                OrbitSky(layout: layout, links: sourceLinks(layout, positions))
+
+                ForEach(beams(layout, positions)) { beam in
+                    Beam(start: beam.start, end: beam.end, control: beam.control, isFlowing: beam.isFlowing)
+                }
+
+                Corona().position(layout.center)
+                LumeNode().position(x: layout.center.x, y: layout.center.y + LumeNode.centerOffset)
+
+                ForEach(sources, id: \.self) { source in
+                    SourceLabel(source: source).anchored(at: layout.sourceAnchor(source), alignment: .leading)
+                }
+
+                ForEach(model.agents) { agent in
+                    if let point = positions[agent.id] {
+                        let status = model.status(of: agent.id)
+                        let isSelected = model.selection == agent.id
+                        PlanetNode(manifest: agent, status: status, isSelected: isSelected) {
+                            model.selection = agent.id
+                        }
+                        .position(point)
+                        PlanetLabel(manifest: agent, status: status, isSelected: isSelected)
+                            .placed(layout.labelSide(for: point, isSelected: isSelected), isWaiting: status == .waitingForYou, at: point)
+                    }
+                }
+
+                chrome(layout)
+            }
+        }
+        .clipped()
+    }
+
+    // MARK: Camadas fixas
+
+    @ViewBuilder
+    private func chrome(_ layout: OrbitLayout) -> some View {
+        Legend()
+            .padding(.leading, Tokens.Space.s24)
+            .padding(.top, Tokens.Space.s18)
+
+        SegmentedControl(
+            "Visualização",
+            options: [.init(ViewMode.orbitas, "Órbitas"), .init(ViewMode.fluxo, "Fluxo", isEnabled: false)],
+            selection: .constant(ViewMode.orbitas), fillsWidth: false
+        )
+        .help("O modo Fluxo chega numa próxima fase")
+        .padding(.trailing, Tokens.Space.s24)
+        .padding(.top, Tokens.Space.s12)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+
+        if let banner = connectionBanner {
+            ConnectionBanner(title: banner.title, detail: banner.detail)
+                .padding(.top, Tokens.Size.header + Tokens.Space.s8)
+                .frame(maxWidth: .infinity, alignment: .center)
+        } else if model.agents.isEmpty {
+            Text("Nenhum agente em órbita ainda.")
+                .font(Tokens.Fonts.body)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .position(x: layout.center.x, y: layout.center.y + layout.radii(for: .comunicacao).height + Tokens.Space.s24)
+        }
+
+        HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
+            CommandBar()
+            if let approval = model.snapshot.pendingApprovals.first {
+                ApprovalCard(
+                    approval: approval,
+                    planet: model.agents.first { $0.id == approval.agent }?.planet ?? approval.agent.rawValue,
+                    isBusy: model.busy.contains(approval.agent)
+                ) { approve in
+                    Task { await model.resolve(approval, approve: approve) }
+                }
+            }
+        }
+        .padding(Tokens.Space.s24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private var connectionBanner: (title: String, detail: String)? {
+        switch model.connection {
+        case .connected: nil
+        case .connecting: model.agents.isEmpty ? ("Conectando ao Helper", "O runtime do Órbita está subindo.") : nil
+        case .unavailable(let reason): ("Helper indisponível", reason)
+        }
+    }
+
+    // MARK: Linhas
+
+    private var sources: [SourceID] {
+        var seen: [SourceID] = []
+        for trajectory in model.snapshot.trajectories {
+            if case .source(let source) = trajectory.from, !seen.contains(source) { seen.append(source) }
+        }
+        return seen
+    }
+
+    private func sourceLinks(_ layout: OrbitLayout, _ positions: [AgentID: CGPoint]) -> [SkyLink] {
+        model.snapshot.trajectories.compactMap { trajectory in
+            guard case .source(let source) = trajectory.from, let end = positions[trajectory.to],
+                  let agent = model.agents.first(where: { $0.id == trajectory.to })
+            else { return nil }
+            let anchor = layout.sourceAnchor(source)
+            let start = CGPoint(x: anchor.x + Tokens.Size.sourceStar + Tokens.Space.s3, y: anchor.y + Tokens.Space.s8 + 1)
+            let isPaused = trajectory.isPaused || !agent.isEnabled
+            return SkyLink(
+                start: start, end: end, control: layout.control(from: start, to: end, bend: 0.1),
+                kind: isPaused ? .paused : .source(agent.orbit)
+            )
+        }
+    }
+
+    private struct BeamPath: Identifiable {
+        let id: UUID
+        let start: CGPoint
+        let end: CGPoint
+        let control: CGPoint
+        let isFlowing: Bool
+    }
+
+    /// Trajetórias entre agentes viram feixes; correm só quando os dois lados estão em órbita.
+    private func beams(_ layout: OrbitLayout, _ positions: [AgentID: CGPoint]) -> [BeamPath] {
+        model.snapshot.trajectories.compactMap { trajectory in
+            guard case .agent(let origin) = trajectory.from, let start = positions[origin], let end = positions[trajectory.to]
+            else { return nil }
+            let enabled = Set(model.agents.filter(\.isEnabled).map(\.id))
+            return BeamPath(
+                id: trajectory.id, start: start, end: end, control: layout.control(from: start, to: end, bend: 0.3),
+                isFlowing: !trajectory.isPaused && enabled.contains(origin) && enabled.contains(trajectory.to)
+            )
+        }
+    }
+}
+
+private enum ViewMode: Hashable { case orbitas, fluxo }
+
+// MARK: Nós do grafo
+
+private struct LumeNode: View {
+    /// A estrela fica no centro; o conjunto estrela + nome é deslocado para compensar o nome.
+    static let centerOffset: CGFloat = (Tokens.Space.s6 + 16) / 2
+
+    var body: some View {
+        VStack(spacing: Tokens.Space.s6) {
+            LumeStar()
+            Text("Lume")
+                .font(Tokens.Fonts.planetName(13))
+                .foregroundStyle(Tokens.Colors.lumeLabel)
+                .frame(height: 16)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Lume, orquestrador central")
+    }
+}
+
+private struct PlanetNode: View {
+    let manifest: AgentManifest
+    let status: AgentStatus
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let frame = isSelected ? Tokens.Size.reticle : Tokens.Size.planetGraph + Tokens.Space.s16
+        Button(action: action) {
+            ZStack {
+                if isSelected { Reticle() }
+                PlanetSphere(
+                    orbit: manifest.orbit, status: status,
+                    size: isSelected ? Tokens.Size.planetGraphSelected : Tokens.Size.planetGraph, isSelected: isSelected
+                )
+                if isSelected, status != .eclipse { moons }
+            }
+            .frame(width: frame, height: frame)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(manifest.summary)
+    }
+
+    /// Uma lua por tipo de saída, no canto de cima à direita da mira.
+    private var moons: some View {
+        ForEach(Array(manifest.outputs.sorted { $0.rawValue < $1.rawValue }.enumerated()), id: \.offset) { index, _ in
+            let angle = (-35.5 + Double(index) * 38) * .pi / 180
+            Circle()
+                .fill(Tokens.Colors.moon)
+                .frame(width: Tokens.Size.moon, height: Tokens.Size.moon)
+                .offset(x: 34.4 * cos(angle), y: 34.4 * sin(angle))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct PlanetLabel: View {
+    let manifest: AgentManifest
+    let status: AgentStatus
+    let isSelected: Bool
+
+    var body: some View {
+        let isProminent = isSelected || status == .waitingForYou
+        VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+            Text(manifest.planet)
+                .font(Tokens.Fonts.planetName(isProminent ? 14 : 13))
+                .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
+            StateLabel(manifest: manifest, status: status)
+        }
+        .fixedSize()
+        // O botão do planeta já fala nome, função e estado.
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    /// Posiciona o texto em relação ao centro do planeta, com as distâncias do design.
+    func placed(_ side: OrbitLayout.LabelSide, isWaiting: Bool, at point: CGPoint) -> some View {
+        let reach = isWaiting ? Tokens.Size.flare.width / 2 + Tokens.Space.s10 + 1 : Tokens.Size.planetGraph / 2 + Tokens.Space.s8 + 1
+        let lift: CGFloat = isWaiting ? -25 : -12
+        let drop = Tokens.Size.reticle / 2 + Tokens.Space.s6
+        return Group {
+            switch side {
+            case .trailing:
+                self.anchored(at: CGPoint(x: point.x + reach, y: point.y + lift), alignment: .topLeading)
+            case .leading:
+                VStack(alignment: .trailing, spacing: 0) { self }
+                    .anchored(at: CGPoint(x: point.x - reach, y: point.y + lift), alignment: .topTrailing)
+            case .belowTrailing:
+                trailingAligned.anchored(at: CGPoint(x: point.x + Tokens.Space.s24, y: point.y + drop), alignment: .topTrailing)
+            case .belowLeading:
+                self.anchored(at: CGPoint(x: point.x - Tokens.Space.s24, y: point.y + drop), alignment: .topLeading)
+            }
+        }
+    }
+
+    private var trailingAligned: some View {
+        VStack(alignment: .trailing, spacing: Tokens.Space.s2) {
+            Text(manifest.planet)
+                .font(Tokens.Fonts.planetName(14))
+                .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
+            StateLabel(manifest: manifest, status: status)
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct SourceLabel: View {
+    let source: SourceID
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s8) {
+            SourceStar()
+                .fill(Tokens.Colors.sourceStar)
+                .frame(width: Tokens.Size.sourceStar, height: Tokens.Size.sourceStar)
+            HUDLabel("Fonte · \(source.displayName)", color: Tokens.Colors.textTertiary, tracking: Tokens.Tracking.legend)
+        }
+        .fixedSize()
+        .offset(x: -Tokens.Size.sourceStar / 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Fonte \(source.displayName)")
+    }
+}
+
+extension View {
+    /// Prende um canto (ou lado) da view num ponto do espaço do pai.
+    func anchored(at point: CGPoint, alignment: Alignment) -> some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .overlay(alignment: alignment) { self.fixedSize() }
+            .position(point)
+    }
+}
+
+// MARK: Sobre o céu
+
+private struct Legend: View {
+    var body: some View {
+        HStack(spacing: Tokens.Space.s16) {
+            item("Em órbita") { Circle().fill(Tokens.Colors.orbitComunicacao) }
+            item("Erupção · pede você") { Circle().fill(Tokens.Colors.attention) }
+            item("Eclipse · pausado") { Circle().strokeBorder(Tokens.Colors.textMuted, lineWidth: Tokens.Stroke.hairline) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Legenda: em órbita, erupção pede você, eclipse pausado")
+    }
+
+    private func item(_ text: String, @ViewBuilder dot: () -> some View) -> some View {
+        HStack(spacing: Tokens.Space.s6) {
+            dot().frame(width: Tokens.Size.dot, height: Tokens.Size.dot)
+            HUDLabel(text, tracking: Tokens.Tracking.legend)
+        }
+    }
+}
+
+private struct ConnectionBanner: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+            HUDLabel("✕ \(title)", color: Tokens.Colors.attention, tracking: Tokens.Tracking.legend)
+            Text(detail)
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, Tokens.Space.s14)
+        .padding(.vertical, Tokens.Space.s10)
+        .frame(maxWidth: 420, alignment: .leading)
+        .background(Tokens.Colors.attentionBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Barra de comando do Lume. A conversa chega na fase 4; por ora ocupa o lugar, desabilitada.
+private struct CommandBar: View {
+    var body: some View {
+        HStack(spacing: Tokens.Space.s12) {
+            LumeStar(size: Tokens.Size.lumeBar)
+            Text("Lume, crie um agente que resuma as mensagens da Ana toda sexta…")
+                .font(Tokens.Fonts.bodyLarge)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "mic")
+                .font(.system(size: 14))
+                .foregroundStyle(Tokens.Colors.textSecondary)
+                .frame(width: Tokens.Size.button, height: Tokens.Size.button)
+                .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+        }
+        .padding(.horizontal, Tokens.Space.s16)
+        .frame(height: Tokens.Size.commandBar)
+        .background(Tokens.Colors.commandBar, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+        .opacity(0.6)
+        .help("A conversa com o Lume chega numa próxima fase")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Comando para Lume, indisponível nesta versão")
+    }
+}
+
+private struct ApprovalCard: View {
+    let approval: ApprovalRequest
+    let planet: String
+    let isBusy: Bool
+    let resolve: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s12) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                HUDLabel("\(planet) pede", color: Tokens.Colors.attention, tracking: Tokens.Tracking.legend)
+                Text(approval.title)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textPrimary)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button("Aprovar") { resolve(true) }
+                .buttonStyle(.orbita(.attention, height: Tokens.Size.buttonBar))
+            Button { resolve(false) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Tokens.Colors.attention)
+                    .frame(width: Tokens.Size.buttonBar, height: Tokens.Size.buttonBar)
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Recusar")
+        }
+        .disabled(isBusy)
+        .padding(.horizontal, Tokens.Space.s14)
+        .frame(width: Tokens.Size.approvalCard, height: Tokens.Size.commandBar)
+        .background(Tokens.Colors.attentionBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))
+    }
+}
+
+#if DEBUG
+struct OrbitsView_Previews: PreviewProvider {
+    @MainActor
+    private static func model(_ sample: DemoSystem = .design, select id: String? = nil, helperProblem: String? = nil) -> SystemModel {
+        let model = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
+        model.start()
+        if let id { model.selection = AgentID(id) }
+        return model
+    }
+
+    static var previews: some View {
+        OrbitsView(model: model())
+            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
+            .previewDisplayName("Órbitas · Proxima selecionado")
+        OrbitsView(model: model(select: "hypatia"))
+            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
+            .previewDisplayName("Órbitas · eclipse selecionado")
+        OrbitsView(model: model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])))
+            .frame(width: 700, height: 748)
+            .previewDisplayName("Órbitas · sem agentes, janela mínima")
+        OrbitsView(model: model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."))
+            .frame(width: 700, height: 748)
+            .previewDisplayName("Órbitas · Helper indisponível")
+    }
+}
+#endif

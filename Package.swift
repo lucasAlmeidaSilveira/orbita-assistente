@@ -53,6 +53,9 @@ let package = Package(
         .testTarget(name: "OrbitaConnectorsTests", dependencies: ["OrbitaConnectors"]),
         .testTarget(name: "OrbitaRuntimeTests", dependencies: ["OrbitaRuntime"]),
         .testTarget(name: "OrbitaDesignTests", dependencies: ["OrbitaDesign"]),
-        .testTarget(name: "OrbitaTests", dependencies: ["Orbita", "OrbitaRuntime"]),
+        .testTarget(
+            name: "OrbitaTests",
+            dependencies: ["Orbita", "OrbitaCore", "OrbitaDesign", "OrbitaProviders", "OrbitaRuntime", "OrbitaStore"]
+        ),
     ]
 )

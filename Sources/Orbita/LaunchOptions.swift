@@ -1,0 +1,104 @@
+import AppKit
+import Foundation
+import OrbitaCore
+
+/// Opções de linha de comando, para conferir a interface sem clicar:
+///
+///     Orbita --demo                      sistema fictício do design, sem Helper
+///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
+///     Orbita --select=<id>               seleciona um planeta antes da captura
+///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
+///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda)
+///     Orbita --screen=modelos            abre em outra tela
+///     Orbita --still                     sem animações em ciclo
+///
+/// Os valores vão colados com `=`: um argumento solto seria lido pelo AppKit como arquivo
+/// para abrir, e o app não criaria a janela.
+struct LaunchOptions: Sendable {
+    var demo = false
+    var still = false
+    var snapshot: URL?
+    var select: AgentID?
+    var toggle: AgentID?
+    var click: CGPoint?
+    var route = Route.sistema
+
+    static let current = LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst()))
+
+    init(arguments: [String]) {
+        for argument in arguments {
+            let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
+            let value = parts.count == 2 ? parts[1] : nil
+            switch (parts.first, value) {
+            case ("--demo", nil): demo = true
+            case ("--still", nil): still = true
+            case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
+            case ("--select", let id?): select = AgentID(id)
+            case ("--toggle", let id?): toggle = AgentID(id)
+            case ("--click", let point?):
+                let numbers = point.split(separator: ",").compactMap { Double($0) }
+                if numbers.count == 2 { click = CGPoint(x: numbers[0], y: numbers[1]) }
+            case ("--screen", let name?): route = Route(rawValue: name) ?? .sistema
+            default: break
+            }
+        }
+    }
+}
+
+/// Roda as ações pedidas na linha de comando, captura a janela e encerra o app.
+@MainActor
+enum SnapshotRunner {
+    static func run(_ options: LaunchOptions, model: SystemModel) async {
+        guard let destination = options.snapshot else { return }
+        await wait(seconds: 15) { model.connection == .connected }
+
+        if let agent = options.select { model.selection = agent }
+        if let agent = options.toggle, let manifest = model.agents.first(where: { $0.id == agent }) {
+            let before = model.status(of: agent)
+            await model.setEnabled(agent, !manifest.isEnabled)
+            await wait(seconds: 5) { model.status(of: agent) != before }
+        }
+        if let point = options.click {
+            let before = model.snapshot
+            click(at: point)
+            await wait(seconds: 5) { model.snapshot != before }
+        }
+        // Deixa a janela assentar (fontes, decisões recentes, botões de janela).
+        try? await Task.sleep(for: .milliseconds(900))
+
+        let saved = capture(to: destination)
+        FileHandle.standardError.write(Data((saved ? "captura gravada em \(destination.path)\n" : "não consegui capturar a janela\n").utf8))
+        exit(saved ? EXIT_SUCCESS : EXIT_FAILURE)
+    }
+
+    private static func wait(seconds: Double, until condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Entrega um clique de mouse à janela, como se viesse do sistema: passa pelo teste de
+    /// acerto e pelo botão de verdade.
+    private static func click(at point: CGPoint) {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
+        let location = NSPoint(x: point.x, y: window.frame.height - point.y)
+        for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, Float(0))] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: pressure
+            ) else { continue }
+            window.sendEvent(event)
+        }
+    }
+
+    private static func capture(to destination: URL) -> Bool {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+              let view = window.contentView?.superview ?? window.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { return false }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: destination)) != nil
+    }
+}

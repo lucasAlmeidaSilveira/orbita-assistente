@@ -1,0 +1,235 @@
+import SwiftUI
+import OrbitaCore
+import OrbitaDesign
+
+/// Sistema: o grafo de órbitas e, à direita, o inspetor do planeta selecionado.
+struct SystemScreen: View {
+    let model: SystemModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            OrbitsView(model: model)
+            Group {
+                if let agent = model.selectedAgent {
+                    InspectorView(model: model, agent: agent)
+                } else {
+                    VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+                        HUDLabel("Inspetor")
+                        Text("Selecione um planeta para ver o que ele escuta, decide e produz.")
+                            .font(Tokens.Fonts.body)
+                            .foregroundStyle(Tokens.Colors.textTertiary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(Tokens.Space.s20)
+                }
+            }
+            .frame(width: Tokens.Size.inspector)
+            .background(Tokens.Colors.bgChrome)
+            .overlay(alignment: .leading) { Hairline(axis: .vertical) }
+        }
+    }
+}
+
+/// Inspetor do agente: estado, o que escuta, autonomia, modelo, gatilho, saídas e decisões recentes.
+struct InspectorView: View {
+    let model: SystemModel
+    let agent: AgentManifest
+
+    private var status: AgentStatus { model.status(of: agent.id) }
+    private var isBusy: Bool { model.busy.contains(agent.id) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s18) {
+            header
+            Text(agent.summary)
+                .font(Tokens.Fonts.body)
+                .lineSpacing(3)
+                .foregroundStyle(Tokens.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let problem {
+                Text(problem)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(Tokens.Space.s10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.dangerBorder, lineWidth: Tokens.Stroke.hairline))
+            }
+
+            section("Escutando") {
+                FlowLayout {
+                    ForEach(listening, id: \.self) { Chip($0) }
+                    Chip("+ Adicionar", isAction: true)
+                        .opacity(0.5)
+                        .help("Editar o que o agente escuta chega numa próxima fase")
+                        .accessibilityHidden(true)
+                }
+            }
+
+            section("Autonomia") {
+                SegmentedControl(
+                    "Autonomia",
+                    options: Autonomy.allCases.map { .init($0, $0.displayName) },
+                    selection: Binding(
+                        get: { agent.autonomy },
+                        set: { autonomy in Task { await model.setAutonomy(agent.id, autonomy) } }
+                    )
+                )
+                .disabled(isBusy)
+            }
+
+            HStack(spacing: Tokens.Space.s10) {
+                FieldCard("Modelo", value: agent.model.displayName)
+                FieldCard("Gatilho", value: agent.trigger.displayName)
+            }
+
+            section("Luas · saídas") {
+                ForEach(agent.outputs.sorted { $0.rawValue < $1.rawValue }, id: \.self) { output in
+                    row {
+                        Circle().fill(Tokens.Colors.moon).frame(width: Tokens.Size.moon, height: Tokens.Size.moon)
+                        Text(output.outputName)
+                    }
+                }
+                ForEach(model.feeds(of: agent.id)) { target in
+                    row {
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Tokens.Colors.accent)
+                        Text("Alimenta \(target.planet)")
+                    }
+                }
+            }
+
+            section("Raciocínio recente") {
+                if model.recentDecisions.isEmpty {
+                    Text("Nenhuma decisão registrada ainda.")
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(Tokens.Colors.textMuted)
+                } else {
+                    ForEach(model.recentDecisions) { DecisionRow(decision: $0) }
+                }
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: Tokens.Space.s8) {
+                Button("Editar manifesto") {}
+                    .buttonStyle(.orbita(.secondary, fillsWidth: true))
+                    .help("A edição do manifesto chega numa próxima fase")
+                Button("Ver log") {}
+                    .buttonStyle(.orbita(.secondary, fillsWidth: true))
+                    .help("O log de decisões chega numa próxima fase")
+            }
+            .disabled(true)
+        }
+        .padding(Tokens.Space.s20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+    }
+
+    private var header: some View {
+        HStack(spacing: Tokens.Space.s14) {
+            PlanetSphere(orbit: agent.orbit, status: status == .waitingForYou ? .orbiting : status, size: Tokens.Size.planetHeader)
+            VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+                HUDLabel("\(agent.role) · Órbita \(agent.orbit.displayName)", color: Tokens.Colors.accent)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(agent.planet)
+                    .font(Tokens.Fonts.display(21))
+                    .accessibilityAddTraits(.isHeader)
+                StateLabel(status: status, orbit: agent.orbit)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            OrbitaToggle(
+                isOn: Binding(
+                    get: { agent.isEnabled },
+                    // O interruptor só muda quando o Helper confirma e o estado novo volta por aviso.
+                    set: { isEnabled in Task { await model.setEnabled(agent.id, isEnabled) } }
+                ),
+                label: agent.isEnabled ? "Agente em órbita (ativo)" : "Agente em eclipse (pausado)"
+            )
+            .disabled(isBusy)
+        }
+    }
+
+    /// O que impede o agente de trabalhar, em palavras: falha, provedor sem adaptador ou erro da última ação.
+    private var problem: String? {
+        if let notice = model.notice { return notice }
+        if case .failing(let reason) = status { return reason }
+        if !model.isProviderAvailable(agent.model.provider) {
+            return "O provedor \(agent.model.provider.screenName) ainda não está disponível nesta versão: este agente não decide nada por enquanto."
+        }
+        return nil
+    }
+
+    private var listening: [String] {
+        agent.sources.map(\.source.displayName) + agent.filters.map(\.chipTitle)
+    }
+
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+            HUDLabel(title)
+            content()
+        }
+    }
+
+    private func row(@ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: Tokens.Space.s10) { content() }
+            .font(Tokens.Fonts.body)
+            .padding(.horizontal, Tokens.Space.s12)
+            .frame(maxWidth: .infinity, minHeight: Tokens.Size.navItem, alignment: .leading)
+            .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .accessibilityElement(children: .combine)
+    }
+}
+
+private struct DecisionRow: View {
+    let decision: Decision
+
+    private static let clock = Date.VerbatimFormatStyle(
+        format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+        timeZone: .current, calendar: .current
+    )
+
+    var body: some View {
+        let isQuiet = decision.verdict == .ignored
+        let tone: Color = switch decision.verdict {
+        case .failed: Tokens.Colors.danger
+        case .needsApproval: Tokens.Colors.attention
+        case .ignored: Tokens.Colors.textTertiary
+        default: Tokens.Colors.accent
+        }
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s10) {
+            Text(decision.createdAt.formatted(Self.clock))
+                .font(Tokens.Fonts.mono12)
+                .foregroundStyle(Tokens.Colors.textMuted)
+            Text("\(Text(decision.verdict.title).fontWeight(.medium).foregroundStyle(tone)) · \(decision.error ?? decision.summary)")
+                .font(Tokens.Fonts.caption)
+                .lineSpacing(2)
+                .foregroundStyle(isQuiet ? Tokens.Colors.textTertiary : Tokens.Colors.textSecondary)
+                .lineLimit(3)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+#if DEBUG
+struct InspectorView_Previews: PreviewProvider {
+    @MainActor
+    private static func screen(select id: String) -> some View {
+        let model = SystemModel(client: DemoRuntimeClient())
+        model.start()
+        model.selection = AgentID(id)
+        return SystemScreen(model: model)
+            .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
+    }
+
+    static var previews: some View {
+        screen(select: "proxima").previewDisplayName("Inspetor · em órbita")
+        screen(select: "kepler").previewDisplayName("Inspetor · pede você")
+        screen(select: "hypatia").previewDisplayName("Inspetor · eclipse")
+        screen(select: "janssen").previewDisplayName("Inspetor · provedor indisponível")
+    }
+}
+#endif

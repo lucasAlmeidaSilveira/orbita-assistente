@@ -1,8 +1,57 @@
+import AppKit
 import SwiftUI
+import OrbitaCore
+import OrbitaDesign
 
 @main
 struct OrbitaApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @State private var model: SystemModel
+    @State private var providers: ProvidersModel
+    private let options = LaunchOptions.current
+
+    init() {
+        FontRegistry.registerBundledFonts()
+        let options = LaunchOptions.current
+        let client: any RuntimeClient = options.demo ? DemoRuntimeClient() : XPCRuntimeClient()
+        let isDemo = options.demo
+        _model = State(initialValue: SystemModel(
+            client: client,
+            registerHelper: { isDemo ? nil : HelperRegistration.ensureRegistered() }
+        ))
+        _providers = State(initialValue: ProvidersModel(client: client))
+    }
+
     var body: some Scene {
-        WindowGroup { Text("Órbita") }
+        Window("Órbita", id: "main") {
+            AppShell(model: model, providers: providers, route: options.route)
+                .environment(\.orbitaMotionDisabled, options.still)
+                .task {
+                    model.start()
+                    await SnapshotRunner.run(options, model: model)
+                }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
+        .windowResizability(.contentMinSize)
+        .commands {
+            // Uma janela só: sem "Nova janela".
+            CommandGroup(replacing: .newItem) {}
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Fora do pacote .app (swift run) o processo nasce sem Dock nem foco.
+        if Bundle.main.bundleIdentifier == nil {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    /// Sem item na barra de menus nesta fase: fechar a janela encerra o app. O Helper continua no ar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
     }
 }
