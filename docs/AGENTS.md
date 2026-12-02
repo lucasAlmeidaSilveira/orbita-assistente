@@ -194,17 +194,6 @@ Verdict: promptGenerated. Em "outputs", um item { "kind": "codePrompt", "codePro
 
 Gatilho: `schedule("0 18 * * 5")`. Saídas: `summary`. Usa o prompt genérico abaixo com regras do usuário.
 
-### Janssen — Monitor de RAM (órbita Máquina)
-
-Gatilho: `continuous(everySeconds: 60)` da fonte `system`. Saídas: `metric`, `alert`. Modelo padrão: local. A coleta é determinística (sem LLM); o modelo só é chamado para redigir o alerta quando o limite é cruzado por 5 minutos.
-
-```
-Você é o Janssen. Você recebe amostras de uso de memória e os processos que mais consomem.
-Só gere alert quando o uso ficar acima do limite configurado por pelo menos 5 minutos seguidos.
-O alerta diz o valor, há quanto tempo está alto e os 3 processos que mais consomem. Nada de sugestões vagas.
-Verdicts permitidos: metric, alert.
-```
-
 ### Genérico (agentes criados pelo usuário)
 
 ```

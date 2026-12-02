@@ -105,6 +105,7 @@ struct Budget: Codable, Sendable, Hashable {
 - `editSystem` só no manifesto do Lume (que não é editável pela interface).
 - `outputs` precisa ser coberto por `permissions`: `.task` exige `createTasks`, `.alert` exige `notify`, `.summary` exige `createNotes`, `.codePrompt` exige `createCodePrompt`.
 - Fonte `whatsapp` exige `readMessages` e pelo menos um `Filter.chat`.
+- A única fonte é `whatsapp`: a fonte `system` saiu com o Janssen na fase 5 ("A fonte “Sistema” não existe nesta versão").
 - Cron inválido ou `everySeconds < 10` é erro.
 - `planet` não pode repetir o de outro agente (comparação sem acento e sem diferenciar maiúsculas).
 - Ao criar, o id `lume` é recusado.
@@ -141,7 +142,7 @@ Na chamada ao modelo o schema vai na forma aceita pela saída estruturada (`Agen
         { "type": "object", "required": ["manual"], "properties": { "manual": { "const": true } }, "additionalProperties": false }
       ]
     },
-    "sources": { "type": "array", "items": { "enum": ["whatsapp", "system"] } },
+    "sources": { "type": "array", "items": { "enum": ["whatsapp"] } },
     "filters": {
       "type": "array",
       "items": {
@@ -172,7 +173,7 @@ Na chamada ao modelo o schema vai na forma aceita pela saída estruturada (`Agen
       "additionalProperties": false
     },
     "autonomy": { "enum": ["observe", "suggest", "act"] },
-    "permissions": { "type": "array", "items": { "enum": ["readMessages", "readSystemMetrics", "readRepository", "createTasks", "createNotes", "notify", "createCodePrompt"] } },
+    "permissions": { "type": "array", "items": { "enum": ["readMessages", "readRepository", "createTasks", "createNotes", "notify", "createCodePrompt"] } },
     "outputs": { "type": "array", "items": { "$ref": "#/$defs/payloadKind" } },
     "inferredFields": { "type": "array", "items": { "type": "string" }, "description": "Campos que o Lume deduziu sem o usuário dizer; a interface marca como 'deduzido'." },
     "openQuestions": {
@@ -284,7 +285,7 @@ enum Delivery: Codable, Sendable, Hashable { case immediate, batched(everySecond
 
 `TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
 
-Fontes e saídas fixas (não são agentes): fontes `whatsapp`, `system`; saídas `tasks`, `notifications`, `notes`, `widgets`. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
+Fontes e saídas fixas (não são agentes): a fonte `whatsapp`; saídas `tasks`, `notifications`, `notes`, `widgets`. `source:system` não é fonte: é o emissor do tique dos gatilhos `schedule` e `continuous`. A primeira fonte de métricas (`claude-code`) chega na fase 7; `readSystemMetrics` e `metric` ficam no contrato para ela. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
 
 ## 4. Decisões, correções e aprovações
 

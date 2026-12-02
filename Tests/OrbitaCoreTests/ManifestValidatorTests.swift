@@ -72,7 +72,13 @@ struct ManifestValidatorTests {
         #expect(fields(Fixtures.manifest(filters: [])) == ["filters"])
         #expect(fields(Fixtures.manifest(filters: [.keyword("orçamento"), .never("x@s.whatsapp.net")])) == ["filters"])
         // Sem a fonte WhatsApp a regra não se aplica.
-        #expect(fields(Fixtures.manifest(sources: [SourceRef(source: .system)], filters: [])) == [])
+        #expect(fields(Fixtures.manifest(sources: [], filters: [])) == [])
+    }
+
+    @Test("A fonte Sistema saiu com o Janssen: só o WhatsApp é fonte")
+    func systemSourceIsGone() {
+        let issues = ManifestValidator().validate(Fixtures.manifest(sources: [SourceRef(source: .system)], filters: []), existing: [])
+        #expect(issues == [ManifestIssue(field: "sources", message: "A fonte “Sistema” não existe nesta versão. Hoje só há o WhatsApp.")])
     }
 
     @Test("Cron inválido é recusado", arguments: ["", "0 18 * *", "60 18 * * 5", "0 18 * * 8", "a b c d e", "0 18 * * 5 2026"])

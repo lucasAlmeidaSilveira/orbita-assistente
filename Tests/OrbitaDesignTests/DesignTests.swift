@@ -45,7 +45,7 @@ struct OrbitLayoutTests {
             (.comunicacao, 0, 2, CGPoint(x: 299, y: 376)), // Proxima
             (.comunicacao, 1, 2, CGPoint(x: 581, y: 424)), // Hypatia
             (.projetos, 0, 1, CGPoint(x: 575, y: 287)), // Kepler
-            (.maquina, 0, 1, CGPoint(x: 102, y: 495)), // Janssen
+            (.maquina, 0, 1, CGPoint(x: 102, y: 495)), // o primeiro da órbita Máquina
         ]
         for (orbit, index, count, design) in expected {
             let point = layout.position(orbit: orbit, index: index, count: count)
@@ -87,8 +87,8 @@ struct OrbitLayoutTests {
         // O Proxima fica à esquerda do Lume, na mesma altura: o texto vai para fora, não por cima da estrela.
         let proxima = layout.position(orbit: .comunicacao, index: 0, count: 2)
         #expect(layout.labelSide(for: proxima, isSelected: false) == .leading)
-        let janssen = layout.position(orbit: .maquina, index: 0, count: 1)
-        #expect(layout.labelSide(for: janssen, isSelected: false) == .trailing)
+        let machine = layout.position(orbit: .maquina, index: 0, count: 1)
+        #expect(layout.labelSide(for: machine, isSelected: false) == .trailing)
     }
 
     @Test("A curva das linhas se afasta do Lume")

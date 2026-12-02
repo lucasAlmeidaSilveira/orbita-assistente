@@ -90,15 +90,15 @@ struct RuntimeServiceTests {
         try await harness.service.start(seed: try ServiceHarness.samples())
         let snapshot = try await harness.snapshot()
 
-        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia", "janssen"])
-        #expect(snapshot.trajectories.count == 5)
+        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia"])
+        #expect(snapshot.trajectories.count == 4)
         #expect(snapshot.agentStatus == [
             AgentID("proxima"): .orbiting, AgentID("kepler"): .orbiting, AgentID("galileo"): .orbiting,
-            AgentID("hypatia"): .eclipse, AgentID("janssen"): .orbiting,
+            AgentID("hypatia"): .eclipse,
         ])
         #expect(snapshot.pendingApprovals.isEmpty)
-        // Sem adaptador para o provedor local, o gatilho contínuo do Janssen não roda.
-        #expect(await harness.service.isScheduled(AgentID("janssen")) == false)
+        // A Hypatia está em eclipse: o gatilho agendado dela não roda.
+        #expect(await harness.service.isScheduled(AgentID("hypatia")) == false)
         await harness.service.stop()
     }
 
@@ -106,7 +106,7 @@ struct RuntimeServiceTests {
     func seedsOnce() async throws {
         let harness = try ServiceHarness()
         try await harness.service.start(seed: try ServiceHarness.samples())
-        #expect(isOK(await harness.service.handle(.deleteAgent(AgentID("janssen")))))
+        #expect(isOK(await harness.service.handle(.deleteAgent(AgentID("hypatia")))))
         await harness.service.stop()
 
         let again = RuntimeService(
@@ -118,7 +118,7 @@ struct RuntimeServiceTests {
             Issue.record("sem snapshot")
             return
         }
-        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia"])
+        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo"])
         await again.stop()
     }
 
@@ -329,12 +329,12 @@ struct RuntimeServiceTests {
         }
 
         async let deleted = service.handle(.deleteAgent(AgentID("proxima")))
-        async let paused = service.handle(.setEnabled(AgentID("janssen"), false))
+        async let paused = service.handle(.setEnabled(AgentID("galileo"), false))
         let responses = await [deleted, paused]
         #expect(responses.allSatisfy(isOK))
         let snapshot = try await harness.snapshot()
-        #expect(snapshot.agents.map(\.id.rawValue).sorted() == ["galileo", "hypatia", "janssen", "kepler"])
-        #expect(snapshot.agentStatus[AgentID("janssen")] == .eclipse)
+        #expect(snapshot.agents.map(\.id.rawValue).sorted() == ["galileo", "hypatia", "kepler"])
+        #expect(snapshot.agentStatus[AgentID("galileo")] == .eclipse)
         await harness.service.stop()
     }
 
@@ -430,7 +430,7 @@ struct RuntimeServiceTests {
 
         let snapshot = try await harness.snapshot()
         #expect(!snapshot.agents.contains { $0.id == AgentID("proxima") })
-        #expect(snapshot.trajectories.map(\.to.rawValue) == ["galileo", "hypatia", "janssen"])
+        #expect(snapshot.trajectories.map(\.to.rawValue) == ["galileo", "hypatia"])
         #expect(try await harness.database.trajectories.all() == snapshot.trajectories)
         #expect(failureMessage(await harness.service.handle(.deleteAgent(AgentID("proxima")))) != nil)
         await harness.service.stop()
@@ -446,7 +446,7 @@ struct RuntimeServiceTests {
         #expect(failureMessage(await harness.service.handle(.setTrajectories([bad]))) != nil)
         let badOrigin = Trajectory(from: .agent(AgentID("plutao")), to: AgentID("kepler"), carries: [.task])
         #expect(failureMessage(await harness.service.handle(.setTrajectories([badOrigin]))) != nil)
-        #expect(try await harness.snapshot().trajectories.count == 5)
+        #expect(try await harness.snapshot().trajectories.count == 4)
 
         let only = Trajectory(from: .source(.whatsapp), to: AgentID("proxima"), carries: [.message])
         #expect(isOK(await harness.service.handle(.setTrajectories([only]))))

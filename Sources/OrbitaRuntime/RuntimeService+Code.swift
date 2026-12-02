@@ -291,12 +291,13 @@ extension RuntimeService {
     // MARK: Carga inicial
 
     static let seedRevisionKey = "seedRevision"
-    static let seedRevision = 4
+    static let seedRevision = 5
 
     /// Leva ao banco já semeado o que a carga inicial ganhou depois. Cada revisão roda uma vez:
     /// - 2 (fase 3): o Galileo, a trajetória Kepler → Galileo e o Kepler em `act`, lendo a mensagem de origem;
     /// - 3 (fase 4): `isNative` nos agentes da carga inicial, para continuarem com o prompt nativo;
-    /// - 4 (fase 4): o Galileo passa do Fable para o Haiku, se o modelo dele ainda for o da carga inicial.
+    /// - 4 (fase 4): o Galileo passa do Fable para o Haiku, se o modelo dele ainda for o da carga inicial;
+    /// - 5 (fase 5): o Janssen da carga inicial sai, com as trajetórias dele (as decisões ficam no log).
     func reviseSeed(_ seed: SeedData) async throws {
         let stored = try await database.settings.value(for: Self.seedRevisionKey).flatMap(Int.init) ?? 1
         guard stored < Self.seedRevision else { return }
@@ -318,7 +319,23 @@ extension RuntimeService {
                 try await database.manifests.upsert(manifest)
             }
         }
+        if stored < 5 { try await removeSeededJanssen(installedBeforeNative: stored < 3) }
         try await database.settings.set(String(Self.seedRevision), for: Self.seedRevisionKey)
+    }
+
+    /// O Janssen saiu do app (fase 5, D1). Só o da carga inicial é apagado: um "janssen" criado
+    /// pelo usuário fica. Antes da revisão 3 não havia `isNative`, e nada além da carga criava agentes.
+    private func removeSeededJanssen(installedBeforeNative: Bool) async throws {
+        let janssen = AgentID("janssen")
+        guard let manifest = try await database.manifests.all().first(where: { $0.id == janssen }),
+              manifest.isNative || installedBeforeNative else { return }
+        try await database.manifests.delete(janssen)
+        _ = try await database.approvals.expirePending(of: janssen)
+        let routes = try await database.trajectories.all()
+        let remaining = routes.filter { $0.to != janssen && $0.from != .agent(janssen) }
+        if remaining.count != routes.count {
+            try await database.trajectories.replaceAll(remaining)
+        }
     }
 
     private func reviseSeedToPhase3(_ seed: SeedData) async throws {

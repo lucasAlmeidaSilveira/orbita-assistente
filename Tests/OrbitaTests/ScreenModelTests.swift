@@ -391,10 +391,10 @@ struct DecisionLogModelTests {
     @Test("Carrega o log por dia, com o resumo de hoje e o detalhe da primeira decisão")
     func loads() async {
         let (model, _) = await loaded()
-        #expect(model.entries.count == 9)
-        #expect(model.summary == "Hoje: 8 decisões · 5 ações")
+        #expect(model.entries.count == 8)
+        #expect(model.summary == "Hoje: 7 decisões · 4 ações")
         #expect(model.sections.map(\.title) == ["HOJE", "ONTEM"])
-        #expect(model.sections.map(\.entries.count) == [8, 1])
+        #expect(model.sections.map(\.entries.count) == [7, 1])
         #expect(model.selection == model.entries.first?.id)
         await eventually { model.detail?.entry.id == model.entries.first?.id }
         #expect(model.detail?.rules.map(\.sentence) == ["Ignorar quando o pedido é para outra pessoa"])
@@ -415,17 +415,17 @@ struct DecisionLogModelTests {
         #expect(model.entries.first?.isCorrected == true)
 
         model.quick = .actions
-        await eventually { model.entries.count == 6 }
+        await eventually { model.entries.count == 5 }
 
         model.quick = nil
-        model.agentFilter = AgentID("janssen")
-        await eventually { model.entries.map(\.decision.verdict) == [.alert] }
+        model.agentFilter = AgentID("kepler")
+        await eventually { !model.entries.isEmpty && model.entries.allSatisfy { $0.decision.agent == AgentID("kepler") } }
 
         model.agentFilter = nil
         model.search = "1043"
         await eventually { model.entries.count == 1 && model.entries.first?.message?.senderName == "Marina" }
         // O resumo do dia não muda com o filtro.
-        #expect(model.summary == "Hoje: 8 decisões · 5 ações")
+        #expect(model.summary == "Hoje: 7 decisões · 4 ações")
     }
 
     @Test("Corrigir para tarefa com a regra ligada: grava a correção, cria a regra e a tarefa")
@@ -470,7 +470,7 @@ struct DecisionLogModelTests {
         let task = try #require(tasks.first { $0.title == "Revisar arte nova do cliente" })
         #expect(task.due != nil)
         #expect(task.origin.senderName == "Thiago")
-        #expect(model.summary == "Hoje: 8 decisões · 5 ações · 1 corrigida")
+        #expect(model.summary == "Hoje: 7 decisões · 4 ações · 1 corrigida")
     }
 
     @Test("Com o toggle desligado a correção é gravada sem criar regra")

@@ -77,7 +77,7 @@ extension AgentManifestDraft {
             "seconds": { "type": "integer" }
           }
         },
-        "sources": { "type": "array", "items": { "enum": ["whatsapp", "system"] } },
+        "sources": { "type": "array", "items": { "enum": ["whatsapp"] } },
         "filters": {
           "type": "array",
           "items": {
@@ -109,7 +109,7 @@ extension AgentManifestDraft {
           "properties": { "provider": { "enum": ["anthropic", "openai", "local", "agentSDK"] }, "model": { "type": "string" } }
         },
         "autonomy": { "enum": ["observe", "suggest", "act"] },
-        "permissions": { "type": "array", "items": { "enum": ["readMessages", "readSystemMetrics", "readRepository", "createTasks", "createNotes", "notify", "createCodePrompt"] } },
+        "permissions": { "type": "array", "items": { "enum": ["readMessages", "readRepository", "createTasks", "createNotes", "notify", "createCodePrompt"] } },
         "outputs": { "type": "array", "items": { "enum": ["message", "task", "alert", "metric", "summary", "codePrompt", "tick"] } },
         "inferredFields": { "type": "array", "items": { "enum": ["name", "role", "orbit", "source", "trigger", "filter", "model", "output", "autonomy"] } },
         "openQuestions": {

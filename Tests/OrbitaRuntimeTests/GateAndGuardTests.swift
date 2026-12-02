@@ -157,22 +157,22 @@ struct EventBusTests {
         let bus = EventBus()
         let proxima = await bus.subscribe(AgentID("proxima"))
         let kepler = await bus.subscribe(AgentID("kepler"))
-        let janssen = await bus.subscribe(AgentID("janssen"))
+        let hypatia = await bus.subscribe(AgentID("hypatia"))
         await bus.setRoutes([
             Trajectory(from: .source(.whatsapp), to: AgentID("proxima"), carries: [.message]),
             Trajectory(from: .agent(AgentID("proxima")), to: AgentID("kepler"), carries: [.task]),
-            Trajectory(from: .source(.whatsapp), to: AgentID("janssen"), carries: [.message], isPaused: true),
+            Trajectory(from: .source(.whatsapp), to: AgentID("hypatia"), carries: [.message], isPaused: true),
         ])
 
         let message = makeMessageEvent()
         let task = OrbitEvent(emitter: .agent(AgentID("proxima")), payload: .task(TaskDraft(title: "x")))
         await bus.publish(message)
         await bus.publish(task)
-        for id in ["proxima", "kepler", "janssen"] { await bus.unsubscribe(AgentID(id)) }
+        for id in ["proxima", "kepler", "hypatia"] { await bus.unsubscribe(AgentID(id)) }
 
         #expect(await drain(proxima) == [message])
         #expect(await drain(kepler) == [task])
-        #expect(await drain(janssen).isEmpty)
+        #expect(await drain(hypatia).isEmpty)
     }
 
     @Test("Duas trajetórias para o mesmo agente entregam o evento uma vez")

@@ -71,6 +71,12 @@ public struct ManifestValidator: Sendable {
             }
         }
 
+        // A fonte `system` saiu com o Janssen (fase 5, D1): `source:system` é só o emissor do tique.
+        for source in Set(manifest.sources.map(\.source)) where source != .whatsapp {
+            let name = source == .system ? "Sistema" : source.rawValue
+            issues.append(ManifestIssue(field: "sources", message: "A fonte “\(name)” não existe nesta versão. Hoje só há o WhatsApp."))
+        }
+
         if manifest.sources.contains(where: { $0.source == .whatsapp }) {
             if !manifest.permissions.contains(.readMessages) {
                 issues.append(ManifestIssue(

@@ -103,7 +103,7 @@ public struct OrbitLayout: Sendable, Equatable {
         }
         guard count <= 5 else { return (start + Double(index) * 360 / Double(count)).truncatingRemainder(dividingBy: 360) }
         // Comunicação: o terceiro vai embaixo do Lume (o Draugr de `lancar-3.png`). Projetos: o
-        // segundo (o Galileo) sobe para o alto à esquerda, longe do Janssen da órbita Máquina.
+        // segundo (o Galileo) sobe para o alto à esquerda, longe do primeiro planeta da órbita Máquina.
         let offsets: [Double] = orbit == .projetos ? [0, 300, 212, 106, 160] : [0, 212, 268, 106, 320]
         return (start + offsets[index]).truncatingRemainder(dividingBy: 360)
     }

@@ -242,8 +242,8 @@ private struct DecisionRow: View {
 #if DEBUG
 struct InspectorView_Previews: PreviewProvider {
     @MainActor
-    private static func screen(select id: String) -> some View {
-        let model = SystemModel(client: DemoRuntimeClient())
+    private static func screen(select id: String, sample: DemoSystem = .design) -> some View {
+        let model = SystemModel(client: DemoRuntimeClient(sample: sample))
         model.start()
         model.selection = AgentID(id)
         return SystemScreen(model: model)
@@ -254,7 +254,14 @@ struct InspectorView_Previews: PreviewProvider {
         screen(select: "proxima").previewDisplayName("Inspetor · em órbita")
         screen(select: "kepler").previewDisplayName("Inspetor · pede você")
         screen(select: "hypatia").previewDisplayName("Inspetor · eclipse")
-        screen(select: "janssen").previewDisplayName("Inspetor · provedor indisponível")
+        screen(select: "hypatia", sample: {
+            // Um provedor sem adaptador nesta versão: o inspetor avisa em vez de deixar ligar.
+            var sample = DemoSystem.design
+            if let index = sample.agents.firstIndex(where: { $0.id == AgentID("hypatia") }) {
+                sample.agents[index].model = ModelRef(provider: .openai, model: "gpt")
+            }
+            return sample
+        }()).previewDisplayName("Inspetor · provedor indisponível")
         launched().previewDisplayName("Sistema · Draugr recém-lançado, com Desfazer")
     }
 

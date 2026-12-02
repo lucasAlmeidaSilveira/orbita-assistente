@@ -440,8 +440,8 @@ struct DemoSystem: Sendable {
         }
     }
 
-    /// O sistema da imagem `docs/design/orbital.png`: Proxima em órbita, Kepler pedindo você,
-    /// Hypatia em eclipse e Janssen na órbita Máquina.
+    /// O sistema da imagem `docs/design/orbital.png`: Proxima em órbita, Kepler pedindo você e
+    /// Hypatia em eclipse. O Janssen da imagem saiu do app na fase 5.
     static let design: DemoSystem = {
         let day = Calendar.current.startOfDay(for: Date())
         let created = day.addingTimeInterval(-30 * 86_400 + 9 * 3600)
@@ -496,15 +496,6 @@ struct DemoSystem: Sendable {
             autonomy: .act, permissions: [.readMessages, .readRepository, .createCodePrompt], outputs: [.codePrompt],
             isEnabled: true, isNative: true, createdAt: created.addingTimeInterval(150), updatedAt: created
         )
-        let janssen = AgentManifest(
-            id: AgentID("janssen"), planet: "Janssen", planetMeaning: "Exoplaneta 55 Cancri e.",
-            role: "Monitor de RAM", summary: "Acompanha a memória do Mac e avisa quando aperta.",
-            orbit: .maquina, trigger: .continuous(everySeconds: 60), sources: [SourceRef(source: .system)],
-            model: ModelRef(provider: .local, model: "llama3.2"), autonomy: .act,
-            permissions: [.readSystemMetrics, .notify], outputs: [.metric, .alert],
-            isEnabled: true, createdAt: created.addingTimeInterval(180), updatedAt: created
-        )
-
         func decision(
             _ agent: AgentID, at offset: TimeInterval, _ verdict: Verdict, _ summary: String,
             confidence: Confidence = .high, steps: [ReasoningStep]? = nil, rules: [Rule] = [], correlation: UUID = UUID()
@@ -637,13 +628,12 @@ struct DemoSystem: Sendable {
         let keplerDecision = decision(kepler.id, at: 14 * 3600 + 5 * 60, .needsApproval, "Mover 2 tarefas para “Loja”")
 
         return DemoSystem(
-            agents: [proxima, hypatia, kepler, galileo, janssen],
+            agents: [proxima, hypatia, kepler, galileo],
             trajectories: [
                 Trajectory(from: .source(.whatsapp), to: proxima.id, carries: [.message]),
                 Trajectory(from: .agent(proxima.id), to: kepler.id, carries: [.task]),
                 Trajectory(from: .agent(kepler.id), to: galileo.id, carries: [.task]),
                 Trajectory(from: .source(.whatsapp), to: hypatia.id, carries: [.message]),
-                Trajectory(from: .source(.system), to: janssen.id, carries: [.metric]),
             ],
             approvals: [
                 ApprovalRequest(
@@ -740,14 +730,6 @@ struct DemoSystem: Sendable {
                     outputs: [OrbitEvent(emitter: .agent(proxima.id), payload: .task(TaskDraft(title: "Verificar entrega do pedido 1043", projectHint: "Loja", urgency: .urgent)))]
                 ),
                 DecisionDetail(entry: DecisionEntry(decision: decision(proxima.id, at: at(10, 3), .ignored, "Conversa casual"), message: bomDia)),
-                DecisionDetail(
-                    entry: DecisionEntry(
-                        decision: decision(
-                            janssen.id, at: at(9, 58), .alert, "RAM acima de 85% por 5 min",
-                            steps: [ReasoningStep(kind: .warning, text: "Notificação · maior consumo: navegador")]
-                        )
-                    )
-                ),
                 DecisionDetail(
                     entry: DecisionEntry(
                         decision: decision(

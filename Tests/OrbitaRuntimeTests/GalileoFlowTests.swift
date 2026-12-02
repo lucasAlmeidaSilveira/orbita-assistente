@@ -267,7 +267,7 @@ struct SeedRevisionTests {
         let routes = try await database.trajectories.all()
         #expect(routes.filter { $0.from == .agent(AgentID("kepler")) && $0.to == AgentID("galileo") }.count == 1)
         #expect(routes.count == samples.trajectories.count)
-        #expect(try await database.settings.value(for: "seedRevision") == "4")
+        #expect(try await database.settings.value(for: "seedRevision") == "5")
         // Revisão 3: todos os agentes da carga inicial voltam a usar o prompt nativo, sem mudar de versão.
         #expect(manifests.allSatisfy { $0.isNative })
         let proxima = try #require(manifests.first { $0.id == AgentID("proxima") })
@@ -377,6 +377,50 @@ struct GalileoTargetTests {
         task.status = .open
         #expect(isOK(await harness.service.handle(.updateTask(task))))
         #expect(try await harness.database.tasks.get(task.id)?.status == .promptReady)
+    }
+
+    @Test("Revisão 5: o Janssen da carga inicial sai com as trajetórias; as decisões ficam e um janssen seu fica")
+    func janssenLeaves() async throws {
+        let samples = try SeedData.load(from: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources"))
+        #expect(!samples.manifests.contains { $0.id == AgentID("janssen") })
+        #expect(!samples.trajectories.contains { $0.from == .source(.system) })
+
+        // (revisão gravada, isNative do Janssen instalado, deve sair)
+        for (revision, isNative, leaves) in [("4", true, true), ("4", false, false), ("1", false, true)] {
+            let database = try OrbitaDatabase.inMemory()
+            let janssen = makeManifest(
+                "janssen", trigger: .continuous(everySeconds: 60), autonomy: .act,
+                permissions: [.notify], outputs: [.alert], isNative: isNative
+            )
+            try await database.manifests.insert(samples.manifests + [janssen])
+            let route = Trajectory(from: .source(.system), to: janssen.id, carries: [.metric])
+            try await database.trajectories.replaceAll(samples.trajectories + [route])
+            let decision = Decision(
+                agent: janssen.id, input: UUID(), correlationID: UUID(), verdict: .alert, confidence: .high,
+                summary: "RAM acima de 85% por 5 min", steps: [], rulesApplied: [],
+                usage: Usage(model: sonnet, inputTokens: 1, outputTokens: 1, latencyMs: 1), outputs: [], createdAt: testDate
+            )
+            let approval = ApprovalRequest(agent: janssen.id, decision: decision.id, title: "Avisar", proposed: [], createdAt: testDate)
+            try await database.decisions.record(decision, approval: approval)
+            try await database.settings.set("1", for: "seeded")
+            try await database.settings.set(revision, for: "seedRevision")
+
+            let service = RuntimeService(
+                database: database, providers: [], keyring: ProviderKeyring(store: InMemorySecretStore()),
+                assembler: testAssembler, now: { testDate }
+            )
+            try await service.start(seed: samples)
+            await service.stop()
+
+            let agents = try await database.manifests.all().map(\.id)
+            #expect(agents.contains(janssen.id) == !leaves, "revisão \(revision), nativo \(isNative)")
+            #expect(try await database.trajectories.all().contains(route) == !leaves)
+            #expect(try await database.approvals.get(approval.id)?.status == (leaves ? .expired : .pending))
+            #expect(try await database.decisions.get(decision.id) != nil)
+            #expect(try await database.settings.value(for: "seedRevision") == "5")
+        }
     }
 
     @Test("Revisão 4: o Galileo instalado no Fable passa para o Haiku; escolhido à mão, fica")

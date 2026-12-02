@@ -167,7 +167,7 @@ struct PromptAssemblerTests {
         let library = PromptLibrary.bundled
         #expect(library.base.hasPrefix("Você é um agente do Órbita"))
         #expect(library.generic.contains("{planet}"))
-        #expect(Set(library.native.keys) == ["proxima", "kepler", "galileo", "janssen"])
+        #expect(Set(library.native.keys) == ["proxima", "kepler", "galileo"])
     }
 }
 
@@ -231,7 +231,7 @@ struct SchedulerTests {
         let clock = FakeClock(testDate)
         let ticks = Collector<(AgentID, ScheduledTick)>()
         let scheduler = makeScheduler(clock, ticks)
-        await scheduler.schedule(makeManifest("janssen", trigger: .continuous(everySeconds: 60)))
+        await scheduler.schedule(makeManifest("monitor", trigger: .continuous(everySeconds: 60)))
 
         let fired = await ticks.wait(for: 3)
         await scheduler.cancelAll()
@@ -258,7 +258,7 @@ struct SchedulerTests {
         let clock = FakeClock(testDate)
         let ticks = Collector<(AgentID, ScheduledTick)>()
         let scheduler = makeScheduler(clock, ticks)
-        var manifest = makeManifest("janssen", trigger: .continuous(everySeconds: 60))
+        var manifest = makeManifest("monitor", trigger: .continuous(everySeconds: 60))
         await scheduler.schedule(manifest)
         _ = await ticks.wait(for: 1)
 

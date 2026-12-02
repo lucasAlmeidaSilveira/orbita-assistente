@@ -30,13 +30,5 @@
     "carries": ["message"],
     "delivery": "immediate",
     "isPaused": false
-  },
-  {
-    "id": "5A7E0C10-0000-4000-8000-000000000004",
-    "from": "source:system",
-    "to": "janssen",
-    "carries": ["metric"],
-    "delivery": "immediate",
-    "isPaused": false
   }
 ]
