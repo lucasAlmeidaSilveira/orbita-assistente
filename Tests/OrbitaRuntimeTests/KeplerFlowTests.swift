@@ -191,6 +191,48 @@ struct KeplerFlowTests {
         await harness.service.stop()
     }
 
+    @Test("O pedido de mesclar avisa quando uma tarefa que sai tem prompt, mesmo se o prompt ficou pronto depois")
+    func mergeWarnsAboutPrompt() async throws {
+        let first = TaskItem(title: "Trocar banner", origin: TaskOrigin(messageIDs: ["A"]), createdAt: testDate.addingTimeInterval(-120))
+        var second = TaskItem(title: "Banner novo da home", origin: TaskOrigin(messageIDs: ["B"]), createdAt: testDate.addingTimeInterval(-60))
+        let harness = try FlowHarness([
+            .json(Outputs.task()),
+            .json(keplerReply(
+                verdict: "task", summary: "Mesclar 2 tarefas em “Loja”", title: "Trocar banner da home",
+                project: "Loja", replaces: [first.id, second.id]
+            )),
+        ])
+        for task in [first, second] { #expect(isOK(await harness.service.handle(.updateTask(task)))) }
+        // A que fica já tem prompt: ele não sai, então não conta.
+        var kept = first
+        kept.prompt = CodePrompt(markdown: "# Objetivo\nTrocar o banner.")
+        try await harness.database.tasks.upsert(kept)
+        try await harness.startProximaKepler()
+        await harness.service.publish(makeMessageEvent())
+        try await harness.waitForDecision(of: "kepler")
+
+        func pending() async throws -> ApprovalRequest {
+            guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot) else { throw CancellationError() }
+            return try #require(snapshot.pendingApprovals.first { $0.agent == AgentID("kepler") })
+        }
+        #expect(try await pending().notice == nil)
+
+        // A que sai ganha prompt (do Galileo) depois de o pedido ser aberto.
+        second.prompt = CodePrompt(markdown: "# Objetivo\nTrocar o banner.")
+        try await harness.database.tasks.upsert(second)
+        #expect(try await pending().notice == "O prompt de “Banner novo da home” sai junto.")
+        // O aviso não é gravado.
+        #expect(try await harness.database.approvals.pending().first?.notice == nil)
+        await harness.service.stop()
+    }
+
+    @Test("Aviso de mesclar no singular e no plural")
+    func mergeNoticeText() {
+        #expect(RuntimeService.mergeNotice([]) == nil)
+        #expect(RuntimeService.mergeNotice(["A"]) == "O prompt de “A” sai junto.")
+        #expect(RuntimeService.mergeNotice(["A", "B", "C"]) == "Os prompts de “A”, “B” e “C” saem junto.")
+    }
+
     @Test("replaces com id que o Kepler não recebeu vira decisão failed")
     func unknownReplaceFails() async throws {
         let harness = try FlowHarness([

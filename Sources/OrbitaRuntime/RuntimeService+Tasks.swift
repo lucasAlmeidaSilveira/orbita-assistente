@@ -41,11 +41,7 @@ extension RuntimeService {
     /// Mover, renomear ou mesclar tarefas que já existem (`TaskDraft.replaces`). Só chega aqui
     /// depois de aprovado em "Aguardando você": o portão nunca publica isto sozinho.
     private func replace(with draft: TaskDraft, from event: OrbitEvent) async throws {
-        var targets: [TaskItem] = []
-        for id in draft.replaces where !targets.contains(where: { $0.id == id }) {
-            // Entre o pedido e a aprovação a tarefa pode ter sido concluída ou apagada: ela fica de fora.
-            if let task = try await database.tasks.get(id), task.status != .done { targets.append(task) }
-        }
+        let targets = try await replaced(by: draft)
         guard var kept = targets.first else { return }
         kept.title = draft.title
         kept.project = try await project(named: draft.projectHint)
@@ -70,6 +66,35 @@ extension RuntimeService {
         // Tarefa de código movida ou mesclada: o evento segue para quem escreve o prompt.
         kept = try await markGenerating(kept, for: event)
         broadcast(.taskChanged(kept))
+    }
+
+    /// As tarefas que um `replaces` aponta, na ordem, sem repetir: a primeira fica, as outras saem.
+    /// Entre o pedido e a aprovação a tarefa pode ter sido concluída ou apagada: ela fica de fora.
+    private func replaced(by draft: TaskDraft) async throws -> [TaskItem] {
+        var targets: [TaskItem] = []
+        for id in draft.replaces where !targets.contains(where: { $0.id == id }) {
+            if let task = try await database.tasks.get(id), task.status != .done { targets.append(task) }
+        }
+        return targets
+    }
+
+    /// Pedido de mesclar em que uma tarefa que sai tem prompt: aprovar descarta esse prompt.
+    /// Conta a cada snapshot, porque o prompt pode ficar pronto depois de o pedido ser aberto.
+    func mergeNotice(_ approval: ApprovalRequest) async -> String? {
+        var titles: [String] = []
+        for event in approval.proposed {
+            guard case .task(let draft) = event.payload, draft.replaces.count > 1,
+                  let targets = try? await replaced(by: draft) else { continue }
+            titles += targets.dropFirst().filter { $0.prompt != nil }.map(\.title)
+        }
+        return Self.mergeNotice(titles)
+    }
+
+    static func mergeNotice(_ titles: [String]) -> String? {
+        let quoted = titles.map { "“\($0)”" }
+        guard let last = quoted.last else { return nil }
+        guard quoted.count > 1 else { return "O prompt de \(last) sai junto." }
+        return "Os prompts de \(quoted.dropLast().joined(separator: ", ")) e \(last) saem junto."
     }
 
     /// Um organizador em `act` devolveu `ignored`: a tarefa que o evento de entrada criou é

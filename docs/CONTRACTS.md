@@ -362,6 +362,7 @@ struct ApprovalRequest: Codable, Sendable, Identifiable {
     let proposed: [OrbitEvent]
     var status: Status
     let createdAt: Date
+    var notice: String?                 // posto pelo runtime a cada snapshot, não é gravado: "O prompt de “X” sai junto." quando uma tarefa que a mescla tira tem prompt
     enum Status: String, Codable, Sendable { case pending, approved, rejected, expired }
 }
 ```

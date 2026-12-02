@@ -120,10 +120,13 @@ public struct ApprovalRequest: Codable, Sendable, Identifiable, Hashable {
     public let proposed: [OrbitEvent]
     public var status: Status
     public let createdAt: Date
+    /// O que aprovar descarta junto, posto pelo runtime a cada snapshot (não é gravado):
+    /// "O prompt de “X” sai junto." num pedido de mesclar.
+    public var notice: String?
 
     public init(
         id: UUID = UUID(), agent: AgentID, decision: Decision.ID, title: String,
-        proposed: [OrbitEvent], status: Status = .pending, createdAt: Date = Date()
+        proposed: [OrbitEvent], status: Status = .pending, createdAt: Date = Date(), notice: String? = nil
     ) {
         self.id = id
         self.agent = agent
@@ -132,6 +135,7 @@ public struct ApprovalRequest: Codable, Sendable, Identifiable, Hashable {
         self.proposed = proposed
         self.status = status
         self.createdAt = createdAt
+        self.notice = notice
     }
 
     public enum Status: String, Codable, Sendable { case pending, approved, rejected, expired }

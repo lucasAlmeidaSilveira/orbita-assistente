@@ -318,7 +318,10 @@ public actor RuntimeService {
     // MARK: Snapshot
 
     public func snapshot() async -> SystemSnapshot {
-        let pending = (try? await database.approvals.pending()) ?? []
+        var pending = (try? await database.approvals.pending()) ?? []
+        for index in pending.indices {
+            pending[index].notice = await mergeNotice(pending[index])
+        }
         let waiting = Set(pending.map(\.agent))
         var status: [AgentID: AgentStatus] = [:]
         for manifest in agents {

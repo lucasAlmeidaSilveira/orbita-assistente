@@ -444,7 +444,15 @@ struct ApprovalCard: View {
                 Text(approval.title)
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textPrimary)
-                    .lineLimit(2)
+                    .lineLimit(approval.notice == nil ? 2 : 1)
+                if let notice = approval.notice {
+                    // O que sai junto ao aprovar: cabe numa linha; inteiro no balão de ajuda.
+                    Text(notice)
+                        .font(Tokens.Fonts.small)
+                        .foregroundStyle(Tokens.Colors.attention)
+                        .lineLimit(1)
+                        .help(notice)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -492,6 +500,21 @@ struct OrbitsView_Previews: PreviewProvider {
         OrbitsView(model: model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."))
             .frame(width: 700, height: 748)
             .previewDisplayName("Órbitas · Helper indisponível")
+        VStack(spacing: Tokens.Space.s12) {
+            ApprovalCard(approval: approval(), planet: "Kepler", isBusy: false) { _ in }
+            ApprovalCard(approval: approval(notice: "O prompt de “Banner novo da home” sai junto."), planet: "Kepler", isBusy: false) { _ in }
+            ApprovalCard(approval: approval(), planet: "Kepler", isBusy: true) { _ in }
+        }
+        .padding()
+        .background(Tokens.Colors.bg)
+        .previewDisplayName("Pedido · simples, mesclando com prompt, enviando")
+    }
+
+    private static func approval(notice: String? = nil) -> ApprovalRequest {
+        ApprovalRequest(
+            agent: AgentID("kepler"), decision: UUID(), title: "Mesclar 2 tarefas em “Loja”",
+            proposed: [], notice: notice
+        )
     }
 }
 #endif
