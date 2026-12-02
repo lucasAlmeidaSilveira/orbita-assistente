@@ -12,11 +12,12 @@ enum HelperRegistration {
             return "O Helper só é registrado pelo app empacotado. Rode Scripts/build-app.sh e abra build/Orbita.app."
         }
         let service = SMAppService.agent(plistName: OrbitaXPC.launchAgentPlistName)
-        let bundled = bundledPlist()
+        let bundled = fingerprint()
         switch service.status {
         case .enabled:
-            // O launchd guarda o plist do momento do registro. Se o do pacote mudou (versão nova
-            // do app), o macOS recusa o Helper com "Launch Constraint Violation" até registrar de novo.
+            // O launchd guarda o plist e a assinatura do Helper do momento do registro. Se o pacote
+            // mudou (versão nova do app, ou só remontado: a assinatura ad-hoc muda a cada montagem),
+            // o macOS recusa o Helper ("Launch Constraint Violation", saída 78) até registrar de novo.
             guard UserDefaults.standard.data(forKey: registeredPlistKey) != bundled else { return nil }
             try? service.unregister()
             return register(service, plist: bundled)
@@ -31,11 +32,21 @@ enum HelperRegistration {
 
     private static let registeredPlistKey = "helperPlistRegistrado"
 
-    private static func bundledPlist() -> Data? {
-        let url = Bundle.main.bundleURL
+    /// O que identifica o Helper registrado: o plist do pacote mais o tamanho e a data do
+    /// executável (barato de ler a cada abertura; muda sempre que o app é remontado).
+    private static func fingerprint() -> Data? {
+        let bundle = Bundle.main.bundleURL
+        let plist = bundle
             .appendingPathComponent("Contents/Library/LaunchAgents", isDirectory: true)
             .appendingPathComponent(OrbitaXPC.launchAgentPlistName)
-        return try? Data(contentsOf: url)
+        guard var data = try? Data(contentsOf: plist) else { return nil }
+        let helper = bundle.appendingPathComponent("Contents/MacOS/OrbitaHelper")
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: helper.path) {
+            let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+            let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            data.append(Data("\n\(size)-\(Int64(modified))".utf8))
+        }
+        return data
     }
 
     private static func register(_ service: SMAppService, plist: Data?) -> String? {

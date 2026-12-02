@@ -86,8 +86,10 @@ struct AppShell: View {
             if let config, config.saved.id == id {
                 AgentConfigScreen(model: config, onBack: { detail = nil }, onLog: { openLog(agent: id) })
             } else {
-                // Aberta pela linha de comando antes de o sistema chegar: espera o agente existir.
-                Color.clear.task(id: model.agents.count) { openConfig(id) }
+                // Aberta pela linha de comando antes de o sistema chegar: mostra o Sistema (que diz
+                // se o Helper está fora do ar) e abre assim que o agente existir.
+                SystemScreen(model: model, onConfigure: openConfig) { openLog(agent: $0) }
+                    .task(id: model.agents.count) { openConfig(id) }
             }
         case (.log, _):
             DecisionLogScreen(model: log, agents: model.agents)
