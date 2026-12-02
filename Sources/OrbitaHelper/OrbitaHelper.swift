@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import os
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 import OrbitaRuntime
@@ -28,13 +29,27 @@ enum OrbitaHelper {
 
     private static func boot() async throws -> RuntimeXPCServer {
         let database = try OrbitaDatabase(url: OrbitaDatabase.defaultURL)
-        let keyring = ProviderKeyring(store: KeychainStore())
+        let secrets = KeychainStore()
+        let keyring = ProviderKeyring(store: secrets)
         let anthropic = AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) })
-        let runtime = RuntimeService(database: database, providers: [anthropic], keyring: keyring)
+        let runtime = RuntimeService(
+            database: database, providers: [anthropic], keyring: keyring, whatsapp: whatsapp(secrets: secrets)
+        )
         try await runtime.start(seed: seed())
 
         let listener = NSXPCListener(machServiceName: OrbitaXPC.machServiceName)
         return RuntimeXPCServer(runtime: runtime, listener: listener, acceptsPeer: isTheApp)
+    }
+
+    /// O conector do WhatsApp, se o pacote foi montado com o bridge. Sem ele o resto do app funciona
+    /// e a tela do Proxima avisa que o conector não está instalado.
+    private static func whatsapp(secrets: any SecretStore) -> WhatsAppSource? {
+        guard let resources = Bundle.main.resourceURL,
+              let installation = WhatsAppBoot.Installation.find(in: resources) else {
+            log.info("Bridge do WhatsApp ausente do pacote ou Node não encontrado")
+            return nil
+        }
+        return WhatsAppBoot.source(installation, secrets: secrets)
     }
 
     /// Planetas de exemplo, gravados só na primeira execução.

@@ -437,3 +437,37 @@ struct WhatsAppFlowTests {
         await harness.stop()
     }
 }
+
+@Suite("Subida do bridge")
+struct WhatsAppBootTests {
+    @Test("A chave da sessão nasce uma vez, tem 32 bytes e só mora no cofre")
+    func sessionKey() throws {
+        let secrets = InMemorySecretStore()
+        let first = try WhatsAppBoot.sessionKey(in: secrets)
+        #expect(Data(base64Encoded: first)?.count == 32)
+        #expect(try secrets.secret(for: "whatsapp.session") == first)
+        #expect(try WhatsAppBoot.sessionKey(in: secrets) == first)
+        #expect(try WhatsAppBoot.sessionKey(in: InMemorySecretStore()) != first)
+
+        // Chave estragada é trocada por uma válida.
+        try secrets.setSecret("curta", for: "whatsapp.session")
+        let replaced = try WhatsAppBoot.sessionKey(in: secrets)
+        #expect(Data(base64Encoded: replaced)?.count == 32)
+    }
+
+    @Test("Sem o script do bridge no pacote, não há instalação; com ele, usa o Node gravado na montagem")
+    func installation() throws {
+        let resources = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-recursos-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: resources) }
+        #expect(WhatsAppBoot.Installation.find(in: resources) == nil)
+
+        let dist = resources.appendingPathComponent("Sidecars/whatsapp-bridge/dist")
+        try FileManager.default.createDirectory(at: dist, withIntermediateDirectories: true)
+        try Data("// bridge".utf8).write(to: dist.appendingPathComponent("main.js"))
+        // Qualquer executável serve de "Node" para o teste.
+        try Data("/bin/sh\n".utf8).write(to: resources.appendingPathComponent("Sidecars/node-path"))
+        let found = try #require(WhatsAppBoot.Installation.find(in: resources))
+        #expect(found.node.path == "/bin/sh")
+        #expect(found.script.path.hasSuffix("Sidecars/whatsapp-bridge/dist/main.js"))
+    }
+}

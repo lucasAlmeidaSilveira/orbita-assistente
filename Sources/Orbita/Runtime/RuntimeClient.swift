@@ -37,8 +37,9 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
     private var generation = 0
     private var sinks: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
 
-    /// - Parameter timeout: quanto esperar uma resposta. Os pedidos são rápidos (as chamadas aos
-    ///   modelos correm dentro do Helper, fora do pedido); passar disso é Helper travado.
+    /// - Parameter timeout: quanto esperar uma resposta. Quase todo pedido é rápido (as decisões dos
+    ///   agentes correm dentro do Helper, fora do pedido); passar disso é Helper travado.
+    ///   As exceções estão em `patience(for:)`.
     init(target: Target = .machService(OrbitaXPC.machServiceName), timeout: Duration = .seconds(10)) {
         self.target = target
         self.timeout = timeout
@@ -50,13 +51,24 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
 
     func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
         let payload = try OrbitaJSON.encode(request)
-        let reply: Data = try await call { proxy, answer in
+        let reply: Data = try await call(timeout: Self.patience(for: request) ?? timeout) { proxy, answer in
             proxy.send(payload) { answer.succeed($0) }
         }
         do {
             return try OrbitaJSON.decode(RuntimeResponse.self, from: reply)
         } catch {
             throw RuntimeClientError.badReply
+        }
+    }
+
+    /// Os poucos pedidos que esperam um modelo ou o bridge dentro do próprio pedido.
+    /// `nil` = o prazo normal.
+    static func patience(for request: RuntimeRequest) -> Duration? {
+        switch request {
+        case .previewRules, .correct: .seconds(90)
+        case .proposeRule: .seconds(45)
+        case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
+        default: nil
         }
     }
 
@@ -88,9 +100,11 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
     /// Faz um pedido e espera a resposta, o erro da conexão ou o tempo limite: o que vier primeiro.
     private func call<Value: Sendable>(
         register sink: (UUID, AsyncStream<RuntimeUpdate>.Continuation)? = nil,
+        timeout: Duration? = nil,
         _ body: (any OrbitaHelperXPC, Answer<Value>) -> Void
     ) async throws -> Value {
-        try await withCheckedThrowingContinuation { continuation in
+        let timeout = timeout ?? self.timeout
+        return try await withCheckedThrowingContinuation { continuation in
             let answer = Answer(continuation)
             let opened = withProxy(register: sink, onError: { _ in answer.fail() }) { proxy in
                 body(proxy, answer)

@@ -14,6 +14,10 @@ public protocol SecretStore: Sendable {
 public struct KeychainError: Error, Sendable, Equatable, LocalizedError {
     public let status: OSStatus
 
+    public init(status: OSStatus) {
+        self.status = status
+    }
+
     public var errorDescription: String? {
         let detail = SecCopyErrorMessageString(status, nil) as String? ?? "erro \(status)"
         return "O Keychain recusou a operação: \(detail)"
