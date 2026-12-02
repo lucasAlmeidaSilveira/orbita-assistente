@@ -78,10 +78,14 @@ extension RuntimeService {
 
     // MARK: Contexto
 
-    /// A tarefa que vai receber o prompt: a do próprio evento, ou a tarefa de código aberta da mesma mensagem.
+    /// A tarefa que vai receber o prompt: a apontada em `replaces` ("Gerar de novo"), a do próprio
+    /// evento, ou a tarefa de código aberta da mesma mensagem.
     static func codeTask(for event: OrbitEvent, database: OrbitaDatabase) async -> TaskItem? {
         let related = (try? await database.tasks.tasks(for: event.correlationID)) ?? []
         let open = related.filter { $0.status != .done }
+        if case .task(let draft) = event.payload, let id = draft.replaces.first {
+            return open.first { $0.id == id }
+        }
         return open.first { $0.id == event.id } ?? open.first { $0.needsCode }
     }
 
@@ -106,6 +110,147 @@ extension RuntimeService {
             gap.answer.map { PromptContext.Answer(question: gap.question, answer: $0) }
         }
         return (repository, CodePromptTarget(taskID: task.id, supplied: supplied), answers)
+    }
+
+    // MARK: Pedidos
+
+    func respondToPrompt(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        switch request {
+        case .answerGap(let taskID, let gapID, let answer):
+            return try await answerGap(taskID, gap: gapID, answer: answer)
+        case .regeneratePrompt(let taskID):
+            return try await regeneratePrompt(taskID)
+        case .openInClaudeCode(let taskID):
+            return try await openInClaudeCode(taskID)
+        default:
+            return .failure(message: "Pedido fora do prompt.")
+        }
+    }
+
+    /// Troca direta: o marcador sai do texto e a resposta entra no lugar, sem chamar o modelo.
+    private func answerGap(_ taskID: UUID, gap gapID: UUID, answer raw: String) async throws -> RuntimeResponse {
+        guard var task = try await database.tasks.get(taskID), var prompt = task.prompt else {
+            return .failure(message: "Essa tarefa não tem prompt.")
+        }
+        guard task.status != .generatingPrompt else {
+            return .failure(message: "O prompt está sendo gerado de novo. Responda quando ele chegar.")
+        }
+        guard let index = prompt.gaps.firstIndex(where: { $0.id == gapID }) else {
+            return .failure(message: "Essa lacuna não existe mais.")
+        }
+        guard prompt.gaps[index].answer == nil else {
+            return .failure(message: "Essa lacuna já foi respondida. Para mudar, edite o texto do prompt.")
+        }
+        // Uma linha só: a resposta não cria seções novas nem quebra a estrutura do prompt.
+        let answer = raw.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        guard !answer.isEmpty else { return .failure(message: "Escreva uma resposta.") }
+
+        prompt.markdown = prompt.markdown.replacingOccurrences(of: prompt.gaps[index].placeholder, with: answer)
+        prompt.gaps[index].answer = answer
+        prompt.version += 1
+        task.prompt = prompt
+        try await database.tasks.upsert(task)
+        broadcast(.taskChanged(task))
+        return .ok
+    }
+
+    /// Entrega a tarefa de novo, direto, a quem escreve prompts. O evento é do usuário e aponta a
+    /// tarefa em `replaces`; não passa pelo consumidor de tarefas, então não cria nem muda tarefa.
+    private func regeneratePrompt(_ taskID: UUID) async throws -> RuntimeResponse {
+        guard var task = try await database.tasks.get(taskID) else {
+            return .failure(message: "Essa tarefa não existe mais.")
+        }
+        guard task.needsCode, task.status != .done else {
+            return .failure(message: "Só tarefa de código aberta tem prompt.")
+        }
+        guard task.status != .generatingPrompt else { return .ok }
+        let writers = agents.filter { $0.isEnabled && Self.writesCode($0) && providers[$0.model.provider] != nil }
+        guard !writers.isEmpty else {
+            return .failure(message: "Nenhum agente ativo escreve prompts. Ligue o Galileo.")
+        }
+        let projectName = try await project(of: task)?.name
+        let event = OrbitEvent(
+            emitter: .user,
+            payload: .task(TaskDraft(
+                title: task.title, projectHint: projectName, due: task.due, needsCode: true,
+                urgency: task.urgency, sourceMessageIDs: task.origin.messageIDs, replaces: [task.id]
+            )),
+            correlationID: task.correlationID, createdAt: now()
+        )
+        task.status = .generatingPrompt
+        try await database.tasks.upsert(task)
+        broadcast(.taskChanged(task))
+        for writer in writers { await bus.deliver(event, to: writer.id) }
+        return .ok
+    }
+
+    /// Grava o prompt e o script, abre o Terminal na pasta do repositório e marca a tarefa
+    /// como "em implementação".
+    private func openInClaudeCode(_ taskID: UUID) async throws -> RuntimeResponse {
+        guard var task = try await database.tasks.get(taskID), let prompt = task.prompt else {
+            return .failure(message: "Essa tarefa ainda não tem prompt.")
+        }
+        guard let project = try await project(of: task) else {
+            return .failure(message: "A tarefa está na Caixa geral. Mova para um projeto com repositório para abrir no Claude Code.")
+        }
+        guard let path = project.repositoryPath, RepositoryReader().isDirectory(path) else {
+            return .failure(message: "Configure o repositório do projeto “\(project.name)” para abrir no Claude Code.")
+        }
+        let script = try handoff.prepare(
+            prompt: prompt.markdown, repository: RepositoryReader.expand(path),
+            planMode: prompt.startInPlanMode, now: now()
+        )
+        do {
+            try terminal.open(script: script)
+        } catch {
+            try? FileManager.default.removeItem(at: script)
+            throw error
+        }
+        if task.status == .open || task.status == .promptReady {
+            task.status = .inProgress
+            try await database.tasks.upsert(task)
+            broadcast(.taskChanged(task))
+        }
+        return .ok
+    }
+
+    private func project(of task: TaskItem) async throws -> Project? {
+        guard let id = task.project else { return nil }
+        return try await database.projects.all().first { $0.id == id }
+    }
+
+    /// A interface manda a tarefa inteira. O runtime carimba a conclusão, sobe a versão quando o
+    /// texto do prompt muda e protege o que só ele escreve (lacunas, contexto, prompt sendo gerado).
+    func updateTask(_ incoming: TaskItem) async throws -> RuntimeResponse {
+        var task = incoming
+        let stored = try await database.tasks.get(task.id)
+        if let stored {
+            if stored.status == .generatingPrompt, task.status != .done {
+                guard task.prompt?.markdown == stored.prompt?.markdown else {
+                    return .failure(message: "O prompt está sendo gerado de novo. Edite quando ele chegar.")
+                }
+                task.status = .generatingPrompt
+            }
+            if var prompt = stored.prompt {
+                if let edited = task.prompt {
+                    if edited.markdown != prompt.markdown {
+                        prompt.markdown = edited.markdown
+                        prompt.version += 1
+                    }
+                    prompt.startInPlanMode = edited.startInPlanMode
+                }
+                task.prompt = prompt
+            } else {
+                task.prompt = nil
+            }
+        } else {
+            task.prompt = nil
+        }
+        task.completedAt = task.status == .done ? (task.completedAt ?? now()) : nil
+        try await database.tasks.upsert(task)
+        broadcast(.taskChanged(task))
+        return .ok
     }
 
     // MARK: Carga inicial

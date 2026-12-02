@@ -46,6 +46,8 @@ public actor RuntimeService {
     private let scheduler: Scheduler
     /// `nil` quando o bridge não está instalado (ou nos testes que não usam WhatsApp).
     let whatsapp: WhatsAppSource?
+    let handoff: ClaudeCodeHandoff
+    let terminal: any TerminalLauncher
 
     var agents: [AgentManifest] = []
     var trajectories: [Trajectory] = []
@@ -81,8 +83,12 @@ public actor RuntimeService {
         keyring: ProviderKeyring,
         assembler: PromptAssembler = PromptAssembler(),
         whatsapp: WhatsAppSource? = nil,
+        handoff: ClaudeCodeHandoff = ClaudeCodeHandoff(),
+        terminal: any TerminalLauncher = SystemTerminal(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.handoff = handoff
+        self.terminal = terminal
         self.database = database
         self.providers = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.keyring = keyring
@@ -429,16 +435,7 @@ public actor RuntimeService {
             return .tasks(try await database.tasks.query(query))
 
         case .updateTask(let task):
-            // A interface manda a tarefa inteira; a hora de conclusão é do runtime.
-            var task = task
-            if task.status == .done {
-                task.completedAt = task.completedAt ?? now()
-            } else {
-                task.completedAt = nil
-            }
-            try await database.tasks.upsert(task)
-            broadcast(.taskChanged(task))
-            return .ok
+            return try await updateTask(task)
 
         case .providerStatus:
             return .providers(ProviderID.allCases.map { provider in
@@ -474,7 +471,10 @@ public actor RuntimeService {
         case .previewRules(let draft):
             return try await preview(draft)
 
-        case .lumeSend, .testOnHistory, .launch, .answerGap, .regeneratePrompt, .openInClaudeCode:
+        case .answerGap, .regeneratePrompt, .openInClaudeCode:
+            return try await respondToPrompt(request)
+
+        case .lumeSend, .testOnHistory, .launch:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
     }

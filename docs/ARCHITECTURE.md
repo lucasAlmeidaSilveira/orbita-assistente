@@ -177,7 +177,7 @@ protocol LLMProvider: Sendable {
 
 **Chaves.** Usar chave de API em vez do login da assinatura Claude. As chaves ficam no Keychain, uma por provedor.
 
-**Abrir no Claude Code.** O botão da tarefa grava o prompt num arquivo temporário e abre o Terminal na pasta do repositório. Lá roda `claude` com o conteúdo do prompt e, se "modo plano" estiver ligado, com `--permission-mode plan`.
+**Abrir no Claude Code.** O botão da tarefa pede ao Helper, que grava o prompt num arquivo só do usuário e um script `.command` ao lado, e abre o script no Terminal (`open -a Terminal`). O script entra na pasta do repositório, lê o prompt para uma variável, apaga os dois arquivos e roda `claude` com ela (e `--permission-mode plan` se "modo plano" estiver ligado). O texto do prompt veio de mensagens: nunca é escrito dentro do script, só lido do arquivo. Detalhes em `CONTRACTS.md` seção 7.
 
 ## Conector WhatsApp e privacidade
 

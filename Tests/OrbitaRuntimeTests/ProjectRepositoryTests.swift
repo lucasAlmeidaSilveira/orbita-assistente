@@ -11,19 +11,37 @@ struct FlowHarness {
     let database: OrbitaDatabase
     let provider: FixtureProvider
     let service: RuntimeService
+    let terminal = FakeTerminal()
+    let handoff: TemporaryRepository
 
     init(_ replies: [FixtureProvider.Reply] = []) throws {
         database = try OrbitaDatabase.inMemory()
         provider = FixtureProvider(replies)
+        handoff = try TemporaryRepository()
         service = RuntimeService(
             database: database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),
-            assembler: testAssembler, now: { testDate }
+            assembler: testAssembler, handoff: ClaudeCodeHandoff(folder: handoff.root.appendingPathComponent("handoff")),
+            terminal: terminal, now: { testDate }
         )
     }
 
     func projects() async -> [Project] {
         guard case .projects(let list) = await service.handle(.projects) else { return [] }
         return list
+    }
+}
+
+/// Guarda os scripts que seriam abertos no Terminal.
+final class FakeTerminal: TerminalLauncher, @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened: [URL] = []
+    var failure: (any Error)?
+
+    var scripts: [URL] { lock.withLock { opened } }
+
+    func open(script: URL) throws {
+        if let failure { throw failure }
+        lock.withLock { opened.append(script) }
     }
 }
 
