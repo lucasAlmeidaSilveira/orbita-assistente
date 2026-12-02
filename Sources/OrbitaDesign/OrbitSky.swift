@@ -100,18 +100,22 @@ public struct Beam: View {
     private let end: CGPoint
     private let control: CGPoint
     private let isFlowing: Bool
+    private let isNew: Bool
 
-    /// - Parameter isFlowing: `false` deixa o feixe parado e cinza (trajetória pausada).
-    public init(start: CGPoint, end: CGPoint, control: CGPoint, isFlowing: Bool = true) {
+    /// - Parameters:
+    ///   - isFlowing: `false` deixa o feixe parado e cinza (trajetória pausada).
+    ///   - isNew: trajetória de entrada de um agente recém-lançado, em âmbar.
+    public init(start: CGPoint, end: CGPoint, control: CGPoint, isFlowing: Bool = true, isNew: Bool = false) {
         self.start = start
         self.end = end
         self.control = control
         self.isFlowing = isFlowing
+        self.isNew = isNew
     }
 
     public var body: some View {
         if isFlowing {
-            SkyLayer(animation: .beam(start: start, end: end, control: control))
+            SkyLayer(animation: .beam(start: start, end: end, control: control, isNew: isNew))
         } else {
             BeamShape(start: start, end: end, control: control)
                 .fill(Tokens.Colors.pausedLine.opacity(Tokens.Opacity.pausedBeam))

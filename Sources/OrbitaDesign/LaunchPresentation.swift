@@ -159,6 +159,12 @@ public struct LaunchPresentation: Sendable {
         return seen
     }
 
+    /// O aviso depois do lançamento: "escutando Grupo Produção". `nil` para quem não escuta conversa.
+    public func launchedDetail(_ manifest: AgentManifest) -> String {
+        let chats = listened(manifest).map(chatTitle)
+        return chats.isEmpty ? "entrou em órbita" : "entrou em órbita · escutando \(chats.joined(separator: ", "))"
+    }
+
     /// "Grupo Produção", "Ana" ou, sem nome conhecido, o fim do número.
     public func chatTitle(_ id: ContactID) -> String {
         guard let chat = chats.first(where: { $0.id == id }) else { return Filter.chat(id).chipTitle }

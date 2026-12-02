@@ -43,9 +43,24 @@ final class SystemModel {
     /// Mensagem curta da última ação que não deu certo.
     var notice: String?
 
+    /// O agente que acabou de entrar em órbita e o texto do aviso com Desfazer (fase 4, etapa 3).
+    struct UndoOffer: Equatable {
+        let agent: AgentID
+        let planet: String
+        let detail: String
+    }
+
+    /// Lançados nesta sessão que ainda não decidiram nada: `● NOVO` e esfera âmbar.
+    private(set) var newAgents: Set<AgentID> = []
+    private(set) var undo: UndoOffer?
+    @ObservationIgnored private var undoExpiry: Task<Void, Never>?
+    static let undoWindow: Duration = .seconds(30)
+
     var selection: AgentID? {
         didSet {
             guard selection != oldValue else { return }
+            // Escolher outro planeta encerra o Desfazer.
+            if let undo, selection != undo.agent { dismissUndo() }
             recentDecisions = []
             Task { await loadDecisions() }
         }
@@ -179,17 +194,20 @@ final class SystemModel {
 
     private func adopt(_ fresh: SystemSnapshot) {
         snapshot = fresh
+        newAgents.formIntersection(fresh.agents.map(\.id))
+        if let undo, !fresh.agents.contains(where: { $0.id == undo.agent }) { dismissUndo() }
         if selection == nil || !fresh.agents.contains(where: { $0.id == selection }) {
             selection = fresh.agents.first?.id
         }
     }
 
-    private func apply(_ update: RuntimeUpdate) {
+    func apply(_ update: RuntimeUpdate) {
         hub.send(update)
         switch update {
         case .snapshot(let fresh):
             adopt(fresh)
         case .decisionAppended(let decision):
+            newAgents.remove(decision.agent)
             guard decision.agent == selection else { return }
             recentDecisions = Array(([decision] + recentDecisions).prefix(Self.recentLimit))
         case .approvalChanged, .taskChanged, .taskRemoved, .projectsChanged, .lumeMessage, .whatsapp:
@@ -199,6 +217,38 @@ final class SystemModel {
     }
 
     // MARK: Ações
+
+    func isNew(_ id: AgentID) -> Bool { newAgents.contains(id) }
+
+    /// O Lançar terminou: o planeta novo fica selecionado e o Desfazer vale por 30 s.
+    func didLaunch(_ agent: AgentManifest, detail: String, window: Duration = SystemModel.undoWindow) async {
+        newAgents.insert(agent.id)
+        // O aviso do Helper costuma chegar antes; sem ele, a seleção cairia no primeiro planeta.
+        if !snapshot.agents.contains(where: { $0.id == agent.id }) { try? await refresh() }
+        undo = nil
+        selection = agent.id
+        undo = UndoOffer(agent: agent.id, planet: agent.planet, detail: detail)
+        undoExpiry?.cancel()
+        undoExpiry = Task { [weak self] in
+            try? await Task.sleep(for: window)
+            guard !Task.isCancelled else { return }
+            self?.dismissUndo()
+        }
+    }
+
+    func dismissUndo() {
+        undoExpiry?.cancel()
+        undoExpiry = nil
+        undo = nil
+    }
+
+    /// Desfazer: apaga o agente e as trajetórias dele. As decisões ficam no log.
+    func undoLaunch() async {
+        guard let offer = undo else { return }
+        dismissUndo()
+        await perform(on: offer.agent, .deleteAgent(offer.agent))
+        newAgents.remove(offer.agent)
+    }
 
     /// Liga ou pausa um agente. O estado na tela só muda quando o Helper confirma e avisa.
     func setEnabled(_ id: AgentID, _ isEnabled: Bool) async {

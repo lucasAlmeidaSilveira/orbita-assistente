@@ -110,8 +110,9 @@ struct AppShell: View {
     }
 
     private func launched(_ agent: AgentManifest) {
+        let detail = launch?.presentation.launchedDetail(agent) ?? "entrou em órbita"
         closeLaunch()
-        model.selection = agent.id
+        Task { await model.didLaunch(agent, detail: detail) }
     }
 
     private var system: some View {

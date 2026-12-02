@@ -11,7 +11,8 @@ enum SkyAnimation: Equatable, Sendable {
     /// Arco âmbar pulsando ("pede você").
     case flare(scale: CGFloat)
     /// Tracejado correndo pela trajetória entre dois agentes, em coordenadas da própria view.
-    case beam(start: CGPoint, end: CGPoint, control: CGPoint)
+    /// `isNew`: trajetória de um agente recém-lançado, em âmbar (Lançar · 3).
+    case beam(start: CGPoint, end: CGPoint, control: CGPoint, isNew: Bool = false)
     /// Disco de poeira do protoplaneta girando devagar (Lançar · 1).
     case disk
 }
@@ -153,7 +154,7 @@ final class SkyLayerView: NSView {
             }
             return shape
 
-        case .beam(let start, let end, let control):
+        case .beam(let start, let end, let control, let isNew):
             let shape = CAShapeLayer()
             shape.frame = bounds
             let path = CGMutablePath()
@@ -161,7 +162,7 @@ final class SkyLayerView: NSView {
             path.addQuadCurve(to: end, control: control)
             shape.path = path
             shape.fillColor = nil
-            shape.strokeColor = NSColor(Tokens.Colors.accent).cgColor
+            shape.strokeColor = NSColor(isNew ? Tokens.Colors.attention : Tokens.Colors.accent).cgColor
             shape.lineWidth = Tokens.Stroke.beam
             shape.lineDashPattern = Tokens.Stroke.beamDash.map { NSNumber(value: Double($0)) }
             if isAnimating {

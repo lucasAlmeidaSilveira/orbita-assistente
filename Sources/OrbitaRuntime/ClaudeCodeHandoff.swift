@@ -89,7 +89,7 @@ public struct ClaudeCodeHandoff: Sendable {
               echo "Não achei o comando claude. Instale o Claude Code e tente de novo; o prompt continua na tarefa."
               exit 1
             fi
-            exec \(command) "$prompt"
+            exec \(command) -- "$prompt"
 
             """
     }

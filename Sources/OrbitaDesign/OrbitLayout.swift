@@ -75,12 +75,15 @@ public struct OrbitLayout: Sendable, Equatable {
             return point.x < Self.labelRoom ? .belowLeading : .belowTrailing
         }
         if point.x > size.width - Self.labelRoom { return .leading }
+        // Sem espaço à esquerda, o texto vai embaixo do planeta em vez de sair da área.
+        let hasRoomBefore = point.x >= Self.labelRoom
         // À esquerda do Lume e na altura dele, o texto à direita passaria por cima da estrela.
         let clearance = Self.lumeClearance
         let crossesLume = point.x < center.x
             && point.x + Self.labelRoom > center.x - clearance.width
             && abs(point.y - center.y) < clearance.height
-        return crossesLume ? .leading : .trailing
+        guard crossesLume else { return .trailing }
+        return hasRoomBefore ? .leading : .belowLeading
     }
 
     /// Meia largura e meia altura da área do Lume (coroa e nome) que o texto de um planeta não cruza.
@@ -90,16 +93,19 @@ public struct OrbitLayout: Sendable, Equatable {
     )
 
     /// Ângulo (graus, sentido horário a partir da direita) do planeta de índice `index` entre `count` da mesma órbita.
-    /// Os ângulos de partida reproduzem a composição do design; até cinco planetas o passo de 212°
-    /// espalha sem sobrepor, e acima disso a distribuição é uniforme.
+    /// Os ângulos de partida reproduzem a composição do design; até cinco planetas os passos fixos
+    /// espalham sem sobrepor, e acima disso a distribuição é uniforme.
     public static func angle(orbit: Orbit, index: Int, count: Int) -> Double {
         let start: Double = switch orbit {
         case .comunicacao: 182
         case .projetos: 305
         case .maquina: 145
         }
-        let step: Double = count <= 5 ? 212 : 360 / Double(count)
-        return (start + Double(index) * step).truncatingRemainder(dividingBy: 360)
+        guard count <= 5 else { return (start + Double(index) * 360 / Double(count)).truncatingRemainder(dividingBy: 360) }
+        // Comunicação: o terceiro vai embaixo do Lume (o Draugr de `lancar-3.png`). Projetos: o
+        // segundo (o Galileo) sobe para o alto à esquerda, longe do Janssen da órbita Máquina.
+        let offsets: [Double] = orbit == .projetos ? [0, 300, 212, 106, 160] : [0, 212, 268, 106, 320]
+        return (start + offsets[index]).truncatingRemainder(dividingBy: 360)
     }
 
     public func position(orbit: Orbit, index: Int, count: Int) -> CGPoint {

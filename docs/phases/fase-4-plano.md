@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-4.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Etapas 1 a 6 feitas (`cb8fe20`, `0fd5476`, `0611e10`, `81e36ed`, `a88d91c` e o commit da etapa 6); `Scripts/test.sh` passa com 381 testes. Próxima: etapa 7, a volta ao Sistema.
+Etapas 1 a 7 feitas (`cb8fe20`, `0fd5476`, `0611e10`, `81e36ed`, `a88d91c`, `28f3b72` e o commit da etapa 7); `Scripts/test.sh` passa com 386 testes. Próxima: etapa 8, fechar.
 
 Onde a implementação saiu diferente do plano:
 - A parte da etapa 4 que liga o prompt nativo a `isNative` (com a revisão 3 da carga inicial, o `save` que preserva o campo e a saída do `Prompts/draugr.md`) entrou na etapa 1: o contrato mudou ali, e sem a revisão os nativos instalados perderiam o prompt.
@@ -20,6 +20,9 @@ Onde a implementação saiu diferente do plano:
 - O botão "Lançar agente" do cabeçalho não descarta uma conversa em curso: já em Lançar, ele não faz nada. Sair pela navegação descarta, como o Esc.
 - A barra do Lume no Sistema virou um campo de texto: Enter abre Lançar com a mensagem como a primeira da conversa.
 - O nome de um grupo que já começa com "Grupo" não ganha outro "Grupo" na frente (o grupo da demonstração se chama "Grupo Produção").
+- O `● NOVO` vale enquanto o agente não decidiu nada, e só nesta sessão do app: ele vem da tela, não do Helper.
+- Com o Galileo na órbita Projetos, o segundo planeta de cada órbita deixou de seguir o passo fixo de 212°: o segundo de Projetos sobe para o alto à esquerda (longe do Janssen), e o terceiro de Comunicação vai embaixo do Lume, como o Draugr de `lancar-3.png`. Sem espaço à esquerda, o rótulo vai embaixo do planeta.
+- A entrada do planeta novo cresce uma vez (0,8 s) em SwiftUI, não numa camada do Core Animation: não é ciclo, e com Reduzir movimento ele já aparece no lugar.
 - A demonstração ganhou o Galileo e um Lume roteirizado (`DemoLume`), que serve às capturas: `--screen=lancar` e `--lume=<mensagem>`, que pode repetir.
 
 ## O que o código de hoje faz e o que isso muda no plano

@@ -189,3 +189,75 @@ struct LaunchModelTests {
         #expect(model.notice != nil)
     }
 }
+
+/// A volta ao Sistema depois do Lançar (fase 4, etapa 3).
+@MainActor
+@Suite("Em órbita")
+struct LaunchedTests {
+    private func launched(window: Duration = .seconds(30)) async throws -> (SystemModel, AgentManifest) {
+        let client = DemoRuntimeClient(lumeDelay: .zero)
+        let system = SystemModel(client: client, retryDelay: .milliseconds(20))
+        system.start()
+        await eventually { system.connection == .connected }
+        var draugr = DemoLume.draugr(answered: true)
+        draugr.isEnabled = true
+        let response = await client.send(.launch(draugr, trajectories: [Trajectory(from: .agent(draugr.id), to: kepler, carries: [.task])]))
+        guard case .ok = response else { throw RuntimeFailureForTests(response: "\(response)") }
+        await system.didLaunch(draugr, detail: "entrou em órbita · escutando Grupo Produção", window: window)
+        return (system, draugr)
+    }
+
+    @Test("O planeta novo fica selecionado, marcado como novo e com o Desfazer")
+    func selectsTheNewPlanet() async throws {
+        let (system, draugr) = try await launched()
+        #expect(system.selection == draugr.id)
+        #expect(system.isNew(draugr.id))
+        #expect(system.undo?.planet == "Draugr")
+        #expect(system.feeds(of: draugr.id).map(\.planet) == ["Kepler"])
+        system.stop()
+    }
+
+    @Test("Escolher outro planeta encerra o Desfazer; o planeta continua novo")
+    func otherSelectionDismisses() async throws {
+        let (system, draugr) = try await launched()
+        system.selection = proxima
+        #expect(system.undo == nil)
+        #expect(system.isNew(draugr.id))
+        system.stop()
+    }
+
+    @Test("O Desfazer some sozinho depois do prazo")
+    func expires() async throws {
+        let (system, _) = try await launched(window: .milliseconds(30))
+        await eventually { system.undo == nil }
+        system.stop()
+    }
+
+    @Test("Desfazer apaga o agente e as trajetórias dele")
+    func undoes() async throws {
+        let (system, draugr) = try await launched()
+        await system.undoLaunch()
+        await eventually { !system.agents.contains { $0.id == draugr.id } }
+        #expect(!system.snapshot.trajectories.contains { $0.to == draugr.id || $0.from == .agent(draugr.id) })
+        #expect(!system.isNew(draugr.id))
+        #expect(system.undo == nil)
+        system.stop()
+    }
+
+    @Test("A primeira decisão tira o “novo”")
+    func firstDecisionClearsNew() async throws {
+        let (system, draugr) = try await launched()
+        let decision = Decision(
+            agent: draugr.id, input: UUID(), correlationID: UUID(), verdict: .ignored, confidence: .high,
+            summary: "Conversa casual", steps: [], rulesApplied: [],
+            usage: Usage(model: draugr.model, inputTokens: 0, outputTokens: 0, latencyMs: 0), outputs: []
+        )
+        system.apply(.decisionAppended(decision))
+        #expect(!system.isNew(draugr.id))
+        system.stop()
+    }
+}
+
+private struct RuntimeFailureForTests: Error {
+    let response: String
+}

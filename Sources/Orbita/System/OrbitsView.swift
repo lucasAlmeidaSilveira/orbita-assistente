@@ -17,7 +17,7 @@ struct OrbitsView: View {
                 OrbitSky(layout: layout, links: sourceLinks(layout, positions))
 
                 ForEach(beams(layout, positions)) { beam in
-                    Beam(start: beam.start, end: beam.end, control: beam.control, isFlowing: beam.isFlowing)
+                    Beam(start: beam.start, end: beam.end, control: beam.control, isFlowing: beam.isFlowing, isNew: beam.isNew)
                 }
 
                 Corona().position(layout.center)
@@ -31,11 +31,13 @@ struct OrbitsView: View {
                     if let point = positions[agent.id] {
                         let status = model.status(of: agent.id)
                         let isSelected = model.selection == agent.id
-                        PlanetNode(manifest: agent, status: status, isSelected: isSelected) {
+                        let isNew = model.isNew(agent.id)
+                        PlanetNode(manifest: agent, status: status, isSelected: isSelected, isNew: isNew) {
                             model.selection = agent.id
                         }
+                        .arrival(isNew)
                         .position(point)
-                        PlanetLabel(manifest: agent, status: status, isSelected: isSelected)
+                        PlanetLabel(manifest: agent, status: status, isSelected: isSelected, isNew: isNew)
                             .placed(layout.labelSide(for: point, isSelected: isSelected), isWaiting: status == .waitingForYou, at: point)
                     }
                 }
@@ -64,7 +66,13 @@ struct OrbitsView: View {
         .padding(.top, Tokens.Space.s12)
         .frame(maxWidth: .infinity, alignment: .trailing)
 
-        if let banner = connectionBanner {
+        if let offer = model.undo {
+            UndoToast(name: offer.planet, detail: offer.detail) {
+                Task { await model.undoLaunch() }
+            }
+            .padding(.top, Tokens.Size.header + Tokens.Space.s8)
+            .frame(maxWidth: .infinity, alignment: .center)
+        } else if let banner = connectionBanner {
             ConnectionBanner(title: banner.title, detail: banner.detail)
                 .padding(.top, Tokens.Size.header + Tokens.Space.s8)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -130,6 +138,7 @@ struct OrbitsView: View {
         let end: CGPoint
         let control: CGPoint
         let isFlowing: Bool
+        let isNew: Bool
     }
 
     /// Trajetórias entre agentes viram feixes; correm só quando os dois lados estão em órbita.
@@ -140,7 +149,8 @@ struct OrbitsView: View {
             let enabled = Set(model.agents.filter(\.isEnabled).map(\.id))
             return BeamPath(
                 id: trajectory.id, start: start, end: end, control: layout.control(from: start, to: end, bend: OrbitLayout.trajectoryBend),
-                isFlowing: !trajectory.isPaused && enabled.contains(origin) && enabled.contains(trajectory.to)
+                isFlowing: !trajectory.isPaused && enabled.contains(origin) && enabled.contains(trajectory.to),
+                isNew: model.isNew(origin) || model.isNew(trajectory.to)
             )
         }
     }
@@ -171,6 +181,7 @@ private struct PlanetNode: View {
     let manifest: AgentManifest
     let status: AgentStatus
     let isSelected: Bool
+    var isNew = false
     let action: () -> Void
 
     var body: some View {
@@ -178,17 +189,21 @@ private struct PlanetNode: View {
         Button(action: action) {
             ZStack {
                 if isSelected { Reticle() }
-                PlanetSphere(
-                    orbit: manifest.orbit, status: status,
-                    size: isSelected ? Tokens.Size.planetGraphSelected : Tokens.Size.planetGraph, isSelected: isSelected
-                )
+                if isNew, status == .orbiting {
+                    NewPlanetSphere(size: isSelected ? Tokens.Size.planetGraphSelected : Tokens.Size.planetGraph, glows: true)
+                } else {
+                    PlanetSphere(
+                        orbit: manifest.orbit, status: status,
+                        size: isSelected ? Tokens.Size.planetGraphSelected : Tokens.Size.planetGraph, isSelected: isSelected
+                    )
+                }
                 if isSelected, status != .eclipse { moons }
             }
             .frame(width: frame, height: frame)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected))
+        .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected) + (isNew ? ", novo" : ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(manifest.summary)
     }
@@ -210,6 +225,7 @@ private struct PlanetLabel: View {
     let manifest: AgentManifest
     let status: AgentStatus
     let isSelected: Bool
+    var isNew = false
 
     var body: some View {
         let isProminent = isSelected || status == .waitingForYou
@@ -217,7 +233,7 @@ private struct PlanetLabel: View {
             Text(manifest.planet)
                 .font(Tokens.Fonts.planetName(isProminent: isProminent))
                 .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
-            StateLabel(manifest: manifest, status: status)
+            StateLabel(manifest: manifest, status: status, isNew: isNew)
         }
         .fixedSize()
         // O botão do planeta já fala nome, função e estado.
@@ -250,7 +266,7 @@ private struct PlanetLabel: View {
             Text(manifest.planet)
                 .font(Tokens.Fonts.planetName(isProminent: true))
                 .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
-            StateLabel(manifest: manifest, status: status)
+            StateLabel(manifest: manifest, status: status, isNew: isNew)
         }
         .fixedSize()
         .accessibilityHidden(true)
@@ -275,7 +291,31 @@ private struct SourceLabel: View {
     }
 }
 
+/// Entrada do planeta recém-lançado: cresce uma vez até o tamanho certo. Não é ciclo; com
+/// Reduce Motion (ou `orbitaMotionDisabled`) ele já aparece parado no lugar.
+private struct Arrival: ViewModifier {
+    let isNew: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.orbitaMotionDisabled) private var motionDisabled
+    @State private var hasArrived = false
+
+    func body(content: Content) -> some View {
+        let still = !isNew || reduceMotion || motionDisabled
+        content
+            .scaleEffect(still || hasArrived ? 1 : Tokens.Motion.arrivalScale)
+            .opacity(still || hasArrived ? 1 : 0)
+            .onAppear {
+                guard !still else { return }
+                withAnimation(.easeOut(duration: Tokens.Motion.arrival)) { hasArrived = true }
+            }
+    }
+}
+
 extension View {
+    fileprivate func arrival(_ isNew: Bool) -> some View {
+        modifier(Arrival(isNew: isNew))
+    }
+
     /// Prende um canto (ou lado) da view num ponto do espaço do pai.
     func anchored(at point: CGPoint, alignment: Alignment) -> some View {
         Color.clear

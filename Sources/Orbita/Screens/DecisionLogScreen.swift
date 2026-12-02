@@ -148,7 +148,7 @@ struct DecisionLogRow: View {
                         .lineLimit(1)
                 }
                 .frame(width: Tokens.Size.logAgent, alignment: .leading)
-                VerdictTag(decision.verdict.tagStyle(isCorrected: entry.isCorrected))
+                VerdictTag(decision.verdict.tagStyle(urgency: entry.urgency, isCorrected: entry.isCorrected))
                     .frame(width: Tokens.Size.logVerdict, alignment: .leading)
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                     Text(entry.message.map { "“\($0.text)”" } ?? decision.summary)
@@ -226,7 +226,7 @@ private struct DecisionDetailView: View {
                     HUDLabel(stamp, tracking: Tokens.Tracking.planet).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                VerdictTag(decision.verdict.tagStyle(isCorrected: detail.entry.isCorrected))
+                VerdictTag(decision.verdict.tagStyle(urgency: detail.entry.urgency, isCorrected: detail.entry.isCorrected))
             }
             .padding(.horizontal, Tokens.Space.s20)
             .padding(.top, Tokens.Space.s18)

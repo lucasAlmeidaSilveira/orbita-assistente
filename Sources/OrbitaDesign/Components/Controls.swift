@@ -27,9 +27,10 @@ public struct StateLabel: View {
     private let text: String
     private let color: Color
 
-    public init(manifest: AgentManifest, status: AgentStatus) {
-        self.text = manifest.stateLine(status)
-        self.color = status.color(in: manifest.orbit)
+    /// - Parameter isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
+    public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false) {
+        self.text = isNew && status == .orbiting ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
+        self.color = isNew && status == .orbiting ? Tokens.Colors.accent : status.color(in: manifest.orbit)
     }
 
     /// Só o estado, sem a função: "○ ECLIPSE".

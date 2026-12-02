@@ -410,6 +410,9 @@ public enum Tokens {
         public static let shimmerHigh: Double = 0.7
         /// Disco do protoplaneta girando (`Lancar1`, animação `drift`).
         public static let disk: Double = 30
+        /// Entrada do planeta recém-lançado (uma vez só).
+        public static let arrival: Double = 0.8
+        public static let arrivalScale: CGFloat = 0.3
     }
 }
 

@@ -151,7 +151,7 @@ struct PromptActionsTests {
         let text = try String(contentsOf: script, encoding: .utf8)
         let realPath = RepositoryReader.expand(repo.path).path
         #expect(text.contains("cd -- '\(realPath)'"))
-        #expect(text.contains("exec claude --permission-mode plan \"$prompt\""))
+        #expect(text.contains("exec claude --permission-mode plan -- \"$prompt\""))
         #expect(!text.contains("Substituir o banner"))
         #expect(try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? Int == 0o700)
 
@@ -197,7 +197,7 @@ struct PromptActionsTests {
         let lines = try String(contentsOf: output, encoding: .utf8).components(separatedBy: "\n")
         let folder = try #require(lines.first)
         #expect(FileManager.default.fileExists(atPath: folder + "/package.json"))
-        #expect(lines.dropFirst().first == "3")  // --permission-mode, plan, prompt
+        #expect(lines.dropFirst().first == "4")  // --permission-mode, plan, --, prompt
         #expect(lines.dropFirst(2).joined(separator: "\n") == tricky)
         #expect(!FileManager.default.fileExists(atPath: script.path))
         #expect(!FileManager.default.fileExists(atPath: ClaudeCodeHandoff.promptFile(of: script).path))
@@ -231,7 +231,7 @@ struct PromptActionsTests {
 
         #expect(isOK(await harness.service.handle(.openInClaudeCode(task: task.id))))
         let text = try String(contentsOf: try #require(harness.terminal.scripts.first), encoding: .utf8)
-        #expect(text.contains("exec claude \"$prompt\""))
+        #expect(text.contains("exec claude -- \"$prompt\""))
         #expect(!text.contains("--permission-mode"))
         withExtendedLifetime(repo) {}
     }

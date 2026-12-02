@@ -47,12 +47,14 @@ struct InspectorView: View {
     }
 
     private var status: AgentStatus { model.status(of: agent.id) }
+    /// Recém-lançado e ainda sem decisão: esfera âmbar e "● NOVO" (Lançar · 3).
+    private var isNew: Bool { model.isNew(agent.id) && status == .orbiting }
     private var isBusy: Bool { model.busy.contains(agent.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s18) {
             header
-            Text(agent.summary)
+            Text(isNew ? "\(agent.summary) Lançado agora." : agent.summary)
                 .font(Tokens.Fonts.body)
                 .lineSpacing(Tokens.Space.s3)
                 .foregroundStyle(Tokens.Colors.textTertiary)
@@ -114,7 +116,9 @@ struct InspectorView: View {
 
             section("Raciocínio recente") {
                 if model.recentDecisions.isEmpty {
-                    Text("Nenhuma decisão registrada ainda.")
+                    Text(isNew
+                        ? "Nenhuma mensagem nova desde o lançamento. A primeira decisão aparece aqui."
+                        : "Nenhuma decisão registrada ainda.")
                         .font(Tokens.Fonts.caption)
                         .foregroundStyle(Tokens.Colors.textMuted)
                 } else {
@@ -143,7 +147,11 @@ struct InspectorView: View {
 
     private var header: some View {
         HStack(spacing: Tokens.Space.s14) {
-            PlanetSphere(orbit: agent.orbit, status: status == .waitingForYou ? .orbiting : status, size: Tokens.Size.planetHeader)
+            if isNew {
+                NewPlanetSphere(size: Tokens.Size.planetHeader, glows: true)
+            } else {
+                PlanetSphere(orbit: agent.orbit, status: status == .waitingForYou ? .orbiting : status, size: Tokens.Size.planetHeader)
+            }
             VStack(alignment: .leading, spacing: Tokens.Space.s4) {
                 HUDLabel("\(agent.role) · Órbita \(agent.orbit.displayName)", color: Tokens.Colors.accent)
                     .lineLimit(2)
@@ -151,7 +159,11 @@ struct InspectorView: View {
                 Text(agent.planet)
                     .font(Tokens.Fonts.inspectorName)
                     .accessibilityAddTraits(.isHeader)
-                StateLabel(status: status, orbit: agent.orbit)
+                if isNew {
+                    HUDLabel("\(status.symbol) Novo", color: Tokens.Colors.accent, tracking: Tokens.Tracking.planet)
+                } else {
+                    StateLabel(status: status, orbit: agent.orbit)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             OrbitaToggle(
