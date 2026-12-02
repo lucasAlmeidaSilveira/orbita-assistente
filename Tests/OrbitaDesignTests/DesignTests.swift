@@ -256,6 +256,54 @@ struct PromptEditorTests {
         #expect(color(at: ns.range(of: "# título").location) == NSColor(Tokens.Colors.textSecondary))
     }
 
+    @Test("O nome do projeto fica violeta depois de “Projeto ”, só a palavra inteira")
+    func projectName() {
+        let text = "# Contexto\nProjeto Loja — Next.js, em ~/dev/loja.\nNo projeto loja, a home.\nProjeto Lojas não é o mesmo."
+        let ns = text as NSString
+        let ranges = PromptEditor.projectRanges(in: text, project: "Loja")
+        #expect(ranges.map { ns.substring(with: $0) } == ["Loja", "loja"])
+        #expect(PromptEditor.projectRanges(in: text, project: nil).isEmpty)
+
+        let storage = NSTextStorage(string: text)
+        PromptEditor.highlight(storage, project: "Loja")
+        let color = storage.attribute(.foregroundColor, at: ns.range(of: "Loja").location, effectiveRange: nil) as? NSColor
+        #expect(color == NSColor(Tokens.Colors.projectChipText))
+        let after = storage.attribute(.foregroundColor, at: ns.range(of: "Next.js").location, effectiveRange: nil) as? NSColor
+        #expect(after == NSColor(Tokens.Colors.textSecondary))
+    }
+
+    @Test("A linha não quebra no meio de um marcador ⟨…⟩; antes e depois, pode")
+    func markerStaysWhole() throws {
+        let markers = [NSRange(location: 10, length: 8)]
+        #expect(PromptEditor.allowsLineBreak(before: 10, markers: markers))
+        #expect(!PromptEditor.allowsLineBreak(before: 11, markers: markers))
+        #expect(!PromptEditor.allowsLineBreak(before: 17, markers: markers))
+        #expect(PromptEditor.allowsLineBreak(before: 18, markers: markers))
+
+        // Layout de verdade, numa coluna estreita: o marcador inteiro cai na mesma linha.
+        let text = "Substituir o banner da home pela arte: ⟨local da arte: aguardando você⟩ e publicar."
+        let storage = NSTextStorage(string: text)
+        let lineBreaks = MarkerLineBreaks()
+        lineBreaks.markers = PromptEditor.highlight(storage)
+        let layout = NSLayoutManager()
+        layout.delegate = lineBreaks
+        storage.addLayoutManager(layout)
+        let container = NSTextContainer(size: NSSize(width: 330, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+
+        let marker = try #require(lineBreaks.markers.first)
+        let first = layout.glyphIndexForCharacter(at: marker.location)
+        let last = layout.glyphIndexForCharacter(at: NSMaxRange(marker) - 1)
+        let lineOfFirst = layout.lineFragmentRect(forGlyphAt: first, effectiveRange: nil)
+        let lineOfLast = layout.lineFragmentRect(forGlyphAt: last, effectiveRange: nil)
+        #expect(lineOfFirst == lineOfLast)
+        // E o texto quebrou mesmo (senão o teste não diria nada).
+        let lineOfStart = layout.lineFragmentRect(forGlyphAt: 0, effectiveRange: nil)
+        #expect(lineOfStart != lineOfFirst)
+    }
+
     @Test("⌘C sem seleção copia o prompt inteiro; com seleção, só a seleção")
     func copy() {
         let view = PromptNSTextView()

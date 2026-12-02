@@ -384,6 +384,7 @@ private struct CodeTaskBody: View {
                 if task.prompt != nil {
                     PromptEditor(
                         text: Binding(get: { model.promptText(of: task) }, set: { model.edit(task, text: $0) }),
+                        project: project?.name,
                         isEditable: !isGenerating && task.status != .done,
                         onCommit: { Task { await model.commitDraft(task) } }
                     )

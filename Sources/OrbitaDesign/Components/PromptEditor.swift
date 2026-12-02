@@ -2,25 +2,28 @@ import AppKit
 import SwiftUI
 
 /// Editor do prompt para Claude Code (`Tarefa.dc.html`): mono 12/19 sobre `promptBg`, títulos `#`
-/// em ciano e marcadores ⟨…⟩ de lacuna em âmbar. É um `NSTextView` de verdade: seleção, desfazer,
-/// busca e VoiceOver vêm do sistema.
+/// em ciano, o nome do projeto em violeta ("Projeto Loja") e marcadores ⟨…⟩ de lacuna em âmbar,
+/// inteiros numa linha. É um `NSTextView` de verdade: seleção, desfazer, busca e VoiceOver vêm do sistema.
 public struct PromptEditor: View {
     @Binding private var text: String
+    private let project: String?
     private let isEditable: Bool
     private let onCommit: () -> Void
 
     /// - Parameters:
+    ///   - project: nome do projeto da tarefa; fica violeta onde vier depois de "Projeto ".
     ///   - onCommit: o editor perdeu o foco depois de uma edição; é a hora de gravar.
     public init(
-        text: Binding<String>, isEditable: Bool = true, onCommit: @escaping () -> Void = {}
+        text: Binding<String>, project: String? = nil, isEditable: Bool = true, onCommit: @escaping () -> Void = {}
     ) {
         self._text = text
+        self.project = project
         self.isEditable = isEditable
         self.onCommit = onCommit
     }
 
     public var body: some View {
-        PromptTextView(text: $text, isEditable: isEditable, onCommit: onCommit)
+        PromptTextView(text: $text, project: project, isEditable: isEditable, onCommit: onCommit)
             .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
             .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
@@ -29,8 +32,10 @@ public struct PromptEditor: View {
 
     // MARK: Destaque
 
-    /// Atributos do texto inteiro: base, títulos e marcadores. Exposto para os testes.
-    static func highlight(_ storage: NSTextStorage) {
+    /// Atributos do texto inteiro: base, títulos, projeto e marcadores. Devolve os marcadores, que o
+    /// editor usa para não quebrar a linha no meio deles. Exposto para os testes.
+    @discardableResult
+    static func highlight(_ storage: NSTextStorage, project: String? = nil) -> [NSRange] {
         let whole = NSRange(location: 0, length: storage.length)
         let text = storage.string as NSString
         storage.beginEditing()
@@ -40,13 +45,46 @@ public struct PromptEditor: View {
                 storage.addAttribute(.foregroundColor, value: NSColor(Tokens.Colors.accent), range: range)
             }
         }
-        for range in markerRanges(in: storage.string) {
+        for range in projectRanges(in: storage.string, project: project) {
+            storage.addAttribute(.foregroundColor, value: NSColor(Tokens.Colors.projectChipText), range: range)
+        }
+        let markers = markerRanges(in: storage.string)
+        for range in markers {
             storage.addAttributes([
                 .foregroundColor: NSColor(Tokens.Colors.attention),
                 .backgroundColor: NSColor(Tokens.Colors.gapMarkerBg),
             ], range: range)
         }
         storage.endEditing()
+        return markers
+    }
+
+    /// O nome do projeto onde ele vem logo depois de "Projeto " (maiúscula ou não): só o nome.
+    static func projectRanges(in text: String, project: String?) -> [NSRange] {
+        guard let project, !project.isEmpty else { return [] }
+        let ns = text as NSString
+        let needle = "Projeto \(project)"
+        var found: [NSRange] = []
+        var search = NSRange(location: 0, length: ns.length)
+        while true {
+            let match = ns.range(of: needle, options: [.caseInsensitive], range: search)
+            guard match.location != NSNotFound else { break }
+            // Só a palavra inteira: "Projeto Loja" não pinta "Projeto Lojas".
+            let end = NSMaxRange(match)
+            let next = end < ns.length ? ns.substring(with: NSRange(location: end, length: 1)) : ""
+            if next.rangeOfCharacter(from: .alphanumerics) == nil {
+                let prefix = ("Projeto " as NSString).length
+                found.append(NSRange(location: match.location + prefix, length: match.length - prefix))
+            }
+            search = NSRange(location: end, length: ns.length - end)
+        }
+        return found
+    }
+
+    /// A linha pode quebrar antes deste caractere? Não no meio de um marcador ⟨…⟩: ele é uma
+    /// pílula e vai inteiro para a linha de baixo. Antes do ⟨ e depois do ⟩, pode.
+    nonisolated static func allowsLineBreak(before index: Int, markers: [NSRange]) -> Bool {
+        !markers.contains { index > $0.location && index < NSMaxRange($0) }
     }
 
     /// Onde estão os marcadores ⟨…⟩, em unidades do `NSString`.
@@ -81,6 +119,7 @@ final class PromptNSTextView: NSTextView {
 
 private struct PromptTextView: NSViewRepresentable {
     @Binding var text: String
+    let project: String?
     let isEditable: Bool
     let onCommit: () -> Void
 
@@ -113,6 +152,7 @@ private struct PromptTextView: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.setAccessibilityLabel("Prompt para Claude Code")
+        textView.layoutManager?.delegate = context.coordinator.lineBreaks
         scroll.documentView = textView
         context.coordinator.load(text, into: textView)
         textView.isEditable = isEditable
@@ -123,12 +163,18 @@ private struct PromptTextView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = scroll.documentView as? NSTextView else { return }
         textView.isEditable = isEditable
-        if textView.string != text { context.coordinator.load(text, into: textView) }
+        if textView.string != text || context.coordinator.project != project {
+            context.coordinator.load(text, into: textView)
+        }
     }
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: PromptTextView
         private var isEdited = false
+        /// O delegado do layout guarda os marcadores; o `delegate` do layout é fraco, então mora aqui.
+        let lineBreaks = MarkerLineBreaks()
+        /// O projeto com que o texto foi pintado.
+        private(set) var project: String?
 
         init(_ parent: PromptTextView) {
             self.parent = parent
@@ -137,7 +183,7 @@ private struct PromptTextView: NSViewRepresentable {
         func load(_ text: String, into textView: NSTextView) {
             let selection = textView.selectedRanges
             textView.string = text
-            if let storage = textView.textStorage { PromptEditor.highlight(storage) }
+            paint(textView)
             let length = (text as NSString).length
             textView.selectedRanges = selection.map { value in
                 let range = value.rangeValue
@@ -148,9 +194,15 @@ private struct PromptTextView: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
-            if let storage = textView.textStorage { PromptEditor.highlight(storage) }
+            paint(textView)
             isEdited = true
             parent.text = textView.string
+        }
+
+        private func paint(_ textView: NSTextView) {
+            project = parent.project
+            guard let storage = textView.textStorage else { return }
+            lineBreaks.markers = PromptEditor.highlight(storage, project: project)
         }
 
         func textDidEndEditing(_ notification: Notification) {
@@ -158,6 +210,22 @@ private struct PromptTextView: NSViewRepresentable {
             isEdited = false
             parent.onCommit()
         }
+    }
+}
+
+/// Não deixa a linha quebrar no meio de um marcador ⟨…⟩. O layout pode perguntar fora da main
+/// thread (layout em segundo plano), por isso os marcadores ficam atrás de uma trava.
+final class MarkerLineBreaks: NSObject, NSLayoutManagerDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var ranges: [NSRange] = []
+
+    var markers: [NSRange] {
+        get { lock.withLock { ranges } }
+        set { lock.withLock { ranges = newValue } }
+    }
+
+    func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
+        PromptEditor.allowsLineBreak(before: charIndex, markers: markers)
     }
 }
 
