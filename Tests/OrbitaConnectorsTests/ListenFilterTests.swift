@@ -200,7 +200,8 @@ struct WhatsAppSourceTests {
         let delivered = await deliveries(events)
         #expect(delivered[0].isMine)
         #expect(delivered[0].agents.isEmpty)
-        #expect(await source.discarded == 1)
+        // M2 pode chegar depois de M1 ser entregue: espera o descarte em vez de conferir na hora.
+        #expect(await eventually { await source.discarded == 1 })
         await source.stop()
     }
 
