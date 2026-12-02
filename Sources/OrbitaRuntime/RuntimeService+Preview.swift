@@ -155,10 +155,11 @@ extension RuntimeService {
                 OrbitEvent(emitter: .agent(draft.id), payload: try $0.payload(), createdAt: now)
             }
             let checked = guardian.check(proposed, manifest: draft)
+            let levels = checked.allowed.compactMap(RuntimeService.urgency(of:))
             return PreviewItem(message: message, verdict: output.verdict, detail: detail(
                 output, allowed: checked.allowed, blocked: checked.blocked.first?.reason,
                 projects: projects, now: now, calendar: calendar
-            ))
+            ), urgency: levels.contains(.urgent) ? .urgent : levels.first)
         } catch {
             let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             return PreviewItem(message: message, verdict: .failed, detail: text)

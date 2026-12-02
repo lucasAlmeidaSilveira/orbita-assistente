@@ -69,6 +69,8 @@ public enum Tokens {
         public static let tagNotice = Color(hex: 0x8FE3EF)
         public static let tagAskBg = Color(hex: 0x2A2010)
         public static let tagCorrectedBg = Color(hex: 0x1E1838)
+        /// Borda da etiqueta "deduzido" no manifesto em formação (`Lancar1`).
+        public static let inferredBorder = Color(hex: 0x4B3F7A)
 
         /// Avatares de contato, em rodízio.
         public static let avatars: [Color] = [Color(hex: 0x5FD4E6), Color(hex: 0x7CE3A6), Color(hex: 0xB49BFF), Color(hex: 0xFFD27A)]
@@ -138,6 +140,7 @@ public enum Tokens {
         public static let iconBar = Font.system(size: 14)
         public static let body = Font.system(size: 13)
         public static let bodyMedium = Font.system(size: 13, weight: .medium)
+        public static let bodySemibold = Font.system(size: 13, weight: .semibold)
         public static let bodyLarge = Font.system(size: 14)
         public static let caption = Font.system(size: 12)
         public static let captionMedium = Font.system(size: 12, weight: .medium)
@@ -178,6 +181,9 @@ public enum Tokens {
     }
 
     /// Grade de 4 pt.
+    /// Entrelinha do texto do Lume e do balão (14 pt com 1,5 a 1,55 de altura).
+    public static let chatLineSpacing: CGFloat = 5
+
     public enum Space {
         public static let s2: CGFloat = 2
         public static let s3: CGFloat = 3
@@ -203,6 +209,9 @@ public enum Tokens {
         /// Cartões de seção das telas de configuração.
         public static let section: CGFloat = 14
         public static let checkbox: CGFloat = 5
+        /// Balão da mensagem do usuário: cantos de 16 e a ponta (embaixo à direita) de 4.
+        public static let bubble: CGFloat = 16
+        public static let bubbleTail: CGFloat = 4
     }
 
     public enum Size {
@@ -304,6 +313,23 @@ public enum Tokens {
         public static let trafficLightsPitch: CGFloat = 20
         /// Onde começa a marca, depois dos botões de janela.
         public static let brandLeading: CGFloat = 96
+
+        // Lançar
+        public static let launchHeader: CGFloat = 64
+        public static let launchAside: CGFloat = 440
+        public static let manifestRow: CGFloat = 40
+        public static let manifestLabel: CGFloat = 96
+        public static let bubble: CGFloat = 520
+        public static let answerChip: CGFloat = 34
+        public static let reply: CGFloat = 32
+        public static let stepDot: CGFloat = 10
+        public static let stepLink: CGFloat = 28
+        public static let protoplanet = CGSize(width: 220, height: 120)
+        public static let protoplanetCore: CGFloat = 14
+        public static let protoplanetHalo: CGFloat = 28
+        public static let launchPlanet: CGFloat = 32
+        public static let checkIcon: CGFloat = 14
+        public static let skeleton = CGSize(width: 120, height: 10)
     }
 
     /// Traços do grafo.
@@ -338,6 +364,11 @@ public enum Tokens {
         public static let halo: Double = 0.10
         public static let coronaOuter: Double = 0.10
         public static let coronaInner: Double = 0.16
+        /// Núcleo e halo do protoplaneta (`Lancar1`).
+        public static let protoplanetCore: Double = 0.7
+        public static let protoplanetHalo: Double = 0.08
+        /// Fundo do aviso com Desfazer (`Lancar3`).
+        public static let toast: Double = 0.95
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.
@@ -349,6 +380,8 @@ public enum Tokens {
         public static let lumeSmall: (radius: CGFloat, opacity: Double) = (7, 0.55)
         /// Passo atual do andamento da tarefa.
         public static let step: (radius: CGFloat, opacity: Double) = (5, 0.5)
+        /// Sombra do aviso flutuante: `0 10px 30px rgba(0,0,0,.5)`.
+        public static let toast: (radius: CGFloat, y: CGFloat, opacity: Double) = (15, 10, 0.5)
         /// Alcance dos dois brilhos do fundo, em fração da área (28% e 35% do canto mais distante no CSS).
         public static let lumeHalo: CGFloat = 0.2
         public static let nebulaHalo: CGFloat = 0.42
@@ -371,6 +404,8 @@ public enum Tokens {
         public static let shimmer: Double = 1.4
         public static let shimmerLow: Double = 0.25
         public static let shimmerHigh: Double = 0.7
+        /// Disco do protoplaneta girando (`Lancar1`, animação `drift`).
+        public static let disk: Double = 30
     }
 }
 

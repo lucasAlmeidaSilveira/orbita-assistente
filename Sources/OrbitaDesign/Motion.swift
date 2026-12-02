@@ -12,6 +12,8 @@ enum SkyAnimation: Equatable, Sendable {
     case flare(scale: CGFloat)
     /// Tracejado correndo pela trajetória entre dois agentes, em coordenadas da própria view.
     case beam(start: CGPoint, end: CGPoint, control: CGPoint)
+    /// Disco de poeira do protoplaneta girando devagar (Lançar · 1).
+    case disk
 }
 
 /// Uma camada animada. O ciclo roda no Core Animation (servidor de renderização), então o app
@@ -166,6 +168,40 @@ final class SkyLayerView: NSView {
                 shape.add(cycle("lineDashPhase", from: 0, to: -Double(Tokens.Stroke.beamTravel), duration: Tokens.Motion.beam), forKey: cycleKey)
             }
             return shape
+
+        case .disk:
+            // Desenho do `Lancar1` (caixa de 220 × 120), escalado para a view.
+            let group = CALayer()
+            group.frame = bounds
+            let scale = CGPoint(x: bounds.width / Tokens.Size.protoplanet.width, y: bounds.height / Tokens.Size.protoplanet.height)
+            let point = { (x: CGFloat, y: CGFloat) in CGPoint(x: x * scale.x, y: y * scale.y) }
+            let accent = NSColor(Tokens.Colors.accent)
+            for (radii, opacity, dash) in [(CGSize(width: 96, height: 26), 0.35, [1.0, 5.0]), (CGSize(width: 70, height: 18), 0.5, [2.0, 6.0])] {
+                let ring = CAShapeLayer()
+                ring.frame = group.bounds
+                let center = point(110, 60)
+                ring.path = CGPath(ellipseIn: CGRect(
+                    x: center.x - radii.width * scale.x, y: center.y - radii.height * scale.y,
+                    width: radii.width * 2 * scale.x, height: radii.height * 2 * scale.y
+                ), transform: nil)
+                ring.fillColor = nil
+                ring.strokeColor = accent.withAlphaComponent(opacity).cgColor
+                ring.lineWidth = Tokens.Stroke.hairline
+                ring.lineDashPattern = dash.map { NSNumber(value: $0) }
+                group.addSublayer(ring)
+            }
+            for (x, y, radius) in [(42.0, 52.0, 1.6), (180.0, 70.0, 1.2), (150.0, 44.0, 1.0), (70.0, 74.0, 1.2)] {
+                let dust = CAShapeLayer()
+                dust.frame = group.bounds
+                let center = point(x, y)
+                dust.path = CGPath(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2), transform: nil)
+                dust.fillColor = NSColor(Tokens.Colors.moon).cgColor
+                group.addSublayer(dust)
+            }
+            if isAnimating {
+                group.add(cycle("transform.rotation.z", from: 0, to: -2 * Double.pi, duration: Tokens.Motion.disk), forKey: cycleKey)
+            }
+            return group
         }
     }
 

@@ -279,11 +279,14 @@ public struct PreviewItem: Codable, Sendable, Hashable {
     public let message: IncomingMessage
     public let verdict: Verdict
     public let detail: String
+    /// Nível do alerta ou urgência da tarefa que a saída teria: URGENTE ou ATENÇÃO no teste.
+    public let urgency: Urgency?
 
-    public init(message: IncomingMessage, verdict: Verdict, detail: String) {
+    public init(message: IncomingMessage, verdict: Verdict, detail: String, urgency: Urgency? = nil) {
         self.message = message
         self.verdict = verdict
         self.detail = detail
+        self.urgency = urgency
     }
 }
 
