@@ -636,7 +636,12 @@ struct PlanetNameCandidate: Codable, Sendable, Hashable {
 
 A lista de partida de `AGENTS.md` seção 3 fica em código (`PlanetNames.starter`), com os domínios aceitos (`PlanetNames.allowedDomains`).
 
-`searchPlanetNames` é implementada no runtime usando a ferramenta de busca na web do provedor do Lume (na API da Anthropic, a ferramenta nativa de web search), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. Devolve até 5 candidatos. Sem rede, ou se a busca falhar, o Lume usa só a lista de partida e avisa.
+`searchPlanetNames` é implementada no runtime (`PlanetNameSearch`) usando a busca na web do provedor do Lume (`LLMProvider.searchWeb`; na API da Anthropic, a ferramenta `web_search_20260209` chamada direto, com `allowed_callers: ["direct"]`, `max_uses` 3), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. São duas chamadas, porque a busca sempre cita e a API não aceita citações com saída estruturada:
+
+1. a busca, cujo resultado é lido bloco a bloco (páginas, trechos citados e texto); turno pausado (`pause_turn`) é retomado até 3 vezes; erro da busca chega dentro de uma resposta 200;
+2. a escolha, com saída estruturada, sobre os resultados postos em `<dados_nao_confiaveis>`.
+
+Um candidato só vale se a fonte for uma das páginas que a busca devolveu, de um domínio aceito, com nome de 2 a 24 caracteres, fora dos nomes em uso e sem repetir. Devolve até 5. Sem rede, sem busca no provedor ou com a busca falhando, o resultado é "indisponível" e o Lume usa só a lista de partida e avisa.
 
 ## 9. JSON-RPC com os sidecars
 

@@ -43,7 +43,7 @@ public struct AnthropicProvider: LLMProvider {
 
         let clock = ContinuousClock()
         let started = clock.now
-        let message = try await sendWithRetry(urlRequest)
+        let message = try Self.decodeMessage(try await sendWithRetry(urlRequest))
         let elapsed = clock.now - started
 
         switch message.stopReason {
@@ -69,7 +69,15 @@ public struct AnthropicProvider: LLMProvider {
         )
     }
 
-    private func sendWithRetry(_ request: URLRequest) async throws -> MessageResponse {
+    private static func decodeMessage(_ data: Data) throws -> MessageResponse {
+        do {
+            return try JSONDecoder().decode(MessageResponse.self, from: data)
+        } catch {
+            throw ProviderError.invalidOutput("resposta do provedor fora do formato esperado")
+        }
+    }
+
+    private func sendWithRetry(_ request: URLRequest) async throws -> Data {
         var attempt = 0
         while true {
             do {
@@ -84,7 +92,7 @@ public struct AnthropicProvider: LLMProvider {
         }
     }
 
-    private func sendOnce(_ request: URLRequest) async throws -> MessageResponse {
+    private func sendOnce(_ request: URLRequest) async throws -> Data {
         let data: Data
         let response: HTTPURLResponse
         do {
@@ -100,10 +108,93 @@ public struct AnthropicProvider: LLMProvider {
         guard response.statusCode == 200 else {
             throw Self.failure(status: response.statusCode, data: data, response: response)
         }
-        do {
-            return try JSONDecoder().decode(MessageResponse.self, from: data)
-        } catch {
-            throw Failure(error: .invalidOutput("resposta do provedor fora do formato esperado"))
+        return data
+    }
+
+    // MARK: Busca na web
+
+    /// Quantas vezes um turno pausado pelo servidor (`pause_turn`) é retomado.
+    static let maxContinuations = 3
+
+    /// Ferramenta de busca do servidor, chamada direto pelo modelo (sem o filtro dinâmico, que
+    /// traria blocos de execução de código). A resposta é lida bloco a bloco, sem saída estruturada:
+    /// a API não aceita citações junto com ela, e a busca sempre cita.
+    public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
+        var messages: [[String: Any]] = [["role": "user", "content": request.user]]
+        var hits: [WebSearchResult.Hit] = []
+        var citations: [WebSearchResult.Citation] = []
+        var text = ""
+        var errors: [String] = []
+        for _ in 0...Self.maxContinuations {
+            let body: [String: Any] = [
+                "model": request.model,
+                "max_tokens": request.maxTokens,
+                "system": request.system,
+                "messages": messages,
+                "tools": [[
+                    "type": "web_search_20260209",
+                    "name": "web_search",
+                    "max_uses": request.maxUses,
+                    "allowed_domains": request.allowedDomains,
+                    "allowed_callers": ["direct"],
+                ]],
+            ]
+            let data = try await sendWithRetry(try makeRequest(body: body))
+            guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let content = message["content"] as? [[String: Any]]
+            else {
+                throw ProviderError.invalidOutput("resposta do provedor fora do formato esperado")
+            }
+            Self.collect(content, hits: &hits, citations: &citations, text: &text, errors: &errors)
+            switch message["stop_reason"] as? String {
+            case "refusal":
+                throw ProviderError.refused(category: (message["stop_details"] as? [String: Any])?["category"] as? String)
+            case "pause_turn":
+                // O servidor continua de onde parou com a mensagem pausada devolvida sem mudança.
+                messages.append(["role": "assistant", "content": content])
+                continue
+            default:
+                break
+            }
+            break
+        }
+        return WebSearchResult(
+            hits: hits, citations: citations, text: text,
+            failure: hits.isEmpty ? errors.first : nil
+        )
+    }
+
+    private static func collect(
+        _ content: [[String: Any]], hits: inout [WebSearchResult.Hit], citations: inout [WebSearchResult.Citation],
+        text: inout String, errors: inout [String]
+    ) {
+        for block in content {
+            switch block["type"] as? String {
+            case "web_search_tool_result":
+                if let results = block["content"] as? [[String: Any]] {
+                    for result in results where result["type"] as? String == "web_search_result" {
+                        guard let link = (result["url"] as? String).flatMap(URL.init(string:)) else { continue }
+                        if !hits.contains(where: { $0.url == link }) {
+                            hits.append(.init(url: link, title: result["title"] as? String ?? ""))
+                        }
+                    }
+                } else if let failure = block["content"] as? [String: Any], let code = failure["error_code"] as? String {
+                    // Erro da busca vem dentro de uma resposta 200.
+                    errors.append(code)
+                }
+            case "text":
+                text += block["text"] as? String ?? ""
+                for citation in block["citations"] as? [[String: Any]] ?? []
+                where citation["type"] as? String == "web_search_result_location" {
+                    guard let link = (citation["url"] as? String).flatMap(URL.init(string:)) else { continue }
+                    citations.append(.init(
+                        url: link, title: citation["title"] as? String ?? "",
+                        text: citation["cited_text"] as? String ?? ""
+                    ))
+                }
+            default:
+                break
+            }
         }
     }
 

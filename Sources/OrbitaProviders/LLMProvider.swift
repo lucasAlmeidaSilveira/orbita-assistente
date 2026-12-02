@@ -13,6 +13,75 @@ public protocol LLMProvider: Sendable {
 
     /// Texto livre em pedaços, para conversas.
     func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error>
+
+    /// Busca na web feita pelo provedor, restrita a domínios. Devolve o que a busca achou;
+    /// quem chama decide o que fazer com isso (`searchPlanetNames`, `CONTRACTS.md` seção 8).
+    func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult
+}
+
+extension LLMProvider {
+    /// Provedor sem busca na web: quem chama segue sem ela.
+    public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
+        throw ProviderError.unavailable(id)
+    }
+}
+
+public struct WebSearchRequest: Sendable, Hashable {
+    public var model: String
+    public var system: String
+    public var user: String
+    /// Domínios sem esquema ("wikipedia.org"); subdomínios entram junto.
+    public var allowedDomains: [String]
+    public var maxUses: Int
+    public var maxTokens: Int
+
+    public init(model: String, system: String, user: String, allowedDomains: [String], maxUses: Int = 3, maxTokens: Int = 4_000) {
+        self.model = model
+        self.system = system
+        self.user = user
+        self.allowedDomains = allowedDomains
+        self.maxUses = maxUses
+        self.maxTokens = maxTokens
+    }
+}
+
+public struct WebSearchResult: Sendable, Hashable {
+    public struct Hit: Sendable, Hashable {
+        public let url: URL
+        public let title: String
+        public init(url: URL, title: String) {
+            self.url = url
+            self.title = title
+        }
+    }
+
+    public struct Citation: Sendable, Hashable {
+        public let url: URL
+        public let title: String
+        /// Até 150 caracteres da página.
+        public let text: String
+        public init(url: URL, title: String, text: String) {
+            self.url = url
+            self.title = title
+            self.text = text
+        }
+    }
+
+    /// Páginas que a busca devolveu, sem repetir.
+    public let hits: [Hit]
+    /// Trechos que o modelo citou ao comentar os resultados.
+    public let citations: [Citation]
+    /// O texto que o modelo escreveu sobre os resultados.
+    public let text: String
+    /// Código de erro da busca quando nenhuma deu certo ("unavailable", "too_many_requests"…).
+    public let failure: String?
+
+    public init(hits: [Hit], citations: [Citation] = [], text: String = "", failure: String? = nil) {
+        self.hits = hits
+        self.citations = citations
+        self.text = text
+        self.failure = failure
+    }
 }
 
 public struct CompletionRequest: Sendable, Hashable {
