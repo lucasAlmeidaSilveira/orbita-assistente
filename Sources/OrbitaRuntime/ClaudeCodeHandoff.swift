@@ -56,6 +56,8 @@ public struct ClaudeCodeHandoff: Sendable {
     public func prepare(prompt: String, repository: URL, planMode: Bool, now: Date = Date()) throws -> URL {
         let manager = FileManager.default
         try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // A pasta pode já existir com outra permissão: só o usuário entra nela, sempre.
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         removeStale(now: now)
 
         let name = UUID().uuidString
@@ -90,6 +92,11 @@ public struct ClaudeCodeHandoff: Sendable {
             exec \(command) "$prompt"
 
             """
+    }
+
+    /// O arquivo do prompt que acompanha um script (mesmo nome, `.md`).
+    static func promptFile(of script: URL) -> URL {
+        script.deletingPathExtension().appendingPathExtension("md")
     }
 
     /// Aspas simples do shell: nada dentro delas é interpretado; a própria aspa vira '\''.

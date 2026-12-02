@@ -135,7 +135,8 @@ struct PromptState: View {
     var body: some View {
         switch status {
         case .generatingPrompt:
-            Shimmer { Text("◌ gerando prompt…").foregroundStyle(Tokens.Colors.textTertiary) }
+            // O conteúdo do Shimmer não herda fonte do SwiftUI: vai explícita.
+            Shimmer { Text("◌ gerando prompt…").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textTertiary) }
         case .promptReady:
             Text("● prompt pronto").foregroundStyle(Tokens.Colors.accent)
         case .inProgress:

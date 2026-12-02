@@ -103,7 +103,10 @@ public enum Tokens {
 
     public enum Fonts {
         static let grotesk = "Space Grotesk"
-        static let mono = "JetBrains Mono"
+        /// Nome da família mono, para o `NSTextView` do prompt.
+        public static let mono = "JetBrains Mono"
+        /// Tamanho do texto do prompt (mono 12/19).
+        public static let promptSize: CGFloat = 12
 
         /// Título de tela e nome do agente no inspetor.
         public static func display(_ size: CGFloat = 22) -> Font {

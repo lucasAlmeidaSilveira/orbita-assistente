@@ -214,6 +214,7 @@ extension EnvironmentValues {
 /// Conteúdo que pulsa de opacidade ("◌ gerando prompt…"). O pulso roda numa camada do Core
 /// Animation, sem redesenhar o SwiftUI a cada quadro; parado com Reduce Motion, com a janela
 /// inativa ou com `orbitaMotionDisabled`, o conteúdo fica na opacidade alta.
+/// O conteúdo é desenhado num `NSHostingView` próprio e não herda o ambiente: dê fonte e cor a ele.
 public struct Shimmer<Content: View>: View {
     private let content: Content
 
@@ -303,3 +304,13 @@ final class ShimmerView<Content: View>: NSView {
         layer.add(pulse, forKey: Self.key)
     }
 }
+
+#if DEBUG
+struct Shimmer_Previews: PreviewProvider {
+    static var previews: some View {
+        let label = Shimmer { Text("◌ gerando prompt…").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textTertiary) }
+        label.padding().background(Tokens.Colors.bg).previewDisplayName("Pulsando")
+        label.environment(\.orbitaMotionDisabled, true).padding().background(Tokens.Colors.bg).previewDisplayName("Parado (Reduce Motion)")
+    }
+}
+#endif

@@ -162,6 +162,63 @@ struct PromptActionsTests {
         #expect(try await harness.task(task.id).status == .inProgress)
     }
 
+    @Test("O script entra na pasta, passa o prompt inteiro como um argumento só e apaga os dois arquivos")
+    func scriptRuns() async throws {
+        let harness = try FlowHarness()
+        let (loja, repo) = try await harness.addRepositoryProject()
+        // Prompt com aspas, $(…), crase e quebra de linha: nada disso pode ser interpretado.
+        let tricky = validPrompt + "\nRode `pnpm lint` e \"$(whoami)\" — it's ok."
+        var task = taskWithPrompt(project: loja.id)
+        task.prompt?.markdown = tricky
+        try await harness.store(task)
+        #expect(isOK(await harness.service.handle(.openInClaudeCode(task: task.id))))
+        let script = try #require(harness.terminal.scripts.first)
+
+        // Um `claude` falso grava a pasta, quantos argumentos recebeu e o último.
+        let bin = try TemporaryRepository()
+        let output = bin.root.appendingPathComponent("saida")
+        try bin.write("""
+            #!/bin/sh
+            printf '%s\\n%s\\n' "$PWD" "$#" > '\(output.path)'
+            for last; do :; done
+            printf '%s' "$last" >> '\(output.path)'
+            """, to: "claude")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.root.appendingPathComponent("claude").path)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        // -f: sem os arquivos de inicialização de quem roda o teste.
+        process.arguments = ["-f", script.path]
+        process.environment = ["PATH": "\(bin.root.path):/usr/bin:/bin", "HOME": bin.root.path]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+
+        let lines = try String(contentsOf: output, encoding: .utf8).components(separatedBy: "\n")
+        let folder = try #require(lines.first)
+        #expect(FileManager.default.fileExists(atPath: folder + "/package.json"))
+        #expect(lines.dropFirst().first == "3")  // --permission-mode, plan, prompt
+        #expect(lines.dropFirst(2).joined(separator: "\n") == tricky)
+        #expect(!FileManager.default.fileExists(atPath: script.path))
+        #expect(!FileManager.default.fileExists(atPath: ClaudeCodeHandoff.promptFile(of: script).path))
+        withExtendedLifetime(repo) {}
+    }
+
+    @Test("Se o Terminal não abre, nem o script nem o prompt ficam no disco")
+    func terminalFailureCleansUp() async throws {
+        let harness = try FlowHarness()
+        let (loja, repo) = try await harness.addRepositoryProject()
+        let task = taskWithPrompt(project: loja.id)
+        try await harness.store(task)
+        harness.terminal.failure = HandoffError.terminalFailed(1)
+        _ = await harness.service.handle(.openInClaudeCode(task: task.id))
+        let folder = harness.handoff.root.appendingPathComponent("handoff")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+        #expect(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int == 0o700)
+        #expect(try await harness.task(task.id).status == .promptReady)
+        withExtendedLifetime(repo) {}
+    }
+
     @Test("Com o modo plano desligado, o script roda claude sem a opção")
     func planModeOff() async throws {
         let harness = try FlowHarness()

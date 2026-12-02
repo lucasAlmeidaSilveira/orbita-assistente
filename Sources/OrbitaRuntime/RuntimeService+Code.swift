@@ -39,7 +39,13 @@ extension RuntimeService {
         let published = decision.verdict != .failed && !decision.outputs.isEmpty
             && approval == nil && manifest.autonomy != .observe
         guard !published else { return }
-        await settleGeneration(correlationID: decision.correlationID)
+        // Só a tarefa desta decisão: outra tarefa da mesma mensagem pode estar sendo escrita agora.
+        if let input = try? await database.events.get(decision.input),
+           let task = await Self.codeTask(for: input, database: database) {
+            await settle([task])
+        } else {
+            await settleGeneration(correlationID: decision.correlationID)
+        }
     }
 
     func settleGeneration(correlationID: UUID? = nil) async {
@@ -49,6 +55,14 @@ extension RuntimeService {
             } else {
                 try await database.tasks.query(TaskQuery(status: [.generatingPrompt]))
             }
+            await settle(tasks)
+        } catch {
+            Self.log.error("Andamento da tarefa não pôde ser lido: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
+    private func settle(_ tasks: [TaskItem]) async {
+        do {
             for var task in tasks where task.status == .generatingPrompt {
                 task.status = task.prompt == nil ? .open : .promptReady
                 try await database.tasks.upsert(task)
@@ -78,15 +92,18 @@ extension RuntimeService {
 
     // MARK: Contexto
 
-    /// A tarefa que vai receber o prompt: a apontada em `replaces` ("Gerar de novo"), a do próprio
-    /// evento, ou a tarefa de código aberta da mesma mensagem.
+    /// A tarefa que vai receber o prompt: a apontada em `replaces` ("Gerar de novo", ou mover e
+    /// mesclar, que apontam tarefas de outras mensagens), senão a tarefa de onde o evento descende.
+    /// Sem como saber, a única tarefa de código aberta da mensagem; com mais de uma, nenhuma.
     static func codeTask(for event: OrbitEvent, database: OrbitaDatabase) async -> TaskItem? {
-        let related = (try? await database.tasks.tasks(for: event.correlationID)) ?? []
-        let open = related.filter { $0.status != .done }
         if case .task(let draft) = event.payload, let id = draft.replaces.first {
-            return open.first { $0.id == id }
+            guard let task = try? await database.tasks.get(id), task.status != .done else { return nil }
+            return task
         }
-        return open.first { $0.id == event.id } ?? open.first { $0.needsCode }
+        let related = (try? await database.tasks.tasks(for: event.correlationID)) ?? []
+        if let task = try? await lineage(of: event, in: related, database: database) { return task }
+        let code = related.filter { $0.status != .done && $0.needsCode }
+        return code.count == 1 ? code.first : nil
     }
 
     /// Repositório, stack e respostas já dadas, e o que o runtime forneceu ao modelo.
@@ -204,7 +221,9 @@ extension RuntimeService {
         do {
             try terminal.open(script: script)
         } catch {
+            // O script não vai rodar: nem ele nem o prompt ficam no disco.
             try? FileManager.default.removeItem(at: script)
+            try? FileManager.default.removeItem(at: ClaudeCodeHandoff.promptFile(of: script))
             throw error
         }
         if task.status == .open || task.status == .promptReady {
@@ -247,10 +266,26 @@ extension RuntimeService {
         } else {
             task.prompt = nil
         }
+        if let stored, task.status != stored.status {
+            task.status = Self.status(requested: task.status, stored: stored)
+        }
         task.completedAt = task.status == .done ? (task.completedAt ?? now()) : nil
         try await database.tasks.upsert(task)
         broadcast(.taskChanged(task))
         return .ok
+    }
+
+    /// O andamento que a interface pode mudar: concluir e reabrir. Gerar, prompt pronto e em
+    /// implementação são do runtime; reabrir volta a "prompt pronto" quando já há prompt.
+    static func status(requested: TaskStatus, stored: TaskItem) -> TaskStatus {
+        switch requested {
+        case .done:
+            return .done
+        case .open where stored.status == .done:
+            return stored.prompt == nil ? .open : .promptReady
+        default:
+            return stored.status
+        }
     }
 
     // MARK: Carga inicial

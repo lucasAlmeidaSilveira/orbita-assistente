@@ -156,7 +156,16 @@ actor DemoRuntimeClient: RuntimeClient {
                 return .failure(message: "Essa tarefa não existe.")
             }
             var changed = task
-            changed.completedAt = task.status == .done ? (tasks[index].completedAt ?? Date()) : nil
+            // Como o runtime: a tela só conclui e reabre; reabrir com prompt volta a "prompt pronto".
+            let stored = tasks[index]
+            if task.status != stored.status {
+                changed.status = switch task.status {
+                case .done: .done
+                case .open where stored.status == .done: stored.prompt == nil ? .open : .promptReady
+                default: stored.status
+                }
+            }
+            changed.completedAt = changed.status == .done ? (stored.completedAt ?? Date()) : nil
             // Como o runtime: o texto editado sobe a versão; lacunas e contexto não mudam pela tela.
             if var prompt = tasks[index].prompt {
                 if let edited = task.prompt {

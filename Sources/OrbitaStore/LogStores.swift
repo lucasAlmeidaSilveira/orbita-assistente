@@ -135,6 +135,19 @@ public struct DecisionStore: Sendable {
         }
     }
 
+    /// A decisão que publicou este evento (ele está nas saídas dela). Procura só na correlação
+    /// do evento, que tem índice e poucas decisões.
+    public func producing(_ eventID: OrbitEvent.ID, correlationID: UUID) async throws -> Decision? {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT json FROM decisions WHERE correlationID = ? ORDER BY createdAt, rowid",
+                arguments: [correlationID.uuidString]
+            )
+            .map { try $0.decoded(Decision.self) }
+            .first { $0.outputs.contains(eventID) }
+        }
+    }
+
     /// Mais recentes primeiro. A busca olha o resumo da decisão e o texto, o remetente e a
     /// conversa da mensagem de origem (enquanto a retenção não a apagou).
     public func query(_ query: DecisionQuery) async throws -> [Decision] {

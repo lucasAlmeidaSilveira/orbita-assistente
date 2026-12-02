@@ -73,8 +73,12 @@ struct ProjectRepositorySheet: View {
                     Task {
                         isSaving = true
                         var changed = project
-                        changed.repositoryPath = path
-                        changed.stack = stack
+                        let folder = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let typed = stack.trimmingCharacters(in: .whitespacesAndNewlines)
+                        // Pasta trocada: a stack antiga não vale mais; em branco, o Helper detecta de novo.
+                        let folderChanged = folder != (project.repositoryPath ?? "")
+                        changed.stack = typed.isEmpty || (folderChanged && typed == (project.stack ?? "")) ? nil : typed
+                        changed.repositoryPath = folder.isEmpty ? nil : folder
                         if await model.saveProject(changed) { close() }
                         isSaving = false
                     }
@@ -89,3 +93,29 @@ struct ProjectRepositorySheet: View {
         .preferredColorScheme(.dark)
     }
 }
+
+#if DEBUG
+struct RepositoryFields_Previews: PreviewProvider {
+    @MainActor
+    private static func sheet(_ project: Project) -> some View {
+        ProjectRepositorySheet(model: TasksModel(client: DemoRuntimeClient()), project: project) {}
+    }
+
+    static var previews: some View {
+        RepositoryFields(path: .constant("~/dev/loja"), stack: .constant("Next.js + Tailwind"))
+            .padding()
+            .frame(width: Tokens.Size.popover)
+            .background(Tokens.Colors.bgChrome)
+            .preferredColorScheme(.dark)
+            .previewDisplayName("Campos preenchidos")
+        RepositoryFields(path: .constant(""), stack: .constant(""))
+            .padding()
+            .frame(width: Tokens.Size.popover)
+            .background(Tokens.Colors.bgChrome)
+            .preferredColorScheme(.dark)
+            .previewDisplayName("Campos vazios")
+        sheet(Project(name: "Site novo")).previewDisplayName("Folha · sem repositório")
+        sheet(Project(name: "Loja", repositoryPath: "~/dev/loja", stack: "Next.js + Tailwind")).previewDisplayName("Folha · com repositório")
+    }
+}
+#endif

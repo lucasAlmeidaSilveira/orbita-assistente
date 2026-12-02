@@ -67,6 +67,8 @@ extension RuntimeService {
         for other in targets.dropFirst() where try await database.tasks.delete(other.id) {
             broadcast(.taskRemoved(other.id))
         }
+        // Tarefa de código movida ou mesclada: o evento segue para quem escreve o prompt.
+        kept = try await markGenerating(kept, for: event)
         broadcast(.taskChanged(kept))
     }
 
@@ -100,7 +102,8 @@ extension RuntimeService {
             task = same
             task.title = draft.title
             task.project = project ?? task.project
-        } else if let agent, let earlier = Self.earlierTask(in: related, for: draft, by: agent) {
+        } else if let agent, let earlier = try await Self.lineage(of: event, in: related, database: database)
+                    ?? Self.earlierTask(in: related, for: draft, by: agent) {
             // Outro agente já criou a tarefa desta mensagem (ex.: Proxima, e agora o Kepler organiza):
             // é a mesma tarefa, atualizada, com mais um agente na origem.
             task = earlier
@@ -127,6 +130,20 @@ extension RuntimeService {
         task.needsCode = draft.needsCode
         try await database.tasks.upsert(task)
         return task
+    }
+
+    /// A tarefa de onde este evento descende: o evento saiu de uma decisão cuja entrada foi o
+    /// evento que criou a tarefa (a tarefa tem o id dele). Com duas tarefas na mesma mensagem, é
+    /// isso que liga cada saída do Kepler, e depois o prompt do Galileo, à tarefa certa.
+    static func lineage(of event: OrbitEvent, in related: [TaskItem], database: OrbitaDatabase) async throws -> TaskItem? {
+        var id = event.id
+        // Proxima → Kepler → Galileo: três saltos bastam; o limite só evita laço.
+        for _ in 0..<4 {
+            if let task = related.first(where: { $0.id == id }) { return task.status == .done ? nil : task }
+            guard let decision = try await database.decisions.producing(id, correlationID: event.correlationID) else { return nil }
+            id = decision.input
+        }
+        return nil
     }
 
     private static func earlierTask(in related: [TaskItem], for draft: TaskDraft, by agent: AgentID) -> TaskItem? {

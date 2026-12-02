@@ -267,3 +267,96 @@ struct SeedRevisionTests {
         #expect(try await database.settings.value(for: "seedRevision") == "2")
     }
 }
+
+/// Respostas por agente e por tarefa, para fluxos em que Kepler e Galileo rodam ao mesmo tempo.
+/// O Proxima devolve as tarefas pedidas; Kepler e Galileo respondem sobre a tarefa que receberam.
+private func routed(titles: [String]) -> @Sendable (CompletionRequest) -> FixtureProvider.Reply? {
+    { request in
+        func item(_ title: String) -> String {
+            #"{ "kind": "task", "task": { "title": "\#(title)", "projectHint": "Loja", "due": null, "needsCode": true, "urgency": null, "sourceMessageIDs": ["MSG1"], "replaces": [] } }"#
+        }
+        let received = titles.first { request.user.contains($0) }
+        if request.system.contains("Você é o Galileo"), let received {
+            return .json(galileoReply(markdown: validPrompt.replacingOccurrences(of: "Projeto Loja", with: "Projeto Loja (\(received))")))
+        }
+        if request.system.contains("Você é o Kepler"), let received {
+            return .json(#"{ "verdict": "task", "confidence": "high", "summary": "Loja", "steps": [], "rulesApplied": [], "outputs": [\#(item(received))] }"#)
+        }
+        return .json(#"{ "verdict": "task", "confidence": "high", "summary": "Duas tarefas", "steps": [], "rulesApplied": [], "outputs": [\#(titles.map(item).joined(separator: ", "))] }"#)
+    }
+}
+
+@Suite("Galileo · tarefa certa")
+struct GalileoTargetTests {
+    @Test("Duas tarefas de código na mesma mensagem: cada prompt vai para a sua tarefa, e nenhuma fica gerando")
+    func twoCodeTasks() async throws {
+        let titles = ["Trocar banner da home", "Corrigir filtro do mobile"]
+        let harness = try FlowHarness(route: routed(titles: titles))
+        let (_, repo) = try await harness.addRepositoryProject()
+        try await harness.startPipeline()
+
+        await harness.service.publish(makeMessageEvent("Dá pra ver duas coisas no site hoje?"))
+        try await eventually {
+            let tasks = try await harness.allTasks()
+            return tasks.count == 2 && tasks.allSatisfy { $0.status == .promptReady }
+        }
+        for task in try await harness.allTasks() {
+            #expect(task.prompt?.version == 1)
+            #expect(task.prompt?.markdown.contains("Projeto Loja (\(task.title))") == true)
+            #expect(task.origin.agents == [AgentID("proxima"), AgentID("kepler"), AgentID("galileo")])
+        }
+        #expect(try await harness.decisions(of: "galileo").allSatisfy { $0.verdict == .promptGenerated })
+        withExtendedLifetime(repo) {}
+        await harness.service.stop()
+    }
+
+    @Test("Tarefa de código movida pelo Kepler, depois de aprovada, ganha prompt do Galileo")
+    func movedCodeTask() async throws {
+        let existing = TaskItem(
+            title: "Corrigir filtro do mobile", needsCode: true, origin: TaskOrigin(messageIDs: ["A"]),
+            createdAt: testDate.addingTimeInterval(-120)
+        )
+        let move = #"{ "verdict": "task", "confidence": "high", "summary": "Mover para “Loja”", "steps": [], "rulesApplied": [], "outputs": [{ "kind": "task", "task": { "title": "Corrigir filtro do mobile", "projectHint": "Loja", "due": null, "needsCode": true, "urgency": null, "sourceMessageIDs": ["MSG1"], "replaces": ["\#(existing.id.uuidString)"] } }] }"#
+        let harness = try FlowHarness(route: { request in
+            if request.system.contains("Você é o Galileo") {
+                return .json(galileoReply(markdown: validPrompt.replacingOccurrences(of: "Projeto Loja", with: "Projeto Loja (filtro)")))
+            }
+            if request.system.contains("Você é o Kepler") { return .json(move) }
+            return .json(Outputs.task())
+        })
+        let (loja, repo) = try await harness.addRepositoryProject()
+        #expect(isOK(await harness.service.handle(.updateTask(existing))))
+        try await harness.startPipeline()
+
+        await harness.service.publish(makeMessageEvent())
+        try await harness.waitForDecision(of: "kepler")
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot) else { return }
+        let pending = try #require(snapshot.pendingApprovals.first { $0.agent == AgentID("kepler") })
+        #expect(isOK(await harness.service.handle(.resolveApproval(pending.id, approve: true))))
+
+        try await eventually { try await harness.database.tasks.get(existing.id)?.status == .promptReady }
+        let moved = try #require(try await harness.database.tasks.get(existing.id))
+        #expect(moved.project == loja.id)
+        #expect(moved.prompt?.markdown.contains("Projeto Loja (filtro)") == true)
+        #expect(try await harness.decisions(of: "galileo").first?.verdict == .promptGenerated)
+        withExtendedLifetime(repo) {}
+        await harness.service.stop()
+    }
+
+    @Test("A tela só conclui e reabre; reabrir uma tarefa com prompt volta a prompt pronto")
+    func statusFromInterface() async throws {
+        let harness = try FlowHarness()
+        var task = TaskItem(title: "Com prompt", needsCode: true, prompt: CodePrompt(markdown: validPrompt), status: .promptReady, createdAt: testDate)
+        try await harness.database.tasks.upsert(task)
+
+        task.status = .generatingPrompt
+        #expect(isOK(await harness.service.handle(.updateTask(task))))
+        #expect(try await harness.database.tasks.get(task.id)?.status == .promptReady)
+
+        task.status = .done
+        #expect(isOK(await harness.service.handle(.updateTask(task))))
+        task.status = .open
+        #expect(isOK(await harness.service.handle(.updateTask(task))))
+        #expect(try await harness.database.tasks.get(task.id)?.status == .promptReady)
+    }
+}

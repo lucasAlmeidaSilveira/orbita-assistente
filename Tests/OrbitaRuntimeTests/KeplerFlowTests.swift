@@ -73,6 +73,8 @@ struct KeplerFlowTests {
 
         await harness.service.publish(makeMessageEvent())
         try await harness.waitForDecision(of: "kepler")
+        // A decisão é gravada antes de a saída ser publicada e virar tarefa.
+        try await eventually { try await harness.allTasks().first?.origin.agents.count == 2 }
 
         let tasks = try await harness.allTasks()
         #expect(tasks.count == 1)
@@ -98,6 +100,7 @@ struct KeplerFlowTests {
 
         await harness.service.publish(makeMessageEvent())
         try await harness.waitForDecision(of: "kepler")
+        try await eventually { try await harness.allTasks().first?.origin.agents.count == 2 }
 
         let task = try #require(try await harness.allTasks().first)
         #expect(task.project == nil)

@@ -14,9 +14,9 @@ struct FlowHarness {
     let terminal = FakeTerminal()
     let handoff: TemporaryRepository
 
-    init(_ replies: [FixtureProvider.Reply] = []) throws {
+    init(_ replies: [FixtureProvider.Reply] = [], route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil) throws {
         database = try OrbitaDatabase.inMemory()
-        provider = FixtureProvider(replies)
+        provider = FixtureProvider(replies, route: route)
         handoff = try TemporaryRepository()
         service = RuntimeService(
             database: database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),

@@ -59,7 +59,7 @@ public struct PromptEditor: View {
         paragraph.minimumLineHeight = Tokens.Size.promptLine
         paragraph.maximumLineHeight = Tokens.Size.promptLine
         return [
-            .font: NSFont(name: "JetBrains Mono", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular),
+            .font: NSFont(name: Tokens.Fonts.mono, size: Tokens.Fonts.promptSize) ?? .monospacedSystemFont(ofSize: Tokens.Fonts.promptSize, weight: .regular),
             .foregroundColor: NSColor(Tokens.Colors.textSecondary),
             .paragraphStyle: paragraph,
         ]
@@ -103,7 +103,8 @@ private struct PromptTextView: NSViewRepresentable {
         textView.isAutomaticTextReplacementEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isContinuousSpellCheckingEnabled = false
-        textView.textContainerInset = NSSize(width: Tokens.Space.s18 - 5, height: Tokens.Space.s16)
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainerInset = NSSize(width: Tokens.Space.s18, height: Tokens.Space.s16)
         textView.insertionPointColor = NSColor(Tokens.Colors.accent)
         textView.selectedTextAttributes = [.backgroundColor: NSColor(Tokens.Colors.surfaceSelected)]
         textView.typingAttributes = PromptEditor.baseAttributes

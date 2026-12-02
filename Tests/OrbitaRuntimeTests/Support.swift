@@ -38,11 +38,14 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     private var recorded: [CompletionRequest] = []
 
     private let latch: Latch?
+    /// Resposta escolhida pelo pedido, para agentes que rodam ao mesmo tempo; `nil` usa a fila.
+    private let route: (@Sendable (CompletionRequest) -> Reply?)?
 
-    init(id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil) {
+    init(id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil, route: (@Sendable (CompletionRequest) -> Reply?)? = nil) {
         self.id = id
         self.replies = replies
         self.latch = latch
+        self.route = route
     }
 
     var requests: [CompletionRequest] { lock.withLock { recorded } }
@@ -50,6 +53,7 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     func complete<Output: Decodable & Sendable>(_ request: CompletionRequest, returning: Output.Type) async throws -> Completion<Output> {
         let reply: Reply = lock.withLock {
             recorded.append(request)
+            if let routed = route?(request) { return routed }
             return replies.isEmpty ? .failure(.network("sem resposta de fixture")) : replies.removeFirst()
         }
         await latch?.wait()
