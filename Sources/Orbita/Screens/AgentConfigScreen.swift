@@ -227,8 +227,10 @@ private struct ConnectionSection: View {
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
                 .help("Desvincula o dispositivo e apaga a sessão e as mensagens lidas")
         case .waitingForQR, .connecting:
-            Button("Cancelar") { Task { await model.disconnect() } }
+            // Reconectando uma sessão que já existe, o botão diz o que faz: desconectar apaga tudo.
+            Button(model.status.me == nil ? "Cancelar" : "Desconectar") { Task { await model.disconnect() } }
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
+                .help("Desvincula o dispositivo e apaga a sessão e as mensagens lidas")
         case .disconnected:
             Button(model.isConnecting ? "Conectando…" : "Conectar") { Task { await model.connect() } }
                 .buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))

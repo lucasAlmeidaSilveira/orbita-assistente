@@ -238,7 +238,10 @@ private struct DecisionDetailView: View {
                     context
                     reasoning
                     if let correction = detail.entry.correction { past(correction) }
-                    CorrectionForm(model: model, detail: detail, planet: planet)
+                    // Uma decisão já contrariada não é corrigida de novo: os efeitos se somariam.
+                    if !detail.entry.isCorrected {
+                        CorrectionForm(model: model, detail: detail, planet: planet)
+                    }
                 }
                 .padding(.horizontal, Tokens.Space.s20)
                 .padding(.vertical, Tokens.Space.s16)
@@ -246,16 +249,18 @@ private struct DecisionDetailView: View {
             }
 
             HStack(spacing: Tokens.Space.s10) {
-                Text("A correção vira exemplo para o \(planet)")
+                Text(detail.entry.isCorrected ? "Você já corrigiu esta decisão" : "A correção vira exemplo para o \(planet)")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textMuted)
                 Spacer(minLength: Tokens.Space.s8)
-                Button("Cancelar") { model.cancelCorrection() }
-                    .buttonStyle(.orbita(.secondary))
-                    .disabled(model.choice == nil)
-                Button(model.isApplying ? "Aplicando…" : "Aplicar correção") { Task { await model.applyCorrection() } }
-                    .buttonStyle(.orbita(.primary))
-                    .disabled(!model.canApply)
+                if !detail.entry.isCorrected {
+                    Button("Cancelar") { model.cancelCorrection() }
+                        .buttonStyle(.orbita(.secondary))
+                        .disabled(model.choice == nil)
+                    Button(model.isApplying ? "Aplicando…" : "Aplicar correção") { Task { await model.applyCorrection() } }
+                        .buttonStyle(.orbita(.primary))
+                        .disabled(!model.canApply)
+                }
             }
             .padding(.horizontal, Tokens.Space.s20)
             .padding(.vertical, Tokens.Space.s14)

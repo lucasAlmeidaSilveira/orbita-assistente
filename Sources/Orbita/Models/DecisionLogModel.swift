@@ -224,7 +224,7 @@ final class DecisionLogModel {
     var needsTask: Bool { choice == .task || choice == .confirm }
 
     var canApply: Bool {
-        guard let choice, detail != nil, !isApplying else { return false }
+        guard let choice, let detail, !detail.entry.isCorrected, !isApplying else { return false }
         if choice == .task || choice == .confirm {
             return !taskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }

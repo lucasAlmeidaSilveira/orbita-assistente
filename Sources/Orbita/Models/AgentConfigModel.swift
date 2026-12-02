@@ -60,6 +60,7 @@ final class AgentConfigModel {
     @ObservationIgnored private let previewDelay: Duration
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var previewTask: Task<Void, Never>?
+    @ObservationIgnored private var previewRound = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var names: [ContactID: String] = [:]
 
@@ -93,6 +94,9 @@ final class AgentConfigModel {
     }
 
     func load() async {
+        // A tela pode ter ficado fechada (sem ouvir avisos) enquanto o manifesto mudava por fora,
+        // por exemplo com uma regra criada por uma correção no log: relê antes de mostrar.
+        if case .snapshot(let snapshot)? = try? await client.send(.snapshot) { absorb(snapshot) }
         if case .whatsapp(let fresh)? = try? await client.send(.whatsappStatus) { status = fresh }
         if case .projects(let list)? = try? await client.send(.projects) {
             savedProjects = list
@@ -119,20 +123,7 @@ final class AgentConfigModel {
                 }
             }
         case .snapshot(let snapshot):
-            guard let fresh = snapshot.agents.first(where: { $0.id == saved.id }) else { return }
-            isEnabled = fresh.isEnabled
-            guard fresh != saved else { return }
-            // Mudou por fora (pausa, autonomia, regra criada por uma correção). O rascunho guarda só
-            // o que esta tela edita; o resto vem do que o Helper gravou, para o Salvar não desfazer nada.
-            let added = fresh.rules.filter { rule in !saved.rules.contains { $0.id == rule.id } }
-            var merged = fresh
-            if draft != saved {
-                merged.filters = draft.filters
-                merged.sensitivity = draft.sensitivity
-                merged.rules = draft.rules + added.filter { rule in !draft.rules.contains { $0.id == rule.id } }
-            }
-            saved = fresh
-            draft = merged
+            absorb(snapshot)
         case .projectsChanged(let list):
             let untouched = projects == savedProjects
             savedProjects = list
@@ -448,15 +439,8 @@ final class AgentConfigModel {
         defer { isSaving = false }
         notice = nil
         do {
-            // Projetos primeiro: o manifesto e a prévia já contam com eles.
-            for removed in savedProjects where !projects.contains(where: { $0.id == removed.id }) {
-                try await expectOK(.deleteProject(removed.id))
-            }
-            for project in projects where !savedProjects.contains(project) {
-                try await expectOK(.upsertProject(project))
-            }
-            savedProjects = projects
-
+            // O manifesto primeiro: é o único que a validação pode recusar, e nesse caso nada mais
+            // é gravado (apagar um projeto solta as tarefas dele, e o Descartar não desfaria isso).
             if draft != saved {
                 try await expectOK(.upsertManifest(draft))
                 // A versão e a data quem põe é o Helper: o que vale é o que ele gravou.
@@ -468,6 +452,14 @@ final class AgentConfigModel {
                     saved = draft
                 }
             }
+            for removed in savedProjects where !projects.contains(where: { $0.id == removed.id }) {
+                try await expectOK(.deleteProject(removed.id))
+            }
+            for project in projects where !savedProjects.contains(project) {
+                try await expectOK(.upsertProject(project))
+            }
+            savedProjects = projects
+
             if privacy != savedPrivacy {
                 guard case .privacy(let stored) = try await client.send(.setPrivacy(privacy)) else {
                     throw SaveError.message("A privacidade não foi gravada.")
@@ -499,6 +491,27 @@ final class AgentConfigModel {
         }
     }
 
+    /// O que o Helper tem gravado para este agente. Mudou por fora (pausa, autonomia, regra criada
+    /// por uma correção)? O rascunho guarda só o que esta tela edita; o resto vem do que o Helper
+    /// gravou, para o Salvar não desfazer nada.
+    private func absorb(_ snapshot: SystemSnapshot) {
+        guard let fresh = snapshot.agents.first(where: { $0.id == saved.id }) else { return }
+        isEnabled = fresh.isEnabled
+        guard fresh != saved else { return }
+        let added = fresh.rules.filter { rule in !saved.rules.contains { $0.id == rule.id } }
+        var merged = fresh
+        if draft != saved {
+            merged.filters = draft.filters
+            merged.sensitivity = draft.sensitivity
+            merged.rules = draft.rules + added.filter { rule in !draft.rules.contains { $0.id == rule.id } }
+        }
+        let decidesDifferently = merged.rules != draft.rules || merged.filters != draft.filters
+            || merged.sensitivity != draft.sensitivity || merged.model != draft.model
+        saved = fresh
+        draft = merged
+        if decidesDifferently { schedulePreview(immediately: true) }
+    }
+
     // MARK: Prévia
 
     var previewTasks: Int { preview.filter { $0.verdict == .task }.count }
@@ -520,11 +533,15 @@ final class AgentConfigModel {
 
     private func runPreview() async {
         let asked = draft
+        previewRound += 1
+        let round = previewRound
         previewState = .loading
         do {
             let response = try await client.send(.previewRules(asked))
-            // Uma resposta atrasada de um rascunho antigo não pisa na do rascunho de agora.
-            guard asked == draft else { return }
+            // Uma resposta atrasada não pisa na de um pedido mais novo. Compara a rodada, não o
+            // rascunho: ele também muda por fora (pausa, versão) sem que outra prévia seja pedida,
+            // e a tela ficaria presa em "carregando".
+            guard round == previewRound else { return }
             switch response {
             case .preview(let items):
                 preview = items
@@ -535,7 +552,7 @@ final class AgentConfigModel {
                 previewState = .failed(RuntimeClientError.badReply.errorDescription ?? "")
             }
         } catch {
-            guard asked == draft else { return }
+            guard round == previewRound else { return }
             previewState = .failed(error.localizedDescription)
         }
     }

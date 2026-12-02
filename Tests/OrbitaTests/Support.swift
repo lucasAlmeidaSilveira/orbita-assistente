@@ -21,3 +21,47 @@ struct DeadRuntimeClient: RuntimeClient {
     func send(_ request: RuntimeRequest) async throws -> RuntimeResponse { throw RuntimeClientError.unavailable }
     func subscribe() async throws -> AsyncStream<RuntimeUpdate> { throw RuntimeClientError.unavailable }
 }
+
+/// O runtime de demonstração com dois desvios para os testes: segurar a resposta da prévia e
+/// recusar o manifesto. Também anota a ordem do que o Salvar grava.
+@MainActor
+final class StagedClient: RuntimeClient {
+    let base: DemoRuntimeClient
+    var holdsPreview = false
+    var refusesManifest = false
+    private(set) var writes: [String] = []
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    init(_ base: DemoRuntimeClient) {
+        self.base = base
+    }
+
+    var heldPreviews: Int { held.count }
+
+    func releasePreviews() {
+        let waiting = held
+        held = []
+        waiting.forEach { $0.resume() }
+    }
+
+    func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        switch request {
+        case .previewRules where holdsPreview:
+            await withCheckedContinuation { held.append($0) }
+        case .upsertManifest:
+            writes.append("manifesto")
+            if refusesManifest { return .failure(message: "Manifesto recusado no teste.") }
+        case .deleteProject:
+            writes.append("apagar projeto")
+        case .upsertProject:
+            writes.append("projeto")
+        default:
+            break
+        }
+        return await base.send(request)
+    }
+
+    func subscribe() async throws -> AsyncStream<RuntimeUpdate> {
+        await base.subscribe()
+    }
+}

@@ -187,6 +187,95 @@ struct AgentConfigModelTests {
         #expect(model.hasChanges)
     }
 
+    @Test("Reabrir a tela relê o manifesto: regra criada com ela fechada aparece e o Salvar não a apaga")
+    func reopeningReloadsTheManifest() async throws {
+        let hub = UpdateHub()
+        let (model, client) = await loaded(hub: hub)
+        model.start()
+        try? await Task.sleep(for: .milliseconds(50))
+        // Saiu da tela: ela deixa de ouvir os avisos.
+        model.stop()
+
+        var changed = try #require(await manifest(model.saved.id, in: client))
+        changed.rules.append(Rule(kind: .create, text: "Menção a mim é comigo", origin: .correction(UUID())))
+        guard case .ok = await client.send(.upsertManifest(changed)) else {
+            Issue.record("o manifesto não foi gravado")
+            return
+        }
+        hub.send(.snapshot(SystemSnapshot(agents: [changed], trajectories: [], agentStatus: [:], pendingApprovals: [])))
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(model.saved.rules.count == 6)
+
+        // Voltou: `start()` carrega de novo.
+        await model.load()
+        #expect(model.rules(.create).contains { $0.text == "Menção a mim é comigo" })
+        #expect(!model.hasChanges)
+
+        model.setBlocked(marina, true)
+        await model.save()
+        #expect(model.notice == nil)
+        let stored = try #require(await manifest(model.saved.id, in: client))
+        #expect(stored.rules.contains { $0.text == "Menção a mim é comigo" })
+        #expect(stored.filters.contains(.never(marina)))
+    }
+
+    @Test("Mudança por fora durante a prévia não deixa a tela presa em “carregando”")
+    func previewSurvivesOutsideChange() async throws {
+        let hub = UpdateHub()
+        let client = StagedClient(DemoRuntimeClient(sample: .design))
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, hub: hub, previewDelay: .milliseconds(10))
+        await model.load()
+        model.start()
+        defer { model.stop() }
+        try? await Task.sleep(for: .milliseconds(50))
+
+        client.holdsPreview = true
+        let rule = try #require(model.rules(.ignore).first)
+        model.removeRule(rule.id)
+        await eventually { client.heldPreviews == 1 }
+        #expect(model.previewState == .loading)
+
+        // Enquanto o modelo responde, o agente é pausado por outra tela: o rascunho recebe o que mudou.
+        var paused = model.saved
+        paused.isEnabled = false
+        paused.version += 1
+        hub.send(.snapshot(SystemSnapshot(agents: [paused], trajectories: [], agentStatus: [:], pendingApprovals: [])))
+        await eventually { !model.isEnabled }
+
+        client.holdsPreview = false
+        client.releasePreviews()
+        await eventually { model.previewState == .idle }
+        #expect(model.hasChanges)
+    }
+
+    @Test("Manifesto recusado: nenhum projeto é apagado; aceito, o manifesto vai primeiro")
+    func saveWritesTheManifestFirst() async throws {
+        let demo = DemoRuntimeClient(sample: .design)
+        let client = StagedClient(demo)
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10))
+        await model.load()
+        let project = try #require(model.projects.first)
+
+        client.refusesManifest = true
+        model.addRule("Qualquer pedido com prazo", kind: .create)
+        model.removeProject(project.id)
+        await model.save()
+        #expect(model.notice == "Manifesto recusado no teste.")
+        #expect(client.writes == ["manifesto"])
+        guard case .projects(let kept) = await demo.send(.projects) else {
+            Issue.record("sem projetos")
+            return
+        }
+        #expect(kept.contains { $0.id == project.id })
+        #expect(model.hasChanges)
+
+        client.refusesManifest = false
+        await model.save()
+        #expect(model.notice == nil)
+        #expect(client.writes == ["manifesto", "manifesto", "apagar projeto"])
+        #expect(!model.hasChanges)
+    }
+
     @Test("Sem Helper a tela diz o motivo ao conectar e ao salvar")
     func dead() async {
         let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: DeadRuntimeClient(), previewDelay: .milliseconds(10))
