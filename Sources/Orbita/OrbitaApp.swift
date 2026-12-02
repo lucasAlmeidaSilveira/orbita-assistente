@@ -17,7 +17,7 @@ struct OrbitaApp: App {
         let isDemo = options.demo
         _model = State(initialValue: SystemModel(
             client: client,
-            registerHelper: { isDemo ? nil : HelperRegistration.ensureRegistered() }
+            registerHelper: { isDemo ? nil : await HelperRegistration.ensureRegistered() }
         ))
         _providers = State(initialValue: ProvidersModel(client: client))
     }

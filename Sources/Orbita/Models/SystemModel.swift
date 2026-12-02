@@ -54,7 +54,7 @@ final class SystemModel {
     /// Avisos do Helper para as outras telas (configuração, tarefas, log).
     @ObservationIgnored let hub = UpdateHub()
     @ObservationIgnored let client: any RuntimeClient
-    @ObservationIgnored private let registerHelper: @MainActor () -> String?
+    @ObservationIgnored private let registerHelper: @MainActor () async -> String?
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var loop: Task<Void, Never>?
 
@@ -62,7 +62,7 @@ final class SystemModel {
 
     init(
         client: any RuntimeClient,
-        registerHelper: @escaping @MainActor () -> String? = { nil },
+        registerHelper: @escaping @MainActor () async -> String? = { nil },
         retryDelay: Duration = .seconds(2)
     ) {
         self.client = client
@@ -136,7 +136,7 @@ final class SystemModel {
 
     /// Uma conexão do começo ao fim. Devolve se chegou a conectar.
     private func session() async -> Bool {
-        if let problem = registerHelper() {
+        if let problem = await registerHelper() {
             connection = .unavailable(problem)
             return false
         }

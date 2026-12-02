@@ -16,7 +16,7 @@ O que saiu diferente deste plano:
 - **Pessoas de um grupo:** a escolha oferece as conversas diretas conhecidas, porque o contrato do bridge não lista participantes.
 - **Bloquear** uma conversa é pelo menu de contexto da linha ("Nunca ler esta conversa"); o design só mostra o estado bloqueado.
 - **Resumo do log** ("Hoje: N decisões · N ações · N corrigidas") é contado na tela sobre as 500 decisões mais recentes.
-- **Registro do Helper:** o app passou a registrar o Helper de novo sempre que o pacote é remontado. A assinatura ad hoc muda a cada montagem e o launchd recusava o Helper antigo (saída 78) até um novo registro.
+- **Registro do Helper:** o app passou a registrar o Helper de novo sempre que o pacote é remontado. A assinatura ad hoc muda a cada montagem e o launchd recusava o Helper antigo (saída 78) até um novo registro. O app espera o registro antigo sair antes de registrar o novo: com o Helper antigo ainda de pé, o serviço novo nascia preso à assinatura velha.
 
 Depois da revisão contra a spec (`spec-reviewer`), entrou:
 

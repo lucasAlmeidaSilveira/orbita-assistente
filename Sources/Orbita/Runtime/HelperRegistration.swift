@@ -7,7 +7,7 @@ import ServiceManagement
 enum HelperRegistration {
     /// Garante o registro. Devolve uma mensagem para a tela quando não dá para registrar.
     @MainActor
-    static func ensureRegistered() -> String? {
+    static func ensureRegistered() async -> String? {
         guard Bundle.main.bundleIdentifier == OrbitaXPC.appBundleID else {
             return "O Helper só é registrado pelo app empacotado. Rode Scripts/build-app.sh e abra build/Orbita.app."
         }
@@ -19,7 +19,12 @@ enum HelperRegistration {
             // mudou (versão nova do app, ou só remontado: a assinatura ad-hoc muda a cada montagem),
             // o macOS recusa o Helper ("Launch Constraint Violation", saída 78) até registrar de novo.
             guard UserDefaults.standard.data(forKey: registeredPlistKey) != bundled else { return nil }
-            try? service.unregister()
+            // Espera o registro antigo sair de verdade. Registrar com o Helper antigo ainda de pé
+            // deixava o serviço novo preso à assinatura velha, e ele continuava sendo recusado.
+            try? await service.unregister()
+            for _ in 0..<40 where service.status == .enabled {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
             return register(service, plist: bundled)
         case .requiresApproval:
             return "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."
