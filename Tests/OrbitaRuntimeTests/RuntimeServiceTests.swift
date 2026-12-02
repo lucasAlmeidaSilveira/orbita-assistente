@@ -90,10 +90,10 @@ struct RuntimeServiceTests {
         try await harness.service.start(seed: try ServiceHarness.samples())
         let snapshot = try await harness.snapshot()
 
-        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "hypatia", "janssen"])
-        #expect(snapshot.trajectories.count == 4)
+        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia", "janssen"])
+        #expect(snapshot.trajectories.count == 5)
         #expect(snapshot.agentStatus == [
-            AgentID("proxima"): .orbiting, AgentID("kepler"): .orbiting,
+            AgentID("proxima"): .orbiting, AgentID("kepler"): .orbiting, AgentID("galileo"): .orbiting,
             AgentID("hypatia"): .eclipse, AgentID("janssen"): .orbiting,
         ])
         #expect(snapshot.pendingApprovals.isEmpty)
@@ -118,7 +118,7 @@ struct RuntimeServiceTests {
             Issue.record("sem snapshot")
             return
         }
-        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "hypatia"])
+        #expect(Set(snapshot.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia"])
         await again.stop()
     }
 
@@ -316,7 +316,7 @@ struct RuntimeServiceTests {
         let responses = await [deleted, paused]
         #expect(responses.allSatisfy(isOK))
         let snapshot = try await harness.snapshot()
-        #expect(snapshot.agents.map(\.id.rawValue).sorted() == ["hypatia", "janssen", "kepler"])
+        #expect(snapshot.agents.map(\.id.rawValue).sorted() == ["galileo", "hypatia", "janssen", "kepler"])
         #expect(snapshot.agentStatus[AgentID("janssen")] == .eclipse)
         await harness.service.stop()
     }
@@ -413,7 +413,7 @@ struct RuntimeServiceTests {
 
         let snapshot = try await harness.snapshot()
         #expect(!snapshot.agents.contains { $0.id == AgentID("proxima") })
-        #expect(snapshot.trajectories.map(\.to.rawValue) == ["hypatia", "janssen"])
+        #expect(snapshot.trajectories.map(\.to.rawValue) == ["galileo", "hypatia", "janssen"])
         #expect(try await harness.database.trajectories.all() == snapshot.trajectories)
         #expect(failureMessage(await harness.service.handle(.deleteAgent(AgentID("proxima")))) != nil)
         await harness.service.stop()
@@ -429,7 +429,7 @@ struct RuntimeServiceTests {
         #expect(failureMessage(await harness.service.handle(.setTrajectories([bad]))) != nil)
         let badOrigin = Trajectory(from: .agent(AgentID("plutao")), to: AgentID("kepler"), carries: [.task])
         #expect(failureMessage(await harness.service.handle(.setTrajectories([badOrigin]))) != nil)
-        #expect(try await harness.snapshot().trajectories.count == 4)
+        #expect(try await harness.snapshot().trajectories.count == 5)
 
         let only = Trajectory(from: .source(.whatsapp), to: AgentID("proxima"), carries: [.message])
         #expect(isOK(await harness.service.handle(.setTrajectories([only]))))

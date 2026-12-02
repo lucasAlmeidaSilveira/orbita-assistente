@@ -188,10 +188,10 @@ struct SampleManifestTests {
         return try files.map { try OrbitaJSON.decode(AgentManifest.self, from: Data(contentsOf: $0)) }
     }
 
-    @Test("Os quatro planetas decodificam e passam na validação")
+    @Test("Os planetas de exemplo decodificam e passam na validação")
     func samplesAreValid() throws {
         let manifests = try loadManifests()
-        #expect(Set(manifests.map(\.id.rawValue)) == ["proxima", "kepler", "hypatia", "janssen"])
+        #expect(Set(manifests.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia", "janssen"])
         let validator = ManifestValidator()
         for manifest in manifests {
             #expect(validator.validate(manifest, existing: manifests) == [], "manifesto \(manifest.id)")
@@ -205,7 +205,7 @@ struct SampleManifestTests {
         let ids = Set(try loadManifests().map(\.id))
         let url = Fixtures.repositoryRoot.appendingPathComponent("Resources/sample-trajectories.json")
         let trajectories = try OrbitaJSON.decode([Trajectory].self, from: Data(contentsOf: url))
-        #expect(trajectories.count == 4)
+        #expect(trajectories.count == 5)
         for trajectory in trajectories {
             #expect(ids.contains(trajectory.to))
             if case .agent(let from) = trajectory.from { #expect(ids.contains(from)) }

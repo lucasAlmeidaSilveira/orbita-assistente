@@ -14,10 +14,15 @@ extension RuntimeService {
     /// Chamado pelo barramento para todo evento publicado, isto é, que já passou pelo
     /// `PermissionGuard` e pelo `AutonomyGate` (ou foi aprovado em "Aguardando você").
     func materialize(_ event: OrbitEvent) async {
-        guard case .task(let draft) = event.payload else { return }
         do {
+            if case .codePrompt(let payload) = event.payload {
+                try await attach(payload, from: event)
+                return
+            }
+            guard case .task(let draft) = event.payload else { return }
             if draft.replaces.isEmpty {
-                broadcast(.taskChanged(try await store(draft, from: event)))
+                let task = try await markGenerating(try await store(draft, from: event), for: event)
+                broadcast(.taskChanged(task))
             } else {
                 try await replace(with: draft, from: event)
             }
@@ -254,9 +259,13 @@ extension RuntimeService {
             !blocked.contains(message.chat), !blocked.contains(message.sender) {
             origin = message
         }
+        let code = await codeContext(
+            for: manifest, event: event, projects: projects, hasOrigin: origin != nil, database: database
+        )
         return PromptContext(
             projects: projects, examples: examples, previous: previous, openTasks: openTasks,
-            knownTasks: knownTasks, origin: origin
+            knownTasks: knownTasks, origin: origin,
+            repository: code.repository, codeTask: code.target, answers: code.answers
         )
     }
 }

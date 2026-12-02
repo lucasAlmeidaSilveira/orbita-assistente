@@ -109,7 +109,9 @@ public actor RuntimeService {
                 try await database.trajectories.replaceAll(seed.trajectories)
             }
             try await database.settings.set("1", for: Self.seededKey)
+            try await database.settings.set(String(Self.seedRevision), for: Self.seedRevisionKey)
         }
+        if let seed { try await reviseSeed(seed) }
         agents = try await database.manifests.all()
         trajectories = try await database.trajectories.all()
         await bus.setRoutes(trajectories)
@@ -118,6 +120,8 @@ public actor RuntimeService {
             await apply(manifest)
         }
         await runRetention()
+        // Um prompt que estava sendo gerado quando o Helper parou não vai chegar.
+        await settleGeneration()
         maintenance = Task { [weak self] in
             // A retenção é conferida algumas vezes por dia; o Helper dorme no intervalo.
             while !Task.isCancelled {
@@ -269,6 +273,7 @@ public actor RuntimeService {
             lastFailure[decision.agent] = nil
         }
         await removeDuplicate(after: decision)
+        await settleGeneration(after: decision, approval: approval)
         broadcast(.decisionAppended(decision))
         if let approval { broadcast(.approvalChanged(approval)) }
         if approval != nil || before != lastFailure[decision.agent] {

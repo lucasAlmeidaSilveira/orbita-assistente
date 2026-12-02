@@ -46,10 +46,10 @@ struct XPCRoundTripTests {
         model.start()
         await eventually { model.connection == .connected }
 
-        #expect(Set(model.agents.map(\.id.rawValue)) == ["proxima", "kepler", "hypatia", "janssen"])
+        #expect(Set(model.agents.map(\.id.rawValue)) == ["proxima", "kepler", "galileo", "hypatia", "janssen"])
         #expect(model.selection != nil)
         #expect(model.status(of: proxima) == .orbiting)
-        #expect(model.statusLine == "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE")
+        #expect(model.statusLine == "LUME ONLINE · 4 EM ÓRBITA · 1 EM ECLIPSE")
 
         await model.setEnabled(proxima, false)
         await eventually { model.status(of: proxima) == .eclipse }
@@ -57,7 +57,7 @@ struct XPCRoundTripTests {
         let manifest = try #require(model.agents.first { $0.id == proxima })
         #expect(manifest.isEnabled == false)
         #expect(manifest.stateLine(model.status(of: proxima)) == "○ ESCUTA WHATSAPP · ECLIPSE")
-        #expect(model.statusLine == "LUME ONLINE · 2 EM ÓRBITA · 2 EM ECLIPSE")
+        #expect(model.statusLine == "LUME ONLINE · 3 EM ÓRBITA · 2 EM ECLIPSE")
         #expect(model.notice == nil)
         // O estado saiu do banco do Helper, não de um palpite da interface.
         #expect(try await helper.database.manifests.get(proxima)?.isEnabled == false)

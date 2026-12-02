@@ -404,6 +404,12 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
 }
 ```
 
+**Andamento de uma tarefa de código.** Quem escreve prompts é o agente com `codePrompt` nas saídas (o Galileo); ele só é disparado por evento `task` com `needsCode` e enquanto houver tarefa de código aberta da mesma correlação.
+
+- Quando um evento `task` publicado vai para um desses agentes (ativo e com provedor), a tarefa passa a `generatingPrompt`.
+- Prompt publicado: ele é anexado à tarefa (`CodePromptPayload.taskID`), `version` sobe 1 a partir da anterior, `startInPlanMode` continua o que estava (padrão `true`) e a tarefa vai a `promptReady`. Tarefa em `inProgress` ou `done` recebe o prompt sem mudar de estado.
+- Decisão sem prompt publicado (falhou, foi para "Aguardando você" ou o agente só observa) e Helper reiniciado no meio: a tarefa volta a `promptReady` se já tinha prompt, senão a `open`.
+
 **Validação do prompt.** O schema não diz tudo; o runtime confere o resto e a saída que falha vira decisão `failed`, sem conserto:
 
 - os títulos de primeiro nível são exatamente `# Contexto`, `# Objetivo`, `# Critérios de aceite`, `# Pontos de atenção`, `# Como trabalhar`, nessa ordem, e o texto começa pelo primeiro (um `#` dentro de bloco de código não conta);

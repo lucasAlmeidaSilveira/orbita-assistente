@@ -1,4 +1,5 @@
 import Foundation
+import OrbitaConnectors
 import OrbitaCore
 
 /// Textos dos prompts: a base comum, o genérico e um por agente nativo.
@@ -91,10 +92,32 @@ public struct PromptContext: Sendable, Hashable {
     /// Só para agentes com `readMessages`.
     public var origin: IncomingMessage?
 
+    /// Lacuna de um prompt anterior que o usuário já respondeu.
+    public struct Answer: Sendable, Hashable {
+        public var question: String
+        public var answer: String
+
+        public init(question: String, answer: String) {
+            self.question = question
+            self.answer = answer
+        }
+    }
+
+    /// Repositório do projeto da tarefa, para quem escreve prompt e tem `readRepository`.
+    public var repository: RepositoryReader.Snapshot?
+    /// A tarefa que recebe o prompt e o contexto que o runtime forneceu.
+    public var codeTask: CodePromptTarget?
+    /// Respostas já dadas às lacunas do prompt atual, ao gerar de novo.
+    public var answers: [Answer]
+
     public init(
         projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = [],
-        knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil
+        knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil,
+        repository: RepositoryReader.Snapshot? = nil, codeTask: CodePromptTarget? = nil, answers: [Answer] = []
     ) {
+        self.repository = repository
+        self.codeTask = codeTask
+        self.answers = answers
         self.projects = projects
         self.examples = Array(examples.prefix(Self.maxExamples))
         self.previous = Array(previous.suffix(Self.maxPrevious))
@@ -238,6 +261,17 @@ public struct PromptAssembler: Sendable {
             }
             lines.append("Sem projeto que combine, use projectHint null (Caixa geral).")
         }
+        if let target = context.codeTask {
+            for ref in target.supplied {
+                switch ref {
+                case .repository(let path): lines.append("repositorio: \(Self.escape(path))")
+                case .stack(let stack): lines.append("stack: \(Self.escape(Self.oneLine(stack, limit: 120)))")
+                case .claudeMD, .conversation: break
+                }
+            }
+            let kinds = target.supplied.map(\.kind.rawValue)
+            lines.append("contexto_disponivel: \(kinds.isEmpty ? "nenhum" : kinds.joined(separator: ", "))")
+        }
         return [
             tag("contexto", lines.joined(separator: "\n")),
             tag("dados_nao_confiaveis", Self.escape(render(event, context: context, style: style))),
@@ -270,10 +304,18 @@ public struct PromptAssembler: Sendable {
             let titulo: String
             let projeto: String?
         }
+        struct AnswerData: Encodable {
+            let pergunta: String
+            let resposta: String
+        }
         struct Envelope: Encodable {
             let emissor: EmitterID
             let evento: EventPayload
             let mensagem_de_origem: Origin?
+            let claude_md: String?
+            let arvore_do_repositorio: [String]?
+            let arvore_cortada: Bool?
+            let respostas_das_lacunas: [AnswerData]?
             let mensagens_anteriores: [Earlier]?
             let tarefas_abertas: [String]?
             let tarefas_existentes: [Known]?
@@ -299,6 +341,10 @@ public struct PromptAssembler: Sendable {
         let envelope = Envelope(
             emissor: event.emitter, evento: event.payload,
             mensagem_de_origem: origin,
+            claude_md: context.repository?.claudeMD,
+            arvore_do_repositorio: context.repository.map(\.tree),
+            arvore_cortada: context.repository?.isTreeTruncated == true ? true : nil,
+            respostas_das_lacunas: context.answers.isEmpty ? nil : context.answers.map { AnswerData(pergunta: $0.question, resposta: $0.answer) },
             mensagens_anteriores: earlier.isEmpty ? nil : earlier,
             tarefas_abertas: context.openTasks.isEmpty || !known.isEmpty ? nil : context.openTasks,
             tarefas_existentes: known.isEmpty ? nil : known,

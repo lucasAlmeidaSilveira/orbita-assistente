@@ -167,7 +167,7 @@ struct PromptAssemblerTests {
         let library = PromptLibrary.bundled
         #expect(library.base.hasPrefix("Você é um agente do Órbita"))
         #expect(library.generic.contains("{planet}"))
-        #expect(Set(library.native.keys) == ["proxima", "draugr", "kepler", "janssen"])
+        #expect(Set(library.native.keys) == ["proxima", "draugr", "kepler", "galileo", "janssen"])
     }
 }
 

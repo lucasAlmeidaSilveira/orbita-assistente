@@ -1,0 +1,22 @@
+{
+  "id": "galileo",
+  "planet": "Galileo",
+  "planetMeaning": "Galileu observou e descreveu com precisão",
+  "role": "Redator de prompts",
+  "summary": "Transforma tarefas que exigem código num prompt pronto para o Claude Code.",
+  "orbit": "projetos",
+  "trigger": { "event": "task" },
+  "sources": [],
+  "filters": [],
+  "rules": [],
+  "sensitivity": "balanced",
+  "model": { "provider": "anthropic", "model": "claude-fable-5-2" },
+  "autonomy": "act",
+  "permissions": ["readMessages", "readRepository", "createCodePrompt"],
+  "outputs": ["codePrompt"],
+  "budget": { "maxTokensPerDay": 200000, "maxCallsPerMinute": 20 },
+  "isEnabled": true,
+  "version": 1,
+  "createdAt": "2026-12-02T09:02:00-03:00",
+  "updatedAt": "2026-12-02T09:02:00-03:00"
+}

@@ -16,6 +16,14 @@
     "isPaused": false
   },
   {
+    "id": "5A7E0C10-0000-4000-8000-000000000005",
+    "from": "agent:kepler",
+    "to": "galileo",
+    "carries": ["task"],
+    "delivery": "immediate",
+    "isPaused": false
+  },
+  {
     "id": "5A7E0C10-0000-4000-8000-000000000003",
     "from": "source:whatsapp",
     "to": "hypatia",

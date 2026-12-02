@@ -154,7 +154,7 @@ public actor AgentRunner {
         let createdAt = now()
         let proposed = try output.outputs.map { item in
             OrbitEvent(
-                emitter: .agent(manifest.id), payload: try item.payload(),
+                emitter: .agent(manifest.id), payload: try item.payload(codeTask: context.codeTask),
                 correlationID: event.correlationID, createdAt: createdAt
             )
         }

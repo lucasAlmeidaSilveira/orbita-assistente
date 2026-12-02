@@ -37,6 +37,11 @@ extension RuntimeService {
             // A tarefa pode ter sido apagada ou concluída enquanto o evento esperava na fila
             // (uma correção, por exemplo): sem tarefa aberta não há o que organizar.
             let related = (try? await database.tasks.tasks(for: event.correlationID)) ?? []
+            // Quem escreve prompt só trabalha em tarefa que exige código.
+            if Self.writesCode(manifest) {
+                guard case .task(let draft) = event.payload, draft.needsCode else { return false }
+                return related.contains { $0.status != .done && $0.needsCode }
+            }
             return related.contains { $0.status != .done }
         }
         guard case .source(.whatsapp) = event.emitter, case .message(let message) = event.payload else { return true }
