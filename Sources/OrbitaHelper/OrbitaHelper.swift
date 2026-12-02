@@ -1,0 +1,66 @@
+import Darwin
+import Foundation
+import os
+import OrbitaCore
+import OrbitaProviders
+import OrbitaRuntime
+import OrbitaStore
+
+/// Processo em segundo plano do Órbita. O launchd sobe sob demanda quando o app conecta no
+/// serviço Mach; é o único que abre o banco, chama os provedores e toca no Keychain.
+@main
+enum OrbitaHelper {
+    private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "helper")
+
+    static func main() async {
+        do {
+            let server = try await boot()
+            server.resume()
+            log.info("Helper no ar")
+            // Fica vivo sem acordar a CPU: tudo acontece por XPC e pelos agentes agendados.
+            await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+            withExtendedLifetime(server) {}
+        } catch {
+            log.fault("Helper não subiu: \(error.localizedDescription, privacy: .public)")
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    private static func boot() async throws -> RuntimeXPCServer {
+        let database = try OrbitaDatabase(url: OrbitaDatabase.defaultURL)
+        let keyring = ProviderKeyring(store: KeychainStore())
+        let anthropic = AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) })
+        let runtime = RuntimeService(database: database, providers: [anthropic], keyring: keyring)
+        try await runtime.start(seed: seed())
+
+        let listener = NSXPCListener(machServiceName: OrbitaXPC.machServiceName)
+        return RuntimeXPCServer(runtime: runtime, listener: listener, acceptsPeer: isTheApp)
+    }
+
+    /// Planetas de exemplo, gravados só na primeira execução.
+    private static func seed() -> SeedData? {
+        guard let resources = Bundle.main.resourceURL else { return nil }
+        do {
+            return try SeedData.load(from: resources)
+        } catch {
+            log.error("Dados de exemplo ilegíveis: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Só aceita conexão do executável do app que mora no mesmo pacote que este Helper.
+    /// Com assinatura ad-hoc não há identidade de equipe para exigir; o caminho do executável é o que dá.
+    private static let isTheApp: RuntimeXPCServer.PeerCheck = { connection in
+        let expected = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/MacOS/Orbita").resolvingSymlinksInPath().path
+        var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = proc_pidpath(connection.processIdentifier, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return false }
+        let peer = URL(fileURLWithPath: String(decoding: buffer.prefix(Int(length)), as: UTF8.self))
+            .resolvingSymlinksInPath().path
+        if peer != expected {
+            log.error("Conexão recusada de \(peer, privacy: .public)")
+        }
+        return peer == expected
+    }
+}
