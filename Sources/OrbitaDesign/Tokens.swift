@@ -309,6 +309,16 @@ public enum Tokens {
         public static let coronaOuter: CGFloat = 92
         public static let coronaInner: CGFloat = 68
         public static let sourceStar: CGFloat = 18
+
+        // Fluxo (`Fluxo.dc.html`)
+        public static let flowCard = CGSize(width: 200, height: 64)
+        public static let flowSphere: CGFloat = 26
+        public static let flowSource = CGSize(width: 120, height: 48)
+        public static let flowOutput = CGSize(width: 140, height: 44)
+        public static let flowPort: CGFloat = 10
+        public static let flowLabel: CGFloat = 22
+        /// Faixa de órbita sem nenhum nó: só o nome.
+        public static let flowLaneCollapsed: CGFloat = 32
         public static let flare = CGSize(width: 72, height: 18)
         public static let searchField: CGFloat = 260
         /// Posição dos botões de janela dentro do cabeçalho.
