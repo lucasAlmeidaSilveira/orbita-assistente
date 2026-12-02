@@ -1,5 +1,6 @@
 import Foundation
 import os
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
@@ -33,19 +34,28 @@ public struct SeedData: Sendable {
 /// O runtime inteiro atrás de uma porta só: recebe `RuntimeRequest`, devolve `RuntimeResponse`
 /// e avisa mudanças por `RuntimeUpdate`. É o que o Helper expõe por XPC.
 public actor RuntimeService {
-    private let database: OrbitaDatabase
-    private let providers: [ProviderID: any LLMProvider]
+    // Sem `private` no que as extensões em outros arquivos usam (WhatsApp, tarefas, log, prévia).
+    let database: OrbitaDatabase
+    let providers: [ProviderID: any LLMProvider]
     private let keyring: ProviderKeyring
-    private let assembler: PromptAssembler
-    private let now: @Sendable () -> Date
-    private let validator = ManifestValidator()
-    private let bus = EventBus()
+    let assembler: PromptAssembler
+    let now: @Sendable () -> Date
+    let validator = ManifestValidator()
+    let bus = EventBus()
     private let gate: AutonomyGate
     private let scheduler: Scheduler
+    /// `nil` quando o bridge não está instalado (ou nos testes que não usam WhatsApp).
+    let whatsapp: WhatsAppSource?
 
-    private var agents: [AgentManifest] = []
-    private var trajectories: [Trajectory] = []
-    private var runners: [AgentID: Running] = [:]
+    var agents: [AgentManifest] = []
+    var trajectories: [Trajectory] = []
+    var runners: [AgentID: Running] = [:]
+    private var intake: Task<Void, Never>?
+    private var maintenance: Task<Void, Never>?
+    /// Mensagens gravadas desde a última conferência do teto.
+    var storedSinceCapCheck = 0
+    /// Prévia ao vivo: resultado por (prompt, modelo, mensagem). Só em memória.
+    var previewCache: [Int: PreviewItem] = [:]
     /// Agentes pausados que ainda terminam o evento em andamento.
     private var draining: [AgentID: Task<Void, Never>] = [:]
     private var isChanging = false
@@ -53,14 +63,14 @@ public actor RuntimeService {
     private var lastFailure: [AgentID: String] = [:]
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
 
-    private struct Running {
+    struct Running {
         let runner: AgentRunner
         let task: Task<Void, Never>
     }
 
-    private let guardian = PermissionGuard()
+    let guardian = PermissionGuard()
 
-    private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "runtime")
+    static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "runtime")
     private static let seededKey = "seeded"
 
     public init(
@@ -68,12 +78,14 @@ public actor RuntimeService {
         providers: [any LLMProvider],
         keyring: ProviderKeyring,
         assembler: PromptAssembler = PromptAssembler(),
+        whatsapp: WhatsAppSource? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.database = database
         self.providers = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.keyring = keyring
         self.assembler = assembler
+        self.whatsapp = whatsapp
         self.now = now
         self.gate = AutonomyGate(now: now)
         let bus = self.bus
@@ -99,12 +111,34 @@ public actor RuntimeService {
         agents = try await database.manifests.all()
         trajectories = try await database.trajectories.all()
         await bus.setRoutes(trajectories)
+        await bus.setTap { [weak self] event in await self?.materialize(event) }
         for manifest in agents {
             await apply(manifest)
+        }
+        await runRetention()
+        maintenance = Task { [weak self] in
+            // A retenção é conferida algumas vezes por dia; o Helper dorme no intervalo.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(6 * 3600))
+                guard !Task.isCancelled else { return }
+                await self?.runRetention()
+            }
+        }
+        if let whatsapp {
+            await refreshListeners()
+            let events = whatsapp.events
+            intake = Task { [weak self] in
+                for await event in events { await self?.receive(event) }
+            }
+            await whatsapp.start()
         }
     }
 
     public func stop() async {
+        intake?.cancel()
+        maintenance?.cancel()
+        await whatsapp?.stop()
+        await bus.setTap(nil)
         runners.values.forEach { $0.task.cancel() }
         runners.removeAll()
         draining.values.forEach { $0.cancel() }
@@ -135,7 +169,7 @@ public actor RuntimeService {
         subscribers.removeValue(forKey: id)
     }
 
-    private func broadcast(_ update: RuntimeUpdate) {
+    func broadcast(_ update: RuntimeUpdate) {
         for continuation in subscribers.values { continuation.yield(update) }
     }
 
@@ -176,6 +210,9 @@ public actor RuntimeService {
                 manifest: manifest, provider: provider, bus: bus,
                 events: database.events, decisions: database.decisions,
                 gate: gate, assembler: assembler, now: now,
+                context: { [database] manifest, event in
+                    await Self.promptContext(for: manifest, event: event, database: database)
+                },
                 onDecision: { [weak self] decision, approval in
                     await self?.didDecide(decision, approval: approval)
                 }
@@ -253,7 +290,7 @@ public actor RuntimeService {
         return SystemSnapshot(agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: pending)
     }
 
-    private func broadcastSnapshot() async {
+    func broadcastSnapshot() async {
         guard !subscribers.isEmpty else { return }
         broadcast(.snapshot(await snapshot()))
     }
@@ -275,7 +312,8 @@ public actor RuntimeService {
 
     private static func changesSystem(_ request: RuntimeRequest) -> Bool {
         switch request {
-        case .setEnabled, .upsertManifest, .deleteAgent, .setTrajectories, .resolveApproval, .setProviderKey:
+        case .setEnabled, .upsertManifest, .deleteAgent, .setTrajectories, .resolveApproval, .setProviderKey,
+             .correct, .whatsappConnect, .whatsappDisconnect:
             true
         default:
             false
@@ -313,6 +351,7 @@ public actor RuntimeService {
             try await database.manifests.delete(id)
             agents.removeAll { $0.id == id }
             lastFailure[id] = nil
+            await refreshListeners()
             // Sem o agente não há quem responda pelo pedido: ele sai da fila "Aguardando você".
             for expired in try await database.approvals.expirePending(of: id) {
                 broadcast(.approvalChanged(expired))
@@ -369,6 +408,13 @@ public actor RuntimeService {
             return .tasks(try await database.tasks.query(query))
 
         case .updateTask(let task):
+            // A interface manda a tarefa inteira; a hora de conclusão é do runtime.
+            var task = task
+            if task.status == .done {
+                task.completedAt = task.completedAt ?? now()
+            } else {
+                task.completedAt = nil
+            }
             try await database.tasks.upsert(task)
             broadcast(.taskChanged(task))
             return .ok
@@ -395,16 +441,25 @@ public actor RuntimeService {
             }
             return .ok
 
-        case .lumeSend, .testOnHistory, .launch, .correct, .answerGap, .regeneratePrompt,
-             .openInClaudeCode, .upsertProject, .whatsappStatus, .whatsappConnect,
-             .whatsappDisconnect, .listChats, .previewRules, .decisionLog, .decisionDetail,
-             .proposeRule, .projects, .deleteProject, .privacy, .setPrivacy:
+        case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .privacy, .setPrivacy:
+            return try await respondToWhatsApp(request)
+
+        case .projects, .upsertProject, .deleteProject:
+            return try await respondToProjects(request)
+
+        case .decisionLog, .decisionDetail, .proposeRule, .correct:
+            return try await respondToLog(request)
+
+        case .previewRules(let draft):
+            return try await preview(draft)
+
+        case .lumeSend, .testOnHistory, .launch, .answerGap, .regeneratePrompt, .openInClaudeCode:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
     }
 
     /// Grava uma alteração de manifesto: preserva a criação, incrementa a versão e aplica ao agente.
-    private func save(_ incoming: AgentManifest) async throws {
+    func save(_ incoming: AgentManifest) async throws {
         var manifest = incoming
         let date = now()
         let current = agents.first { $0.id == manifest.id }
@@ -420,10 +475,11 @@ public actor RuntimeService {
         }
         lastFailure[manifest.id] = nil
         await apply(manifest)
+        await refreshListeners()
         await broadcastSnapshot()
     }
 
-    private func close(_ approval: ApprovalRequest, as status: ApprovalRequest.Status) async throws {
+    func close(_ approval: ApprovalRequest, as status: ApprovalRequest.Status) async throws {
         guard let closed = try await database.approvals.resolve(approval.id, as: status) else { return }
         broadcast(.approvalChanged(closed))
         await broadcastSnapshot()
@@ -433,5 +489,6 @@ public actor RuntimeService {
         try await database.trajectories.replaceAll(list)
         trajectories = list
         await bus.setRoutes(list)
+        await refreshListeners()
     }
 }

@@ -1,0 +1,115 @@
+import Foundation
+import OrbitaConnectors
+import OrbitaCore
+import OrbitaStore
+
+/// WhatsApp no runtime: entrada das mensagens já filtradas, conexão, privacidade e retenção.
+extension RuntimeService {
+    static let privacyKey = "privacy"
+    private static let unavailable = "O conector do WhatsApp não está instalado nesta cópia do Órbita."
+
+    // MARK: Entrada
+
+    /// Quem escuta o WhatsApp agora: agentes ativos com uma trajetória aberta vinda da fonte.
+    /// "Nunca ler" de qualquer agente, ativo ou não, vale para todos.
+    func refreshListeners() async {
+        guard let whatsapp else { return }
+        let listening = agents.filter { manifest in
+            manifest.isEnabled && trajectories.contains {
+                !$0.isPaused && $0.to == manifest.id && $0.from == .source(.whatsapp) && $0.carries.contains(.message)
+            }
+        }
+        await whatsapp.configure(
+            listeners: listening.map { WhatsAppSource.Listener(agent: $0.id, filters: $0.filters) },
+            blocked: ListenFilter.blocked(in: agents)
+        )
+    }
+
+    /// O que a fonte entrega já passou no `ListenFilter`: só isso é gravado e só os agentes
+    /// que escutam a conversa recebem.
+    func receive(_ event: WhatsAppSource.Event) async {
+        switch event {
+        case .status(let status):
+            broadcast(.whatsapp(status))
+        case .message(let delivery):
+            let event = OrbitEvent(emitter: .source(.whatsapp), payload: .message(delivery.message), createdAt: now())
+            do {
+                // `nil`: o bridge repetiu uma mensagem já gravada (reconexão). Não vira outra decisão.
+                guard let stored = try await database.messages.insert(event) else { return }
+                storedSinceCapCheck += 1
+                if storedSinceCapCheck >= 500 {
+                    storedSinceCapCheck = 0
+                    try await database.messages.enforceCap()
+                }
+                // Mensagem minha fica só como contexto das próximas decisões.
+                guard !delivery.isMine else { return }
+                await bus.publish(stored, only: Set(delivery.agents))
+            } catch {
+                // Nunca registre o conteúdo da mensagem: só o tipo do erro.
+                Self.log.error("Mensagem não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
+    }
+
+    // MARK: Pedidos
+
+    func respondToWhatsApp(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        switch request {
+        case .whatsappStatus:
+            return .whatsapp(await whatsapp?.status ?? WhatsAppStatus(state: .disconnected))
+
+        case .whatsappConnect:
+            guard let whatsapp else { return .failure(message: Self.unavailable) }
+            try await whatsapp.connect()
+            return .whatsapp(await whatsapp.status)
+
+        case .whatsappDisconnect:
+            guard let whatsapp else { return .failure(message: Self.unavailable) }
+            try await whatsapp.disconnect()
+            // Desconectar leva junto o que foi lido: sessão no bridge, mensagens no banco.
+            try await database.messages.purgeAll()
+            previewCache.removeAll()
+            return .whatsapp(await whatsapp.status)
+
+        case .listChats(let query):
+            guard let whatsapp else { return .failure(message: Self.unavailable) }
+            let text = query?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return .chats(try await whatsapp.listChats(query: (text ?? "").isEmpty ? nil : text))
+
+        case .privacy:
+            return .privacy(await privacy())
+
+        case .setPrivacy(let incoming):
+            guard PrivacySettings.retentionChoices.contains(incoming.retentionDays) else {
+                return .failure(message: "Prazo de retenção inválido: \(incoming.retentionDays) dias.")
+            }
+            // A transcrição ainda não existe: o valor fica falso, venha o que vier.
+            let settings = PrivacySettings(retentionDays: incoming.retentionDays, transcribeAudio: false)
+            try await database.settings.set(try OrbitaJSON.encodeString(settings), for: Self.privacyKey)
+            await runRetention()
+            return .privacy(settings)
+
+        default:
+            return .failure(message: "Pedido fora do WhatsApp.")
+        }
+    }
+
+    func privacy() async -> PrivacySettings {
+        guard let stored = try? await database.settings.value(for: Self.privacyKey),
+              let settings = try? OrbitaJSON.decode(PrivacySettings.self, from: stored) else {
+            return PrivacySettings()
+        }
+        return settings
+    }
+
+    /// Apaga as mensagens mais antigas que o prazo e confere o teto. As decisões ficam.
+    func runRetention() async {
+        let days = await privacy().retentionDays
+        do {
+            try await database.messages.purge(olderThan: now().addingTimeInterval(-Double(days) * 86_400))
+            try await database.messages.enforceCap()
+        } catch {
+            Self.log.error("Retenção falhou: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+}

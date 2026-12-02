@@ -5,6 +5,10 @@ import OrbitaCore
 public actor EventBus {
     private var inboxes: [AgentID: AsyncStream<OrbitEvent>.Continuation] = [:]
     private var routes: [Trajectory] = []
+    private var tap: Tap?
+
+    /// Vê todo evento publicado antes dos agentes. É por onde as tarefas viram `TaskItem`.
+    public typealias Tap = @Sendable (OrbitEvent) async -> Void
 
     public init() {}
 
@@ -23,11 +27,19 @@ public actor EventBus {
         inboxes.removeValue(forKey: agent)?.finish()
     }
 
+    public func setTap(_ tap: Tap?) {
+        self.tap = tap
+    }
+
     /// Entrega o evento aos destinos das trajetórias que o aceitam, uma vez por agente.
-    public func publish(_ event: OrbitEvent) {
+    /// Com `only`, a trajetória continua valendo, mas só esses agentes recebem: é como as
+    /// mensagens do WhatsApp chegam, já filtradas por quem cada agente escuta.
+    public func publish(_ event: OrbitEvent, only agents: Set<AgentID>? = nil) async {
+        await tap?(event)
         var delivered = Set<AgentID>()
-        for route in routes where route.accepts(event) && delivered.insert(route.to).inserted {
-            inboxes[route.to]?.yield(event)
+        for route in routes where route.accepts(event) {
+            if let agents, !agents.contains(route.to) { continue }
+            if delivered.insert(route.to).inserted { inboxes[route.to]?.yield(event) }
         }
     }
 

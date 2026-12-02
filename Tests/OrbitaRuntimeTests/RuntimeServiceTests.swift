@@ -50,18 +50,18 @@ private struct ServiceHarness {
     }
 }
 
-private func isOK(_ response: RuntimeResponse) -> Bool {
+func isOK(_ response: RuntimeResponse) -> Bool {
     if case .ok = response { return true }
     return false
 }
 
-private func failureMessage(_ response: RuntimeResponse) -> String? {
+func failureMessage(_ response: RuntimeResponse) -> String? {
     if case .failure(let message) = response { return message }
     return nil
 }
 
 /// Lê avisos até o predicado aceitar um, com limite de tempo.
-private func firstUpdate<Value: Sendable>(
+func firstUpdate<Value: Sendable>(
     in updates: AsyncStream<RuntimeUpdate>, timeout: Duration = .seconds(5),
     where transform: @escaping @Sendable (RuntimeUpdate) -> Value?
 ) async -> Value? {
