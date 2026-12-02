@@ -122,7 +122,7 @@ extension RuntimeService {
         }
     }
 
-    private struct RuleDraft: Codable, Sendable {
+    struct RuleDraft: Codable, Sendable {
         let kind: Rule.Kind
         let text: String
 

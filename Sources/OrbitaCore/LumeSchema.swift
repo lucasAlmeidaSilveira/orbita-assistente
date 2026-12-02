@@ -2,9 +2,14 @@ import Foundation
 
 extension LumeTurn {
     /// JSON Schema enviado ao provedor. Segue as restrições de saída estruturada: todo objeto com
-    /// `additionalProperties: false`, todos os campos em `required` (opcionais aceitam `null`), sem
-    /// limites de tamanho nem de quantidade. Esses limites (3 perguntas, 2 a 4 opções, 24 letras no
-    /// nome…) são conferidos em código depois de decodificar.
+    /// `additionalProperties: false`, todos os campos em `required`, sem limites de tamanho nem de
+    /// quantidade. Esses limites (3 perguntas, 2 a 4 opções, 24 letras no nome…) são conferidos em
+    /// código depois de decodificar.
+    ///
+    /// É plano de propósito: escolhas (`anyOf`) aninhadas dentro de outra escolha fazem a gramática
+    /// compilada crescer de forma exponencial, e a API recusa com "The compiled grammar is too large".
+    /// Só o rascunho é anulável; gatilho e filtro são um objeto só com `kind`/`type`, e "sem valor"
+    /// é texto vazio em vez de `null`.
     public static let jsonSchema: String = """
     {
       "type": "object",
@@ -36,12 +41,12 @@ extension LumeTurn {
             "properties": {
               "name": { "type": "string" },
               "meaning": { "type": "string" },
-              "source": { "type": "string", "format": "uri" }
+              "source": { "type": "string" }
             }
           }
         },
         "tool": { "enum": ["none", "searchPlanetNames", "testOnHistory"] },
-        "idea": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+        "idea": { "type": "string" }
       }
     }
     """
@@ -57,28 +62,34 @@ extension AgentManifestDraft {
       "properties": {
         "planet": { "type": "string" },
         "planetMeaning": { "type": "string" },
-        "planetSource": { "anyOf": [{ "type": "string", "format": "uri" }, { "type": "null" }] },
+        "planetSource": { "type": "string" },
         "role": { "type": "string" },
         "summary": { "type": "string" },
         "orbit": { "enum": ["comunicacao", "projetos", "maquina"] },
         "trigger": {
-          "anyOf": [
-            { "type": "object", "additionalProperties": false, "required": ["event"], "properties": { "event": { "enum": ["message", "task", "alert", "metric", "summary", "codePrompt", "tick"] } } },
-            { "type": "object", "additionalProperties": false, "required": ["schedule"], "properties": { "schedule": { "type": "string" } } },
-            { "type": "object", "additionalProperties": false, "required": ["continuousSeconds"], "properties": { "continuousSeconds": { "type": "integer" } } },
-            { "type": "object", "additionalProperties": false, "required": ["manual"], "properties": { "manual": { "const": true } } }
-          ]
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "event", "cron", "seconds"],
+          "properties": {
+            "kind": { "enum": ["event", "schedule", "continuous", "manual"] },
+            "event": { "enum": ["message", "task", "alert", "metric", "summary", "codePrompt", "tick"] },
+            "cron": { "type": "string" },
+            "seconds": { "type": "integer" }
+          }
         },
         "sources": { "type": "array", "items": { "enum": ["whatsapp", "system"] } },
         "filters": {
           "type": "array",
           "items": {
-            "anyOf": [
-              { "type": "object", "additionalProperties": false, "required": ["type", "contact"], "properties": { "type": { "const": "chat" }, "contact": { "type": "string" } } },
-              { "type": "object", "additionalProperties": false, "required": ["type", "contact", "senders"], "properties": { "type": { "const": "groupSenders" }, "contact": { "type": "string" }, "senders": { "type": "array", "items": { "type": "string" } } } },
-              { "type": "object", "additionalProperties": false, "required": ["type", "contact"], "properties": { "type": { "const": "never" }, "contact": { "type": "string" } } },
-              { "type": "object", "additionalProperties": false, "required": ["type", "keyword"], "properties": { "type": { "const": "keyword" }, "keyword": { "type": "string" } } }
-            ]
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "contact", "senders", "keyword"],
+            "properties": {
+              "type": { "enum": ["chat", "groupSenders", "never", "keyword"] },
+              "contact": { "type": "string" },
+              "senders": { "type": "array", "items": { "type": "string" } },
+              "keyword": { "type": "string" }
+            }
           }
         },
         "rules": {

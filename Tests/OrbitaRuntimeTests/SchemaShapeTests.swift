@@ -1,0 +1,66 @@
+import Foundation
+import Testing
+import OrbitaCore
+@testable import OrbitaRuntime
+
+/// Os schemas da saída estruturada que vão à API. Escolhas (`anyOf`) aninhadas fazem a gramática
+/// compilada estourar ("The compiled grammar is too large"): o do Lume tem uma só, no rascunho.
+@Suite("Schemas da saída estruturada")
+struct SchemaShapeTests {
+    static let all: [(name: String, model: String, schema: String)] = [
+        ("lume", ModelCatalog.lume.model, LumeTurn.jsonSchema),
+        ("agente", "claude-haiku-5-5", AgentOutput.jsonSchema),
+        ("nomes", ModelCatalog.lume.model, PlanetNameSearch.pickSchema),
+        ("regra", "claude-sonnet-5-5", RuntimeService.RuleDraft.schema),
+    ]
+
+    @Test("Todos são JSON válido")
+    func parse() throws {
+        for entry in Self.all {
+            #expect((try? JSONSerialization.jsonObject(with: Data(entry.schema.utf8))) != nil, "\(entry.name)")
+        }
+    }
+
+    @Test("O do Lume é plano: uma escolha só, a do rascunho")
+    func lumeIsFlat() {
+        #expect(LumeTurn.jsonSchema.components(separatedBy: "\"anyOf\"").count - 1 == 1)
+        #expect(!LumeTurn.jsonSchema.contains("\"format\""))
+    }
+
+    @Test("A forma plana do gatilho, do filtro e da fonte vazia decodifica no rascunho de sempre")
+    func flatDecodes() throws {
+        let json = """
+        { "planet": "Draugr", "planetMeaning": "Orbita um pulsar.", "planetSource": "", "role": "Radar", "summary": "Avisa.",
+          "orbit": "comunicacao", "trigger": { "kind": "event", "event": "message", "cron": "", "seconds": 0 },
+          "sources": ["whatsapp"],
+          "filters": [
+            { "type": "chat", "contact": "1@g.us", "senders": [], "keyword": "" },
+            { "type": "keyword", "contact": "", "senders": [], "keyword": "atraso" }
+          ],
+          "rules": [], "sensitivity": "balanced", "model": { "provider": "anthropic", "model": "claude-haiku-5-5" },
+          "autonomy": "observe", "permissions": ["readMessages", "notify"], "outputs": ["alert"],
+          "inferredFields": [], "openQuestions": [] }
+        """
+        let draft = try OrbitaJSON.decode(AgentManifestDraft.self, from: json)
+        #expect(draft.trigger == .event(.message))
+        #expect(draft.filters == [.chat("1@g.us"), .keyword("atraso")])
+        #expect(draft.planetSource == nil)
+
+        let schedule = try OrbitaJSON.decode(Trigger.self, from: #"{ "kind": "schedule", "event": "tick", "cron": "0 18 * * 5", "seconds": 0 }"#)
+        #expect(schedule == .schedule(cron: "0 18 * * 5"))
+        let manual = try OrbitaJSON.decode(Trigger.self, from: #"{ "kind": "manual", "event": "tick", "cron": "", "seconds": 0 }"#)
+        #expect(manual == .manual)
+        // A forma do contrato continua valendo.
+        #expect(try OrbitaJSON.decode(Trigger.self, from: #"{ "event": "task" }"#) == .event(.task))
+    }
+
+    /// Grava os schemas para `Scripts/check-schemas.sh` conferir na API de verdade.
+    @Test("Grava os schemas", .enabled(if: ProcessInfo.processInfo.environment["ORBITA_DUMP_SCHEMAS"] != nil))
+    func dump() throws {
+        let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["ORBITA_DUMP_SCHEMAS"]))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for entry in Self.all {
+            try entry.schema.write(to: folder.appendingPathComponent("\(entry.name).\(entry.model).json"), atomically: true, encoding: .utf8)
+        }
+    }
+}

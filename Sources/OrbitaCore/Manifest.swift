@@ -131,10 +131,21 @@ public enum Trigger: Sendable, Hashable {
 }
 
 extension Trigger: Codable {
-    private enum CodingKeys: String, CodingKey { case event, schedule, continuousSeconds, manual }
+    private enum CodingKeys: String, CodingKey { case event, schedule, continuousSeconds, manual, kind, cron, seconds }
+    private enum FlatKind: String, Decodable { case event, schedule, continuous, manual }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Forma plana da saída estruturada do Lume: {"kind", "event", "cron", "seconds"}.
+        if let flat = try container.decodeIfPresent(FlatKind.self, forKey: .kind) {
+            switch flat {
+            case .event: self = .event(try container.decode(PayloadKind.self, forKey: .event))
+            case .schedule: self = .schedule(cron: try container.decode(String.self, forKey: .cron))
+            case .continuous: self = .continuous(everySeconds: try container.decode(Int.self, forKey: .seconds))
+            case .manual: self = .manual
+            }
+            return
+        }
         if let kind = try container.decodeIfPresent(PayloadKind.self, forKey: .event) {
             self = .event(kind)
         } else if let cron = try container.decodeIfPresent(String.self, forKey: .schedule) {

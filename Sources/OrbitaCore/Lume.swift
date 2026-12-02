@@ -160,13 +160,20 @@ extension AgentManifestDraft {
         case sensitivity, model, autonomy, permissions, outputs, inferredFields, openQuestions
     }
 
-    /// `planetSource`, `inferredFields` e `openQuestions` podem faltar ou vir `null` (o modelo manda
-    /// `null` porque a saída estruturada exige todo campo; a folha de JSON os omite).
+    /// `planetSource`, `inferredFields` e `openQuestions` podem faltar ou vir `null`; `planetSource`
+    /// também pode vir vazio, que é como a saída estruturada do Lume diz "sem fonte".
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         planet = try container.decode(String.self, forKey: .planet)
         planetMeaning = try container.decode(String.self, forKey: .planetMeaning)
-        planetSource = try container.decodeIfPresent(URL.self, forKey: .planetSource)
+        if let text = try container.decodeIfPresent(String.self, forKey: .planetSource), !text.isEmpty {
+            guard let url = URL(string: text) else {
+                throw DecodingError.dataCorruptedError(forKey: .planetSource, in: container, debugDescription: "URL inválida")
+            }
+            planetSource = url
+        } else {
+            planetSource = nil
+        }
         role = try container.decode(String.self, forKey: .role)
         summary = try container.decode(String.self, forKey: .summary)
         orbit = try container.decode(Orbit.self, forKey: .orbit)
