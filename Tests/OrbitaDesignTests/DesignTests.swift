@@ -228,3 +228,57 @@ struct SkyLayerTests {
         #expect(view(.reticle, isAnimating: true).hitTest(NSPoint(x: 100, y: 100)) == nil)
     }
 }
+
+
+@MainActor
+@Suite("PromptEditor")
+struct PromptEditorTests {
+    @Test("Acha os marcadores ⟨…⟩ em unidades do NSString, inclusive depois de emoji e acento")
+    func markers() {
+        let text = "# Objetivo\nArte 🎨 é: ⟨local da arte: aguardando você⟩ e ⟨valor⟩\n⟨quebrado\n⟩"
+        let ranges = PromptEditor.markerRanges(in: text)
+        let ns = text as NSString
+        #expect(ranges.map { ns.substring(with: $0) } == ["⟨local da arte: aguardando você⟩", "⟨valor⟩"])
+    }
+
+    @Test("Títulos em ciano, marcadores em âmbar sobre fundo, o resto na cor do texto")
+    func highlight() {
+        let storage = NSTextStorage(string: "# Contexto\nTexto com ⟨lacuna⟩.\nNão é # título")
+        PromptEditor.highlight(storage)
+        func color(at index: Int, _ key: NSAttributedString.Key = .foregroundColor) -> NSColor? {
+            storage.attribute(key, at: index, effectiveRange: nil) as? NSColor
+        }
+        let ns = storage.string as NSString
+        #expect(color(at: 0) == NSColor(Tokens.Colors.accent))
+        #expect(color(at: ns.range(of: "Texto").location) == NSColor(Tokens.Colors.textSecondary))
+        #expect(color(at: ns.range(of: "⟨lacuna⟩").location) == NSColor(Tokens.Colors.attention))
+        #expect(color(at: ns.range(of: "⟨lacuna⟩").location, .backgroundColor) == NSColor(Tokens.Colors.gapMarkerBg))
+        #expect(color(at: ns.range(of: "# título").location) == NSColor(Tokens.Colors.textSecondary))
+    }
+
+    @Test("⌘C sem seleção copia o prompt inteiro; com seleção, só a seleção")
+    func copy() {
+        let view = PromptNSTextView()
+        view.string = "# Contexto\nTudo"
+        let saved = NSPasteboard.general.string(forType: .string)
+        defer {
+            NSPasteboard.general.clearContents()
+            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+        }
+        view.setSelectedRange(NSRange(location: 3, length: 0))
+        view.copy(nil)
+        #expect(NSPasteboard.general.string(forType: .string) == "# Contexto\nTudo")
+        view.setSelectedRange(NSRange(location: 2, length: 8))
+        view.copy(nil)
+        #expect(NSPasteboard.general.string(forType: .string) == "Contexto")
+    }
+
+    @Test("Título das lacunas no singular e no plural")
+    func gapTitle() {
+        let open = Gap(question: "a?", options: ["x", "y"], placeholder: "⟨a⟩")
+        let done = Gap(question: "b?", options: ["x", "y"], placeholder: "⟨b⟩", answer: "x")
+        #expect(GapCard(gaps: [open, done]) { _, _ in }.title == "LACUNAS · 1 DE 2 RESOLVIDA")
+        #expect(GapCard(gaps: [done, done]) { _, _ in }.title == "LACUNAS · 2 DE 2 RESOLVIDAS")
+        #expect(GapCard(gaps: [open]) { _, _ in }.title == "LACUNAS · 0 DE 1 RESOLVIDAS")
+    }
+}

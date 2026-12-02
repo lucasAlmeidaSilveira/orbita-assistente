@@ -157,8 +157,48 @@ actor DemoRuntimeClient: RuntimeClient {
             }
             var changed = task
             changed.completedAt = task.status == .done ? (tasks[index].completedAt ?? Date()) : nil
+            // Como o runtime: o texto editado sobe a versão; lacunas e contexto não mudam pela tela.
+            if var prompt = tasks[index].prompt {
+                if let edited = task.prompt {
+                    if edited.markdown != prompt.markdown { prompt.markdown = edited.markdown; prompt.version += 1 }
+                    prompt.startInPlanMode = edited.startInPlanMode
+                }
+                changed.prompt = prompt
+            }
             tasks[index] = changed
             send(.taskChanged(changed))
+            return .ok
+
+        case .answerGap(let taskID, let gapID, let answer):
+            guard let index = tasks.firstIndex(where: { $0.id == taskID }), var prompt = tasks[index].prompt,
+                  let gap = prompt.gaps.firstIndex(where: { $0.id == gapID }), prompt.gaps[gap].answer == nil else {
+                return .failure(message: "Essa lacuna não existe ou já foi respondida.")
+            }
+            prompt.markdown = prompt.markdown.replacingOccurrences(of: prompt.gaps[gap].placeholder, with: answer)
+            prompt.gaps[gap].answer = answer
+            prompt.version += 1
+            tasks[index].prompt = prompt
+            send(.taskChanged(tasks[index]))
+            return .ok
+
+        case .regeneratePrompt(let taskID):
+            guard let index = tasks.firstIndex(where: { $0.id == taskID }) else {
+                return .failure(message: "Essa tarefa não existe.")
+            }
+            tasks[index].status = .generatingPrompt
+            send(.taskChanged(tasks[index]))
+            return .ok
+
+        case .openInClaudeCode(let taskID):
+            guard let index = tasks.firstIndex(where: { $0.id == taskID }), tasks[index].prompt != nil else {
+                return .failure(message: "Essa tarefa ainda não tem prompt.")
+            }
+            guard projects.first(where: { $0.id == tasks[index].project })?.repositoryPath != nil else {
+                return .failure(message: "Configure o repositório do projeto para abrir no Claude Code.")
+            }
+            // Na demonstração nada abre: só o andamento muda.
+            tasks[index].status = .inProgress
+            send(.taskChanged(tasks[index]))
             return .ok
 
         case .decisionLog(let query):
@@ -419,7 +459,10 @@ struct DemoSystem: Sendable {
             )
         }
 
-        let loja = Project(name: "Loja", people: [ana, vip], signals: ["pedido", "orçamento", "arte", "entrega"])
+        let loja = Project(
+            name: "Loja", people: [ana, vip], signals: ["pedido", "orçamento", "arte", "entrega"],
+            repositoryPath: "~/dev/loja", stack: "Next.js + Tailwind"
+        )
         let site = Project(name: "Site novo", people: [thiago], signals: ["deploy", "layout", "staging", "bug"])
 
         let orcamento = message("m1", from: ana, "Ana", at: at(9, 12), "Consegue me mandar o orçamento revisado até amanhã?")
@@ -430,17 +473,83 @@ struct DemoSystem: Sendable {
         let mencao = message("m6", from: thiago, "Thiago", in: producao, "Grupo Produção", at: at(13, 47), "@Lucas consegue ver isso hoje?", mentionsMe: true)
         let caixas = message("m7", from: thiago, "Thiago", in: producao, "Grupo Produção", at: at(14, 5), "Ana, separa as caixas pro envio de amanhã?")
 
-        let correlations = (orcamento: UUID(), pedido: UUID(), layout: UUID())
+        let correlations = (orcamento: UUID(), pedido: UUID(), layout: UUID(), banner: UUID())
         func task(
             _ title: String, _ project: Project?, from sender: String? = nil, quote: String? = nil, due: Date? = nil,
-            code: Bool = false, urgency: Urgency? = nil, at offset: TimeInterval, correlation: UUID = UUID()
+            code: Bool = false, urgency: Urgency? = nil, at offset: TimeInterval, correlation: UUID = UUID(),
+            prompt: CodePrompt? = nil, status: TaskStatus = .open, agents: [AgentID]? = nil
         ) -> TaskItem {
             TaskItem(
-                title: title, project: project?.id, due: due, urgency: urgency, needsCode: code,
-                origin: TaskOrigin(agents: [proxima.id], quote: quote, senderName: sender),
+                title: title, project: project?.id, due: due, urgency: urgency, needsCode: code, prompt: prompt,
+                status: status, origin: TaskOrigin(agents: agents ?? [proxima.id], quote: quote, senderName: sender),
                 correlationID: correlation, createdAt: day.addingTimeInterval(offset)
             )
         }
+        let pipeline = [proxima.id, kepler.id, AgentID("galileo")]
+        // O prompt de `Tarefa.dc.html`, versão 2: uma lacuna respondida, outra aberta.
+        let bannerPrompt = CodePrompt(
+            version: 2,
+            markdown: """
+                # Contexto
+                Projeto Loja — Next.js (App Router) + Tailwind, em ~/dev/loja.
+                Pedido da Ana no WhatsApp (hoje, 16:05): “o cliente pediu pra
+                trocar o banner da home e colocar aviso de frete grátis acima de 199”.
+
+                # Objetivo
+                1. Substituir o banner principal da home pela nova arte: ⟨local da arte: aguardando você⟩
+                2. Exibir uma faixa “Frete grátis acima de R$ 199” no topo do site.
+
+                # Critérios de aceite
+                - Banner responsivo (desktop e mobile), com alt text descritivo.
+                - Faixa visível em todas as páginas, sem deslocar o layout (CLS).
+                - Valor mínimo (199) definido em um único lugar de configuração.
+                - Frete grátis válido para todo o Brasil.
+
+                # Pontos de atenção
+                - Não alterar o cálculo de frete do checkout: é só comunicação visual.
+                - Siga as convenções descritas no CLAUDE.md do projeto.
+
+                # Como trabalhar
+                Leia a estrutura do projeto e proponha um plano antes de editar.
+                Ao final, rode lint e build e resuma o que mudou.
+                """,
+            gaps: [
+                Gap(
+                    question: "Onde está a arte nova do banner?",
+                    options: ["na pasta public/banners", "no Drive do cliente", "adiciono depois"],
+                    placeholder: "⟨local da arte: aguardando você⟩"
+                ),
+                Gap(
+                    question: "O frete grátis vale para todo o Brasil?",
+                    options: ["todo o Brasil", "só algumas regiões"],
+                    placeholder: "⟨abrangência: aguardando você⟩", answer: "todo o Brasil"
+                ),
+            ],
+            context: [
+                .repository(path: "~/dev/loja"), .claudeMD(path: "CLAUDE.md"), .stack("Next.js + Tailwind"),
+                .conversation(correlationID: correlations.banner),
+            ]
+        )
+        let stagingPrompt = CodePrompt(
+            markdown: """
+                # Contexto
+                Projeto Site novo. Pedido do Thiago no WhatsApp (hoje, 13:40): “Subi o layout novo no staging”.
+
+                # Objetivo
+                1. Revisar o layout novo no staging e listar o que diverge do combinado.
+
+                # Critérios de aceite
+                - Lista de divergências com a página e o que mudar.
+
+                # Pontos de atenção
+                - Não publicar nada em produção.
+
+                # Como trabalhar
+                Leia a estrutura do projeto e proponha um plano antes de editar.
+                Ao final, rode lint e build e resuma o que mudou.
+                """,
+            context: [.conversation(correlationID: correlations.layout)]
+        )
         let today = day.addingTimeInterval(at(18, 0))
         let tomorrow = today.addingTimeInterval(86_400)
         let friday = Calendar.current.nextDate(
@@ -508,7 +617,8 @@ struct DemoSystem: Sendable {
                 task(
                     "Trocar banner da home e mostrar frete grátis acima de R$ 199", loja, from: "Ana",
                     quote: "o cliente pediu pra trocar o banner da home e colocar aviso de frete grátis acima de 199",
-                    due: today, code: true, at: at(16, 5)
+                    due: today, code: true, at: at(16, 5), correlation: correlations.banner,
+                    prompt: bannerPrompt, status: .promptReady, agents: pipeline
                 ),
                 task(
                     "Verificar entrega do pedido 1043", loja, from: "Marina", quote: pedido.text, due: today,
@@ -521,9 +631,13 @@ struct DemoSystem: Sendable {
                 ),
                 task(
                     "Revisar layout no staging", site, from: "Thiago", quote: layout.text, code: true,
-                    at: at(13, 40), correlation: correlations.layout
+                    at: at(13, 40), correlation: correlations.layout, prompt: stagingPrompt, status: .promptReady,
+                    agents: pipeline
                 ),
-                task("Corrigir filtro de categorias no mobile", site, from: "Thiago", quote: "o filtro de categorias quebrou no mobile", code: true, at: at(10, 30)),
+                task(
+                    "Corrigir filtro de categorias no mobile", site, from: "Thiago", quote: "o filtro de categorias quebrou no mobile",
+                    code: true, at: at(10, 30), status: .generatingPrompt, agents: [proxima.id, kepler.id]
+                ),
                 task("Ligar para fornecedor", nil, due: friday, at: at(8, 15)),
             ],
             log: [

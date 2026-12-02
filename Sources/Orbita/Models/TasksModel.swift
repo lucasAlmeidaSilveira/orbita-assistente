@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import OrbitaCore
@@ -21,14 +22,27 @@ final class TasksModel {
     private(set) var notice: String?
     var tab = Tab.open
     var selection: TaskItem.ID?
+    /// Texto do prompt sendo editado, por tarefa, até ser gravado.
+    private(set) var drafts: [TaskItem.ID: String] = [:]
+    /// Aviso curto depois de uma ação ("Prompt copiado").
+    private(set) var confirmation: String?
+    /// Pedido em andamento por tarefa (gerar de novo, abrir), para não repetir o clique.
+    private(set) var busy: Set<TaskItem.ID> = []
 
     @ObservationIgnored private let client: any RuntimeClient
     @ObservationIgnored private let hub: UpdateHub?
     @ObservationIgnored private var listener: Task<Void, Never>?
+    @ObservationIgnored private let copyText: @MainActor (String) -> Void
 
-    init(client: any RuntimeClient, hub: UpdateHub? = nil) {
+    init(client: any RuntimeClient, hub: UpdateHub? = nil, copyText: @escaping @MainActor (String) -> Void = TasksModel.pasteboard) {
         self.client = client
         self.hub = hub
+        self.copyText = copyText
+    }
+
+    static func pasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     func start() {
@@ -43,7 +57,14 @@ final class TasksModel {
 
     func load() async {
         do {
-            if case .tasks(let list) = try await client.send(.tasks(TaskQuery())) { tasks = list }
+            if case .tasks(let list) = try await client.send(.tasks(TaskQuery())) {
+                // Prompt que mudou de versão no runtime vale mais que o rascunho de antes.
+                let versions = Dictionary(list.map { ($0.id, $0.prompt?.version) }, uniquingKeysWith: { first, _ in first })
+                for (id, _) in drafts where versions[id] != tasks.first(where: { $0.id == id })?.prompt?.version {
+                    drafts[id] = nil
+                }
+                tasks = list
+            }
             if case .projects(let list) = try await client.send(.projects) { projects = list }
             notice = nil
         } catch {
@@ -58,6 +79,8 @@ final class TasksModel {
         switch update {
         case .taskChanged(let task):
             if let index = tasks.firstIndex(where: { $0.id == task.id }) {
+                // Prompt novo do runtime (gerado de novo, lacuna respondida) substitui o rascunho.
+                if tasks[index].prompt?.version != task.prompt?.version { drafts[task.id] = nil }
                 tasks[index] = task
             } else {
                 tasks.insert(task, at: 0)
@@ -113,6 +136,97 @@ final class TasksModel {
 
     func project(of task: TaskItem) -> Project? {
         projects.first { $0.id == task.project }
+    }
+
+    // MARK: Prompt
+
+    /// O texto mostrado no editor: o rascunho, se há, senão o do runtime.
+    func promptText(of task: TaskItem) -> String {
+        drafts[task.id] ?? task.prompt?.markdown ?? ""
+    }
+
+    func edit(_ task: TaskItem, text: String) {
+        drafts[task.id] = text == task.prompt?.markdown ? nil : text
+    }
+
+    var hasUnsavedEdit: Bool {
+        selection.map { drafts[$0] != nil } ?? false
+    }
+
+    /// Lacunas ainda sem resposta.
+    func openGaps(of task: TaskItem) -> Int {
+        task.prompt?.gaps.filter { $0.answer == nil }.count ?? 0
+    }
+
+    /// Grava o texto editado (a versão sobe no runtime).
+    @discardableResult
+    func commitDraft(_ task: TaskItem) async -> Bool {
+        guard let text = drafts[task.id], var current = tasks.first(where: { $0.id == task.id }), current.prompt != nil else { return true }
+        current.prompt?.markdown = text
+        guard await send(.updateTask(current)) else { return false }
+        drafts[task.id] = nil
+        return true
+    }
+
+    func setPlanMode(_ task: TaskItem, _ isOn: Bool) async {
+        guard var current = tasks.first(where: { $0.id == task.id }), current.prompt != nil else { return }
+        current.prompt?.startInPlanMode = isOn
+        // O rascunho vai junto, para não ser desfeito pelo aviso que volta do Helper.
+        if let text = drafts[task.id] { current.prompt?.markdown = text }
+        if await send(.updateTask(current)) { drafts[task.id] = nil }
+    }
+
+    func answer(_ task: TaskItem, gap: Gap, with text: String) async {
+        // Responder troca o marcador no texto do runtime: o rascunho é gravado antes.
+        guard await commitDraft(task) else { return }
+        _ = await send(.answerGap(task: task.id, gap: gap.id, answer: text))
+    }
+
+    func regenerate(_ task: TaskItem) async {
+        guard !busy.contains(task.id) else { return }
+        busy.insert(task.id)
+        defer { busy.remove(task.id) }
+        drafts[task.id] = nil
+        _ = await send(.regeneratePrompt(task: task.id))
+    }
+
+    /// Copia o prompt inteiro, com o que está no editor.
+    func copy(_ task: TaskItem) {
+        copyText(promptText(of: task))
+        confirmation = "Prompt copiado"
+        notice = nil
+    }
+
+    func openInClaudeCode(_ task: TaskItem) async {
+        guard !busy.contains(task.id) else { return }
+        busy.insert(task.id)
+        defer { busy.remove(task.id) }
+        guard await commitDraft(task) else { return }
+        if await send(.openInClaudeCode(task: task.id)) { confirmation = "Abrindo o Claude Code no Terminal…" }
+    }
+
+    /// Repositório e stack do projeto, pela folha "Configurar projeto".
+    func saveProject(_ project: Project) async -> Bool {
+        await send(.upsertProject(project))
+    }
+
+    /// Manda um pedido e põe o motivo da falha no aviso. `true` quando deu certo.
+    private func send(_ request: RuntimeRequest) async -> Bool {
+        do {
+            switch try await client.send(request) {
+            case .ok:
+                notice = nil
+                return true
+            case .failure(let message):
+                notice = message
+                confirmation = nil
+            default:
+                notice = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            notice = error.localizedDescription
+        }
+        return false
     }
 
     // MARK: Ações

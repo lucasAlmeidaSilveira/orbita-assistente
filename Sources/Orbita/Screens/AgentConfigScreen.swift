@@ -604,6 +604,8 @@ private struct ProjectEditor: View {
     let close: () -> Void
     @State private var draft: Project
     @State private var signals: String
+    @State private var path: String
+    @State private var stack: String
     private let isNew: Bool
 
     init(model: AgentConfigModel, project: Project, close: @escaping () -> Void) {
@@ -611,6 +613,8 @@ private struct ProjectEditor: View {
         self.close = close
         self._draft = State(initialValue: project)
         self._signals = State(initialValue: project.signals.joined(separator: ", "))
+        self._path = State(initialValue: project.repositoryPath ?? "")
+        self._stack = State(initialValue: project.stack ?? "")
         self.isNew = !model.projects.contains { $0.id == project.id }
     }
 
@@ -619,6 +623,7 @@ private struct ProjectEditor: View {
             HUDLabel(isNew ? "Novo projeto" : "Editar projeto")
             LabeledField(label: "Nome", text: $draft.name, prompt: "Ex.: Loja")
             LabeledField(label: "Sinais (separados por vírgula)", text: $signals, prompt: "pedido, orçamento, entrega")
+            RepositoryFields(path: $path, stack: $stack)
             Text("Pessoas e grupos do projeto").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
             let candidates = model.projectCandidates
             if candidates.isEmpty {
@@ -653,6 +658,11 @@ private struct ProjectEditor: View {
                 Button("Pronto") {
                     draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft.signals = signals.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    let folder = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let typed = stack.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Pasta trocada: a stack antiga não vale mais; em branco, o Helper detecta de novo.
+                    draft.stack = typed.isEmpty || (folder != (draft.repositoryPath ?? "") && typed == (draft.stack ?? "")) ? nil : typed
+                    draft.repositoryPath = folder.isEmpty ? nil : folder
                     model.saveProject(draft)
                     close()
                 }

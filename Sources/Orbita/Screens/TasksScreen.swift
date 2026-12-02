@@ -1,9 +1,10 @@
+import AppKit
 import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Tarefas (`docs/design/tarefa.png`, só a lista nesta fase): à esquerda as tarefas por projeto,
-/// à direita de onde a tarefa veio. O prompt para Claude Code chega com o Galileo.
+/// Tarefas (`docs/design/tarefa.png`): à esquerda as tarefas por projeto; à direita de onde a
+/// tarefa veio e, nas de código, o prompt para Claude Code com as lacunas e o contexto usado.
 struct TasksScreen: View {
     @Bindable var model: TasksModel
     /// Nome do planeta de um agente, para "criada por Proxima".
@@ -127,6 +128,24 @@ struct CodeTag: View {
     }
 }
 
+/// "● prompt pronto" ou "◌ gerando prompt…" (pulsando) na linha de uma tarefa de código.
+struct PromptState: View {
+    let status: TaskStatus
+
+    var body: some View {
+        switch status {
+        case .generatingPrompt:
+            Shimmer { Text("◌ gerando prompt…").foregroundStyle(Tokens.Colors.textTertiary) }
+        case .promptReady:
+            Text("● prompt pronto").foregroundStyle(Tokens.Colors.accent)
+        case .inProgress:
+            Text("● em implementação").foregroundStyle(Tokens.Colors.textTertiary)
+        case .open, .done:
+            EmptyView()
+        }
+    }
+}
+
 struct TaskRow: View {
     let task: TaskItem
     let isSelected: Bool
@@ -157,6 +176,7 @@ struct TaskRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: Tokens.Space.s6) {
                         if task.needsCode { CodeTag() }
+                        if !isDone { PromptState(status: task.status) }
                         if task.urgency == .urgent, !isDone {
                             Text("urgente").foregroundStyle(Tokens.Colors.attention)
                         }
@@ -208,9 +228,7 @@ private struct TaskDetail: View {
                 HStack(spacing: Tokens.Space.s8) {
                     ProjectPill(model.project(of: task)?.name ?? "Caixa geral")
                     if task.needsCode { CodeTag() }
-                    if !task.origin.agents.isEmpty {
-                        Text("· criada por \(Text(task.origin.agents.map(agentName).joined(separator: " → ")).fontWeight(.medium).foregroundStyle(Tokens.Colors.textSecondary))")
-                    }
+                    if !task.origin.agents.isEmpty { originText }
                     Spacer(minLength: Tokens.Space.s8)
                     Button("Ver no log") { onLog(task) }
                         .buttonStyle(.plain)
@@ -241,73 +259,363 @@ private struct TaskDetail: View {
                     .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
                 }
 
-                HStack(spacing: Tokens.Space.s10) {
-                    step("Tarefa criada", state: .past)
-                    Rectangle().fill(Tokens.Colors.borderStrong).frame(width: Tokens.Size.stepLine, height: Tokens.Stroke.hairline)
-                    step("Concluída", state: task.status == .done ? .current : .future)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Andamento: \(task.status == .done ? "concluída" : "tarefa criada")")
+                TaskProgress(task: task)
             }
             .padding(.horizontal, Tokens.Space.s24)
             .padding(.top, Tokens.Space.s20)
             .padding(.bottom, Tokens.Space.s16)
             .overlay(alignment: .bottom) { Hairline(axis: .horizontal) }
 
-            VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-                HStack(spacing: Tokens.Space.s10) {
-                    if let due = task.due {
-                        FieldCard("Prazo", value: DayLabel.text(for: due, relativeTo: Date(), withTime: true))
-                    }
-                    FieldCard("Criada", value: DayLabel.text(for: task.createdAt, relativeTo: Date(), withTime: true))
-                    if let done = task.completedAt {
-                        FieldCard("Concluída", value: DayLabel.text(for: done, relativeTo: Date(), withTime: true))
-                    }
-                }
-                if task.needsCode {
-                    Text("O prompt para Claude Code desta tarefa chega numa próxima fase, com o Galileo.")
-                        .font(Tokens.Fonts.caption)
-                        .foregroundStyle(Tokens.Colors.textMuted)
-                }
-                Button(task.status == .done ? "Reabrir tarefa" : "Marcar como feita") {
-                    Task { await model.setDone(task, task.status != .done) }
-                }
-                .buttonStyle(.orbita(task.status == .done ? .secondary : .primary))
-                Spacer(minLength: 0)
+            if task.needsCode {
+                CodeTaskBody(model: model, task: task)
+            } else {
+                plainBody
             }
-            .padding(.horizontal, Tokens.Space.s24)
-            .padding(.vertical, Tokens.Space.s18)
-            .frame(maxWidth: Tokens.Size.readingColumn, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private enum StepState { case past, current, future }
+    /// "· criada por Proxima → Kepler → prompt por Galileo": quem escreveu o prompt é o último
+    /// agente da origem, porque o runtime o acrescenta ao anexar o prompt.
+    private var originText: Text {
+        var creators = task.origin.agents
+        var writer: AgentID?
+        if task.prompt != nil, creators.count > 1 { writer = creators.removeLast() }
+        func name(_ id: AgentID) -> Text {
+            Text(agentName(id)).fontWeight(.medium).foregroundStyle(Tokens.Colors.textSecondary)
+        }
+        var text = Text("· criada por ")
+        for (index, id) in creators.enumerated() {
+            text = text + (index > 0 ? Text(" → ") : Text("")) + name(id)
+        }
+        if let writer { text = text + Text(" → prompt por ") + name(writer) }
+        return text
+    }
 
-    private func step(_ title: String, state: StepState) -> some View {
-        HStack(spacing: Tokens.Space.s8) {
+    private var plainBody: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s12) {
+            HStack(spacing: Tokens.Space.s10) {
+                if let due = task.due {
+                    FieldCard("Prazo", value: DayLabel.text(for: due, relativeTo: Date(), withTime: true))
+                }
+                FieldCard("Criada", value: DayLabel.text(for: task.createdAt, relativeTo: Date(), withTime: true))
+                if let done = task.completedAt {
+                    FieldCard("Concluída", value: DayLabel.text(for: done, relativeTo: Date(), withTime: true))
+                }
+            }
+            Button(task.status == .done ? "Reabrir tarefa" : "Marcar como feita") {
+                Task { await model.setDone(task, task.status != .done) }
+            }
+            .buttonStyle(.orbita(task.status == .done ? .secondary : .primary))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Tokens.Space.s24)
+        .padding(.vertical, Tokens.Space.s18)
+        .frame(maxWidth: Tokens.Size.readingColumn, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Andamento: tarefa de código passa por Tarefa criada → Prompt pronto → Em implementação →
+/// Concluída; as outras, só pelo primeiro e pelo último.
+struct TaskProgress: View {
+    let task: TaskItem
+
+    private var steps: [String] {
+        task.needsCode ? ["Tarefa criada", "Prompt pronto", "Em implementação", "Concluída"] : ["Tarefa criada", "Concluída"]
+    }
+
+    /// O passo em que a tarefa está agora.
+    var current: Int {
+        let last = steps.count - 1
+        switch task.status {
+        case .open, .generatingPrompt: return 0
+        case .promptReady: return min(1, last)
+        case .inProgress: return min(2, last)
+        case .done: return last
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s10) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
+                if index > 0 {
+                    Rectangle().fill(Tokens.Colors.borderStrong).frame(width: Tokens.Size.stepLine, height: Tokens.Stroke.hairline)
+                }
+                step(title, index: index)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Andamento: \(steps[current]), passo \(current + 1) de \(steps.count)")
+    }
+
+    private func step(_ title: String, index: Int) -> some View {
+        let isPast = index < current
+        let isCurrent = index == current
+        return HStack(spacing: Tokens.Space.s8) {
             Circle()
-                .fill(state == .past ? Tokens.Colors.accent : Tokens.Colors.bg)
+                .fill(isPast ? Tokens.Colors.accent : Tokens.Colors.bg)
                 .overlay(Circle().strokeBorder(
-                    state == .future ? Tokens.Colors.borderDashed : Tokens.Colors.accent,
-                    lineWidth: state == .current ? Tokens.Stroke.checkbox : Tokens.Stroke.hairline
+                    isPast || isCurrent ? Tokens.Colors.accent : Tokens.Colors.borderDashed,
+                    lineWidth: isCurrent ? Tokens.Stroke.stepCurrent : Tokens.Stroke.hairline
                 ))
                 .frame(width: Tokens.Size.statusDot, height: Tokens.Size.statusDot)
+                .shadow(color: isCurrent ? Tokens.Colors.accent.opacity(Tokens.Glow.step.opacity) : .clear, radius: Tokens.Glow.step.radius)
             Text(title)
                 .font(Tokens.Fonts.caption)
-                .foregroundStyle(state == .future ? Tokens.Colors.textMuted : Tokens.Colors.textPrimary)
+                .foregroundStyle(index <= current ? Tokens.Colors.textPrimary : Tokens.Colors.textMuted)
         }
+    }
+}
+
+/// O prompt para Claude Code, as lacunas e o contexto usado (`Tarefa.dc.html`).
+private struct CodeTaskBody: View {
+    let model: TasksModel
+    let task: TaskItem
+    @State private var configuring: Project?
+
+    private var isGenerating: Bool { task.status == .generatingPrompt }
+    private var project: Project? { model.project(of: task) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Tokens.Space.s20) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s10) {
+                header
+                if task.prompt != nil {
+                    PromptEditor(
+                        text: Binding(get: { model.promptText(of: task) }, set: { model.edit(task, text: $0) }),
+                        isEditable: !isGenerating && task.status != .done,
+                        onCommit: { Task { await model.commitDraft(task) } }
+                    )
+                    .opacity(isGenerating ? Tokens.Opacity.disabled : 1)
+                    messages
+                    footer
+                } else {
+                    emptyPrompt
+                    messages
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            VStack(alignment: .leading, spacing: Tokens.Space.s14) {
+                if let gaps = task.prompt?.gaps, !gaps.isEmpty {
+                    GapCard(gaps: gaps, isEnabled: !isGenerating && task.status != .done) { gap, answer in
+                        Task { await model.answer(task, gap: gap, with: answer) }
+                    }
+                }
+                contextCard
+            }
+            .frame(width: Tokens.Size.gapAside)
+        }
+        .padding(.horizontal, Tokens.Space.s24)
+        .padding(.vertical, Tokens.Space.s18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(item: $configuring) { project in
+            ProjectRepositorySheet(model: model, project: project) { configuring = nil }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: Tokens.Space.s10) {
+            HUDLabel("Prompt para Claude Code", color: Tokens.Colors.accent)
+            if isGenerating {
+                Shimmer { Text("◌ gerando prompt…").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textTertiary) }
+            } else if let prompt = task.prompt {
+                Text(task.status == .done ? "v\(prompt.version)" : "editável · v\(prompt.version)")
+                    .font(Tokens.Fonts.small)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+            }
+            Spacer(minLength: Tokens.Space.s8)
+            if task.status != .done {
+                Button(task.prompt == nil ? "Gerar prompt" : "Gerar de novo") { Task { await model.regenerate(task) } }
+                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.iconButton))
+                    .disabled(isGenerating || model.busy.contains(task.id))
+                    .help("Pede ao Galileo um prompt novo, com as respostas das lacunas")
+            }
+        }
+    }
+
+    private var emptyPrompt: some View {
+        Group {
+            if isGenerating {
+                Shimmer { Text("◌ O Galileo está escrevendo o prompt…").font(Tokens.Fonts.mono12).foregroundStyle(Tokens.Colors.textTertiary) }
+            } else {
+                Text("Esta tarefa ainda não tem prompt. Use “Gerar prompt” para pedir um ao Galileo.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, Tokens.Space.s18)
+        .padding(.vertical, Tokens.Space.s16)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
+    }
+
+    /// Falha do último pedido, confirmação ou o que falta para abrir no Claude Code.
+    @ViewBuilder private var messages: some View {
+        if let notice = model.notice {
+            note(notice, color: Tokens.Colors.danger)
+        } else if let confirmation = model.confirmation {
+            note(confirmation, color: Tokens.Colors.accent)
+        }
+        if task.prompt != nil, task.status != .done {
+            let open = model.openGaps(of: task)
+            if open > 0 {
+                note(
+                    open == 1
+                        ? "Falta responder 1 lacuna: o Claude Code recebe o marcador ⟨…⟩ como está."
+                        : "Faltam responder \(open) lacunas: o Claude Code recebe os marcadores ⟨…⟩ como estão.",
+                    color: Tokens.Colors.attention
+                )
+            }
+            if let blocker = openBlocker { note(blocker, color: Tokens.Colors.textMuted) }
+        }
+    }
+
+    private func note(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(Tokens.Fonts.caption)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Por que "Abrir no Claude Code" não funciona, se não funciona.
+    private var openBlocker: String? {
+        guard let project else { return "A tarefa está na Caixa geral: mova para um projeto com repositório para abrir no Claude Code." }
+        guard project.repositoryPath != nil else { return "Configure o repositório do projeto “\(project.name)” para abrir no Claude Code." }
+        return nil
+    }
+
+    private var footer: some View {
+        HStack(spacing: Tokens.Space.s10) {
+            PlanModeButton(isOn: task.prompt?.startInPlanMode ?? true) {
+                Task { await model.setPlanMode(task, !(task.prompt?.startInPlanMode ?? true)) }
+            }
+            .disabled(isGenerating || task.status == .done)
+            Spacer(minLength: Tokens.Space.s8)
+            Button { Task { await model.openInClaudeCode(task) } } label: {
+                Label("Abrir no Claude Code", systemImage: "terminal")
+            }
+            .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonFinal))
+            .disabled(isGenerating || openBlocker != nil || model.busy.contains(task.id))
+            .help("Abre o Terminal na pasta do repositório e roda claude com este prompt")
+            Button(action: copyCommand) {
+                HStack(spacing: Tokens.Space.s8) {
+                    Image(systemName: "doc.on.doc")
+                    Text("Copiar prompt")
+                    Text("⌘C").font(Tokens.Fonts.mono11)
+                }
+            }
+            .buttonStyle(.orbita(.primary, height: Tokens.Size.buttonFinal))
+            .keyboardShortcut("c", modifiers: .command)
+            .accessibilityLabel("Copiar prompt")
+        }
+    }
+
+    /// ⌘C: com texto selecionado em qualquer campo, copia a seleção, como sempre; sem seleção,
+    /// copia o prompt inteiro.
+    private func copyCommand() {
+        if let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.selectedRange().length > 0 {
+            field.copy(nil)
+        } else {
+            model.copy(task)
+        }
+    }
+
+    private var contextCard: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s10) {
+            HUDLabel("Contexto usado")
+            let context = task.prompt?.context ?? []
+            if context.isEmpty {
+                Text(task.prompt == nil ? "Aparece quando o prompt chegar." : "Só o pedido: nenhum repositório nem conversa.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(context, id: \.self) { reference in
+                HStack(spacing: Tokens.Space.s8) {
+                    Image(systemName: "checkmark")
+                        .font(Tokens.Fonts.iconClose)
+                        .foregroundStyle(Tokens.Colors.accent)
+                        .frame(width: Tokens.Size.contextCheck)
+                        .accessibilityHidden(true)
+                    Text(label(reference))
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(Tokens.Colors.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            if let project {
+                Button("Configurar projeto \(project.name)") { configuring = project }
+                    .buttonStyle(.plain)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.accent)
+            }
+        }
+        .padding(Tokens.Space.s14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.Colors.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
+    }
+
+    private func label(_ reference: ContextRef) -> String {
+        switch reference {
+        case .repository(let path): "Repositório \(path)"
+        case .claudeMD: "CLAUDE.md do projeto"
+        case .stack(let stack): "Stack: \(stack)"
+        case .conversation: task.origin.senderName.map { "Conversa com \($0)" } ?? "Conversa de origem"
+        }
+    }
+}
+
+/// "Começar em modo plano": botão com um interruptor pequeno dentro.
+private struct PlanModeButton: View {
+    let isOn: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: Tokens.Space.s8) {
+                Capsule()
+                    .fill(isOn ? Tokens.Colors.accent : Tokens.Colors.borderStrong)
+                    .frame(width: Tokens.Size.miniToggle.width, height: Tokens.Size.miniToggle.height)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(Tokens.Colors.bg)
+                            .frame(width: Tokens.Size.miniToggleKnob, height: Tokens.Size.miniToggleKnob)
+                            .padding(Tokens.Space.s2)
+                    }
+                Text("Começar em modo plano")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textSecondary)
+            }
+            .padding(.horizontal, Tokens.Space.s12)
+            .frame(height: Tokens.Size.button)
+            .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Começar em modo plano")
+        .accessibilityValue(isOn ? "ligado" : "desligado")
+        .accessibilityAddTraits(.isToggle)
+        .help("Abre o Claude Code com --permission-mode plan: ele propõe um plano antes de editar")
     }
 }
 
 #if DEBUG
 struct TasksScreen_Previews: PreviewProvider {
     @MainActor
-    private static func screen(_ change: (inout DemoSystem) -> Void = { _ in }, tab: TasksModel.Tab = .open) -> some View {
+    private static func screen(
+        _ change: (inout DemoSystem) -> Void = { _ in }, tab: TasksModel.Tab = .open, select index: Int? = nil
+    ) -> some View {
         var sample = DemoSystem.design
         change(&sample)
         let model = TasksModel(client: DemoRuntimeClient(sample: sample))
         model.tab = tab
+        model.selection = index.map { sample.tasks[$0].id }
         return TasksScreen(model: model)
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowMin.height)
             .foregroundStyle(Tokens.Colors.textPrimary)
@@ -324,6 +632,12 @@ struct TasksScreen_Previews: PreviewProvider {
         }, tab: .done)
         .previewDisplayName("Tarefas · feitas")
         screen { $0.tasks = [] }.previewDisplayName("Tarefas · vazio")
+        screen(select: 0).previewDisplayName("Código · prompt pronto com lacuna")
+        screen({ $0.tasks[0].status = .generatingPrompt }, select: 0).previewDisplayName("Código · gerando de novo")
+        screen(select: 6).previewDisplayName("Código · gerando o primeiro prompt")
+        screen({ $0.projects[0].repositoryPath = nil }, select: 0).previewDisplayName("Código · sem repositório")
+        screen({ $0.tasks[0].status = .inProgress }, select: 0).previewDisplayName("Código · em implementação")
+        screen(select: 1).previewDisplayName("Sem código")
     }
 }
 #endif

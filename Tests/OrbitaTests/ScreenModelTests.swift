@@ -649,3 +649,127 @@ struct Phase2PresentationTests {
         #expect(QRCodeView.render("2@abc,def") != nil)
     }
 }
+
+@MainActor
+@Suite("TasksModel · prompt")
+struct TasksPromptModelTests {
+    private let marker = "⟨local da arte: aguardando você⟩"
+
+    private func loaded(_ sample: DemoSystem = .design) async -> (TasksModel, Clipboard) {
+        let clipboard = Clipboard()
+        let model = TasksModel(client: DemoRuntimeClient(sample: sample), copyText: { clipboard.text = $0 })
+        await model.load()
+        return (model, clipboard)
+    }
+
+    @MainActor final class Clipboard {
+        var text: String?
+    }
+
+    @Test("Responder a lacuna troca o marcador e sobe a versão; a resposta escrita também vale")
+    func answer() async throws {
+        let (model, _) = await loaded()
+        let task = try #require(model.selected)
+        let gap = try #require(task.prompt?.gaps.first { $0.answer == nil })
+        #expect(model.openGaps(of: task) == 1)
+
+        await model.answer(task, gap: gap, with: "public/banners/home.png")
+        await model.load()
+        let updated = try #require(model.selected)
+        #expect(model.notice == nil)
+        #expect(updated.prompt?.version == 3)
+        #expect(updated.prompt?.markdown.contains(marker) == false)
+        #expect(updated.prompt?.markdown.contains("pela nova arte: public/banners/home.png") == true)
+        #expect(model.openGaps(of: updated) == 0)
+
+        await model.answer(updated, gap: gap, with: "outra")
+        #expect(model.notice?.contains("já foi respondida") == true)
+    }
+
+    @Test("O texto editado fica como rascunho até gravar; gravar sobe a versão e limpa o rascunho")
+    func editAndCommit() async throws {
+        let (model, _) = await loaded()
+        let task = try #require(model.selected)
+        let original = try #require(task.prompt?.markdown)
+
+        model.edit(task, text: original + "\nRode os testes também.")
+        #expect(model.hasUnsavedEdit)
+        #expect(model.promptText(of: task).hasSuffix("Rode os testes também."))
+        model.edit(task, text: original)
+        #expect(!model.hasUnsavedEdit)
+
+        model.edit(task, text: original + "\nRode os testes também.")
+        #expect(await model.commitDraft(task))
+        await model.load()
+        let saved = try #require(model.selected)
+        #expect(!model.hasUnsavedEdit)
+        #expect(saved.prompt?.version == 3)
+        #expect(saved.prompt?.markdown.hasSuffix("Rode os testes também.") == true)
+    }
+
+    @Test("Responder com rascunho aberto grava o rascunho antes, sem perder a edição")
+    func answerKeepsDraft() async throws {
+        let (model, _) = await loaded()
+        let task = try #require(model.selected)
+        let gap = try #require(task.prompt?.gaps.first { $0.answer == nil })
+        model.edit(task, text: (task.prompt?.markdown ?? "") + "\nNota minha.")
+
+        await model.answer(task, gap: gap, with: "public/")
+        await model.load()
+        let updated = try #require(model.selected)
+        #expect(updated.prompt?.markdown.hasSuffix("Nota minha.") == true)
+        #expect(updated.prompt?.markdown.contains("pela nova arte: public/") == true)
+        #expect(!model.hasUnsavedEdit)
+    }
+
+    @Test("Copiar leva o texto do editor, com o rascunho, e confirma")
+    func copy() async throws {
+        let (model, clipboard) = await loaded()
+        let task = try #require(model.selected)
+        model.edit(task, text: "# Contexto\nEditado")
+        model.copy(task)
+        #expect(clipboard.text == "# Contexto\nEditado")
+        #expect(model.confirmation == "Prompt copiado")
+    }
+
+    @Test("Modo plano é gravado na tarefa")
+    func planMode() async throws {
+        let (model, _) = await loaded()
+        let task = try #require(model.selected)
+        #expect(task.prompt?.startInPlanMode == true)
+        await model.setPlanMode(task, false)
+        await model.load()
+        #expect(model.selected?.prompt?.startInPlanMode == false)
+        #expect(model.selected?.prompt?.version == 2)
+    }
+
+    @Test("Abrir no Claude Code põe a tarefa em implementação; sem repositório diz o que falta")
+    func open() async throws {
+        let (model, _) = await loaded()
+        let task = try #require(model.selected)
+        await model.openInClaudeCode(task)
+        await model.load()
+        #expect(model.selected?.status == .inProgress)
+        #expect(model.confirmation?.contains("Terminal") == true)
+
+        var sample = DemoSystem.design
+        sample.projects[0].repositoryPath = nil
+        let (bare, _) = await loaded(sample)
+        let other = try #require(bare.selected)
+        await bare.openInClaudeCode(other)
+        #expect(bare.notice?.contains("Configure o repositório") == true)
+        #expect(bare.confirmation == nil)
+    }
+
+    @Test("Gerar de novo descarta o rascunho e põe a tarefa gerando")
+    func regenerate() async throws {
+        let (model, _) = await loaded()
+        let task = try #require(model.selected)
+        model.edit(task, text: "rascunho")
+        await model.regenerate(task)
+        await model.load()
+        #expect(!model.hasUnsavedEdit)
+        #expect(model.selected?.status == .generatingPrompt)
+        #expect(model.busy.isEmpty)
+    }
+}

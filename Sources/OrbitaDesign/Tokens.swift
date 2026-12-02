@@ -58,6 +58,11 @@ public enum Tokens {
         public static let projectChipText = Color(hex: 0xC9B8FF)
         public static let codeTagBorder = Color(hex: 0x2A4A55)
         public static let codeTagText = Color(hex: 0x8FE3EF)
+        /// Editor do prompt para Claude Code (`PromptEditor`).
+        public static let promptBg = Color(hex: 0x050B10)
+        public static let promptBorder = Color(hex: 0x1B3442)
+        /// Marcador ⟨…⟩ de lacuna dentro do prompt e divisória entre lacunas.
+        public static let gapMarkerBg = Color(hex: 0x2A2010)
 
         // Etiquetas de veredito
         public static let tagQuiet = Color(hex: 0x16212C)
@@ -230,6 +235,16 @@ public enum Tokens {
         public static let previewAside: CGFloat = 400
         public static let logAside: CGFloat = 480
         public static let taskList: CGFloat = 340
+        /// Coluna das lacunas e do contexto, ao lado do prompt.
+        public static let gapAside: CGFloat = 280
+        /// Altura de uma linha do prompt (mono 12/19).
+        public static let promptLine: CGFloat = 19
+        /// Interruptor pequeno dentro do botão "Começar em modo plano".
+        public static let miniToggle = CGSize(width: 28, height: 16)
+        public static let miniToggleKnob: CGFloat = 12
+        public static let buttonFinal: CGFloat = 40
+        public static let promptMarker: CGFloat = 18
+        public static let contextCheck: CGFloat = 13
         /// Campo de busca das listas.
         public static let field: CGFloat = 34
         public static let fieldSmall: CGFloat = 30
@@ -299,6 +314,8 @@ public enum Tokens {
         public static let sourceDash: [CGFloat] = [2, 4]
         public static let cardDash: [CGFloat] = [4, 3]
         public static let checkbox: CGFloat = 1.5
+        /// Anel do passo atual do andamento.
+        public static let stepCurrent: CGFloat = 2
     }
 
     /// Opacidades com nome: o que está apagado e as linhas do céu.
@@ -327,6 +344,8 @@ public enum Tokens {
         public static let lumeNear: (radius: CGFloat, opacity: Double) = (12, 0.7)
         public static let lumeFar: (radius: CGFloat, opacity: Double) = (30, 0.35)
         public static let lumeSmall: (radius: CGFloat, opacity: Double) = (7, 0.55)
+        /// Passo atual do andamento da tarefa.
+        public static let step: (radius: CGFloat, opacity: Double) = (5, 0.5)
         /// Alcance dos dois brilhos do fundo, em fração da área (28% e 35% do canto mais distante no CSS).
         public static let lumeHalo: CGFloat = 0.2
         public static let nebulaHalo: CGFloat = 0.42
@@ -345,6 +364,10 @@ public enum Tokens {
         public static let coronaSwell: CGFloat = 1.06
         /// Deslize do botão do interruptor.
         public static let toggle: Double = 0.15
+        /// "◌ gerando prompt…": a opacidade vai e volta entre os dois valores.
+        public static let shimmer: Double = 1.4
+        public static let shimmerLow: Double = 0.25
+        public static let shimmerHigh: Double = 0.7
     }
 }
 
