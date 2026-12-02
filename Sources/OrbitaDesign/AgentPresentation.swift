@@ -232,6 +232,15 @@ extension Verdict {
 }
 
 extension ProviderID {
+    /// Aviso no menu de modelo quando falta a chave: "Falta a chave da Anthropic". O local não usa chave.
+    public var missingKeyText: String? {
+        switch self {
+        case .anthropic, .agentSDK: "Falta a chave da Anthropic"
+        case .openai: "Falta a chave da OpenAI"
+        case .local: nil
+        }
+    }
+
     /// Nome do provedor na tela Modelos.
     public var screenName: String {
         switch self {

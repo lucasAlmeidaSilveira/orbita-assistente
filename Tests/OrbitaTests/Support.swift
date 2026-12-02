@@ -34,6 +34,8 @@ final class StagedClient: RuntimeClient {
     /// Cada lista que o Fluxo mandou com `setTrajectories`, na ordem.
     private(set) var sentTrajectories: [[Trajectory]] = []
     private(set) var activityLoads = 0
+    /// Cada manifesto mandado com `upsertManifest`, na ordem.
+    private(set) var sentManifests: [AgentManifest] = []
     private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ base: DemoRuntimeClient) {
@@ -52,8 +54,9 @@ final class StagedClient: RuntimeClient {
         switch request {
         case .previewRules where holdsPreview:
             await withCheckedContinuation { held.append($0) }
-        case .upsertManifest:
+        case .upsertManifest(let manifest):
             writes.append("manifesto")
+            sentManifests.append(manifest)
             if refusesManifest { return .failure(message: "Manifesto recusado no teste.") }
         case .setTrajectories(let list):
             sentTrajectories.append(list)

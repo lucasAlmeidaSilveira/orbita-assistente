@@ -28,9 +28,9 @@ struct WhatsAppHarness {
     let service: RuntimeService
     let folder: URL
 
-    init(_ replies: [FixtureProvider.Reply] = []) throws {
+    init(_ replies: [FixtureProvider.Reply] = [], latch: Latch? = nil) throws {
         database = try OrbitaDatabase.inMemory()
-        provider = FixtureProvider(replies)
+        provider = FixtureProvider(replies, latch: latch)
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-runtime-\(UUID().uuidString)")
         source = WhatsAppSource(
             supervisor: SidecarSupervisor(launcher: bridge.launcher, sleep: { _ in }), sessionDirectory: folder

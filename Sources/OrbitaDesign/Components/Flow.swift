@@ -627,8 +627,8 @@ public struct ConditionPicker: View {
 }
 
 extension AgentStatus {
-    /// A mesma esfera, sem o arco do "pede você".
-    var withoutFlare: AgentStatus {
+    /// A mesma esfera, sem o arco do "pede você" (Fluxo e listas, onde o arco não cabe).
+    public var withoutFlare: AgentStatus {
         self == .waitingForYou ? .orbiting : self
     }
 }

@@ -143,7 +143,7 @@ struct AppShell: View {
         case (.log, _):
             DecisionLogScreen(model: log, agents: model.agents)
         case (nil, .modelos):
-            ModelsScreen(model: providers)
+            ModelsScreen(model: providers, system: model)
         case (nil, .tarefas):
             TasksScreen(model: tasks, agentName: planet) { task in
                 openLog(agent: task.origin.agents.first, correlation: task.correlationID)

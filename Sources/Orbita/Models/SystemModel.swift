@@ -275,6 +275,13 @@ final class SystemModel {
         await perform(on: id, .upsertManifest(manifest))
     }
 
+    /// Troca o modelo do agente (tela Modelos). Vale a partir do próximo evento, sem reiniciar nada.
+    func setModel(_ id: AgentID, _ model: ModelRef) async {
+        guard var manifest = snapshot.agents.first(where: { $0.id == id }), manifest.model != model else { return }
+        manifest.model = model
+        await perform(on: id, .upsertManifest(manifest))
+    }
+
     func resolve(_ approval: ApprovalRequest, approve: Bool) async {
         await perform(on: approval.agent, .resolveApproval(approval.id, approve: approve))
     }
