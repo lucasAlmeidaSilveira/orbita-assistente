@@ -38,7 +38,7 @@ build/Orbita.app/Contents/MacOS/Orbita --demo --still --snapshot=build/capturas/
 build/Orbita.app/Contents/MacOS/Orbita --still --toggle=proxima --snapshot=build/capturas/eclipse.png   # pausa pelo Helper e captura
 ```
 
-`--demo` usa um runtime em memória com os dados de `orbital.png`; sem ele o app fala com o Helper de verdade. Outras opções: `--select=<id>`, `--click=<x>,<y>`, `--screen=modelos`.
+`--toggle` alterna o estado e grava no banco de verdade do Helper: rode de novo para voltar ao que estava. `--demo` usa um runtime em memória com os dados de `orbital.png`; sem ele o app fala com o Helper de verdade. Outras opções: `--select=<id>`, `--click=<x>,<y>`, `--screen=modelos`.
 
 ## Prompt sugerido (sessão nova, modo plano)
 > Leia `docs/phases/fase-1.md` e os arquivos citados em "Ler antes". Proponha um plano de implementação em etapas pequenas e grave em `docs/phases/fase-1-plano.md`. Liste dúvidas sobre a spec antes de começar.

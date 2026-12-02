@@ -14,6 +14,9 @@ Um pedido no WhatsApp vira tarefa no projeto certo e, se exigir código, um prom
 5. Tela de Tarefas completa: lista por projeto, detalhe com origem, andamento, prompt editável com versões, lacunas que atualizam o prompt, contexto usado.
 6. Ações: Copiar (⌘C), Abrir no Claude Code (Terminal na pasta do repositório rodando `claude` com o prompt; `--permission-mode plan` se o toggle estiver ligado).
 
+## Herdado da fase 1
+- `AgentOutput.Item` ainda não aceita `codePrompt`: hoje a saída do Galileo viraria decisão `failed`. Falta o item, o schema e a conversão de `{ markdown, gaps, context }` (o que o modelo devolve, `AGENTS.md`) para `CodePromptPayload` (que tem `taskID`).
+
 ## Critérios de aceite
 - Tarefa com pessoas/sinais de um projeto cai nele; sem correspondência, Caixa geral.
 - Tarefa duplicada é ignorada com o motivo no log.

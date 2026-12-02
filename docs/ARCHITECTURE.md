@@ -76,6 +76,8 @@ Eventos são o que viaja entre fontes, agentes e saídas. A `Trajectory` é a ar
 
 O runtime roda no `OrbitaHelper`, com um `actor` por agente: cada agente processa seus eventos em série e nunca bloqueia os outros.
 
+**Mudanças no sistema.** Pedidos que alteram agentes, trajetórias ou aprovações entram numa fila e rodam um por vez. Editar um agente ativo troca o manifesto sem fechar a caixa de entrada: o evento em andamento termina com o manifesto antigo e os da fila usam o novo. Pausar deixa o evento em andamento terminar (ele vira decisão) e descarta a fila, porque um agente em eclipse não escuta.
+
 **Barramento de eventos.** Um `actor` guarda as trajetórias e entrega cada evento só aos agentes que o assinam.
 
 ```swift
@@ -171,7 +173,7 @@ protocol LLMProvider: Sendable {
 - **Comunicação:** JSON-RPC por `stdin`/`stdout` (uma linha por mensagem).
 - **Ciclo de vida:** o Helper inicia, monitora e reinicia o sidecar se ele cair (com backoff).
 - **Distribuição:** o binário do Node e os pacotes vão dentro do bundle do app, para não depender do Node instalado.
-- **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como login item via `SMAppService`.
+- **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como LaunchAgent via `SMAppService` (`RunAtLoad`: sobe no login, sem precisar abrir o app, para os agentes agendados não perderem o horário).
 
 **Chaves.** Usar chave de API em vez do login da assinatura Claude. As chaves ficam no Keychain, uma por provedor.
 

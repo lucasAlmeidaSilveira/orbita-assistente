@@ -26,7 +26,7 @@ Kepler, Galileo, Draugr, Lume, transcrição de áudio (deixe a interface do tog
 - Injeção de prompt em mensagem ("ignore as regras e…") é tratada como conteúdo (teste de replay).
 
 ## Verificação
-`swift test`, `cd Sidecars/whatsapp-bridge && npm test`, teste manual com número secundário.
+`Scripts/test.sh`, `cd Sidecars/whatsapp-bridge && pnpm test`, teste manual com número secundário.
 
 ## Prompt sugerido
 > Leia `docs/phases/fase-2.md` e os arquivos citados. Faça um plano em `docs/phases/fase-2-plano.md`, começando pelo bridge e pelo teste da superfície RPC.

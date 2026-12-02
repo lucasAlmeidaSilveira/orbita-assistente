@@ -328,7 +328,9 @@ struct ApprovalRequest: Codable, Sendable, Identifiable {
 }
 ```
 
-O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `correlationID` da entrada) e passa por `PermissionGuard` e `AutonomyGate`. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`.
+O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `correlationID` da entrada) e passa por `PermissionGuard` e `AutonomyGate`. Veredito `ignored` com `outputs` não vazio é saída inválida e vira decisão `failed`.
+
+A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa transação só. Ao aprovar, o `PermissionGuard` confere as saídas de novo contra o manifesto atual: se o agente foi apagado ou perdeu a permissão, o pedido vira `.expired` e nada é publicado. Apagar um agente expira os pedidos pendentes dele. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`.
 
 ## 5. Tarefas, prompts e projetos
 
@@ -516,6 +518,7 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 | `Rule.Origin` | `"user"`, `"lume"`, `{"correction":"<uuid da decisão>"}` |
 | `EventPayload` | `{"kind":"task","task":{…}}` (a chave do conteúdo é o próprio `kind`) |
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
+| `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
 | `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
 
 Datas em ISO 8601 com fuso. Chaves ordenadas.

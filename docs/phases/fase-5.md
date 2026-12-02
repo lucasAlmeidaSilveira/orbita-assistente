@@ -12,6 +12,10 @@ Modo Fluxo com trajetórias editáveis, Janssen, widgets declarativos e mais pro
 3. `WidgetRenderer` com o catálogo de `CONTRACTS.md` 6 usando Swift Charts.
 4. `OpenAIProvider` e `LocalProvider` (Ollama), escolha por agente na tela Modelos.
 
+## Herdado da fase 1
+- O runtime grava `Trajectory.condition` e `Delivery.batched`, mas ainda não os usa: tudo é entregue na hora e a condição não chega ao prompt do destino. Implementar junto com o inspetor da trajetória.
+- Só o laço direto (agente alimentando a si mesmo) é recusado. Ciclos maiores (A → B → A) com autonomia `.act` podem chamar o modelo sem parar até existir o orçamento da fase 6: decidir aqui se o Fluxo recusa ciclos.
+
 ## Critérios de aceite
 - Conectar e desconectar agentes no Fluxo muda o roteamento real do barramento (teste).
 - Conexão incompatível é recusada com explicação.
