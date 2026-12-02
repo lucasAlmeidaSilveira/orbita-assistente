@@ -205,9 +205,9 @@ A cada rodada o Lume devolve um JSON só (`LumeTurn.jsonSchema`):
 
 `testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Só gatilho `event(message)` tem histórico a reproduzir; os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
 
-`launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, e o destino precisa ter gatilho `event(tipo)` para o que a origem produz. O agente é gravado ativo, com uma trajetória `source:whatsapp → agente` (`message`) para a fonte WhatsApp e as conexões aceitas. "Desfazer" é `deleteAgent`.
+`launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória `source:whatsapp → agente` (`message`) para a fonte WhatsApp e as conexões aceitas. "Desfazer" é `deleteAgent`.
 
-O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou cujo destino não tem gatilho `event(carries)` para o que a origem produz. A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
+O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
 
 ## 3. Eventos e trajetórias
 
@@ -282,6 +282,18 @@ struct Trajectory: Codable, Sendable, Identifiable, Hashable {
 }
 enum Delivery: Codable, Sendable, Hashable { case immediate, batched(everySeconds: Int) }
 ```
+
+### Regras de ligação (`TrajectoryRules`)
+
+Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas compatíveis):
+
+- **Produz**: a fonte WhatsApp, `message`; um agente, as `outputs` do manifesto; Lume e usuário, nada por trajetória.
+- **Recebe**: o tipo do gatilho `event(tipo)` e, como dado, `message` para quem tem a fonte WhatsApp e `readMessages` (um agente agendado lê as conversas que recebe).
+- Uma ligação leva só tipos que a origem produz e o destino recebe. Origem e destino existem, e nenhum agente alimenta a si mesmo.
+- Uma origem alimenta um destino uma vez só. Assim o emissor de um evento diz por qual trajetória ele chegou.
+- Nenhum ciclo entre agentes (A → B → A, ou maior): um agente em `act` num ciclo chamaria o modelo sem parar até existir o orçamento da fase 6.
+- Tipo e repetição são conferidos só nas trajetórias novas ou religadas (origem, destino ou carga diferentes da gravada com o mesmo id), para uma ligação gravada antes destas regras não travar as outras mudanças. O ciclo é procurado a partir de cada ligação nova.
+- A recusa vem com o motivo, que a tela mostra como está: "Kepler produz tarefa; Draugr só recebe mensagem.", "Kepler já alimenta Vesta.", "Isso fecharia o ciclo Vesta → Kepler → Vesta. …".
 
 `TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
 
@@ -498,7 +510,7 @@ enum RuntimeRequest: Codable, Sendable {
     case setEnabled(AgentID, Bool)
     case upsertManifest(AgentManifest)
     case deleteAgent(AgentID)
-    case setTrajectories([Trajectory])
+    case setTrajectories([Trajectory])   // a lista inteira; .failure com o motivo se ferir as regras de ligação (seção 3)
     // Lume
     case lumeSend(conversationID: UUID, text: String)   // responde .ok; o Lume responde por lumeMessage
     case lumeUpdateDraft(conversationID: UUID, AgentManifest)   // rascunho corrigido à mão; .ok ou .invalid

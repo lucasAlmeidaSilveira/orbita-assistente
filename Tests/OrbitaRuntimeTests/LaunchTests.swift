@@ -115,6 +115,29 @@ struct LaunchTests {
         }
     }
 
+    @Test("Conexões que fecham um ciclo com o Kepler são recusadas no lançamento")
+    func cycleOnLaunch() async throws {
+        let harness = try await LumeHarness([], route: byAgent)
+        var draft = try #require(try OrbitaJSON.decode(AgentManifestDraft.self, from: draugrDraft())).manifest(now: testDate)
+        // Recebe tarefas e devolve tarefas, como o Kepler.
+        draft.trigger = .event(.task)
+        draft.sources = []
+        draft.filters = []
+        draft.permissions = [.createTasks]
+        draft.outputs = [.task]
+        guard case .testResult = await harness.service.handle(.testOnHistory(draft, days: 7)) else { Issue.record("sem teste"); return }
+        let both = [
+            Trajectory(from: .agent(AgentID("kepler")), to: draft.id, carries: [.task]),
+            Trajectory(from: .agent(draft.id), to: AgentID("kepler"), carries: [.task]),
+        ]
+        guard case .failure(let reason) = await harness.service.handle(.launch(draft, trajectories: both)) else {
+            Issue.record("esperava recusa"); return
+        }
+        #expect(reason.contains("fecharia o ciclo"))
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot) else { Issue.record("sem snapshot"); return }
+        #expect(!snapshot.agents.contains { $0.id == draft.id })
+    }
+
     @Test("Teste de fora de 1 a 7 dias é recusado; gatilho sem mensagens conta como feito, sem itens")
     func testRange() async throws {
         let harness = try await LumeHarness([], route: byAgent)

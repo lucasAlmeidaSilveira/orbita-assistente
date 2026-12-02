@@ -397,17 +397,9 @@ public actor RuntimeService {
             return .ok
 
         case .setTrajectories(let list):
-            let ids = Set(agents.map(\.id))
-            for trajectory in list {
-                guard ids.contains(trajectory.to) else {
-                    return .failure(message: "A trajetória aponta para um agente que não existe: “\(trajectory.to.rawValue)”.")
-                }
-                if case .agent(let from) = trajectory.from, !ids.contains(from) {
-                    return .failure(message: "A trajetória parte de um agente que não existe: “\(from.rawValue)”.")
-                }
-                if trajectory.from == .agent(trajectory.to) {
-                    return .failure(message: "Um agente não pode alimentar a si mesmo: “\(trajectory.to.rawValue)”.")
-                }
+            // Tipo, duplicata e ciclo (fase 5, decisões 1 e 2 e D2), com a explicação para a tela.
+            if let reason = TrajectoryRules(agents: agents).refusal(for: list, current: trajectories) {
+                return .failure(message: reason)
             }
             try await setTrajectories(list)
             await broadcastSnapshot()

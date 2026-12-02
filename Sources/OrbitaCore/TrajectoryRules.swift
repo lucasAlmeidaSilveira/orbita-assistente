@@ -1,0 +1,174 @@
+import Foundation
+
+/// O que cada nó do grafo produz e recebe, e quando uma ligação vale (`CONTRACTS.md` seção 3).
+/// O runtime confere com isto antes de gravar; a tela usa o mesmo para acender as entradas.
+public struct TrajectoryRules: Sendable {
+    public let agents: [AgentManifest]
+
+    public init(agents: [AgentManifest]) {
+        self.agents = agents
+    }
+
+    private func agent(_ id: AgentID) -> AgentManifest? {
+        agents.first { $0.id == id }
+    }
+
+    // MARK: Produz e recebe
+
+    /// Tipos que o emissor põe no barramento: a fonte WhatsApp, mensagens; um agente, as saídas dele.
+    public func produces(_ emitter: EmitterID) -> Set<PayloadKind> {
+        switch emitter {
+        case .source(let source): source == .whatsapp ? [.message] : []
+        case .agent(let id): agent(id)?.outputs ?? []
+        case .lume, .user: []
+        }
+    }
+
+    /// Tipos que o agente recebe por trajetória: o do gatilho `event(tipo)` e, como dado, mensagens
+    /// para quem escuta o WhatsApp (um agente agendado, como a Hypatia, lê as conversas que recebeu).
+    public func receives(_ id: AgentID) -> Set<PayloadKind> {
+        guard let manifest = agent(id) else { return [] }
+        var kinds: Set<PayloadKind> = []
+        if case .event(let kind) = manifest.trigger { kinds.insert(kind) }
+        if manifest.sources.contains(where: { $0.source == .whatsapp }), manifest.permissions.contains(.readMessages) {
+            kinds.insert(.message)
+        }
+        return kinds
+    }
+
+    /// O que uma ligação nova leva: tudo o que a origem produz e o destino recebe.
+    public func carries(from emitter: EmitterID, to id: AgentID) -> Set<PayloadKind> {
+        produces(emitter).intersection(receives(id))
+    }
+
+    // MARK: Conferência
+
+    /// Motivo para recusar a lista de trajetórias, ou `nil` se ela vale.
+    ///
+    /// Tipo e duplicata só são conferidos nas trajetórias novas ou religadas (origem, destino ou
+    /// carga diferentes de uma que já existe com o mesmo id): uma ligação gravada antes destas regras
+    /// não trava as outras mudanças. O ciclo é procurado a partir de cada ligação nova.
+    public func refusal(for list: [Trajectory], current: [Trajectory]) -> String? {
+        for trajectory in list {
+            if let missing = missingAgent(trajectory) { return missing }
+        }
+        let fresh = list.filter { trajectory in
+            !current.contains { $0.id == trajectory.id && $0.from == trajectory.from && $0.to == trajectory.to && $0.carries == trajectory.carries }
+        }
+        for trajectory in fresh {
+            if let reason = refusal(for: trajectory) { return reason }
+            if list.contains(where: { $0.id != trajectory.id && $0.from == trajectory.from && $0.to == trajectory.to }) {
+                return "\(name(of: trajectory.from)) já alimenta \(name(of: trajectory.to))."
+            }
+        }
+        for trajectory in fresh {
+            if let path = cycle(through: trajectory, in: list) {
+                return "Isso fecharia o ciclo \(path.map { name(of: $0) }.joined(separator: " → ")). Ciclos ficam de fora até existir o orçamento por agente."
+            }
+        }
+        return nil
+    }
+
+    /// Uma ligação sozinha: agentes que existem, ninguém alimentando a si mesmo e tipos que a
+    /// origem produz e o destino recebe.
+    public func refusal(for trajectory: Trajectory) -> String? {
+        if let missing = missingAgent(trajectory) { return missing }
+        if trajectory.from == .agent(trajectory.to) {
+            return "Um agente não pode alimentar a si mesmo: “\(name(of: trajectory.to))”."
+        }
+        let produced = produces(trajectory.from)
+        let received = receives(trajectory.to)
+        guard !trajectory.carries.isEmpty else { return "A trajetória precisa levar pelo menos um tipo de evento." }
+        guard trajectory.carries.isSubset(of: produced.intersection(received)) else {
+            return incompatibility(from: trajectory.from, produced: produced, to: trajectory.to, received: received)
+        }
+        return nil
+    }
+
+    private func missingAgent(_ trajectory: Trajectory) -> String? {
+        if agent(trajectory.to) == nil {
+            return "A trajetória aponta para um agente que não existe: “\(trajectory.to.rawValue)”."
+        }
+        if case .agent(let from) = trajectory.from, agent(from) == nil {
+            return "A trajetória parte de um agente que não existe: “\(from.rawValue)”."
+        }
+        return nil
+    }
+
+    private func incompatibility(from: EmitterID, produced: Set<PayloadKind>, to: AgentID, received: Set<PayloadKind>) -> String {
+        let origin = produced.isEmpty
+            ? "\(name(of: from)) não produz nada que siga adiante"
+            : "\(name(of: from)) produz \(Self.list(produced))"
+        let destination = received.isEmpty
+            ? "\(name(of: to)) não recebe eventos por trajetória"
+            : "\(name(of: to)) só recebe \(Self.list(received))"
+        return "\(origin); \(destination)."
+    }
+
+    /// O caminho de volta ao começo quando a ligação fecha um ciclo entre agentes: [A, B, …, A].
+    public func cycle(through trajectory: Trajectory, in list: [Trajectory]) -> [EmitterID]? {
+        guard case .agent(let start) = trajectory.from else { return nil }
+        var next: [AgentID: [AgentID]] = [:]
+        for edge in list {
+            if case .agent(let from) = edge.from { next[from, default: []].append(edge.to) }
+        }
+        // Busca em largura do destino até a origem: o caminho mais curto dá a explicação mais clara.
+        var previous: [AgentID: AgentID] = [:]
+        var queue = [trajectory.to]
+        var seen: Set<AgentID> = [trajectory.to]
+        while !queue.isEmpty {
+            let node = queue.removeFirst()
+            if node == start {
+                var path = [start]
+                var cursor = start
+                while cursor != trajectory.to, let back = previous[cursor] {
+                    path.append(back)
+                    cursor = back
+                }
+                return [.agent(start)] + path.reversed().map { .agent($0) }
+            }
+            for neighbour in next[node] ?? [] where seen.insert(neighbour).inserted {
+                previous[neighbour] = node
+                queue.append(neighbour)
+            }
+        }
+        return nil
+    }
+
+    // MARK: Nomes
+
+    public func name(of emitter: EmitterID) -> String {
+        switch emitter {
+        case .source(let source): source == .whatsapp ? "WhatsApp" : source == .system ? "Sistema" : source.rawValue
+        case .agent(let id): name(of: id)
+        case .lume: "Lume"
+        case .user: "Você"
+        }
+    }
+
+    public func name(of id: AgentID) -> String {
+        agent(id)?.planet ?? id.rawValue
+    }
+
+    /// "alerta", "alerta e tarefa", "mensagem, alerta e tarefa", na ordem de `PayloadKind`.
+    public static func list(_ kinds: Set<PayloadKind>) -> String {
+        let names = PayloadKind.allCases.filter(kinds.contains).map(\.singularName)
+        guard let last = names.last else { return "nada" }
+        return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " e " + last
+    }
+}
+
+extension PayloadKind {
+    /// Nome do tipo no singular, para rótulos e explicações ("alerta · 2").
+    public var singularName: String {
+        switch self {
+        case .message: "mensagem"
+        case .task: "tarefa"
+        case .alert: "alerta"
+        case .metric: "métrica"
+        case .summary: "resumo"
+        case .codePrompt: "prompt"
+        case .tick: "tique"
+        }
+    }
+}

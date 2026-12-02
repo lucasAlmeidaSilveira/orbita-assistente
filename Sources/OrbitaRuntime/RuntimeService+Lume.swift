@@ -213,13 +213,15 @@ extension RuntimeService {
         return nil
     }
 
-    /// Uma conexão vale se o destino tem gatilho para o tipo que a origem produz (decisão 15).
+    /// Uma conexão vale se a origem produz o tipo e o destino o recebe (`TrajectoryRules`).
     func isValid(_ connection: LumeTurn.Connection, draft: AgentManifest) -> Bool {
-        guard connection.agent != draft.id, let other = agents.first(where: { $0.id == connection.agent }) else { return false }
-        switch connection.direction {
-        case .out: return draft.outputs.contains(connection.carries) && other.trigger == .event(connection.carries)
-        case .in: return other.outputs.contains(connection.carries) && draft.trigger == .event(connection.carries)
+        guard connection.agent != draft.id, agents.contains(where: { $0.id == connection.agent }) else { return false }
+        let rules = TrajectoryRules(agents: agents.filter { $0.id != draft.id } + [draft])
+        let (from, to): (AgentID, AgentID) = switch connection.direction {
+        case .out: (draft.id, connection.agent)
+        case .in: (connection.agent, draft.id)
         }
+        return rules.carries(from: .agent(from), to: to).contains(connection.carries)
     }
 
     private func lumeTrajectories(_ connections: [LumeTurn.Connection], draft: AgentManifest?) -> [Trajectory] {

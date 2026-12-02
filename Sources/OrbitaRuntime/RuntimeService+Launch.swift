@@ -44,11 +44,14 @@ extension RuntimeService {
         let fromSources = manifest.sources.filter { $0.source == .whatsapp }.map { _ in
             Trajectory(from: .source(.whatsapp), to: manifest.id, carries: [.message])
         }
+        let added = fromSources + proposed.map { Trajectory(from: $0.from, to: $0.to, carries: $0.carries) }
+        // As mesmas regras do Fluxo: ligação repetida e ciclo também valem para o agente novo.
+        if let reason = TrajectoryRules(agents: agents + [manifest]).refusal(for: trajectories + added, current: trajectories) {
+            return .failure(message: reason)
+        }
         manifest.isEnabled = true
         try await save(manifest)
-        try await setTrajectories(trajectories + fromSources + proposed.map {
-            Trajectory(from: $0.from, to: $0.to, carries: $0.carries)
-        })
+        try await setTrajectories(trajectories + added)
         testedBehaviours.remove(behaviour)
         await broadcastSnapshot()
         return .ok
