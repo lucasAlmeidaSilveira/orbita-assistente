@@ -202,6 +202,8 @@ A cada rodada o Lume devolve um JSON só (`LumeTurn.jsonSchema`):
 
 `connections` sugere ligar o agente novo a um que existe (`out`: o novo alimenta o existente; `in`: o contrário); só vale se o usuário aceitar. `tool` pede ao runtime uma ferramenta, que ele executa antes de chamar o Lume de novo com o resultado. Lançar não é ferramenta do modelo: só o pedido `launch` da interface lança.
 
+O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou cujo destino não tem gatilho `event(carries)` para o que a origem produz. A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
+
 ## 3. Eventos e trajetórias
 
 ```swift
@@ -495,6 +497,7 @@ enum RuntimeRequest: Codable, Sendable {
     // Lume
     case lumeSend(conversationID: UUID, text: String)   // responde .ok; o Lume responde por lumeMessage
     case lumeUpdateDraft(conversationID: UUID, AgentManifest)   // rascunho corrigido à mão; .ok ou .invalid
+    case lumeCancel(conversationID: UUID)   // Esc: descarta a conversa no Helper, mesmo com resposta em andamento
     case testOnHistory(AgentManifest, days: Int)
     case launch(AgentManifest, trajectories: [Trajectory])   // só do botão “Lançar em órbita”
     // Log e aprovações

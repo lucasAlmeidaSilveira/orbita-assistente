@@ -128,6 +128,26 @@ public struct MessageStore: Sendable {
         return found.reversed().compactMap { $0 }
     }
 
+    /// Conversas com mensagem guardada, da mais recente para a mais antiga, com o nome da última
+    /// mensagem. É o que o Lume conhece quando o bridge não está no ar.
+    public func knownChats(limit: Int = 50) async throws -> [ChatSummary] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: """
+                    SELECT json FROM messages WHERE rowid IN (SELECT MAX(rowid) FROM messages GROUP BY chat)
+                    ORDER BY sentAt DESC LIMIT ?
+                    """,
+                arguments: [limit]
+            ).compactMap { row -> ChatSummary? in
+                guard let message = Self.message(try row.decoded(OrbitEvent.self)) else { return nil }
+                return ChatSummary(
+                    id: message.chat, name: message.chatName, isGroup: message.isGroup,
+                    participantCount: nil, lastMessageAt: message.sentAt
+                )
+            }
+        }
+    }
+
     private static func stored(_ row: Row) throws -> Stored? {
         guard let message = message(try row.decoded(OrbitEvent.self)) else { return nil }
         return Stored(message: message, isMine: row["mine"])

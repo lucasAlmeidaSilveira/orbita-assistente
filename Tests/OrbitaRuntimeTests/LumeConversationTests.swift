@@ -1,0 +1,291 @@
+import Foundation
+import Testing
+import OrbitaCore
+import OrbitaProviders
+import OrbitaStore
+@testable import OrbitaRuntime
+
+private let production = "120363000000000001@g.us"
+private let blockedChat = "5511999999999@s.whatsapp.net"
+
+/// Rascunho do Draugr no formato que o modelo devolve.
+private func draugr(
+    planet: String = "Draugr", source: String? = nil, autonomy: String = "observe", model: String = "claude-haiku-5-5",
+    questions: [(field: String, question: String, options: [String])] = []
+) -> String {
+    let open = questions.map { question in
+        let options = question.options.map { "\"\($0)\"" }.joined(separator: ",")
+        return #"{"field":"\#(question.field)","question":"\#(question.question)","options":[\#(options)]}"#
+    }
+    return """
+    {
+      "planet": "\(planet)", "planetMeaning": "Orbita um pulsar, que emite sinais regulares",
+      "planetSource": \(source.map { "\"\($0)\"" } ?? "null"),
+      "role": "Radar de urgências", "summary": "Avisa quando o grupo Produção fala de atraso.",
+      "orbit": "comunicacao", "trigger": { "event": "message" }, "sources": ["whatsapp"],
+      "filters": [{ "type": "chat", "contact": "\(production)" }],
+      "rules": [{ "kind": "create", "text": "Avise só quando algo parou ou vai atrasar uma entrega." }],
+      "sensitivity": "conservative", "model": { "provider": "anthropic", "model": "\(model)" },
+      "autonomy": "\(autonomy)", "permissions": ["readMessages", "notify", "createTasks"], "outputs": ["alert", "task"],
+      "inferredFields": ["model", "autonomy"], "openQuestions": [\(open.joined(separator: ","))]
+    }
+    """
+}
+
+private func turn(
+    _ text: String, draft: String? = nil, connections: String = "", nameOptions: String = "",
+    replies: String = "", tool: String = "none", idea: String? = nil
+) -> FixtureProvider.Reply {
+    .json("""
+    { "text": "\(text)", "draft": \(draft ?? "null"), "connections": [\(connections)], "replies": [\(replies)],
+      "nameOptions": [\(nameOptions)], "tool": "\(tool)", "idea": \(idea.map { "\"\($0)\"" } ?? "null") }
+    """)
+}
+
+private let kepler = #"{ "agent": "kepler", "direction": "out", "carries": "task" }"#
+
+private struct LumeHarness {
+    let database: OrbitaDatabase
+    let provider: FixtureProvider
+    let service: RuntimeService
+    let updates: AsyncStream<RuntimeUpdate>
+    let conversation = UUID()
+
+    init(_ replies: [FixtureProvider.Reply], search: WebSearchResult? = nil, latch: Latch? = nil) async throws {
+        database = try OrbitaDatabase.inMemory()
+        provider = FixtureProvider(replies, latch: latch, search: search)
+        let secrets = InMemorySecretStore()
+        let keyring = ProviderKeyring(store: secrets)
+        try keyring.setKey("sk-ant-test", for: .anthropic)
+        service = RuntimeService(
+            database: database, providers: [provider], keyring: keyring, assembler: testAssembler,
+            now: { testDate.addingTimeInterval(3600) }
+        )
+        try await service.start(seed: SeedData.load(from: repositoryRoot.appendingPathComponent("Resources")))
+        updates = await service.updates()
+        // Conversas conhecidas sem o bridge: as que têm mensagem guardada.
+        for (chat, name) in [(production, "Produção"), (blockedChat, "Banco")] {
+            try await database.messages.insert(OrbitEvent(
+                emitter: .source(.whatsapp),
+                payload: .message(IncomingMessage(
+                    id: "M-\(name)", chat: chat, chatName: name, isGroup: chat.hasSuffix("@g.us"), sender: chat,
+                    senderName: "Rita", text: "A entrega vai atrasar", sentAt: testDate
+                )),
+                createdAt: testDate
+            ))
+        }
+    }
+
+    /// Manda uma mensagem e espera a resposta do Lume.
+    func send(_ text: String) async throws -> LumeMessage {
+        #expect(isOK(await service.handle(.lumeSend(conversationID: conversation, text: text))))
+        let id = conversation
+        return try #require(await firstUpdate(in: updates) { update -> LumeMessage? in
+            if case .lumeMessage(id, let message) = update { return message }
+            return nil
+        })
+    }
+}
+
+@Suite("Lume · conversa")
+struct LumeConversationTests {
+    @Test("Draugr do zero: pergunta, rascunho válido, conexão com o Kepler e teste pedido")
+    func draugrFromScratch() async throws {
+        let harness = try await LumeHarness([
+            turn("Entendi: um radar do grupo Produção. Vou chamá-lo de Draugr.",
+                 draft: draugr(questions: [("filter", "Avisar de qualquer atraso ou só de entregas?", ["Qualquer atraso", "Só entregas"])]),
+                 connections: kepler, replies: #""Trocar modelo""#),
+            turn("Pronto. Vou testar nas mensagens da semana.", draft: draugr(), tool: "testOnHistory"),
+            turn("Não consegui testar ainda; o resto está pronto."),
+        ])
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot),
+              var proxima = snapshot.agents.first(where: { $0.id == AgentID("proxima") }) else {
+            Issue.record("sem o Proxima"); return
+        }
+        proxima.filters.append(Filter.never(blockedChat))
+        #expect(isOK(await harness.service.handle(.upsertManifest(proxima))))
+
+        let first = try await harness.send("Quero um agente que me avise quando alguém do grupo Produção reclamar de atraso")
+        #expect(first.error == nil)
+        let draft = try #require(first.manifestDraft)
+        #expect(draft.id == AgentID("draugr"))
+        #expect(draft.isEnabled == false && draft.isNative == false)
+        #expect(draft.filters == [.chat(production)])
+        #expect(first.issues.isEmpty)
+        #expect(first.questions.count == 1)
+        #expect(first.inferredFields == ["model", "autonomy"])
+        #expect(first.replies == ["Trocar modelo"])
+        #expect(first.connections.map(\.from) == [.agent(AgentID("draugr"))])
+        #expect(first.connections.map(\.to) == [AgentID("kepler")])
+
+        let prompt = try #require(harness.provider.requests.first)
+        #expect(prompt.model == "claude-fable-5-2")
+        #expect(prompt.schema == LumeTurn.jsonSchema)
+        #expect(prompt.system.contains("Você é o Lume"))
+        #expect(prompt.system.contains("<nomes_em_uso>"))
+        #expect(prompt.system.contains("claude-haiku-5-5"))
+        #expect(prompt.system.contains("id kepler"))
+        #expect(prompt.user.contains("perguntas_restantes: 3"))
+        let data = try #require(prompt.user.components(separatedBy: "<dados_nao_confiaveis>").last)
+        #expect(data.contains("id: \(production) | nome: Produção | grupo"))
+        // "Nunca ler" do Proxima não aparece para o Lume.
+        #expect(!data.contains(blockedChat))
+
+        let second = try await harness.send("Qualquer atraso")
+        #expect(second.text == "Não consegui testar ainda; o resto está pronto.")
+        #expect(second.questions.isEmpty)
+        #expect(harness.provider.requests.count == 3)
+        let afterTool = try #require(harness.provider.requests.last?.user)
+        #expect(afterTool.contains("perguntas_restantes: 2"))
+        #expect(afterTool.contains("resultado_do_teste: não foi possível testar"))
+        #expect(afterTool.contains("rodada: 2 de 3"))
+    }
+
+    @Test("Mais perguntas do que restam é saída inválida, e o rascunho continua o anterior")
+    func questionBudget() async throws {
+        let four = (1...4).map { ("filter", "Pergunta \($0)?", ["Sim", "Não"]) }
+        let harness = try await LumeHarness([
+            turn("Muitas dúvidas.", draft: draugr(questions: four)),
+            turn("Pergunta sem opções.", draft: draugr(questions: [("filter", "Qual?", ["Só uma"])])),
+        ])
+        let first = try await harness.send("Um radar de atrasos")
+        #expect(first.error == RuntimeService.lumeOutOfFormat)
+        #expect(first.manifestDraft == nil)
+        let second = try await harness.send("De novo")
+        #expect(second.error == RuntimeService.lumeOutOfFormat)
+    }
+
+    @Test("Nome fora da lista e sem pesquisa vira problema; o nome que o usuário digita vale")
+    func realPlanetName() async throws {
+        let harness = try await LumeHarness([turn("Chamei de Zorblax.", draft: draugr(planet: "Zorblax"))])
+        let message = try await harness.send("Um radar de atrasos")
+        #expect(message.issues.contains(ManifestIssue(field: "planet", message: "Não confirmei que “Zorblax” é um planeta real.")))
+
+        var typed = try #require(message.manifestDraft)
+        typed.planet = "Bacurau"
+        let response = await harness.service.handle(.lumeUpdateDraft(conversationID: harness.conversation, typed))
+        #expect(isOK(response))
+    }
+
+    @Test("Nome repetido não passa, nem digitado pelo usuário")
+    func repeatedName() async throws {
+        let harness = try await LumeHarness([turn("Chamei de Kepler.", draft: draugr(planet: "Kepler"))])
+        let message = try await harness.send("Um radar de atrasos")
+        #expect(message.issues.contains { $0.field == "id" || $0.message.contains("Kepler") })
+    }
+
+    @Test("“Outro nome, mais ligado a música”: pesquisa, até 3 opções com fonte e o nome aceito")
+    func searchesNames() async throws {
+        let arion = "https://pt.wikipedia.org/wiki/Arion_(planeta)"
+        let hits = WebSearchResult(hits: [.init(url: URL(string: arion)!, title: "Arion")], text: "Arion")
+        let option = #"{ "name": "Arion", "meaning": "Poeta e músico grego", "source": "\#(arion)" }"#
+        let harness = try await LumeHarness([
+            turn("Vou pesquisar.", tool: "searchPlanetNames", idea: "música"),
+            .json(#"{ "candidates": [\#(option)] }"#),
+            turn("Achei Arion.", draft: draugr(planet: "Arion", source: arion), nameOptions: option),
+        ], search: hits)
+        let message = try await harness.send("outro nome, mais ligado a música")
+        #expect(message.error == nil)
+        #expect(message.nameOptions.map(\.name) == ["Arion"])
+        #expect(message.nameOptions.first?.source.absoluteString == arion)
+        #expect(message.issues.isEmpty)
+        #expect(message.manifestDraft?.planetSource?.absoluteString == arion)
+        #expect(!message.text.contains(RuntimeService.lumeOffline))
+        #expect(harness.provider.requests.last?.user.contains("candidatos_de_nome:") == true)
+    }
+
+    @Test("Sem rede: o Lume recebe busca indisponível, usa a lista de partida e a mensagem avisa")
+    func offlineNames() async throws {
+        let harness = try await LumeHarness([
+            turn("Vou pesquisar.", tool: "searchPlanetNames", idea: "música"),
+            turn("Fiquei com Dimidium.", draft: draugr(planet: "Dimidium")),
+        ])
+        let message = try await harness.send("outro nome, mais ligado a música")
+        #expect(message.text == "Fiquei com Dimidium.\n\n" + RuntimeService.lumeOffline)
+        #expect(message.issues.isEmpty)
+        #expect(harness.provider.requests.last?.user.contains("busca_de_nomes: indisponível") == true)
+    }
+
+    @Test("Opção de nome que não veio da pesquisa é saída inválida")
+    func inventedNameOption() async throws {
+        let harness = try await LumeHarness([
+            turn("Que tal Orfeu?", nameOptions: #"{ "name": "Orfeu", "meaning": "Músico", "source": "https://pt.wikipedia.org/wiki/Orfeu" }"#),
+        ])
+        #expect(try await harness.send("um nome de música").error == RuntimeService.lumeOutOfFormat)
+    }
+
+    @Test("Conexão com tipo que o destino não recebe é saída inválida")
+    func incompatibleConnection() async throws {
+        let harness = try await LumeHarness([
+            turn("Ligo no Kepler.", draft: draugr(), connections: #"{ "agent": "kepler", "direction": "out", "carries": "alert" }"#),
+        ])
+        #expect(try await harness.send("Um radar de atrasos").error == RuntimeService.lumeOutOfFormat)
+    }
+
+    @Test("Autonomia “agir” vinda do Lume é problema; escolhida pelo usuário, vale")
+    func actOnlyFromUser() async throws {
+        let harness = try await LumeHarness([turn("Ele age sozinho.", draft: draugr(autonomy: "act"))])
+        let message = try await harness.send("Um radar de atrasos")
+        #expect(message.issues.map(\.field) == ["autonomy"])
+
+        var manifest = try #require(message.manifestDraft)
+        manifest.autonomy = .suggest
+        #expect(isOK(await harness.service.handle(.lumeUpdateDraft(conversationID: harness.conversation, manifest))))
+        manifest.autonomy = .act
+        #expect(isOK(await harness.service.handle(.lumeUpdateDraft(conversationID: harness.conversation, manifest))))
+    }
+
+    @Test("Correção à mão devolve os problemas e tira a pergunta do campo corrigido")
+    func manualCorrection() async throws {
+        let harness = try await LumeHarness([
+            turn("Uma dúvida.", draft: draugr(questions: [("role", "Qual a função?", ["Radar", "Alarme"])])),
+            turn("Ok."),
+        ])
+        var manifest = try #require(try await harness.send("Um radar de atrasos").manifestDraft)
+        manifest.role = ""
+        guard case .invalid(let issues) = await harness.service.handle(.lumeUpdateDraft(conversationID: harness.conversation, manifest)) else {
+            Issue.record("esperava problemas"); return
+        }
+        #expect(issues.contains { $0.field == "role" })
+
+        let next = try await harness.send("e agora?")
+        #expect(next.questions.isEmpty)
+        let user = try #require(harness.provider.requests.last?.user)
+        #expect(user.contains("campos_definidos_pelo_usuario: role"))
+        #expect(user.contains("- role: Diga a função do agente."))
+    }
+
+    @Test("Conversa desconhecida ou cancelada: a correção avisa que a conversa foi perdida")
+    func lostConversation() async throws {
+        let harness = try await LumeHarness([turn("Ok.", draft: draugr())])
+        let draft = try #require(try await harness.send("Um radar").manifestDraft)
+        #expect(isOK(await harness.service.handle(.lumeCancel(conversationID: harness.conversation))))
+        guard case .failure(let message) = await harness.service.handle(.lumeUpdateDraft(conversationID: harness.conversation, draft)) else {
+            Issue.record("esperava falha"); return
+        }
+        #expect(message == RuntimeService.lumeLost)
+    }
+
+    @Test("Enquanto o Lume responde, não aceita outra mensagem nem correção")
+    func busy() async throws {
+        let latch = Latch()
+        let harness = try await LumeHarness([turn("Ok.", draft: draugr())], latch: latch)
+        #expect(isOK(await harness.service.handle(.lumeSend(conversationID: harness.conversation, text: "Um radar"))))
+        guard case .failure = await harness.service.handle(.lumeSend(conversationID: harness.conversation, text: "Outra")) else {
+            Issue.record("esperava falha"); return
+        }
+        guard case .failure = await harness.service.handle(.lumeUpdateDraft(conversationID: harness.conversation, makeManifest("draugr"))) else {
+            Issue.record("esperava falha"); return
+        }
+        await latch.open()
+    }
+
+    @Test("Sem resposta do provedor, o erro aparece e o rascunho fica")
+    func providerFailure() async throws {
+        let harness = try await LumeHarness([turn("Ok.", draft: draugr()), .failure(.network("offline"))])
+        _ = try await harness.send("Um radar")
+        let failed = try await harness.send("Troque o modelo")
+        #expect(failed.error?.hasPrefix("O Lume não respondeu") == true)
+        #expect(failed.manifestDraft?.id == AgentID("draugr"))
+    }
+}

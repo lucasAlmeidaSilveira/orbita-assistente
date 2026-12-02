@@ -23,6 +23,41 @@ public enum ManifestField: String, Codable, Sendable, CaseIterable, Hashable {
     }
 }
 
+extension ManifestField {
+    /// As linhas que mudaram de um manifesto para outro. Cada campo do manifesto pertence a uma linha:
+    /// nome (nome, sentido e fonte), função (função e resumo), fonte (fontes e conversas escutadas),
+    /// filtro (sensibilidade, palavras-chave e regras), saída (saídas e permissões).
+    public static func changed(from old: AgentManifest?, to new: AgentManifest) -> Set<ManifestField> {
+        guard let old else { return Set(allCases) }
+        var changed: Set<ManifestField> = []
+        if old.planet != new.planet || old.planetMeaning != new.planetMeaning || old.planetSource != new.planetSource {
+            changed.insert(.name)
+        }
+        if old.role != new.role || old.summary != new.summary { changed.insert(.role) }
+        if old.orbit != new.orbit { changed.insert(.orbit) }
+        let conversations = { (manifest: AgentManifest) in manifest.filters.filter(\.isConversation) }
+        let signals = { (manifest: AgentManifest) in manifest.filters.filter { !$0.isConversation } }
+        let rules = { (manifest: AgentManifest) in manifest.rules.map { [$0.kind.rawValue, $0.text] } }
+        if old.sources != new.sources || conversations(old) != conversations(new) { changed.insert(.source) }
+        if old.trigger != new.trigger { changed.insert(.trigger) }
+        if old.sensitivity != new.sensitivity || signals(old) != signals(new) || rules(old) != rules(new) {
+            changed.insert(.filter)
+        }
+        if old.model != new.model { changed.insert(.model) }
+        if old.outputs != new.outputs || old.permissions != new.permissions { changed.insert(.output) }
+        if old.autonomy != new.autonomy { changed.insert(.autonomy) }
+        return changed
+    }
+}
+
+extension Filter {
+    /// Diz quais conversas são escutadas (linha "Fonte"); palavra-chave é sinal extra (linha "Filtro").
+    public var isConversation: Bool {
+        if case .keyword = self { return false }
+        return true
+    }
+}
+
 // MARK: Rascunho que o Lume gera
 
 /// O manifesto como o Lume o escreve (`CONTRACTS.md`, seção 2, `AgentManifestDraft`): sem id,
@@ -282,4 +317,28 @@ public enum PlanetNames {
         let taken = Set(used.map(\.foldedForMatching))
         return starter.filter { !taken.contains($0.name.foldedForMatching) }
     }
+}
+
+// MARK: Modelos
+
+/// Os modelos que o Lume pode escolher para um agente e o do próprio Lume (fase 4, decisão 1).
+public enum ModelCatalog {
+    public struct Entry: Sendable, Hashable {
+        public let model: ModelRef
+        public let label: String
+        /// Quando usar, em uma frase: vai para o Lume e para o menu de modelo.
+        public let note: String
+    }
+
+    public static let entries: [Entry] = [
+        Entry(model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"), label: "Haiku 5.5",
+              note: "rápido e barato, para quem roda a cada mensagem"),
+        Entry(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), label: "Sonnet 5.5",
+              note: "intermediário, para decisões com mais contexto"),
+        Entry(model: ModelRef(provider: .anthropic, model: "claude-fable-5-2"), label: "Fable 5.2",
+              note: "o mais capaz, para raciocínio pesado e prompts longos"),
+    ]
+
+    /// O modelo do Lume: o mais capaz.
+    public static let lume = ModelRef(provider: .anthropic, model: "claude-fable-5-2")
 }

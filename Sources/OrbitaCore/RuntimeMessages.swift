@@ -13,6 +13,8 @@ public enum RuntimeRequest: Codable, Sendable {
     case lumeSend(conversationID: UUID, text: String)
     /// O rascunho corrigido à mão (campo ou JSON). Responde `.ok` ou `.invalid` com os problemas.
     case lumeUpdateDraft(conversationID: UUID, AgentManifest)
+    /// Cancelar (Esc) descarta a conversa no Helper, inclusive uma resposta em andamento.
+    case lumeCancel(conversationID: UUID)
     case testOnHistory(AgentManifest, days: Int)
     /// Só sai do botão "Lançar em órbita". Exige o teste deste exato manifesto.
     case launch(AgentManifest, trajectories: [Trajectory])

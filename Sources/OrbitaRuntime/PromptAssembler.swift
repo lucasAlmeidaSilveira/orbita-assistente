@@ -8,11 +8,14 @@ public struct PromptLibrary: Sendable {
     public let generic: String
     /// Prompt de cada agente nativo, pelo id ("proxima", "kepler"…).
     public let native: [String: String]
+    /// O Lume não é agente com manifesto: o prompt dele fica à parte.
+    public let lume: String
 
-    public init(base: String, generic: String, native: [String: String] = [:]) {
+    public init(base: String, generic: String, native: [String: String] = [:], lume: String = "") {
         self.base = base
         self.generic = generic
         self.native = native
+        self.lume = lume
     }
 
     /// Lê os `.md` de `Prompts/`: dentro do app em `Contents/Resources`, fora dele no bundle do pacote.
@@ -27,7 +30,8 @@ public struct PromptLibrary: Sendable {
         precondition(texts["base"] != nil && texts["generic"] != nil, "Prompts base.md e generic.md não encontrados em \(folder.path)")
         let base = texts.removeValue(forKey: "base") ?? ""
         let generic = texts.removeValue(forKey: "generic") ?? ""
-        return PromptLibrary(base: base, generic: generic, native: texts)
+        let lume = texts.removeValue(forKey: "lume") ?? ""
+        return PromptLibrary(base: base, generic: generic, native: texts, lume: lume)
     }()
 }
 
@@ -139,8 +143,8 @@ public struct PromptAssembler: Sendable {
         public let user: String
     }
 
-    private let library: PromptLibrary
-    private let userName: String
+    let library: PromptLibrary
+    let userName: String
     public let timeZone: TimeZone
 
     public init(library: PromptLibrary = .bundled, userName: String = NSFullUserName(), timeZone: TimeZone = .current) {
@@ -195,7 +199,7 @@ public struct PromptAssembler: Sendable {
     }
 
     /// Texto do usuário em uma linha: quebra de linha não cria "linhas" novas no bloco.
-    private static func oneLine(_ text: String, limit: Int = 400) -> String {
+    static func oneLine(_ text: String, limit: Int = 400) -> String {
         let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
     }
@@ -365,7 +369,7 @@ public struct PromptAssembler: Sendable {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    private func tag(_ name: String, _ content: String) -> String {
+    func tag(_ name: String, _ content: String) -> String {
         "<\(name)>\n\(content)\n</\(name)>"
     }
 }

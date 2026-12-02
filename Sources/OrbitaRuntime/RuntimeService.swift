@@ -37,7 +37,7 @@ public actor RuntimeService {
     // Sem `private` no que as extensões em outros arquivos usam (WhatsApp, tarefas, log, prévia).
     let database: OrbitaDatabase
     let providers: [ProviderID: any LLMProvider]
-    private let keyring: ProviderKeyring
+    let keyring: ProviderKeyring
     let assembler: PromptAssembler
     let now: @Sendable () -> Date
     let validator = ManifestValidator()
@@ -58,6 +58,8 @@ public actor RuntimeService {
     var storedSinceCapCheck = 0
     /// Prévia ao vivo: resultado por (prompt, modelo, mensagem). Só em memória.
     var previewCache: [Int: PreviewItem] = [:]
+    /// Conversas com o Lume, só na memória (fase 4, decisão 2).
+    var lumeConversations: [UUID: LumeConversation] = [:]
     /// Agentes pausados que ainda terminam o evento em andamento.
     private var draining: [AgentID: Task<Void, Never>] = [:]
     /// Decisões parecidas sendo refeitas depois de uma correção, fora do pedido que as disparou.
@@ -157,6 +159,8 @@ public actor RuntimeService {
         draining.removeAll()
         for manifest in agents { await bus.unsubscribe(manifest.id) }
         await scheduler.cancelAll()
+        lumeConversations.values.forEach { $0.task?.cancel() }
+        lumeConversations.removeAll()
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
     }
@@ -474,7 +478,10 @@ public actor RuntimeService {
         case .answerGap, .regeneratePrompt, .openInClaudeCode:
             return try await respondToPrompt(request)
 
-        case .lumeSend, .lumeUpdateDraft, .testOnHistory, .launch:
+        case .lumeSend, .lumeUpdateDraft, .lumeCancel:
+            return try await respondToLume(request)
+
+        case .testOnHistory, .launch:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
     }

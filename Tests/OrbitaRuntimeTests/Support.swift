@@ -41,8 +41,15 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     /// Resposta escolhida pelo pedido, para agentes que rodam ao mesmo tempo; `nil` usa a fila.
     private let route: (@Sendable (CompletionRequest) -> Reply?)?
 
-    init(id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil, route: (@Sendable (CompletionRequest) -> Reply?)? = nil) {
+    /// Resultado da busca na web; `nil` deixa a busca indisponível, como num provedor sem ela.
+    private let search: WebSearchResult?
+
+    init(
+        id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil,
+        route: (@Sendable (CompletionRequest) -> Reply?)? = nil, search: WebSearchResult? = nil
+    ) {
         self.id = id
+        self.search = search
         self.replies = replies
         self.latch = latch
         self.route = route
@@ -72,6 +79,11 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
 
     func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
         AsyncThrowingStream { $0.finish() }
+    }
+
+    func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
+        guard let search else { throw ProviderError.network("The Internet connection appears to be offline.") }
+        return search
     }
 }
 

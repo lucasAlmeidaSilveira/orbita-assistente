@@ -5,7 +5,7 @@ import OrbitaProviders
 import OrbitaStore
 @testable import OrbitaRuntime
 
-private let repositoryRoot = URL(fileURLWithPath: #filePath)
+let repositoryRoot = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
 private struct ServiceHarness {
@@ -495,7 +495,7 @@ struct RuntimeServiceTests {
         }
         #expect(tasks == [task])
         #expect(failureMessage(await harness.service.handle(.whatsappConnect)) != nil)
-        #expect(failureMessage(await harness.service.handle(.lumeSend(conversationID: UUID(), text: "oi"))) != nil)
+        #expect(failureMessage(await harness.service.handle(.launch(makeManifest("draugr"), trajectories: []))) != nil)
         await harness.service.stop()
     }
 }
