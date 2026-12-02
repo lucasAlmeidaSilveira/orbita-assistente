@@ -228,6 +228,7 @@ struct TaskDraft: Codable, Sendable, Hashable {
     var needsCode: Bool
     var urgency: Urgency?
     var sourceMessageIDs: [String]
+    var replaces: [UUID]                // tarefas existentes que o rascunho altera; vazio = tarefa nova
 }
 struct AlertPayload: Codable, Sendable, Hashable { var title: String; var body: String; var level: Urgency; var relatedMessageID: String? }
 struct MetricSample: Codable, Sendable, Hashable { var name: String; var value: Double; var unit: String; var at: Date }
@@ -249,6 +250,8 @@ struct Trajectory: Codable, Sendable, Identifiable, Hashable {
 }
 enum Delivery: Codable, Sendable, Hashable { case immediate, batched(everySeconds: Int) }
 ```
+
+`TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
 
 Fontes e saídas fixas (não são agentes): fontes `whatsapp`, `system`; saídas `tasks`, `notifications`, `notes`, `widgets`. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
 
@@ -322,11 +325,14 @@ struct ApprovalRequest: Codable, Sendable, Identifiable {
   "steps": [{ "kind": "ok | warning | info", "text": "..." }],
   "rulesApplied": ["<uuid da regra>"],
   "outputs": [
-    { "kind": "task", "task": { "title": "...", "projectHint": "Loja", "due": "2026-12-03T18:00:00-03:00", "needsCode": false, "urgency": null, "sourceMessageIDs": ["..."] } },
-    { "kind": "alert", "alert": { "title": "...", "body": "...", "level": "urgent", "relatedMessageID": "..." } }
+    { "kind": "task", "task": { "title": "...", "projectHint": "Loja", "due": "2026-12-03T18:00:00-03:00", "needsCode": false, "urgency": null, "sourceMessageIDs": ["..."], "replaces": [] } },
+    { "kind": "alert", "alert": { "title": "...", "body": "...", "level": "urgent", "relatedMessageID": "..." } },
+    { "kind": "codePrompt", "codePrompt": { "markdown": "# Contexto\n...", "gaps": [{ "question": "...", "options": ["...", "..."], "placeholder": "⟨...: aguardando você⟩" }], "context": ["repository", "claudeMD", "stack", "conversation"] } }
   ]
 }
 ```
+
+O item `codePrompt` é o que o modelo devolve (`CodePromptDraft`); o runtime o completa para formar o `CodePromptPayload`: gera o id de cada lacuna, põe o `taskID` da tarefa aberta da mesma correlação e troca cada tipo de `context` pelo `ContextRef` com o valor que ele próprio forneceu ao modelo. Sem tarefa para receber o prompt, a saída é inválida.
 
 O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `correlationID` da entrada) e passa por `PermissionGuard` e `AutonomyGate`. Veredito `ignored` com `outputs` não vazio é saída inválida e vira decisão `failed`.
 
@@ -387,6 +393,15 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
     var stack: String?                  // detectada ou digitada
 }
 ```
+
+**Validação do prompt.** O schema não diz tudo; o runtime confere o resto e a saída que falha vira decisão `failed`, sem conserto:
+
+- os títulos de primeiro nível são exatamente `# Contexto`, `# Objetivo`, `# Critérios de aceite`, `# Pontos de atenção`, `# Como trabalhar`, nessa ordem, e o texto começa pelo primeiro (um `#` dentro de bloco de código não conta);
+- no máximo 3 lacunas, cada uma com pergunta e 2 a 4 opções;
+- o `placeholder` tem a forma `⟨…⟩`, aparece no texto e não se repete entre lacunas; todo marcador `⟨…⟩` do texto tem a sua lacuna;
+- `context` só cita o que o runtime forneceu.
+
+**Projeto com repositório.** `upsertProject` recusa a pasta que não existe, guarda o caminho absoluto com `~` no lugar da pasta do usuário e, com `stack` em branco, detecta a stack pelos arquivos da raiz (`package.json`, `Package.swift`, `Cargo.toml`, `go.mod`, `pyproject.toml`, `requirements.txt`, `Gemfile`, `pom.xml`, `build.gradle`, `composer.json`, `pubspec.yaml`).
 
 ## 6. Widgets declarativos
 
@@ -540,6 +555,7 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 | `Filter` | `{"type":"chat","contact":"…"}`, `{"type":"groupSenders","contact":"…","senders":[…]}`, `{"type":"never","contact":"…"}`, `{"type":"keyword","keyword":"…"}` |
 | `Rule.Origin` | `"user"`, `"lume"`, `{"correction":"<uuid da decisão>"}` |
 | `EventPayload` | `{"kind":"task","task":{…}}` (a chave do conteúdo é o próprio `kind`) |
+| `ContextRef` | `{"type":"repository","path":"…"}`, `{"type":"claudeMD","path":"…"}`, `{"type":"stack","stack":"…"}`, `{"type":"conversation","correlationID":"<uuid>"}` |
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
 | `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
 | `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |

@@ -90,11 +90,51 @@ public struct Gap: Codable, Sendable, Identifiable, Hashable {
     }
 }
 
-public enum ContextRef: Codable, Sendable, Hashable {
+public enum ContextRef: Sendable, Hashable {
     case repository(path: String)
     case claudeMD(path: String)
     case stack(String)
     case conversation(correlationID: UUID)
+
+    public var kind: ContextKind {
+        switch self {
+        case .repository: .repository
+        case .claudeMD: .claudeMD
+        case .stack: .stack
+        case .conversation: .conversation
+        }
+    }
+}
+
+/// O tipo de um item de contexto, sem o valor: é o que o modelo diz ter usado.
+public enum ContextKind: String, Codable, Sendable, CaseIterable {
+    case repository, claudeMD, stack, conversation
+}
+
+/// Em JSON: `{"type":"repository","path":"…"}`, `{"type":"claudeMD","path":"…"}`,
+/// `{"type":"stack","stack":"…"}`, `{"type":"conversation","correlationID":"…"}`.
+extension ContextRef: Codable {
+    private enum CodingKeys: String, CodingKey { case type, path, stack, correlationID }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decode(ContextKind.self, forKey: .type) {
+        case .repository: self = .repository(path: try container.decode(String.self, forKey: .path))
+        case .claudeMD: self = .claudeMD(path: try container.decode(String.self, forKey: .path))
+        case .stack: self = .stack(try container.decode(String.self, forKey: .stack))
+        case .conversation: self = .conversation(correlationID: try container.decode(UUID.self, forKey: .correlationID))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .type)
+        switch self {
+        case .repository(let path), .claudeMD(let path): try container.encode(path, forKey: .path)
+        case .stack(let stack): try container.encode(stack, forKey: .stack)
+        case .conversation(let id): try container.encode(id, forKey: .correlationID)
+        }
+    }
 }
 
 public struct Project: Codable, Sendable, Identifiable, Hashable {

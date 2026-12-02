@@ -28,20 +28,36 @@ public struct AgentOutput: Codable, Sendable, Hashable {
         case alert(AlertPayload)
         case summary(SummaryPayload)
         case metric(MetricSample)
+        case codePrompt(CodePromptDraft)
 
-        public var payload: EventPayload {
+        public var kind: PayloadKind {
             switch self {
-            case .task(let value): .task(value)
-            case .alert(let value): .alert(value)
-            case .summary(let value): .summary(value)
-            case .metric(let value): .metric(value)
+            case .task: .task
+            case .alert: .alert
+            case .summary: .summary
+            case .metric: .metric
+            case .codePrompt: .codePrompt
+            }
+        }
+
+        /// O conteúdo do evento que este item vira. O prompt precisa da tarefa que vai recebê-lo
+        /// e do contexto que o runtime forneceu; sem tarefa, ou com o texto fora das regras, falha.
+        public func payload(codeTask target: CodePromptTarget? = nil) throws -> EventPayload {
+            switch self {
+            case .task(let value): return .task(value)
+            case .alert(let value): return .alert(value)
+            case .summary(let value): return .summary(value)
+            case .metric(let value): return .metric(value)
+            case .codePrompt(let draft):
+                guard let target else { throw AgentOutputError.promptWithoutTask }
+                return .codePrompt(try draft.payload(for: target))
             }
         }
     }
 }
 
 extension AgentOutput.Item: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, task, alert, summary, metric }
+    private enum CodingKeys: String, CodingKey { case kind, task, alert, summary, metric, codePrompt }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -51,7 +67,8 @@ extension AgentOutput.Item: Codable {
         case .alert: self = .alert(try container.decode(AlertPayload.self, forKey: .alert))
         case .summary: self = .summary(try container.decode(SummaryPayload.self, forKey: .summary))
         case .metric: self = .metric(try container.decode(MetricSample.self, forKey: .metric))
-        case .message, .codePrompt, .tick:
+        case .codePrompt: self = .codePrompt(try container.decode(CodePromptDraft.self, forKey: .codePrompt))
+        case .message, .tick:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind, in: container,
                 debugDescription: "Saída do tipo \(kind.rawValue) não é aceita de um agente"
@@ -61,12 +78,13 @@ extension AgentOutput.Item: Codable {
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(payload.kind, forKey: .kind)
+        try container.encode(kind, forKey: .kind)
         switch self {
         case .task(let value): try container.encode(value, forKey: .task)
         case .alert(let value): try container.encode(value, forKey: .alert)
         case .summary(let value): try container.encode(value, forKey: .summary)
         case .metric(let value): try container.encode(value, forKey: .metric)
+        case .codePrompt(let value): try container.encode(value, forKey: .codePrompt)
         }
     }
 }
@@ -110,14 +128,15 @@ extension AgentOutput {
                   "task": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["title", "projectHint", "due", "needsCode", "urgency", "sourceMessageIDs"],
+                    "required": ["title", "projectHint", "due", "needsCode", "urgency", "sourceMessageIDs", "replaces"],
                     "properties": {
                       "title": { "type": "string" },
                       "projectHint": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                       "due": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
                       "needsCode": { "type": "boolean" },
                       "urgency": { "anyOf": [{ "enum": ["urgent", "attention"] }, { "type": "null" }] },
-                      "sourceMessageIDs": { "type": "array", "items": { "type": "string" } }
+                      "sourceMessageIDs": { "type": "array", "items": { "type": "string" } },
+                      "replaces": { "type": "array", "items": { "type": "string", "format": "uuid" } }
                     }
                   }
                 }
@@ -175,6 +194,36 @@ extension AgentOutput {
                       "value": { "type": "number" },
                       "unit": { "type": "string" },
                       "at": { "type": "string", "format": "date-time" }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "codePrompt"],
+                "properties": {
+                  "kind": { "const": "codePrompt" },
+                  "codePrompt": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["markdown", "gaps", "context"],
+                    "properties": {
+                      "markdown": { "type": "string" },
+                      "gaps": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["question", "options", "placeholder"],
+                          "properties": {
+                            "question": { "type": "string" },
+                            "options": { "type": "array", "items": { "type": "string" } },
+                            "placeholder": { "type": "string" }
+                          }
+                        }
+                      },
+                      "context": { "type": "array", "items": { "enum": ["repository", "claudeMD", "stack", "conversation"] } }
                     }
                   }
                 }

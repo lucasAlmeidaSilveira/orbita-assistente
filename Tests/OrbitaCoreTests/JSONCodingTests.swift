@@ -144,7 +144,7 @@ struct AgentOutputTests {
         let output = try OrbitaJSON.decode(AgentOutput.self, from: text)
         #expect(output.verdict == .task)
         #expect(output.steps.count == 2)
-        #expect(output.outputs.map(\.payload.kind) == [.task, .alert])
+        #expect(output.outputs.map(\.kind) == [.task, .alert])
         guard case .task(let draft) = output.outputs[0] else {
             Issue.record("primeira saída deveria ser tarefa")
             return

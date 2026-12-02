@@ -145,8 +145,8 @@ extension RuntimeService {
                 throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
             }
             // As mesmas permissões valem na prévia: saída que o manifesto não permite aparece como bloqueada.
-            let proposed = output.outputs.map {
-                OrbitEvent(emitter: .agent(draft.id), payload: $0.payload, createdAt: now)
+            let proposed = try output.outputs.map {
+                OrbitEvent(emitter: .agent(draft.id), payload: try $0.payload(), createdAt: now)
             }
             let checked = guardian.check(proposed, manifest: draft)
             return PreviewItem(message: message, verdict: output.verdict, detail: detail(

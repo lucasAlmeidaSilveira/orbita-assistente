@@ -177,10 +177,15 @@ public struct TaskDraft: Codable, Sendable, Hashable {
     public var needsCode: Bool
     public var urgency: Urgency?
     public var sourceMessageIDs: [String]
+    /// Tarefas existentes que este rascunho altera. Vazio: tarefa nova. Um id: atualiza essa tarefa
+    /// (mover de projeto, renomear). Dois ou mais: mescla na primeira e as outras saem.
+    /// Preenchido, o runtime sempre pede confirmação antes de aplicar.
+    public var replaces: [UUID]
 
     public init(
         title: String, projectHint: String? = nil, due: Date? = nil,
-        needsCode: Bool = false, urgency: Urgency? = nil, sourceMessageIDs: [String] = []
+        needsCode: Bool = false, urgency: Urgency? = nil, sourceMessageIDs: [String] = [],
+        replaces: [UUID] = []
     ) {
         self.title = title
         self.projectHint = projectHint
@@ -188,6 +193,21 @@ public struct TaskDraft: Codable, Sendable, Hashable {
         self.needsCode = needsCode
         self.urgency = urgency
         self.sourceMessageIDs = sourceMessageIDs
+        self.replaces = replaces
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, projectHint, due, needsCode, urgency, sourceMessageIDs, replaces }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        projectHint = try container.decodeIfPresent(String.self, forKey: .projectHint)
+        due = try container.decodeIfPresent(Date.self, forKey: .due)
+        needsCode = try container.decode(Bool.self, forKey: .needsCode)
+        urgency = try container.decodeIfPresent(Urgency.self, forKey: .urgency)
+        sourceMessageIDs = try container.decode([String].self, forKey: .sourceMessageIDs)
+        // Eventos gravados antes de o campo existir não o têm.
+        replaces = try container.decodeIfPresent([UUID].self, forKey: .replaces) ?? []
     }
 }
 
