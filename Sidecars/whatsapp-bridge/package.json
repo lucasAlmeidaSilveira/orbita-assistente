@@ -1,0 +1,22 @@
+{
+  "name": "orbita-whatsapp-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sidecar somente leitura do Órbita: WhatsApp (Baileys) por JSON-RPC em stdio.",
+  "type": "module",
+  "main": "dist/main.js",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm run typecheck && node --test \"test/**/*.test.ts\"",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "baileys": "7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

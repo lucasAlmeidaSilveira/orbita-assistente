@@ -1,0 +1,4 @@
+# Scripts de instalação que não fazem falta: só conferem a versão do Node.
+ignoredBuiltDependencies:
+  - baileys
+  - protobufjs
