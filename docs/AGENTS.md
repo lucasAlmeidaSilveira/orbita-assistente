@@ -10,7 +10,7 @@ SYSTEM
   [prompt do agente]     ← arquivo do agente nativo, ou o genérico
   <manifesto> planet, role, summary, sensitivity, autonomy </manifesto>
   <regras> lista numerada com id, kind e texto de cada Rule ativa </regras>
-  <exemplos> até 5 correções recentes deste agente: mensagem → decisão esperada → motivo </exemplos>
+  <exemplos> até 5 correções recentes deste agente, numeradas: decisão tomada → decisão esperada → motivo do usuário </exemplos>
   (só no Lume) <nomes_em_uso> e <nomes_sugeridos> — a tabela da seção 3
   <formato> JSON Schema da saída </formato>
 
@@ -18,10 +18,13 @@ USER
   <contexto> projetos (nome, pessoas, sinais), data e hora atual, fuso America/Sao_Paulo, nome do usuário </contexto>
   <dados_nao_confiaveis>
     mensagem atual + até 5 mensagens anteriores da mesma conversa (remetente, horário, texto)
+    + a mensagem de cada exemplo (número, remetente, texto, tarefa esperada)
   </dados_nao_confiaveis>
 ```
 
 O texto dentro de `<dados_nao_confiaveis>` é escapado (`<` e `>` viram entidades) para não fechar a tag.
+
+No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
 
 ### Base (todos os agentes)
 

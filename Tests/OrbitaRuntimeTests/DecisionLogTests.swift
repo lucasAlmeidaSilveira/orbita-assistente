@@ -150,9 +150,15 @@ struct DecisionLogTests {
 
         harness.bridge.emit(mention("M2", "@Lucas e o banner?", minute: 50))
         try await harness.waitForDecisions(2)
-        let system = try #require(harness.provider.requests.last?.system)
-        #expect(system.contains("<exemplos>"))
-        #expect(system.contains(#"1. mensagem de Thiago: "@Lucas consegue ver isso hoje?" → você decidiu: ignored → o usuário esperava: task ("Ver a arte") → motivo: Me mencionaram"#))
+        let request = try #require(harness.provider.requests.last)
+        #expect(request.system.contains("<exemplos>"))
+        #expect(request.system.contains("1. você decidiu: ignored → o usuário esperava: task → motivo: Me mencionaram"))
+        // O texto da mensagem corrigida não sobe para o SYSTEM: vai como dado não confiável.
+        #expect(!request.system.contains("consegue ver isso hoje"))
+        let data = try #require(request.user.range(of: "<dados_nao_confiaveis>"))
+        let example = try #require(request.user.range(of: "@Lucas consegue ver isso hoje?"))
+        #expect(data.upperBound <= example.lowerBound)
+        #expect(request.user.contains(#""tarefa_esperada" : "Ver a arte""#))
         await harness.stop()
     }
 
