@@ -238,10 +238,13 @@ struct SeedRevisionTests {
             .appendingPathComponent("Resources"))
         // Como o banco ficou na fase 2: sem Galileo, Kepler em suggest só com createTasks.
         var oldKepler = try #require(samples.manifests.first { $0.id == AgentID("kepler") })
+        oldKepler.isNative = false
         oldKepler.autonomy = .suggest
         oldKepler.permissions = [.createTasks]
         oldKepler.version = 11
-        let old = samples.manifests.filter { $0.id != AgentID("galileo") && $0.id != AgentID("kepler") } + [oldKepler]
+        // `isNative` só existe desde a fase 4: o JSON gravado antes vale `false`.
+        let old = samples.manifests.filter { $0.id != AgentID("galileo") && $0.id != AgentID("kepler") }
+            .map { manifest in var manifest = manifest; manifest.isNative = false; return manifest } + [oldKepler]
         try await database.manifests.insert(old)
         try await database.trajectories.replaceAll(samples.trajectories.filter { $0.to != AgentID("galileo") })
         try await database.settings.set("1", for: "seeded")
@@ -264,7 +267,23 @@ struct SeedRevisionTests {
         let routes = try await database.trajectories.all()
         #expect(routes.filter { $0.from == .agent(AgentID("kepler")) && $0.to == AgentID("galileo") }.count == 1)
         #expect(routes.count == samples.trajectories.count)
-        #expect(try await database.settings.value(for: "seedRevision") == "2")
+        #expect(try await database.settings.value(for: "seedRevision") == "3")
+        // Revisão 3: todos os agentes da carga inicial voltam a usar o prompt nativo, sem mudar de versão.
+        #expect(manifests.allSatisfy { $0.isNative })
+        let proxima = try #require(manifests.first { $0.id == AgentID("proxima") })
+        #expect(proxima.version == samples.manifests.first { $0.id == AgentID("proxima") }?.version)
+    }
+
+    @Test("Agente com o id de um nativo, mas criado fora da carga inicial, usa o prompt genérico")
+    func nativePromptNeedsFlag() {
+        let lumeMade = makeManifest("galileo", isNative: false)
+        let native = makeManifest("galileo", isNative: true)
+        let event = makeMessageEvent("oi")
+        let generic = testAssembler.assemble(manifest: lumeMade, event: event, context: .empty, now: testDate).system
+        let seeded = testAssembler.assemble(manifest: native, event: event, context: .empty, now: testDate).system
+        #expect(!generic.contains("Você é o Galileo."))
+        #expect(generic.contains("Você é Galileo, um agente do Órbita"))
+        #expect(seeded.contains("Você é o Galileo."))
     }
 }
 

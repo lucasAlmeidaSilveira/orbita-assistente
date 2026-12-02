@@ -9,9 +9,13 @@ public enum RuntimeRequest: Codable, Sendable {
     case deleteAgent(AgentID)
     case setTrajectories([Trajectory])
     // Lume
+    /// Responde `.ok` ao aceitar; o Lume responde por `RuntimeUpdate.lumeMessage`.
     case lumeSend(conversationID: UUID, text: String)
+    /// O rascunho corrigido à mão (campo ou JSON). Responde `.ok` ou `.invalid` com os problemas.
+    case lumeUpdateDraft(conversationID: UUID, AgentManifest)
     case testOnHistory(AgentManifest, days: Int)
-    case launch(AgentManifest)
+    /// Só sai do botão "Lançar em órbita". Exige o teste deste exato manifesto.
+    case launch(AgentManifest, trajectories: [Trajectory])
     // Log e aprovações
     case decisions(DecisionQuery)
     /// O log com a mensagem de origem e a correção de cada decisão.
@@ -181,6 +185,8 @@ public struct DecisionEntry: Codable, Sendable, Hashable, Identifiable {
     /// `nil` quando a decisão não nasceu de uma mensagem ou a retenção já apagou o texto.
     public let message: IncomingMessage?
     public let correction: Correction?
+    /// Nível do alerta (ou a urgência da tarefa) que a decisão produziu: URGENTE ou ATENÇÃO no log.
+    public let urgency: Urgency?
 
     public var id: Decision.ID { decision.id }
 
@@ -189,10 +195,11 @@ public struct DecisionEntry: Codable, Sendable, Hashable, Identifiable {
         correction.map { $0.expected != decision.verdict } ?? false
     }
 
-    public init(decision: Decision, message: IncomingMessage? = nil, correction: Correction? = nil) {
+    public init(decision: Decision, message: IncomingMessage? = nil, correction: Correction? = nil, urgency: Urgency? = nil) {
         self.decision = decision
         self.message = message
         self.correction = correction
+        self.urgency = urgency
     }
 }
 
@@ -301,10 +308,24 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
     public let questions: [OpenQuestion]
     public let manifestDraft: AgentManifest?
     public let inferredFields: [String]
+    /// Problemas do rascunho segundo o `ManifestValidator` e a conferência do nome.
+    public let issues: [ManifestIssue]
+    /// Até 3 nomes pesquisados, com sentido e fonte; clicar aplica no rascunho.
+    public let nameOptions: [PlanetNameCandidate]
+    /// Conexões sugeridas com agentes que já existem; só valem se o usuário aceitar.
+    public let connections: [Trajectory]
+    /// Respostas prontas que viram botões ("Trocar modelo").
+    public let replies: [String]
+    /// Resultado de `testOnHistory`, quando o Lume acabou de testar.
+    public let testResult: [PreviewItem]?
+    /// O turno falhou (rede, formato): o texto explica e o rascunho continua o anterior.
+    public let error: String?
 
     public init(
         id: UUID = UUID(), role: Role, text: String, questions: [OpenQuestion] = [],
-        manifestDraft: AgentManifest? = nil, inferredFields: [String] = []
+        manifestDraft: AgentManifest? = nil, inferredFields: [String] = [], issues: [ManifestIssue] = [],
+        nameOptions: [PlanetNameCandidate] = [], connections: [Trajectory] = [], replies: [String] = [],
+        testResult: [PreviewItem]? = nil, error: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -312,6 +333,12 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
         self.questions = questions
         self.manifestDraft = manifestDraft
         self.inferredFields = inferredFields
+        self.issues = issues
+        self.nameOptions = nameOptions
+        self.connections = connections
+        self.replies = replies
+        self.testResult = testResult
+        self.error = error
     }
 
     public enum Role: String, Codable, Sendable { case user, lume }

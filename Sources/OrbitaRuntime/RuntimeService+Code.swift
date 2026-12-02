@@ -291,13 +291,27 @@ extension RuntimeService {
     // MARK: Carga inicial
 
     static let seedRevisionKey = "seedRevision"
-    static let seedRevision = 2
+    static let seedRevision = 3
 
-    /// Leva ao banco já semeado o que a carga inicial ganhou depois (fase 3): o Galileo, a trajetória
-    /// Kepler → Galileo e o Kepler em `act`, lendo a mensagem de origem. Roda uma vez.
+    /// Leva ao banco já semeado o que a carga inicial ganhou depois. Cada revisão roda uma vez:
+    /// - 2 (fase 3): o Galileo, a trajetória Kepler → Galileo e o Kepler em `act`, lendo a mensagem de origem;
+    /// - 3 (fase 4): `isNative` nos agentes da carga inicial, para continuarem com o prompt nativo.
     func reviseSeed(_ seed: SeedData) async throws {
         let stored = try await database.settings.value(for: Self.seedRevisionKey).flatMap(Int.init) ?? 1
         guard stored < Self.seedRevision else { return }
+        if stored < 2 { try await reviseSeedToPhase3(seed) }
+        if stored < 3 {
+            // Não é alteração do usuário: a versão e a data ficam como estavam.
+            let natives = Set(seed.manifests.filter(\.isNative).map(\.id))
+            for var manifest in try await database.manifests.all() where natives.contains(manifest.id) && !manifest.isNative {
+                manifest.isNative = true
+                try await database.manifests.upsert(manifest)
+            }
+        }
+        try await database.settings.set(String(Self.seedRevision), for: Self.seedRevisionKey)
+    }
+
+    private func reviseSeedToPhase3(_ seed: SeedData) async throws {
         let galileo = AgentID("galileo")
         let kepler = AgentID("kepler")
         let current = try await database.manifests.all()
@@ -320,6 +334,5 @@ extension RuntimeService {
             routes.append(route)
             try await database.trajectories.replaceAll(routes)
         }
-        try await database.settings.set(String(Self.seedRevision), for: Self.seedRevisionKey)
     }
 }

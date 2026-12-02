@@ -26,6 +26,9 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     public var widget: WidgetSpec?
     public var budget: Budget
     public var isEnabled: Bool
+    /// Veio da carga inicial: só então o agente usa o prompt nativo (`Prompts/<id>.md`).
+    /// O Lume e a interface não mudam este campo. Ausente no JSON vale `false`.
+    public var isNative: Bool
     /// Incrementa a cada alteração salva.
     public var version: Int
     public var createdAt: Date
@@ -51,6 +54,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         widget: WidgetSpec? = nil,
         budget: Budget = Budget(),
         isEnabled: Bool = false,
+        isNative: Bool = false,
         version: Int = 1,
         createdAt: Date,
         updatedAt: Date
@@ -74,9 +78,40 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         self.widget = widget
         self.budget = budget
         self.isEnabled = isEnabled
+        self.isNative = isNative
         self.version = version
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+}
+
+extension AgentManifest {
+    /// Lido à mão só para aceitar o JSON gravado antes de `isNative` existir.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(AgentID.self, forKey: .id)
+        planet = try container.decode(String.self, forKey: .planet)
+        planetMeaning = try container.decode(String.self, forKey: .planetMeaning)
+        planetSource = try container.decodeIfPresent(URL.self, forKey: .planetSource)
+        role = try container.decode(String.self, forKey: .role)
+        summary = try container.decode(String.self, forKey: .summary)
+        orbit = try container.decode(Orbit.self, forKey: .orbit)
+        trigger = try container.decode(Trigger.self, forKey: .trigger)
+        sources = try container.decode([SourceRef].self, forKey: .sources)
+        filters = try container.decode([Filter].self, forKey: .filters)
+        rules = try container.decode([Rule].self, forKey: .rules)
+        sensitivity = try container.decode(Sensitivity.self, forKey: .sensitivity)
+        model = try container.decode(ModelRef.self, forKey: .model)
+        autonomy = try container.decode(Autonomy.self, forKey: .autonomy)
+        permissions = try container.decode(Set<Permission>.self, forKey: .permissions)
+        outputs = try container.decode(Set<PayloadKind>.self, forKey: .outputs)
+        widget = try container.decodeIfPresent(WidgetSpec.self, forKey: .widget)
+        budget = try container.decode(Budget.self, forKey: .budget)
+        isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
+        isNative = try container.decodeIfPresent(Bool.self, forKey: .isNative) ?? false
+        version = try container.decode(Int.self, forKey: .version)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
 }
 

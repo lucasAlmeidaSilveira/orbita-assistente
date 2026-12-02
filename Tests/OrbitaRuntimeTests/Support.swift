@@ -125,14 +125,16 @@ func makeManifest(
     outputs: Set<PayloadKind> = [.task],
     rules: [Rule] = [Rule(kind: .create, text: "Crie tarefa quando houver um pedido.")],
     model: ModelRef = sonnet,
-    isEnabled: Bool = true
+    isEnabled: Bool = true,
+    // Os testes usam os ids dos nativos como se viessem da carga inicial (com o prompt nativo).
+    isNative: Bool = true
 ) -> AgentManifest {
     AgentManifest(
         id: AgentID(id), planet: id.capitalized, planetMeaning: "sentido", role: "Agente de teste",
         summary: "Decide sobre eventos de teste.", orbit: .comunicacao, trigger: trigger,
         sources: [SourceRef(source: .whatsapp)], filters: [.chat("5511900000001@s.whatsapp.net")],
         rules: rules, sensitivity: sensitivity, model: model, autonomy: autonomy,
-        permissions: permissions, outputs: outputs, isEnabled: isEnabled,
+        permissions: permissions, outputs: outputs, isEnabled: isEnabled, isNative: isNative,
         createdAt: testDate, updatedAt: testDate
     )
 }

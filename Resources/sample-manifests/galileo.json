@@ -16,6 +16,7 @@
   "outputs": ["codePrompt"],
   "budget": { "maxTokensPerDay": 200000, "maxCallsPerMinute": 20 },
   "isEnabled": true,
+  "isNative": true,
   "version": 1,
   "createdAt": "2026-12-02T09:02:00-03:00",
   "updatedAt": "2026-12-02T09:02:00-03:00"

@@ -1,6 +1,6 @@
 # Agentes: prompts e saídas
 
-Os prompts ficam como recursos de texto em `Sources/OrbitaRuntime/Prompts/` (um `.md` por agente nativo) e são montados pelo `PromptAssembler`. Os agentes criados pelo usuário usam o prompt genérico + regras do manifesto. A saída de todos segue o formato da seção 4 de `CONTRACTS.md`.
+Os prompts ficam como recursos de texto em `Sources/OrbitaRuntime/Prompts/` (um `.md` por agente nativo) e são montados pelo `PromptAssembler`. O prompt nativo só vale para agente com `isNative` (os da carga inicial); os criados pelo usuário ou pelo Lume usam o prompt genérico + regras do manifesto, mesmo com o id de um nativo. A saída de todos segue o formato da seção 4 de `CONTRACTS.md`.
 
 ## 1. Montagem do prompt
 
@@ -85,7 +85,9 @@ Verdicts permitidos: task, ignored.
 
 ### Draugr — Radar de urgências (órbita Comunicação)
 
-Gatilho: `event(message)`. Saídas: `alert`, `task`. Modelo padrão: Anthropic, modelo rápido.
+Não é nativo: é o agente que o Lume cria no teste de aceite da fase 4, com o prompt genérico. O texto abaixo é a referência do que o Lume deve escrever como regras do manifesto, não um arquivo em `Prompts/`.
+
+Gatilho: `event(message)`. Saídas: `alert`, `task`. Modelo: Anthropic, modelo rápido (`claude-haiku-5-5`).
 
 ```
 Você é o Draugr, o radar de urgências. Para cada mensagem, decida se é uma urgência real sobre atraso, falha ou problema operacional.

@@ -201,7 +201,8 @@ public struct PromptAssembler: Sendable {
     }
 
     private func agentPrompt(for manifest: AgentManifest) -> String {
-        if let native = library.native[manifest.id.rawValue] { return native }
+        // Só quem veio da carga inicial: um agente do Lume com o id de um nativo apagado usa o genérico.
+        if manifest.isNative, let native = library.native[manifest.id.rawValue] { return native }
         let outputs = manifest.outputs.map(\.rawValue).sorted().joined(separator: ", ")
         return library.generic
             .replacingOccurrences(of: "{planet}", with: manifest.planet)

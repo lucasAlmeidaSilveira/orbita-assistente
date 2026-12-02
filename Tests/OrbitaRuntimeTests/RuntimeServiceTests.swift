@@ -266,6 +266,23 @@ struct RuntimeServiceTests {
         await harness.service.stop()
     }
 
+    @Test("Nenhum pedido muda isNative: só a carga inicial marca um agente como nativo")
+    func isNativeIsKept() async throws {
+        let harness = try ServiceHarness([])
+        try await harness.service.start(seed: try ServiceHarness.samples())
+        var proxima = try #require(try await harness.snapshot().agents.first { $0.id == AgentID("proxima") })
+        #expect(proxima.isNative)
+        proxima.isNative = false
+        #expect(isOK(await harness.service.handle(.upsertManifest(proxima))))
+        #expect(try await harness.snapshot().agents.first { $0.id == AgentID("proxima") }?.isNative == true)
+
+        var made = makeManifest("dimidium", isNative: true)
+        made.planet = "Dimidium"
+        #expect(isOK(await harness.service.handle(.upsertManifest(made))))
+        #expect(try await harness.snapshot().agents.first { $0.id == AgentID("dimidium") }?.isNative == false)
+        await harness.service.stop()
+    }
+
     @Test("Pausar termina o evento em andamento, descarta a fila e reativar volta a escutar")
     func pauseFinishesInFlightEvent() async throws {
         let latch = Latch()

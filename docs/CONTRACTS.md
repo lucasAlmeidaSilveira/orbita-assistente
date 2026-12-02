@@ -44,6 +44,7 @@ struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     var widget: WidgetSpec?
     var budget: Budget
     var isEnabled: Bool
+    var isNative: Bool                  // veio da carga inicial; ausente no JSON vale false
     var version: Int                    // incrementa a cada alteração salva
     var createdAt: Date
     var updatedAt: Date
@@ -106,11 +107,17 @@ struct Budget: Codable, Sendable, Hashable {
 - Fonte `whatsapp` exige `readMessages` e pelo menos um `Filter.chat`.
 - Cron inválido ou `everySeconds < 10` é erro.
 - `planet` não pode repetir o de outro agente (comparação sem acento e sem diferenciar maiúsculas).
+- Ao criar, o id `lume` é recusado.
+- Os tamanhos do schema abaixo valem para todo manifesto, porque a saída estruturada não os aplica: `planet` de 2 a 24 caracteres, `planetMeaning` até 160, `role` não vazio e até 40, `summary` até 200, texto de regra até 200.
 - Erros voltam como lista `[ManifestIssue(field: String, message: String)]`, exibida no manifesto da tela de lançamento.
 
 ### JSON Schema do manifesto (o que o Lume gera)
 
-O Lume devolve este JSON; o app converte para `AgentManifest` preenchendo `id` (do `planet`), `version`, datas e `isEnabled = false` até o lançamento.
+O Lume devolve este JSON dentro do turno (abaixo); o app converte para `AgentManifest` preenchendo `id` (do `planet`: sem acento, minúsculas, o resto vira hífen), `version`, datas, `isEnabled = false` até o lançamento e `isNative = false`. Regra com o mesmo tipo e texto do rascunho anterior mantém o id. É também o formato de "Ver manifesto em JSON", que omite `inferredFields` e `openQuestions`.
+
+Na chamada ao modelo o schema vai na forma aceita pela saída estruturada (`AgentManifestDraft.jsonSchema` em `OrbitaCore`): todo campo em `required`, opcionais com `null`, sem `minLength`, `maxLength`, `maxItems` nem `minimum`. Esses limites são conferidos em código depois de decodificar. `inferredFields` e o `field` de cada pergunta usam os nomes das 9 linhas da tela de lançamento (`ManifestField`): `name`, `role`, `orbit`, `source`, `trigger`, `filter`, `model`, `output`, `autonomy`.
+
+**Prompt nativo.** Um agente usa `Prompts/<id>.md` só com `isNative == true`; os demais usam o genérico com as regras do manifesto. Só a carga inicial marca `isNative`; o Lume e a interface não mudam o campo.
 
 ```json
 {
@@ -176,6 +183,24 @@ O Lume devolve este JSON; o app converte para `AgentManifest` preenchendo `id` (
   "$defs": { "payloadKind": { "enum": ["message", "task", "alert", "metric", "summary", "codePrompt", "tick"] } }
 }
 ```
+
+### Turno do Lume (`LumeTurn`)
+
+A cada rodada o Lume devolve um JSON só (`LumeTurn.jsonSchema`):
+
+```json
+{
+  "text": "o que o Lume diz",
+  "draft": { "…": "AgentManifestDraft, ou null quando o turno não muda o rascunho" },
+  "connections": [{ "agent": "kepler", "direction": "out | in", "carries": "task" }],
+  "replies": ["Trocar modelo"],
+  "nameOptions": [{ "name": "…", "meaning": "…", "source": "https://…" }],
+  "tool": "none | searchPlanetNames | testOnHistory",
+  "idea": "música | null"
+}
+```
+
+`connections` sugere ligar o agente novo a um que existe (`out`: o novo alimenta o existente; `in`: o contrário); só vale se o usuário aceitar. `tool` pede ao runtime uma ferramenta, que ele executa antes de chamar o Lume de novo com o resultado. Lançar não é ferramenta do modelo: só o pedido `launch` da interface lança.
 
 ## 3. Eventos e trajetórias
 
@@ -468,9 +493,10 @@ enum RuntimeRequest: Codable, Sendable {
     case deleteAgent(AgentID)
     case setTrajectories([Trajectory])
     // Lume
-    case lumeSend(conversationID: UUID, text: String)
+    case lumeSend(conversationID: UUID, text: String)   // responde .ok; o Lume responde por lumeMessage
+    case lumeUpdateDraft(conversationID: UUID, AgentManifest)   // rascunho corrigido à mão; .ok ou .invalid
     case testOnHistory(AgentManifest, days: Int)
-    case launch(AgentManifest)
+    case launch(AgentManifest, trajectories: [Trajectory])   // só do botão “Lançar em órbita”
     // Log e aprovações
     case decisions(DecisionQuery)
     case decisionLog(DecisionQuery)     // o log com a mensagem de origem e a correção de cada decisão
@@ -540,7 +566,7 @@ struct SystemSnapshot: Codable, Sendable {
 }
 enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded }
 struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var maxConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
-struct DecisionEntry: Codable, Sendable { let decision: Decision; let message: IncomingMessage?; let correction: Correction? }   // message é nil quando a retenção já apagou o texto
+struct DecisionEntry: Codable, Sendable { let decision: Decision; let message: IncomingMessage?; let correction: Correction?; let urgency: Urgency? }   // message é nil quando a retenção já apagou o texto; urgency vem do alerta ou da tarefa da decisão
 struct DecisionDetail: Codable, Sendable { let entry: DecisionEntry; let context: [IncomingMessage]; let outputs: [OrbitEvent]; let rules: [Rule] }
 struct RuleProposal: Codable, Sendable { let rule: Rule; let similar: [Decision.ID] }
 struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio fica false até a transcrição existir
@@ -550,6 +576,12 @@ struct PreviewItem: Codable, Sendable { let message: IncomingMessage; let verdic
 struct WhatsAppStatus: Codable, Sendable { let state: State; let qrCode: String?; let me: String?; let lastSyncAt: Date?
     enum State: String, Codable, Sendable { case disconnected, waitingForQR, connecting, connected } }
 struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: String; let questions: [OpenQuestion]; let manifestDraft: AgentManifest?; let inferredFields: [String]
+    let issues: [ManifestIssue]               // problemas do rascunho (validador e conferência do nome)
+    let nameOptions: [PlanetNameCandidate]    // até 3 nomes pesquisados; clicar aplica no rascunho
+    let connections: [Trajectory]             // conexões sugeridas; só valem se aceitas
+    let replies: [String]                     // respostas prontas que viram botões
+    let testResult: [PreviewItem]?            // quando o Lume acabou de testar no histórico
+    let error: String?                        // o turno falhou; o rascunho continua o anterior
     enum Role: String, Codable, Sendable { case user, lume } }
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
@@ -601,6 +633,8 @@ struct PlanetNameCandidate: Codable, Sendable, Hashable {
     var source: URL
 }
 ```
+
+A lista de partida de `AGENTS.md` seção 3 fica em código (`PlanetNames.starter`), com os domínios aceitos (`PlanetNames.allowedDomains`).
 
 `searchPlanetNames` é implementada no runtime usando a ferramenta de busca na web do provedor do Lume (na API da Anthropic, a ferramenta nativa de web search), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. Devolve até 5 candidatos. Sem rede, ou se a busca falhar, o Lume usa só a lista de partida e avisa.
 

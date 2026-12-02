@@ -1,0 +1,285 @@
+import Foundation
+
+// MARK: Campos do manifesto na tela de lançamento
+
+/// As 9 linhas do manifesto em formação (`Lancar1.dc.html`). O Lume usa estes nomes em
+/// `inferredFields` e no `field` de cada pergunta.
+public enum ManifestField: String, Codable, Sendable, CaseIterable, Hashable {
+    case name, role, orbit, source, trigger, filter, model, output, autonomy
+
+    /// Rótulo mono da linha.
+    public var label: String {
+        switch self {
+        case .name: "NOME"
+        case .role: "FUNÇÃO"
+        case .orbit: "ÓRBITA"
+        case .source: "FONTE"
+        case .trigger: "GATILHO"
+        case .filter: "FILTRO"
+        case .model: "MODELO"
+        case .output: "SAÍDA"
+        case .autonomy: "AUTONOMIA"
+        }
+    }
+}
+
+// MARK: Rascunho que o Lume gera
+
+/// O manifesto como o Lume o escreve (`CONTRACTS.md`, seção 2, `AgentManifestDraft`): sem id,
+/// versão, datas nem estado. É também o formato de "Ver manifesto em JSON".
+public struct AgentManifestDraft: Codable, Sendable, Hashable {
+    public var planet: String
+    public var planetMeaning: String
+    public var planetSource: URL?
+    public var role: String
+    public var summary: String
+    public var orbit: Orbit
+    public var trigger: Trigger
+    public var sources: [SourceID]
+    public var filters: [Filter]
+    public var rules: [RuleDraft]
+    public var sensitivity: Sensitivity
+    public var model: ModelRef
+    public var autonomy: Autonomy
+    public var permissions: [Permission]
+    public var outputs: [PayloadKind]
+    /// Campos que o Lume deduziu sem o usuário dizer.
+    public var inferredFields: [ManifestField]
+    public var openQuestions: [OpenQuestion]
+
+    public struct RuleDraft: Codable, Sendable, Hashable {
+        public var kind: Rule.Kind
+        public var text: String
+
+        public init(kind: Rule.Kind, text: String) {
+            self.kind = kind
+            self.text = text
+        }
+    }
+
+    public init(
+        planet: String, planetMeaning: String, planetSource: URL? = nil, role: String, summary: String,
+        orbit: Orbit, trigger: Trigger, sources: [SourceID] = [], filters: [Filter] = [], rules: [RuleDraft] = [],
+        sensitivity: Sensitivity = .balanced, model: ModelRef, autonomy: Autonomy = .observe,
+        permissions: [Permission] = [], outputs: [PayloadKind] = [],
+        inferredFields: [ManifestField] = [], openQuestions: [OpenQuestion] = []
+    ) {
+        self.planet = planet
+        self.planetMeaning = planetMeaning
+        self.planetSource = planetSource
+        self.role = role
+        self.summary = summary
+        self.orbit = orbit
+        self.trigger = trigger
+        self.sources = sources
+        self.filters = filters
+        self.rules = rules
+        self.sensitivity = sensitivity
+        self.model = model
+        self.autonomy = autonomy
+        self.permissions = permissions
+        self.outputs = outputs
+        self.inferredFields = inferredFields
+        self.openQuestions = openQuestions
+    }
+
+    /// O rascunho de um manifesto pronto, para a folha de JSON. Sem perguntas nem campos deduzidos.
+    public init(_ manifest: AgentManifest) {
+        self.init(
+            planet: manifest.planet, planetMeaning: manifest.planetMeaning, planetSource: manifest.planetSource,
+            role: manifest.role, summary: manifest.summary, orbit: manifest.orbit, trigger: manifest.trigger,
+            sources: manifest.sources.map(\.source), filters: manifest.filters,
+            rules: manifest.rules.filter(\.isEnabled).map { RuleDraft(kind: $0.kind, text: $0.text) },
+            sensitivity: manifest.sensitivity, model: manifest.model, autonomy: manifest.autonomy,
+            permissions: manifest.permissions.sorted { $0.rawValue < $1.rawValue },
+            outputs: manifest.outputs.sorted { $0.rawValue < $1.rawValue }
+        )
+    }
+
+    /// O manifesto que este rascunho descreve: id pelo nome, desligado até o lançamento.
+    /// Regras com o mesmo tipo e texto de `previous` mantêm o id, para o rascunho não trocar
+    /// de identidade a cada turno.
+    public func manifest(now: Date, previous: AgentManifest? = nil) -> AgentManifest {
+        var remaining = previous?.rules ?? []
+        let rules = self.rules.map { draft -> Rule in
+            if let index = remaining.firstIndex(where: { $0.kind == draft.kind && $0.text == draft.text }) {
+                return remaining.remove(at: index)
+            }
+            return Rule(kind: draft.kind, text: draft.text, origin: .lume)
+        }
+        return AgentManifest(
+            id: AgentID(planet: planet), planet: planet, planetMeaning: planetMeaning, planetSource: planetSource,
+            role: role, summary: summary, orbit: orbit, trigger: trigger,
+            sources: sources.map { SourceRef(source: $0) }, filters: filters, rules: rules,
+            sensitivity: sensitivity, model: model, autonomy: autonomy,
+            permissions: Set(permissions), outputs: Set(outputs),
+            budget: previous?.budget ?? Budget(), isEnabled: false,
+            createdAt: previous?.createdAt ?? now, updatedAt: now
+        )
+    }
+}
+
+extension AgentManifestDraft {
+    private enum CodingKeys: String, CodingKey {
+        case planet, planetMeaning, planetSource, role, summary, orbit, trigger, sources, filters, rules
+        case sensitivity, model, autonomy, permissions, outputs, inferredFields, openQuestions
+    }
+
+    /// `planetSource`, `inferredFields` e `openQuestions` podem faltar ou vir `null` (o modelo manda
+    /// `null` porque a saída estruturada exige todo campo; a folha de JSON os omite).
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        planet = try container.decode(String.self, forKey: .planet)
+        planetMeaning = try container.decode(String.self, forKey: .planetMeaning)
+        planetSource = try container.decodeIfPresent(URL.self, forKey: .planetSource)
+        role = try container.decode(String.self, forKey: .role)
+        summary = try container.decode(String.self, forKey: .summary)
+        orbit = try container.decode(Orbit.self, forKey: .orbit)
+        trigger = try container.decode(Trigger.self, forKey: .trigger)
+        sources = try container.decode([SourceID].self, forKey: .sources)
+        filters = try container.decode([Filter].self, forKey: .filters)
+        rules = try container.decode([RuleDraft].self, forKey: .rules)
+        sensitivity = try container.decode(Sensitivity.self, forKey: .sensitivity)
+        model = try container.decode(ModelRef.self, forKey: .model)
+        autonomy = try container.decode(Autonomy.self, forKey: .autonomy)
+        permissions = try container.decode([Permission].self, forKey: .permissions)
+        outputs = try container.decode([PayloadKind].self, forKey: .outputs)
+        inferredFields = try container.decodeIfPresent([ManifestField].self, forKey: .inferredFields) ?? []
+        openQuestions = try container.decodeIfPresent([OpenQuestion].self, forKey: .openQuestions) ?? []
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(planet, forKey: .planet)
+        try container.encode(planetMeaning, forKey: .planetMeaning)
+        try container.encodeIfPresent(planetSource, forKey: .planetSource)
+        try container.encode(role, forKey: .role)
+        try container.encode(summary, forKey: .summary)
+        try container.encode(orbit, forKey: .orbit)
+        try container.encode(trigger, forKey: .trigger)
+        try container.encode(sources, forKey: .sources)
+        try container.encode(filters, forKey: .filters)
+        try container.encode(rules, forKey: .rules)
+        try container.encode(sensitivity, forKey: .sensitivity)
+        try container.encode(model, forKey: .model)
+        try container.encode(autonomy, forKey: .autonomy)
+        try container.encode(permissions, forKey: .permissions)
+        try container.encode(outputs, forKey: .outputs)
+        if !inferredFields.isEmpty { try container.encode(inferredFields, forKey: .inferredFields) }
+        if !openQuestions.isEmpty { try container.encode(openQuestions, forKey: .openQuestions) }
+    }
+}
+
+// MARK: Turno do Lume
+
+/// O que o Lume devolve a cada rodada (decisão D1 da fase 4): o texto da conversa, o rascunho
+/// inteiro, as sugestões e no máximo uma ferramenta para o runtime executar.
+public struct LumeTurn: Codable, Sendable, Hashable {
+    public var text: String
+    /// `nil` quando o turno não muda o rascunho (só conversa ou só pede uma ferramenta).
+    public var draft: AgentManifestDraft?
+    public var connections: [Connection]
+    /// Respostas prontas que viram botões ("Trocar modelo").
+    public var replies: [String]
+    /// Até 3 nomes tirados dos candidatos de `searchPlanetNames`.
+    public var nameOptions: [PlanetNameCandidate]
+    public var tool: Tool
+    /// A ideia que orienta `searchPlanetNames` ("música", "mais forte").
+    public var idea: String?
+
+    public enum Tool: String, Codable, Sendable, Hashable { case none, searchPlanetNames, testOnHistory }
+
+    /// Sugestão de ligar o agente novo a um que já existe.
+    public struct Connection: Codable, Sendable, Hashable {
+        /// Id do agente existente.
+        public var agent: AgentID
+        public var direction: Direction
+        public var carries: PayloadKind
+
+        /// `out`: o agente novo alimenta o existente; `in`: o existente alimenta o novo.
+        public enum Direction: String, Codable, Sendable, Hashable { case out, `in` }
+
+        public init(agent: AgentID, direction: Direction, carries: PayloadKind) {
+            self.agent = agent
+            self.direction = direction
+            self.carries = carries
+        }
+    }
+
+    public init(
+        text: String, draft: AgentManifestDraft? = nil, connections: [Connection] = [], replies: [String] = [],
+        nameOptions: [PlanetNameCandidate] = [], tool: Tool = .none, idea: String? = nil
+    ) {
+        self.text = text
+        self.draft = draft
+        self.connections = connections
+        self.replies = replies
+        self.nameOptions = nameOptions
+        self.tool = tool
+        self.idea = idea
+    }
+}
+
+// MARK: Nomes de planeta
+
+/// `CONTRACTS.md`, seção 8.
+public struct PlanetNameQuery: Codable, Sendable, Hashable {
+    public var idea: String
+    /// Nomes em uso.
+    public var avoid: [String]
+
+    public init(idea: String, avoid: [String]) {
+        self.idea = idea
+        self.avoid = avoid
+    }
+}
+
+public struct PlanetNameCandidate: Codable, Sendable, Hashable {
+    public var name: String
+    /// Uma frase.
+    public var meaning: String
+    public var source: URL
+
+    public init(name: String, meaning: String, source: URL) {
+        self.name = name
+        self.meaning = meaning
+        self.source = source
+    }
+}
+
+/// A lista de partida de `AGENTS.md`, seção 3. Ponto de partida, não limite.
+public enum PlanetNames {
+    public struct Starter: Sendable, Hashable {
+        public let name: String
+        public let meaning: String
+    }
+
+    public static let starter: [Starter] = [
+        Starter(name: "Proxima", meaning: "O exoplaneta mais próximo de nós; sempre perto das suas conversas"),
+        Starter(name: "Kepler", meaning: "Kepler descreveu as leis das órbitas; põe ordem no movimento"),
+        Starter(name: "Galileo", meaning: "Galileu observou e descreveu com precisão"),
+        Starter(name: "Hypatia", meaning: "Estudiosa de Alexandria; sintetiza conhecimento"),
+        Starter(name: "Janssen", meaning: "Planeta de lava; vigia calor e carga"),
+        Starter(name: "Draugr", meaning: "Orbita um pulsar, estrela que emite sinais regulares"),
+        Starter(name: "Dimidium", meaning: "Primeiro planeta achado ao redor de uma estrela como o Sol"),
+        Starter(name: "Mercúrio", meaning: "O mensageiro dos deuses"),
+        Starter(name: "Saturno", meaning: "O planeta dos anéis: ciclos e recorrência"),
+    ]
+
+    /// Domínios aceitos como fonte de um nome pesquisado (`CONTRACTS.md`, seção 8).
+    public static let allowedDomains = [
+        "exoplanetarchive.ipac.caltech.edu", "exoplanet.eu", "iau.org", "nameexoworlds.iau.org", "wikipedia.org",
+    ]
+
+    /// A página é de um domínio aceito (ou de um subdomínio dele, como `pt.wikipedia.org`).
+    public static func isAllowedSource(_ url: URL) -> Bool {
+        guard url.scheme == "https" || url.scheme == "http", let host = url.host()?.lowercased() else { return false }
+        return allowedDomains.contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
+    /// A lista de partida sem os nomes em uso.
+    public static func available(excluding used: [String]) -> [Starter] {
+        let taken = Set(used.map(\.foldedForMatching))
+        return starter.filter { !taken.contains($0.name.foldedForMatching) }
+    }
+}

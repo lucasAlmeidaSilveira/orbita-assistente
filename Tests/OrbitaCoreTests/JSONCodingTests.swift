@@ -198,6 +198,7 @@ struct SampleManifestTests {
             #expect(AgentID(planet: manifest.planet) == manifest.id)
         }
         #expect(manifests.first { $0.id == AgentID("hypatia") }?.isEnabled == false)
+        #expect(manifests.allSatisfy { $0.isNative })
     }
 
     @Test("As trajetórias de exemplo apontam para agentes que existem")

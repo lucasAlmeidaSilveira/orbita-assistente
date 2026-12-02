@@ -29,6 +29,30 @@ public struct ManifestValidator: Sendable {
             issues.append(ManifestIssue(field: "id", message: "Já existe um agente com o id “\(manifest.id.rawValue)”."))
         }
 
+        // O manifesto do Lume não é criado pela interface nem pelo Lume.
+        if mode == .create, manifest.id == .lume {
+            issues.append(ManifestIssue(field: "id", message: "O id “lume” é do orquestrador."))
+        }
+
+        // Os limites de tamanho do schema `AgentManifestDraft`: a saída estruturada não os aplica.
+        let planetLength = manifest.planet.trimmingCharacters(in: .whitespacesAndNewlines).count
+        if planetLength < Self.limits.planet.lowerBound || planetLength > Self.limits.planet.upperBound {
+            issues.append(ManifestIssue(field: "planet", message: "O nome precisa ter de 2 a 24 caracteres."))
+        }
+        for (field, text, limit) in [
+            ("planetMeaning", manifest.planetMeaning, Self.limits.meaning),
+            ("role", manifest.role, Self.limits.role),
+            ("summary", manifest.summary, Self.limits.summary),
+        ] where text.count > limit {
+            issues.append(ManifestIssue(field: field, message: "Use no máximo \(limit) caracteres."))
+        }
+        if manifest.role.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            issues.append(ManifestIssue(field: "role", message: "Diga a função do agente."))
+        }
+        if manifest.rules.contains(where: { $0.text.count > Self.limits.rule }) {
+            issues.append(ManifestIssue(field: "rules", message: "Cada regra pode ter no máximo \(Self.limits.rule) caracteres."))
+        }
+
         let planet = Self.normalized(manifest.planet)
         if others.contains(where: { Self.normalized($0.planet) == planet }) {
             issues.append(ManifestIssue(field: "planet", message: "Já existe um agente chamado “\(manifest.planet)”."))
@@ -81,6 +105,9 @@ public struct ManifestValidator: Sendable {
 
         return issues
     }
+
+    /// Tamanhos do schema `AgentManifestDraft` (`CONTRACTS.md`, seção 2).
+    static let limits = (planet: 2...24, meaning: 160, role: 40, summary: 200, rule: 200)
 
     /// Comparação de nomes de planeta: sem acento e sem diferenciar maiúsculas.
     static func normalized(_ planet: String) -> String {

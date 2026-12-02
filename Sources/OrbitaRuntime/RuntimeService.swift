@@ -474,7 +474,7 @@ public actor RuntimeService {
         case .answerGap, .regeneratePrompt, .openInClaudeCode:
             return try await respondToPrompt(request)
 
-        case .lumeSend, .testOnHistory, .launch:
+        case .lumeSend, .lumeUpdateDraft, .testOnHistory, .launch:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
     }
@@ -484,6 +484,8 @@ public actor RuntimeService {
         var manifest = incoming
         let date = now()
         let current = agents.first { $0.id == manifest.id }
+        // Só a carga inicial marca um agente como nativo: nenhum pedido muda isso.
+        manifest.isNative = current?.isNative ?? false
         manifest.createdAt = current?.createdAt ?? date
         manifest.version = (current?.version ?? 0) + 1
         manifest.updatedAt = date

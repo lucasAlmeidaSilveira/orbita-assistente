@@ -91,6 +91,32 @@ struct ManifestValidatorTests {
         #expect(fields(Fixtures.manifest(trigger: .continuous(everySeconds: 10))) == [])
     }
 
+    @Test("Criar um agente com o id do Lume é recusado")
+    func lumeIDOnCreate() {
+        #expect(fields(Fixtures.manifest(id: "lume", planet: "Lume"), mode: .create) == ["id"])
+    }
+
+    @Test("Os tamanhos do schema do rascunho valem para todo manifesto")
+    func lengths() {
+        var manifest = Fixtures.manifest(planet: "P")
+        #expect(fields(manifest) == ["planet"])
+        manifest = Fixtures.manifest(planet: String(repeating: "a", count: 25))
+        #expect(fields(manifest) == ["planet"])
+        manifest = Fixtures.manifest(planet: String(repeating: "a", count: 24))
+        #expect(fields(manifest) == [])
+
+        manifest = Fixtures.manifest()
+        manifest.planetMeaning = String(repeating: "a", count: 161)
+        manifest.role = String(repeating: "a", count: 41)
+        manifest.summary = String(repeating: "a", count: 201)
+        manifest.rules = [Rule(kind: .create, text: String(repeating: "a", count: 201))]
+        #expect(fields(manifest) == ["planetMeaning", "role", "summary", "rules"])
+
+        manifest = Fixtures.manifest()
+        manifest.role = "  "
+        #expect(fields(manifest) == ["role"])
+    }
+
     @Test("Vários problemas voltam juntos")
     func multipleIssues() {
         let manifest = Fixtures.manifest(
