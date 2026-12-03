@@ -207,8 +207,9 @@ public struct OrbitLayout: Sendable, Equatable {
     /// Lado do texto de cada planeta sem um texto cruzar outro, uma esfera, o Lume ou o nome de um
     /// anel, nem sair da área. A primeira escolha é a de `labelSide` (a composição do design); se ela cruza, tenta o
     /// outro lado e depois embaixo e em cima, voltando atrás quando preciso. O selecionado fica
-    /// sempre embaixo da mira, de um lado ou do outro. Com planetas demais para caber, fica a
-    /// escolha com menos cruzamentos.
+    /// embaixo da mira, de um lado ou do outro; em cima só quando embaixo cobre uma esfera, o
+    /// Lume, o nome de um anel ou sai da área. Com planetas demais para caber, fica a escolha com
+    /// menos cruzamentos.
     /// - Parameter sizes: o tamanho medido de cada texto; sem medida, vale `labelEstimate`.
     public func labelSides(
         for positions: [AgentID: CGPoint], sizes: [AgentID: CGSize] = [:],
@@ -238,11 +239,13 @@ public struct OrbitLayout: Sendable, Equatable {
             let point = positions[id]!
             let isSelected = id == selected
             let sides: [LabelSide] = if isSelected {
-                labelSide(for: point, isSelected: true) == .belowTrailing ? [.belowTrailing, .belowLeading] : [.belowLeading, .belowTrailing]
+                labelSide(for: point, isSelected: true) == .belowTrailing
+                    ? [.belowTrailing, .belowLeading, .aboveTrailing, .aboveLeading]
+                    : [.belowLeading, .belowTrailing, .aboveLeading, .aboveTrailing]
             } else {
                 labelPreferences(for: point)
             }
-            return sides.map { side in
+            let options = sides.map { side in
                 let rect = labelRect(
                     side, at: point, isSelected: isSelected, isWaiting: waiting.contains(id),
                     size: sizes[id] ?? Self.labelEstimate
@@ -253,6 +256,12 @@ public struct OrbitLayout: Sendable, Equatable {
                 for (other, box) in boxes where other != id && box.overlaps(rect) { cost += 1 }
                 return Option(side: side, rect: rect, cost: cost)
             }
+            guard isSelected else { return options }
+            // Em cima da mira só quando embaixo já cruza sozinho: o que não cruza vem antes, na
+            // ordem do design.
+            return options.enumerated()
+                .sorted { ($0.element.cost, $0.offset) < ($1.element.cost, $1.offset) }
+                .map(\.element)
         }
 
         var chosen = [Int](repeating: 0, count: order.count)

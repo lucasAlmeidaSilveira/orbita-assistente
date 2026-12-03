@@ -4,15 +4,13 @@ Plano para `docs/phases/fase-5.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Etapas 1 a 9 feitas, mais as correções da revisão com o `spec-reviewer`: `ad613c0`, `35bca5d`, `7816825`, `946bfe1`, `2d453e3`, `20139d8`, `e698be7`, `4019bc6`, `fa2a0e8`, `05b95df`, `ad643f5`, `dbdea67`, `1cd66c3`, `68f7c20`, `699f15d`, `5f85616`, `b699062`, `46ce6d7`, `f82bb61` e o commit da linha curta. `Scripts/test.sh` passa com 492 testes. O teste manual (roteiro abaixo) ainda não foi feito.
+Etapas 1 a 9 feitas, mais as correções da revisão com o `spec-reviewer`: `ad613c0`, `35bca5d`, `7816825`, `946bfe1`, `2d453e3`, `20139d8`, `e698be7`, `4019bc6`, `fa2a0e8`, `05b95df`, `ad643f5`, `dbdea67`, `1cd66c3`, `68f7c20`, `699f15d`, `5f85616`, `b699062`, `46ce6d7`, `f82bb61`, `0ffe034` e o commit do texto do selecionado. `Scripts/test.sh` passa com 493 testes. O teste manual (roteiro abaixo) fica para o fim de todas as fases, como você decidiu.
 
 Decidido com você depois da revisão:
 - **Órbita cheia no Órbitas.** O texto inteiro (nome, função e estado) cabe sem cruzar até 7 numa órbita, com as outras como no design. Quando ele cruzaria, a linha de estado fica curta, só o estado ("● EM ÓRBITA"), uma órbita por vez, da mais cheia para a menos cheia, até nada cruzar (`OrbitLayout.planetLabels`). Cabem 8 ou mais numa órbita (até 9 na Comunicação, o anel menor) e 8 em cada uma ao mesmo tempo. A escolha não olha a seleção, para o texto não mudar a cada clique. O nome dos anéis entrou no que o texto de um planeta não cobre.
 - **`ARCHITECTURE.md` e `fase-7.md`**: o Janssen, o OpenAI e o provedor local saíram da fase 5, e a fonte `claude-code` (fase 7) é a primeira de métricas. Só as minhas linhas foram para o commit; as suas da fase 8 seguem sem commit.
 - **Condição × duplicata do Kepler.** O contrato manda apagar a tarefa quando o organizador em `act` devolve `ignored`, e a condição pede `ignored` quando não vale: com "Só tarefas com prazo", toda tarefa sem prazo da Proxima sumia. Com condição ligada na trajetória de chegada, nada é apagado, e uma duplicata que chegue por ali fica na lista.
-
-Esperando você:
-- **Texto do planeta selecionado numa órbita cheia.** Ele fica sempre embaixo da mira, como no design, e a partir de 5 planetas numa órbita pode cobrir a esfera do vizinho ou o Lume (`Scripts/run.sh -- --demo=cheio --size=1180x800`: o Proxima cai sobre o Halley). Deixar ir para cima da mira quando embaixo cruza resolve, mas muda a regra do design.
+- **Texto do planeta selecionado.** Fica embaixo da mira, como no design, e sobe para cima dela só quando embaixo cobre uma esfera, o Lume, o nome de um anel ou sai da área (com a janela de 1180×800 e `--demo=cheio`, o do Proxima caía sobre o Halley). Nos céus cheios do teste (5 a 8 numa órbita, cada planeta selecionado por vez), os cruzamentos caem de 55 para 38. O que sobra é o texto de um vizinho sobre a mira, ou um planeta da Comunicação colado no Lume, sem lado livre.
 
 Onde a implementação saiu diferente do plano:
 - Os ângulos acima de cinco por órbita (etapa 4) já se espalhavam por igual; o que faltava era o texto não cruzar. Entrou na etapa 9: `OrbitLayout.labelSides` mede o texto com as fontes do design (`PlanetLabelMetrics`) e procura o lado (o da regra de antes primeiro, depois o outro lado, embaixo e em cima, que é novo). Sem cruzamento, a composição do design fica igual.

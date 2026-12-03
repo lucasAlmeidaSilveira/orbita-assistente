@@ -207,6 +207,47 @@ struct OrbitLayoutTests {
         }
     }
 
+    /// O que o texto do selecionado cruza sozinho, sem contar os outros textos: esfera, Lume,
+    /// nome de anel ou a borda.
+    private func ownCrossings(_ side: OrbitLayout.LabelSide, of id: AgentID, _ positions: [AgentID: CGPoint], size: CGSize) -> Int {
+        let rect = layout.labelRect(side, at: positions[id]!, isSelected: true, size: size)
+        func hits(_ box: CGRect) -> Bool {
+            let cross = rect.intersection(box)
+            return !cross.isNull && cross.width > 0 && cross.height > 0
+        }
+        var count = CGRect(origin: .zero, size: layout.size).contains(rect) ? 0 : 1
+        if hits(layout.lumeBox) { count += 1 }
+        count += layout.ringLabelBoxes.filter(hits).count
+        count += positions.filter { $0.key != id && hits(layout.planetBox(at: $0.value)) }.count
+        return count
+    }
+
+    @Test("Selecionado numa órbita cheia: se embaixo da mira o texto cruza sozinho e em cima não, ele sobe", arguments: Orbit.allCases)
+    func selectedInCrowd(orbit: Orbit) {
+        let sides: [OrbitLayout.LabelSide] = [.belowTrailing, .belowLeading, .aboveTrailing, .aboveLeading]
+        var moved = 0
+        for count in 5...8 {
+            var counts = designCounts
+            counts[orbit] = count
+            let positions = sky(counts)
+            for id in positions.keys {
+                let labels = planetLabels(positions, selected: id)
+                let size = drawnSizes(positions, labels)[id]!
+                let best = sides.map { ownCrossings($0, of: id, positions, size: size) }.min()!
+                let chosen = try! #require(labels.sides[id])
+                #expect(ownCrossings(chosen, of: id, positions, size: size) == best, "\(count) em \(orbit.rawValue), \(id): \(chosen)")
+                if chosen == .aboveTrailing || chosen == .aboveLeading { moved += 1 }
+            }
+        }
+        #expect(moved > 0, "nenhum selecionado subiu em \(orbit.rawValue)")
+        // Com 5 na Comunicação, embaixo da mira o texto da comunicacao-0 cobria a esfera da comunicacao-4.
+        var counts = designCounts
+        counts[.comunicacao] = 5
+        let selected = AgentID("comunicacao-0")
+        let side = planetLabels(sky(counts), selected: selected).sides[selected]
+        #expect(side == .aboveTrailing || side == .aboveLeading)
+    }
+
     @Test("Selecionar um planeta não muda quais órbitas ficam com a linha curta")
     func compactIgnoresSelection() {
         var counts = designCounts
