@@ -6,7 +6,21 @@ import OrbitaDesign
 /// O céu é um `Canvas` parado; planetas e controles são Views de verdade por cima.
 struct OrbitsView: View {
     let model: SystemModel
+    /// O foco do teclado no Sistema: o céu é a parada do grafo.
+    let focus: FocusState<SystemFocus?>.Binding
     var onLume: (String) -> Void = { _ in }
+
+    /// Setas mudam a seleção, Enter leva ao inspetor, Espaço pausa ou retoma (fase 6, decisão 6).
+    private var keys: GraphKeyActions {
+        GraphKeyActions(
+            move: { model.move(toward: $0) },
+            open: {
+                // Sem planeta selecionado não há inspetor: o primeiro Enter escolhe um.
+                if model.selectedAgent == nil { model.move(toward: .right) } else { focus.wrappedValue = .inspector }
+            },
+            toggle: { Task { await model.toggleSelected() } }
+        )
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -26,7 +40,10 @@ struct OrbitsView: View {
             )
 
             ZStack(alignment: .topLeading) {
+                // As teclas ficam nesta camada, e não na tela inteira: assim o que se digita na
+                // barra do Lume não vira comando do grafo.
                 OrbitSky(layout: layout, links: sourceLinks(layout, positions))
+                    .graphKeyboard(focus, keys)
 
                 ForEach(beams(layout, positions)) { beam in
                     Beam(start: beam.start, end: beam.end, control: beam.control, isFlowing: beam.isFlowing, isNew: beam.isNew)
@@ -67,11 +84,16 @@ struct OrbitsView: View {
 
     @ViewBuilder
     private func chrome(_ layout: OrbitLayout) -> some View {
-        Legend()
-            .padding(.leading, Tokens.Space.s24)
-            .padding(.top, Tokens.Space.s18)
+        VStack(alignment: .leading, spacing: Tokens.Space.s10) {
+            Legend()
+            // Só com o foco no grafo: é o indicador de foco dele, em texto.
+            if focus.wrappedValue == .graph { KeyboardHint(keys: KeyboardHint.orbits) }
+        }
+        .padding(.leading, Tokens.Space.s24)
+        .padding(.top, Tokens.Space.s18)
 
         ModePicker(model: model)
+            .focused(focus, equals: .mode)
         .padding(.trailing, Tokens.Space.s24)
         .padding(.top, Tokens.Space.s12)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -94,7 +116,7 @@ struct OrbitsView: View {
         }
 
         HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
-            CommandBar(isEnabled: model.connection == .connected, submit: onLume)
+            CommandBar(isEnabled: model.connection == .connected, focus: focus, submit: onLume)
             if let approval = model.snapshot.pendingApprovals.first {
                 ApprovalCard(
                     approval: approval,
@@ -224,7 +246,7 @@ private struct PlanetNode: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected) + (isNew ? ", novo" : ""))
+        .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected, isNew: isNew))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(manifest.summary)
     }
@@ -405,6 +427,8 @@ struct ConnectionBanner: View {
 /// Barra de comando do Lume: o que você digitar abre Lançar com essa primeira mensagem.
 struct CommandBar: View {
     var isEnabled: Bool
+    /// O foco do Sistema: a barra é a parada `.lume`.
+    let focus: FocusState<SystemFocus?>.Binding
     var submit: (String) -> Void
     @State private var text = ""
 
@@ -418,6 +442,7 @@ struct CommandBar: View {
             .textFieldStyle(.plain)
             .font(Tokens.Fonts.bodyLarge)
             .lineLimit(1)
+            .focused(focus, equals: .lume)
             .onSubmit {
                 let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !message.isEmpty else { return }
@@ -505,19 +530,19 @@ struct OrbitsView_Previews: PreviewProvider {
     }
 
     static var previews: some View {
-        OrbitsView(model: model())
+        SystemFocusHost { OrbitsView(model: model(), focus: $0) }
             .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
             .previewDisplayName("Órbitas · Proxima selecionado")
-        OrbitsView(model: model(select: "hypatia"))
+        SystemFocusHost { OrbitsView(model: model(select: "hypatia"), focus: $0) }
             .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
             .previewDisplayName("Órbitas · eclipse selecionado")
-        OrbitsView(model: model(.crowded))
+        SystemFocusHost { OrbitsView(model: model(.crowded), focus: $0) }
             .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
             .previewDisplayName("Órbitas · Projetos cheio, linha de estado curta")
-        OrbitsView(model: model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])))
+        SystemFocusHost { OrbitsView(model: model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])), focus: $0) }
             .frame(width: 700, height: 748)
             .previewDisplayName("Órbitas · sem agentes, janela mínima")
-        OrbitsView(model: model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."))
+        SystemFocusHost { OrbitsView(model: model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."), focus: $0) }
             .frame(width: 700, height: 748)
             .previewDisplayName("Órbitas · Helper indisponível")
         VStack(spacing: Tokens.Space.s12) {

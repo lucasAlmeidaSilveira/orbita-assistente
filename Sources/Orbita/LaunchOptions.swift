@@ -26,7 +26,10 @@ import OrbitaCore
 ///     Orbita --screen=painel             abre o painel de comando (o do ⌥Espaço) e captura o painel
 ///     Orbita --screen=comandos           abre o ⌘K dentro da janela
 ///     Orbita --type=<texto>              digita no campo que tem o foco (painel, ⌘K), tecla por tecla
-///     Orbita --key=<tecla>               depois de digitar: down, up, enter, esc ou cmd-k; pode repetir
+///     Orbita --key=<tecla>               depois de digitar: down, up, left, right, enter, esc, space, tab,
+///                                        delete, cmd-k, cmd-z ou uma letra (l, t); pode repetir
+///     Orbita --tab-tour=<n>              depois das teclas, aperta Tab n vezes e diz no stderr onde o foco
+///                                        parou a cada uma: é como se confere a ordem do Tab de uma tela
 ///     Orbita --atalho                    registra o ⌥Espaço mesmo numa captura (que por padrão não o toma),
 ///                                        para ver no painel da barra se o sistema aceitou o registro
 ///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar; pode repetir:
@@ -72,6 +75,8 @@ struct LaunchOptions: Sendable {
     var typed: String?
     /// `--key=<tecla>`: teclas depois do texto, na ordem.
     var keys: [String] = []
+    /// `--tab-tour=<n>`: depois das teclas, aperta Tab n vezes e diz onde o foco parou a cada uma.
+    var tabTour = 0
     /// `--atalho`: registra o ⌥Espaço mesmo com `--snapshot`.
     var forcesHotKey = false
 
@@ -111,6 +116,7 @@ struct LaunchOptions: Sendable {
             case ("--screen", "comandos"?): showsPalette = true
             case ("--type", let text?): typed = text
             case ("--key", let name?): keys.append(name)
+            case ("--tab-tour", let count?): tabTour = Int(count) ?? 0
             case ("--window", "fechada"?): startsClosed = true
             case ("--lume", let text?): lume.append(text)
             case ("--screen", let name?) where name.hasPrefix("config:"):
@@ -203,9 +209,10 @@ enum SnapshotRunner {
             // Um clique que muda o sistema é esperado; os outros só mudam a tela.
             await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { model.snapshot != before }
         }
-        if options.typed != nil || !options.keys.isEmpty {
+        if options.typed != nil || !options.keys.isEmpty || options.tabTour > 0 {
             // O campo ganha o foco e as tarefas abertas chegam logo depois de o painel abrir.
             try? await Task.sleep(for: .milliseconds(600))
+            reportFocus("antes das teclas", in: target)
             for character in options.typed ?? "" {
                 key(String(character), code: 0, in: target)
             }
@@ -216,11 +223,24 @@ enum SnapshotRunner {
                 case "up": key("\u{F700}", code: 126, in: target)
                 case "enter": key("\r", code: 36, in: target)
                 case "esc": key("\u{1B}", code: 53, in: target)
+                case "left": key("\u{F702}", code: 123, in: target)
+                case "right": key("\u{F703}", code: 124, in: target)
+                case "space": key(" ", code: 49, in: target)
+                case "tab": key("\t", code: 48, in: target)
+                case "delete": key("\u{7F}", code: 51, in: target)
                 case "cmd-k": shortcut("k", code: 40, in: target)
+                case "cmd-z": shortcut("z", code: 6, in: target)
+                case let letter where letter.count == 1: key(letter, code: 0, in: target)
                 default: FileHandle.standardError.write(Data("tecla desconhecida: \(name)\n".utf8))
                 }
             }
             try? await Task.sleep(for: .milliseconds(400))
+            reportFocus("depois das teclas", in: target)
+            for step in 0..<options.tabTour {
+                key("\t", code: 48, in: target)
+                try? await Task.sleep(for: .milliseconds(120))
+                reportFocus("no Tab \(step + 1)", in: target)
+            }
         }
         if options.showsCommandPanel {
             FileHandle.standardError.write(Data("painel de comando \(commandPanel.isVisible ? "aberto" : "fechado")\n".utf8))
@@ -261,6 +281,19 @@ enum SnapshotRunner {
             return panel != nil
         }
         return panel
+    }
+
+    /// Diz no stderr quem tem o foco do teclado na janela: é como a captura confere a ordem do Tab.
+    private static func reportFocus(_ moment: String, in window: NSWindow?) {
+        guard let window else { return }
+        let responder = window.firstResponder
+        var text = responder.map { String(describing: type(of: $0)) } ?? "ninguém"
+        if let view = responder as? NSView {
+            let frame = view.convert(view.bounds, to: nil)
+            // Em pontos da janela, com a origem em cima, como os cliques de --click.
+            text += " em x=\(Int(frame.minX)) y=\(Int(window.frame.height - frame.maxY)) \(Int(frame.width))×\(Int(frame.height))"
+        }
+        FileHandle.standardError.write(Data("foco \(moment): \(text)\n".utf8))
     }
 
     /// Entrega uma tecla à janela, como se viesse do teclado: vai para quem tem o foco nela.

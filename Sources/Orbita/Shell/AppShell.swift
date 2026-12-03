@@ -353,7 +353,7 @@ struct Sidebar: View {
             }
 
             VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-                HUDLabel("Órbitas")
+                HUDLabel("Órbitas").accessibilityAddTraits(.isHeader)
                 ForEach(Orbit.allCases, id: \.self) { orbit in
                     HStack(spacing: Tokens.Space.s8) {
                         Circle().fill(orbit.color).frame(width: Tokens.Size.dot, height: Tokens.Size.dot)

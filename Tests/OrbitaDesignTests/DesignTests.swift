@@ -354,6 +354,24 @@ struct AgentPresentationTests {
         #expect(proxima.spokenLabel(.waitingForYou) == "Proxima, escuta WhatsApp, aguardando você")
     }
 
+    @Test("Rótulo falado dos estados da fase 6: orçamento esgotado, falhando e novo")
+    func spokenLabelOfNewStates() {
+        let proxima = manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao)
+        #expect(proxima.spokenLabel(.budgetExceeded) == "Proxima, escuta WhatsApp, orçamento esgotado, volta à meia-noite")
+        #expect(proxima.spokenLabel(.failing("sem chave")) == "Proxima, escuta WhatsApp, falhando: sem chave")
+        #expect(proxima.spokenLabel(.orbiting, isNew: true) == "Proxima, escuta WhatsApp, em órbita, novo")
+        #expect(proxima.spokenLabel(.orbiting, isSelected: true, isNew: true) == "Proxima, escuta WhatsApp, em órbita, novo, selecionado")
+    }
+
+    @Test("Nenhum rótulo falado leva os símbolos da tela", arguments: [
+        AgentStatus.orbiting, .waitingForYou, .eclipse, .failing("sem chave"), .budgetExceeded,
+    ])
+    func spokenLabelHasNoSymbols(status: AgentStatus) {
+        let spoken = manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao).spokenLabel(status, isNew: true)
+        #expect(!spoken.contains(status.symbol))
+        #expect(spoken.rangeOfCharacter(from: CharacterSet(charactersIn: "●◐○◌✕·")) == nil)
+    }
+
     @Test("Gatilhos viram texto curto", arguments: [
         (Trigger.event(.message), "Nova mensagem"), (.event(.task), "Nova tarefa"),
         (.schedule(cron: "0 18 * * 5"), "Sexta 18:00"), (.schedule(cron: "30 8 * * *"), "Todo dia 08:30"),
@@ -398,9 +416,17 @@ struct FontRegistryTests {
     }
 }
 
+/// Um de cada caso de `SkyAnimation`: toda animação em ciclo do app passa pelos testes de parar.
 private let allSkyAnimations: [SkyAnimation] = [
     .reticle, .corona, .flare(scale: 1),
     .beam(start: CGPoint(x: 10, y: 10), end: CGPoint(x: 180, y: 90), control: CGPoint(x: 60, y: 140)),
+    .disk,
+    .flowBeam(
+        FlowGraphLayout.Curve(
+            start: CGPoint(x: 10, y: 10), control1: CGPoint(x: 80, y: 10), control2: CGPoint(x: 110, y: 90), end: CGPoint(x: 180, y: 90)
+        ),
+        color: Tokens.Colors.accent, isSelected: false
+    ),
 ]
 
 @MainActor
@@ -553,5 +579,77 @@ struct PromptEditorTests {
         #expect(GapCard(gaps: [open, done]) { _, _ in }.title == "LACUNAS · 1 DE 2 RESOLVIDA")
         #expect(GapCard(gaps: [done, done]) { _, _ in }.title == "LACUNAS · 2 DE 2 RESOLVIDAS")
         #expect(GapCard(gaps: [open]) { _, _ in }.title == "LACUNAS · 0 DE 1 RESOLVIDAS")
+    }
+}
+
+@MainActor
+@Suite("Controle segmentado pelo teclado")
+struct SegmentedControlKeyboardTests {
+    private let options: [SegmentedControl<Int>.Option] = [.init(1, "Um"), .init(2, "Dois", isEnabled: false), .init(3, "Três"), .init(4, "Quatro")]
+
+    @Test("Sem cursor, o anel fica no segmento selecionado; com cursor, nele")
+    func marked() {
+        #expect(SegmentedControl<Int>.marked(cursor: nil, selection: 3) == 3)
+        #expect(SegmentedControl<Int>.marked(cursor: 4, selection: 3) == 4)
+    }
+
+    @Test("As setas andam um segmento, pulam o desligado e param nas pontas")
+    func step() {
+        #expect(SegmentedControl.step(from: 1, by: 1, in: options) == 3)
+        #expect(SegmentedControl.step(from: 3, by: -1, in: options) == 1)
+        #expect(SegmentedControl.step(from: 3, by: 1, in: options) == 4)
+        #expect(SegmentedControl.step(from: 4, by: 1, in: options) == 4)
+        #expect(SegmentedControl.step(from: 1, by: -1, in: options) == 1)
+    }
+
+    @Test("Com o anel num segmento que foi desligado, a seta vai para o primeiro ligado")
+    func stepFromDisabled() {
+        #expect(SegmentedControl.step(from: 2, by: 1, in: options) == 1)
+    }
+}
+
+/// Regra do projeto: animação em ciclo só em camada do Core Animation, e toda animação do SwiftUI
+/// consulta o Reduzir Movimento. Este teste lê o código-fonte para a regra não depender de revisão.
+@Suite("Reduzir Movimento, pelo código-fonte")
+struct ReduceMotionSourceTests {
+    private static let sources = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources")
+
+    private static func swiftFiles() throws -> [(name: String, text: String)] {
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        return try files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map {
+            (name: $0.lastPathComponent, text: try String(contentsOf: $0, encoding: .utf8))
+        }
+    }
+
+    /// O código sem os comentários: a regra é citada em comentários de quem a segue.
+    private static func code(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
+            .joined(separator: "\n")
+    }
+
+    @Test("Nenhuma tela usa animação em ciclo do SwiftUI")
+    func noCyclicSwiftUIAnimation() throws {
+        let files = try Self.swiftFiles()
+        #expect(files.count > 40)
+        for file in files {
+            let code = Self.code(file.text)
+            #expect(!code.contains("repeatForever"), "\(file.name) usa repeatForever")
+            #expect(!code.contains("TimelineView(.animation"), "\(file.name) usa TimelineView(.animation)")
+        }
+    }
+
+    @Test("Todo arquivo que anima pelo SwiftUI consulta o Reduzir Movimento")
+    func everySwiftUIAnimationChecksReduceMotion() throws {
+        let animated = try Self.swiftFiles().filter {
+            let code = Self.code($0.text)
+            return code.contains("withAnimation") || code.contains(".animation(")
+        }
+        #expect(!animated.isEmpty)
+        for file in animated {
+            #expect(file.text.contains("accessibilityReduceMotion"), "\(file.name) anima sem consultar accessibilityReduceMotion")
+        }
     }
 }

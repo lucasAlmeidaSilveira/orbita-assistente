@@ -7,12 +7,61 @@ import OrbitaDesign
 /// com tudo multiplicado pelo zoom (as linhas ficam nítidas em qualquer escala).
 struct FlowView: View {
     let model: FlowModel
+    /// O foco do teclado no Sistema: a área dos cartões é a parada do grafo.
+    let focus: FocusState<SystemFocus?>.Binding
     var onLume: (String) -> Void = { _ in }
+
+    /// Setas andam pelos cartões, Enter leva ao inspetor, Espaço pausa ou retoma, L abre
+    /// "Ligar a…", T passa pelas trajetórias do cartão e ⌫ remove a selecionada (fase 6, decisão 6).
+    /// Com o "Ligar a…" aberto, ↑ ↓ escolhem o destino, Enter liga e Esc fecha.
+    private var keys: GraphKeyActions {
+        GraphKeyActions(
+            move: { direction in
+                if model.linking == nil {
+                    model.move(toward: direction)
+                } else if direction == .up || direction == .down {
+                    model.moveLinking(direction == .down ? 1 : -1)
+                }
+            },
+            open: {
+                if model.linking != nil {
+                    Task { await model.confirmLinking() }
+                } else if model.selected == nil, system.selectedAgent == nil {
+                    // Sem nada selecionado não há inspetor: o primeiro Enter escolhe um cartão.
+                    model.move(toward: .right)
+                } else {
+                    focus.wrappedValue = .inspector
+                }
+            },
+            toggle: {
+                if model.linking == nil { Task { await model.toggleSelected() } }
+            },
+            letter: { letter in
+                switch letter {
+                case "l": model.beginLinking()
+                case "t": model.cycleTrajectory()
+                default: return false
+                }
+                return true
+            },
+            delete: {
+                guard model.linking == nil, model.selectedTrajectory != nil else { return false }
+                Task { await model.removeSelected() }
+                return true
+            },
+            escape: {
+                guard model.linking != nil || model.refusal != nil || model.selectedTrajectory != nil else { return false }
+                model.cancelKeyboard()
+                return true
+            }
+        )
+    }
 
     /// Cartão sendo arrastado e onde ele estava quando o arraste começou.
     @State private var moving: (id: AgentID, start: CGPoint)?
 
     private static let space = "fluxo"
+    private static func anchor(_ id: AgentID) -> String { "âncora:\(id.rawValue)" }
     /// Barra de cima (12 + 32 + 12) e a área da barra do Lume embaixo (16 + 52 + 12).
     private static let toolbarArea: CGFloat = Tokens.Space.s12 * 2 + Tokens.Size.buttonBar
     private static let commandArea: CGFloat = Tokens.Space.s16 + Tokens.Size.commandBar + Tokens.Space.s12
@@ -24,19 +73,28 @@ struct FlowView: View {
         GeometryReader { proxy in
             let input = model.layoutInput(width: proxy.size.width / scale)
             ZStack(alignment: .top) {
-                ScrollView([.horizontal, .vertical]) {
-                    // Menor que a área, o conteúdo ficaria centrado: preso no canto de cima.
-                    Group {
-                        if let layout = model.layout { canvas(layout) }
+                ScrollViewReader { scroll in
+                    ScrollView([.horizontal, .vertical]) {
+                        // Menor que a área, o conteúdo ficaria centrado: preso no canto de cima.
+                        Group {
+                            if let layout = model.layout { canvas(layout) }
+                        }
+                        .frame(
+                            minWidth: proxy.size.width,
+                            minHeight: max(0, proxy.size.height - Self.toolbarArea - Self.commandArea),
+                            alignment: .topLeading
+                        )
                     }
-                    .frame(
-                        minWidth: proxy.size.width,
-                        minHeight: max(0, proxy.size.height - Self.toolbarArea - Self.commandArea),
-                        alignment: .topLeading
-                    )
+                    // O cartão escolhido pelo teclado pode estar fora da área visível: rola até ele.
+                    .onChange(of: system.selection) {
+                        if focus.wrappedValue == .graph, let id = system.selection { scroll.scrollTo(Self.anchor(id)) }
+                    }
                 }
                 .padding(.top, Self.toolbarArea)
                 .padding(.bottom, Self.commandArea)
+                // As teclas ficam na área dos cartões, e não na tela inteira: assim o que se
+                // digita na barra do Lume não vira comando do grafo.
+                .graphKeyboard(focus, keys)
 
                 toolbar
                 notices
@@ -54,6 +112,8 @@ struct FlowView: View {
     private func canvas(_ layout: FlowGraphLayout) -> some View {
         let s = scale
         let lit = model.connection.map { model.compatibleTargets(for: $0.origin) } ?? []
+        // No meio de um arraste a tela é refeita a cada movimento: aí as ações do VoiceOver esperam.
+        let offersLinks = moving == nil && model.connection == nil && system.connection == .connected
         return ZStack(alignment: .topLeading) {
             ForEach(layout.lanes, id: \.orbit) { lane in
                 FlowLaneBand(orbit: lane.orbit)
@@ -73,13 +133,27 @@ struct FlowView: View {
             }
 
             ForEach(layout.nodes) { node in
-                nodeView(node, layout)
+                nodeView(node, layout, offersLinks: offersLinks)
                     .scaleEffect(s)
                     .position(x: node.frame.midX * s, y: node.frame.midY * s)
             }
 
             ForEach(layout.nodes) { node in
                 ports(node, layout, lit: lit)
+            }
+
+            // Âncoras de rolagem: os cartões são postos por `position`, que ocupa a área inteira e
+            // não diz ao `ScrollView` onde cada um está. A âncora tem o tamanho do cartão e é
+            // levada ao lugar dele pelas guias de alinhamento (margem ou `offset` não servem: a
+            // primeira aumenta a área da âncora, o segundo não muda onde ela está para a rolagem).
+            ForEach(layout.cards, id: \.id) { card in
+                Color.clear
+                    .frame(width: card.frame.width * s, height: card.frame.height * s)
+                    .alignmentGuide(.leading) { _ in -card.frame.minX * s }
+                    .alignmentGuide(.top) { _ in -card.frame.minY * s }
+                    .id(Self.anchor(card.id))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
 
             ForEach(layout.edges.filter(\.showsLabel)) { edge in
@@ -94,7 +168,7 @@ struct FlowView: View {
                     .accessibilityHidden(true)
             }
 
-            hints(s)
+            hints(s, layout)
         }
         .frame(width: layout.size.width * s, height: layout.size.height * s, alignment: .topLeading)
         .coordinateSpace(name: Self.space)
@@ -107,10 +181,11 @@ struct FlowView: View {
     // MARK: Nós
 
     @ViewBuilder
-    private func nodeView(_ node: FlowGraphLayout.Node, _ layout: FlowGraphLayout) -> some View {
+    private func nodeView(_ node: FlowGraphLayout.Node, _ layout: FlowGraphLayout, offersLinks: Bool) -> some View {
         switch node.id {
         case .source(let source):
             FlowSourceNode(source: source)
+                .accessibilityActions { linkActions(.source(source), isOffered: offersLinks) }
         case .agent(let id):
             if let agent = model.agent(id) {
                 FlowAgentCard(
@@ -121,11 +196,24 @@ struct FlowView: View {
                 }
                 .help(agent.summary)
                 .simultaneousGesture(moveGesture(id, from: node.frame.origin))
+                .accessibilityActions { linkActions(.agent(id), isOffered: offersLinks) }
             }
         case .output(let output):
             // Parada (só agentes em eclipse a alimentam), fica sem número, como no design.
             let isActive = layout.edges.contains { $0.to == node.id && !$0.isPaused }
             FlowOutputNode(output: output, count: isActive ? model.count(of: output) : nil, isActive: isActive)
+        }
+    }
+
+    /// Uma ação por destino compatível ("Ligar a Kepler"): o caminho do VoiceOver para ligar sem arrastar.
+    @ViewBuilder
+    private func linkActions(_ origin: EmitterID, isOffered: Bool) -> some View {
+        if isOffered {
+            ForEach(model.linkTargets(for: origin)) { target in
+                Button("Ligar a \(target.planet)") {
+                    Task { await model.connectAndSelect(origin, to: target.id) }
+                }
+            }
         }
     }
 
@@ -280,8 +368,10 @@ struct FlowView: View {
     // MARK: Balões e avisos
 
     @ViewBuilder
-    private func hints(_ s: CGFloat) -> some View {
-        if let connection = model.connection, let hint = model.connectionHint {
+    private func hints(_ s: CGFloat, _ layout: FlowGraphLayout) -> some View {
+        if let linking = model.linking, let node = layout.node(.agent(linking.origin)) {
+            linkMenu(linking, beside: node, in: layout, s)
+        } else if let connection = model.connection, let hint = model.connectionHint {
             FlowDropHint(title: hint.title, detail: hint.detail)
                 .anchored(at: CGPoint(x: (connection.point.x + Tokens.Space.s24) * s, y: (connection.point.y - Tokens.Space.s32) * s), alignment: .bottomLeading)
                 .allowsHitTesting(false)
@@ -292,9 +382,37 @@ struct FlowView: View {
         }
     }
 
+    /// "Ligar a…" ao lado do cartão de origem: à direita dele, ou à esquerda quando falta espaço;
+    /// para baixo, ou para cima quando o cartão está na metade de baixo.
+    private func linkMenu(_ linking: FlowModel.Linking, beside node: FlowGraphLayout.Node, in layout: FlowGraphLayout, _ s: CGFloat) -> some View {
+        let opensLeft = node.frame.maxX + Tokens.Space.s12 + Tokens.Size.flowLinkMenu > layout.size.width
+        let opensUp = node.frame.midY > layout.size.height / 2
+        let targets = linking.targets.compactMap { id -> FlowLinkMenu.Target? in
+            guard let agent = model.agent(id) else { return nil }
+            return FlowLinkMenu.Target(
+                id: id, planet: agent.planet, orbit: agent.orbit, status: system.status(of: id),
+                carries: model.carriesText(from: linking.origin, to: id)
+            )
+        }
+        return FlowLinkMenu(
+            origin: model.agent(linking.origin)?.planet ?? linking.origin.rawValue,
+            targets: targets, selection: linking.target, hint: KeyboardHint.linking
+        ) { target in
+            Task { await model.confirmLinking(target) }
+        }
+        .anchored(
+            at: CGPoint(
+                x: (opensLeft ? node.frame.minX - Tokens.Space.s12 : node.frame.maxX + Tokens.Space.s12) * s,
+                y: (opensUp ? node.frame.maxY : node.frame.minY) * s
+            ),
+            alignment: opensUp ? (opensLeft ? .bottomTrailing : .bottomLeading) : (opensLeft ? .topTrailing : .topLeading)
+        )
+    }
+
     private var toolbar: some View {
         HStack(spacing: Tokens.Space.s10) {
             ModePicker(model: system)
+                .focused(focus, equals: .mode)
             FlowToolbarButton("Auto-organizar", systemImage: "rectangle.3.group") { model.autoArrange() }
                 .help("Volta os cartões para o lugar calculado")
             FlowToolbarButton("Mostrar em eclipse", isOn: model.showsEclipse) { model.showsEclipse.toggle() }
@@ -322,6 +440,14 @@ struct FlowView: View {
         .accessibilityHidden(true)
     }
 
+    private var undoShortcut: some View {
+        Button("") { Task { await model.undoRemoval() } }
+            .keyboardShortcut("z", modifiers: .command)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     private var notices: some View {
         Group {
@@ -329,6 +455,8 @@ struct FlowView: View {
                 UndoToast(name: offer.planet, detail: offer.detail) { Task { await system.undoLaunch() } }
             } else if model.removal != nil {
                 UndoToast(name: "Trajetória", detail: "removida") { Task { await model.undoRemoval() } }
+                    // ⌘Z desfaz enquanto o foco está no grafo; na barra do Lume, ⌘Z continua do texto.
+                    .background { if focus.wrappedValue == .graph { undoShortcut } }
             } else if case .unavailable(let reason) = system.connection {
                 ConnectionBanner(title: "Helper indisponível", detail: reason)
             } else if system.connection == .connected, system.agents.isEmpty {
@@ -342,15 +470,20 @@ struct FlowView: View {
     }
 
     private var bottomBar: some View {
-        HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
-            CommandBar(isEnabled: system.connection == .connected, submit: onLume)
-            if let approval = system.snapshot.pendingApprovals.first {
-                ApprovalCard(
-                    approval: approval,
-                    planet: model.agent(approval.agent)?.planet ?? approval.agent.rawValue,
-                    isBusy: system.busy.contains(approval.agent)
-                ) { approve in
-                    Task { await system.resolve(approval, approve: approve) }
+        VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+            if focus.wrappedValue == .graph {
+                KeyboardHint(keys: model.linking == nil ? KeyboardHint.flow : KeyboardHint.linking)
+            }
+            HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
+                CommandBar(isEnabled: system.connection == .connected, focus: focus, submit: onLume)
+                if let approval = system.snapshot.pendingApprovals.first {
+                    ApprovalCard(
+                        approval: approval,
+                        planet: model.agent(approval.agent)?.planet ?? approval.agent.rawValue,
+                        isBusy: system.busy.contains(approval.agent)
+                    ) { approve in
+                        Task { await system.resolve(approval, approve: approve) }
+                    }
                 }
             }
         }
@@ -374,6 +507,8 @@ private struct CurveHitShape: Shape {
 struct TrajectoryInspector: View {
     let model: FlowModel
     let trajectory: Trajectory
+    /// O Enter do grafo põe o foco em "Entrega", o primeiro controle que o teclado alcança.
+    let focus: FocusState<SystemFocus?>.Binding
 
     private var destination: AgentManifest? { model.agent(trajectory.to) }
 
@@ -402,18 +537,21 @@ struct TrajectoryInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             PayloadSection(kinds: trajectory.carries)
-            Group {
-                ConditionPicker(presets: presets, condition: trajectory.condition?.text) { text in
-                    Task { await model.setCondition(trajectory.id, text) }
-                }
-                .id(trajectory.id)
-                DeliveryPicker(isBatched: Binding(
-                    get: { isBatched },
-                    set: { value in Task { await model.setBatched(trajectory.id, value) } }
-                ))
+            ConditionPicker(presets: presets, condition: trajectory.condition?.text) { text in
+                Task { await model.setCondition(trajectory.id, text) }
             }
+            .id(trajectory.id)
             // A tela muda depois do ok: até lá, outra mudança sairia da lista velha.
             .disabled(model.isSending || model.system.connection != .connected)
+            DeliveryPicker(isBatched: Binding(
+                get: { isBatched },
+                set: { value in Task { await model.setBatched(trajectory.id, value) } }
+            )) { control in
+                control.focused(focus, equals: .inspector)
+            }
+            // Este não desliga durante o envio: desligado, perderia o foco do teclado de quem
+            // acabou de confirmar com Espaço. O modelo já recusa a segunda mudança até a primeira voltar.
+            .disabled(model.system.connection != .connected)
             ScrollView {
                 PassageList(passages: model.passages, pending: model.pendingLine(for: trajectory.id))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -436,6 +574,8 @@ struct TrajectoryInspector: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Inspetor da trajetória")
+        // Esc devolve o foco ao grafo.
+        .onExitCommand { focus.wrappedValue = .graph }
     }
 
     private func end(_ emitter: EmitterID) -> TrajectoryHeader.End {

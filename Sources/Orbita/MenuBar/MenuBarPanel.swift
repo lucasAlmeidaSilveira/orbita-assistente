@@ -119,7 +119,7 @@ struct MenuBarPanel: View {
                     Spacer(minLength: Tokens.Space.s8)
                     StateLabel(status: row.status, orbit: row.manifest.orbit)
                 }
-                .accessibilityLabel("\(row.manifest.planet), \(row.manifest.role), \(row.status.spokenLabel)")
+                .accessibilityLabel(row.manifest.spokenLabel(row.status))
             }
             if model.hiddenAgents > 0 {
                 MenuRow(help: "Abrir o Órbita") { open(.route(.sistema)) } label: {

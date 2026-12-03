@@ -451,7 +451,7 @@ private struct SendersPicker: View {
     var body: some View {
         let chosen = Set(model.senders(of: group.id) ?? [])
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
-            HUDLabel("Ouvir em \(group.name)")
+            HUDLabel("Ouvir em \(group.name)").accessibilityAddTraits(.isHeader)
             ChoiceChip("Tudo", isSelected: chosen.isEmpty, showsCheck: true) { model.setSenders(of: group.id, nil) }
             Text("Ou só estas pessoas:")
                 .font(Tokens.Fonts.caption)
@@ -620,7 +620,7 @@ private struct ProjectEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-            HUDLabel(isNew ? "Novo projeto" : "Editar projeto")
+            HUDLabel(isNew ? "Novo projeto" : "Editar projeto").accessibilityAddTraits(.isHeader)
             LabeledField(label: "Nome", text: $draft.name, prompt: "Ex.: Loja")
             LabeledField(label: "Sinais (separados por vírgula)", text: $signals, prompt: "pedido, orçamento, entrega")
             RepositoryFields(path: $path, stack: $stack)
@@ -732,7 +732,7 @@ private struct RulesSection: View {
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
 
             HStack(spacing: Tokens.Space.s16) {
-                HUDLabel("Sensibilidade")
+                HUDLabel("Sensibilidade").accessibilityAddTraits(.isHeader)
                 SegmentedControl(
                     "Sensibilidade", options: Sensitivity.allCases.map { .init($0, $0.displayName) },
                     selection: $model.sensitivity, fillsWidth: false
@@ -750,7 +750,7 @@ private struct RulesSection: View {
     private func column(_ title: String, kinds: [Rule.Kind], color: Color, text: Color) -> some View {
         let rules = kinds.flatMap { model.rules($0) }
         return VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel(title, color: color)
+            HUDLabel(title, color: color).accessibilityAddTraits(.isHeader)
             if rules.isEmpty {
                 Text("Nenhuma regra.")
                     .font(Tokens.Fonts.caption)

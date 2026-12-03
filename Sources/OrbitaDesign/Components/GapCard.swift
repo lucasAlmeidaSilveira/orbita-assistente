@@ -27,7 +27,7 @@ public struct GapCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
-            HUDLabel(title, color: Tokens.Colors.attention)
+            HUDLabel(title, color: Tokens.Colors.attention).accessibilityAddTraits(.isHeader)
             ForEach(Array(gaps.enumerated()), id: \.element.id) { index, gap in
                 if index > 0 {
                     Rectangle().fill(Tokens.Colors.gapMarkerBg).frame(height: Tokens.Stroke.hairline)

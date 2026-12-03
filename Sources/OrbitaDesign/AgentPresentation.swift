@@ -70,7 +70,7 @@ extension AgentStatus {
         case .waitingForYou: "aguardando você"
         case .eclipse: "em eclipse, pausado"
         case .failing(let reason): "falhando: \(reason)"
-        case .budgetExceeded: "orçamento esgotado"
+        case .budgetExceeded: "orçamento esgotado, volta à meia-noite"
         }
     }
 
@@ -175,10 +175,11 @@ extension AgentManifest {
         return "\(status.symbol) \(role.uppercased()) · \(detail)"
     }
 
-    /// Rótulo completo do VoiceOver: "Proxima, escuta WhatsApp, em órbita".
-    public func spokenLabel(_ status: AgentStatus, isSelected: Bool = false) -> String {
+    /// Rótulo completo do VoiceOver: "Proxima, escuta WhatsApp, em órbita". Com os estados da
+    /// fase 6: "…, orçamento esgotado, volta à meia-noite" e "…, em órbita, novo".
+    public func spokenLabel(_ status: AgentStatus, isSelected: Bool = false, isNew: Bool = false) -> String {
         let role = role.prefix(1).lowercased() + role.dropFirst()
-        return "\(planet), \(role), \(status.spokenLabel)" + (isSelected ? ", selecionado" : "")
+        return "\(planet), \(role), \(status.spokenLabel)" + (isNew ? ", novo" : "") + (isSelected ? ", selecionado" : "")
     }
 }
 

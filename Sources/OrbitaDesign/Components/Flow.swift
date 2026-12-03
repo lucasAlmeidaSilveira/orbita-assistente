@@ -330,6 +330,89 @@ public struct FlowDropHint: View {
     }
 }
 
+/// "Ligar a…": os destinos que aceitam uma ligação nova do cartão selecionado. Abre com L,
+/// ↑ ↓ escolhem, Enter liga, Esc fecha; o clique numa linha também liga.
+public struct FlowLinkMenu: View {
+    public struct Target: Identifiable, Equatable {
+        public let id: AgentID
+        public let planet: String
+        public let orbit: Orbit
+        public let status: AgentStatus
+        /// O que a ligação leva: "tarefa", "mensagem e tarefa".
+        public let carries: String
+
+        public init(id: AgentID, planet: String, orbit: Orbit, status: AgentStatus, carries: String) {
+            self.id = id
+            self.planet = planet
+            self.orbit = orbit
+            self.status = status
+            self.carries = carries
+        }
+    }
+
+    private let origin: String
+    private let targets: [Target]
+    private let selection: AgentID
+    private let hint: String
+    private let choose: (AgentID) -> Void
+
+    public init(origin: String, targets: [Target], selection: AgentID, hint: String, choose: @escaping (AgentID) -> Void) {
+        self.origin = origin
+        self.targets = targets
+        self.selection = selection
+        self.hint = hint
+        self.choose = choose
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HUDLabel("Ligar \(origin) a…")
+                .padding(.horizontal, Tokens.Space.s12)
+                .frame(height: Tokens.Size.flowLinkRow)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(targets) { target in
+                let isSelected = target.id == selection
+                Button {
+                    choose(target.id)
+                } label: {
+                    HStack(spacing: Tokens.Space.s10) {
+                        PlanetSphere(orbit: target.orbit, status: target.status.withoutFlare, size: Tokens.Size.menuBarSphere)
+                        Text(target.planet)
+                            .font(Tokens.Fonts.body)
+                            .foregroundStyle(Tokens.Colors.textPrimary)
+                        Text("leva \(target.carries)")
+                            .font(Tokens.Fonts.caption)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .lineLimit(1)
+                        Spacer(minLength: Tokens.Space.s8)
+                        if isSelected {
+                            Text("↵").font(Tokens.Fonts.hudLabel).foregroundStyle(Tokens.Colors.accent)
+                        }
+                    }
+                    .padding(.horizontal, Tokens.Space.s12)
+                    .frame(height: Tokens.Size.flowLinkRow)
+                    .background(isSelected ? Tokens.Colors.segmentActive : .clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Ligar \(origin) a \(target.planet), leva \(target.carries)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            HUDLabel(hint, tracking: Tokens.Tracking.planet)
+                .padding(.horizontal, Tokens.Space.s12)
+                .frame(height: Tokens.Size.flowLinkRow)
+                .accessibilityHidden(true)
+        }
+        .frame(width: Tokens.Size.flowLinkMenu, alignment: .leading)
+        .background(Tokens.Colors.hintBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.correctionBorder, lineWidth: Tokens.Stroke.hairline))
+        .shadow(color: .black.opacity(Tokens.Glow.toast.opacity), radius: Tokens.Glow.toast.radius, y: Tokens.Glow.toast.y)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Ligar \(origin) a outro agente")
+    }
+}
+
 // MARK: Barra do Fluxo
 
 /// Botão da barra do Fluxo ("Auto-organizar", "Mostrar em eclipse"). Com `isOn`, alterna.
@@ -434,7 +517,7 @@ public struct TrajectoryHeader: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
-            HUDLabel("Trajetória selecionada", color: Tokens.Colors.accent)
+            HUDLabel("Trajetória selecionada", color: Tokens.Colors.accent).accessibilityAddTraits(.isHeader)
             HStack(spacing: Tokens.Space.s10) {
                 end(origin)
                 DashedArrow()
@@ -499,7 +582,7 @@ public struct PayloadSection: View {
         let fields = ordered.flatMap(\.payloadFields).filter { seen.insert($0).inserted }
         let extras = ordered.compactMap(\.payloadExtra)
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel("Carga · o que viaja")
+            HUDLabel("Carga · o que viaja").accessibilityAddTraits(.isHeader)
             FlowLayout {
                 ForEach(fields, id: \.self) { PayloadChip($0) }
                 ForEach(extras, id: \.self) { PayloadChip($0, isExtra: true) }
@@ -549,7 +632,7 @@ public struct ConditionPicker: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel("Condição")
+            HUDLabel("Condição").accessibilityAddTraits(.isHeader)
             if isWriting { editor } else { menu }
         }
     }
@@ -634,18 +717,29 @@ extension AgentStatus {
 }
 
 /// "ENTREGA": imediata ou agrupada a cada 15 min.
-public struct DeliveryPicker: View {
+///
+/// `control` recebe o controle segmentado para quem precisa pôr algo direto nele (o foco do
+/// teclado só pega quando é aplicado no próprio controle, não no bloco com o título).
+public struct DeliveryPicker<Control: View>: View {
     @Binding private var isBatched: Bool
+    private let control: (SegmentedControl<Bool>) -> Control
 
-    public init(isBatched: Binding<Bool>) {
+    public init(isBatched: Binding<Bool>, @ViewBuilder control: @escaping (SegmentedControl<Bool>) -> Control) {
         self._isBatched = isBatched
+        self.control = control
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel("Entrega")
-            SegmentedControl("Entrega", options: [.init(false, "Imediata"), .init(true, "Agrupar a cada 15 min")], selection: $isBatched)
+            HUDLabel("Entrega").accessibilityAddTraits(.isHeader)
+            control(SegmentedControl("Entrega", options: [.init(false, "Imediata"), .init(true, "Agrupar a cada 15 min")], selection: $isBatched))
         }
+    }
+}
+
+extension DeliveryPicker where Control == SegmentedControl<Bool> {
+    public init(isBatched: Binding<Bool>) {
+        self.init(isBatched: isBatched) { $0 }
     }
 }
 
@@ -663,7 +757,7 @@ public struct PassageList: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel("Passou por aqui hoje")
+            HUDLabel("Passou por aqui hoje").accessibilityAddTraits(.isHeader)
             if let pending {
                 Text(pending)
                     .font(Tokens.Fonts.caption)
@@ -753,6 +847,14 @@ struct FlowComponents_Previews: PreviewProvider {
                 .frame(width: 240, height: 100)
                 FlowDropHint(title: "Solte numa entrada para conectar", detail: "Kepler aceita: tarefa")
                 FlowDropHint(title: "Não dá para ligar", detail: "Kepler produz tarefa; Proxima só recebe mensagem.", isRefusal: true)
+                FlowLinkMenu(
+                    origin: "Draugr",
+                    targets: [
+                        .init(id: AgentID("galileo"), planet: "Galileo", orbit: .projetos, status: .orbiting, carries: "tarefa"),
+                        .init(id: AgentID("vega"), planet: "Vega", orbit: .maquina, status: .eclipse, carries: "alerta e tarefa"),
+                    ],
+                    selection: AgentID("galileo"), hint: "↑ ↓ escolher · ↵ ligar · esc fechar"
+                ) { _ in }
                 HStack {
                     FlowToolbarButton("Auto-organizar", systemImage: "rectangle.3.group") {}
                     FlowToolbarButton("Mostrar em eclipse", isOn: true) {}

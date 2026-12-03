@@ -270,6 +270,11 @@ public enum Tokens {
         public static let commandPalette: CGFloat = 640
         public static let commandRow: CGFloat = 40
         public static let commandFooter: CGFloat = 32
+        /// Linha "TECLADO · …" que aparece com o foco no grafo.
+        public static let keyboardHint: CGFloat = 24
+        /// "Ligar a…" do Fluxo, aberto pelo teclado.
+        public static let flowLinkMenu: CGFloat = 264
+        public static let flowLinkRow: CGFloat = 34
         /// Coluna do assunto de cada linha ("IR PARA", "AGENTE").
         public static let commandKind: CGFloat = 60
         /// Distância do ⌘K até o topo da janela.
@@ -404,6 +409,8 @@ public enum Tokens {
         public static let sourceDash: [CGFloat] = [2, 4]
         public static let cardDash: [CGFloat] = [4, 3]
         public static let checkbox: CGFloat = 1.5
+        /// Anel de foco do teclado nos controles próprios (controle segmentado).
+        public static let focus: CGFloat = 1.5
         /// Anel do passo atual do andamento.
         public static let stepCurrent: CGFloat = 2
 

@@ -133,6 +133,10 @@ public struct PromptField: View {
 }
 
 /// Controle segmentado do design: trilho escuro, segmento ativo mais claro.
+///
+/// Pelo teclado é uma parada só de foco, e não depende de "Navegação por teclado" nos Ajustes
+/// do macOS: ← → andam com o anel de foco pelos segmentos, Espaço ou Enter escolhem o que está
+/// sob o anel. A seta não muda o valor sozinha: autonomia e entrega não mudam por engano.
 public struct SegmentedControl<Value: Hashable>: View {
     public struct Option: Identifiable {
         public let value: Value
@@ -151,6 +155,11 @@ public struct SegmentedControl<Value: Hashable>: View {
     @Binding private var selection: Value
     private let fillsWidth: Bool
     private let label: String
+
+    @Environment(\.isEnabled) private var isEnabled
+    @FocusState private var isFocused: Bool
+    /// O segmento sob o anel de foco; `nil` é o selecionado.
+    @State private var cursor: Value?
 
     /// - Parameter fillsWidth: segmentos de largura igual ocupando o espaço (inspetor) ou compactos (barra).
     public init(_ label: String, options: [Option], selection: Binding<Value>, fillsWidth: Bool = true) {
@@ -184,6 +193,15 @@ public struct SegmentedControl<Value: Hashable>: View {
                 .buttonStyle(.plain)
                 .disabled(!option.isEnabled)
                 .opacity(option.isEnabled ? 1 : Tokens.Opacity.disabled)
+                // O foco é do controle inteiro: os segmentos não são paradas à parte.
+                .focusable(false)
+                .overlay {
+                    if isFocused, option.value == Self.marked(cursor: cursor, selection: selection) {
+                        RoundedRectangle(cornerRadius: Tokens.Radius.small)
+                            .strokeBorder(Tokens.Colors.accent, lineWidth: Tokens.Stroke.focus)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
@@ -194,6 +212,29 @@ public struct SegmentedControl<Value: Hashable>: View {
         .fixedSize(horizontal: !fillsWidth, vertical: false)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
+        // As teclas vêm depois do `focusable`: só quem está por fora dele as recebe.
+        .focusable(isEnabled, interactions: .edit)
+        .focused($isFocused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+            cursor = Self.step(from: Self.marked(cursor: cursor, selection: selection), by: press.key == .rightArrow ? 1 : -1, in: options)
+            return .handled
+        }
+        .onKeyPress(keys: [.space, .return]) { _ in
+            if let cursor, cursor != selection { selection = cursor }
+            cursor = nil
+            return .handled
+        }
+        .onChange(of: isFocused) { if !isFocused { cursor = nil } }
+    }
+
+    static func marked(cursor: Value?, selection: Value) -> Value { cursor ?? selection }
+
+    /// O segmento a `delta` passos do marcado, pulando os desligados; para nas pontas.
+    static func step(from marked: Value, by delta: Int, in options: [Option]) -> Value {
+        let enabled = options.filter(\.isEnabled).map(\.value)
+        guard let index = enabled.firstIndex(of: marked) else { return enabled.first ?? marked }
+        return enabled[min(max(index + delta, 0), enabled.count - 1)]
     }
 }
 

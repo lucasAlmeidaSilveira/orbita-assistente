@@ -411,7 +411,7 @@ private struct BudgetEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-            HUDLabel("Limites · \(owner)")
+            HUDLabel("Limites · \(owner)").accessibilityAddTraits(.isHeader)
             LabeledField(label: "Tokens por dia", text: $tokens, prompt: UsagePresentation.number(Budget().maxTokensPerDay))
             LabeledField(label: "Chamadas por minuto", text: $calls, prompt: UsagePresentation.number(Budget().maxCallsPerMinute))
             Text(problem ?? "Gastou os tokens do dia, para até a meia-noite. No limite por minuto, a chamada espera a vez e nada se perde.")

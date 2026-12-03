@@ -54,7 +54,7 @@ struct ProjectRepositorySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s14) {
-            HUDLabel("Configurar projeto \(project.name)")
+            HUDLabel("Configurar projeto \(project.name)").accessibilityAddTraits(.isHeader)
             Text("O Galileo lê o CLAUDE.md e a estrutura de pastas do repositório para escrever o prompt, e “Abrir no Claude Code” abre o Terminal nessa pasta.")
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textTertiary)

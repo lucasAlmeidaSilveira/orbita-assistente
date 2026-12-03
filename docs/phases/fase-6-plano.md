@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 a 6 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando e notifica pedidos e alertas urgentes. As etapas 7 a 10 estão por fazer.
+Etapas 1 a 7 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, e o grafo passou a ser usado pelo teclado. As etapas 8 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
@@ -14,7 +14,52 @@ Etapas 1 a 6 feitas: a passada de economia de tokens está completa, o app passo
 | 4. App residente e barra de menus | Feita: 579 testes passam |
 | 5. Painel ⌥Espaço e ⌘K | Feita: 596 testes passam |
 | 6. Notificações | Feita: 609 testes passam |
-| 7 a 10 | Por fazer |
+| 7. Acessibilidade | Feita: 648 testes passam |
+| 8 a 10 | Por fazer |
+
+O que a etapa 7 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- o Órbitas e o Fluxo são paradas de foco que valem com "Navegação por teclado" desligada nos Ajustes do macOS (é o padrão, e é como este Mac está). Setas escolhem, Enter leva ao inspetor, Espaço pausa ou retoma; no Fluxo, L abre "Ligar a…" e ⌫ remove a trajetória selecionada, com o Desfazer de sempre. Com o foco no grafo aparece uma linha com as teclas;
+- o VoiceOver lê os estados novos ("…, orçamento esgotado, volta à meia-noite", "…, em órbita, novo"); cada cartão e a fonte do Fluxo têm a ação "Ligar a <destino>"; 24 títulos de seção viraram cabeçalho; cada linha do log e cada tarefa é lida como uma frase, sem os símbolos da tela;
+- Reduzir Movimento: a rolagem da conversa do Lançar era a única animação que não o consultava. Um teste novo lê o código-fonte e falha se alguém usar `repeatForever` ou `TimelineView(.animation)`, ou animar pelo SwiftUI num arquivo que não consulta o Reduzir Movimento. Os testes de parar passaram a cobrir os seis tipos de animação em ciclo (faltavam o disco do Lançar e a linha do Fluxo);
+- **diferença 1, "↑ ↓ entre órbitas":** ↑ vai para a órbita de fora e ↓ para a de dentro, no planeta mais perto, e para no anel da ponta. ← → dão a volta na mesma órbita;
+- **diferença 2, "Enter abre o inspetor":** o inspetor já abre ao selecionar. O Enter leva o foco do teclado ao primeiro controle dele (Autonomia; Entrega quando uma trajetória está selecionada) e o Esc devolve ao grafo;
+- **diferença 3, a ordem do Tab** é barra do Lume → grafo → Órbitas | Fluxo → inspetor, e a janela abre com o foco na barra do Lume. O plano dizia grafo → inspetor → barra. Com o grafo em primeiro, quem abria o app e digitava deixava de falar com o Lume, e um Espaço pausava o agente selecionado;
+- **diferença 4:** Autonomia e Entrega não ficam mais desligados durante o pedido ao Helper. Desligado, o controle perdia o foco logo depois do Espaço. A segunda mudança antes de a primeira voltar continua recusada, pelo modelo de tela;
+- **acréscimo, tecla T:** percorre as trajetórias do cartão selecionado, primeiro as que saem. O plano tinha ⌫ para remover a trajetória selecionada, mas nenhuma tecla para selecioná-la;
+- **acréscimo, ⌘Z:** desfaz a remoção enquanto o aviso "Trajetória removida" está na tela. O botão Desfazer não entra no Tab sem a navegação do sistema;
+- **acréscimo:** o controle segmentado (Autonomia, Entrega, Órbitas | Fluxo, Sensibilidade, filtros) virou uma parada de foco: ← → movem o anel sem mudar o valor, Espaço ou Enter confirmam. Sem isso o Enter do grafo não teria onde pousar;
+- **acréscimo:** no Fluxo a área rola até o cartão escolhido pelo teclado quando ele está fora da vista; trocar de modo pelo seletor mantém o foco no seletor;
+- **consertos que o passeio de Tab achou:**
+  - em Tarefas, o editor de prompt prendia o teclado: cada Tab escrevia uma tabulação no prompt e o foco não saía mais. Agora o Tab passa adiante e ⌥Tab escreve a tabulação;
+  - com o ⌘K aberto, o Tab levava o foco para a tela de trás, e as teclas passavam a agir no grafo coberto. Agora fica no campo;
+  - o "Aplicar" do manifesto em JSON ganhou ⌘↩ (no editor o Tab escreve tabulação, que é o esperado num JSON; o Esc já cancelava);
+- **limite 1:** no Fluxo as setas andam pelos cartões dos agentes, não pela fonte. Ligar o WhatsApp a um agente sem mouse é pelo ⌘K ("Ligar WhatsApp a …") ou pela ação do VoiceOver;
+- **limite 2:** arrastar um cartão do Fluxo para outro lugar continua só com o mouse. É arrumação da tela, não muda o sistema;
+- para ver sem Helper: `.build/debug/Orbita --demo --screen=fluxo --key=tab --key=down --key=l --still --snapshot=<arquivo.png>` manda as teclas e captura; `--tab-tour=<n>` aperta Tab n vezes e diz onde o foco parou a cada uma.
+
+Roteiro do teclado, tela a tela. Conferi pelo modo de captura (teclas entregues à janela e a parada de foco lida a cada uma), com a "Navegação por teclado" do macOS desligada:
+
+| Tela | Onde o Tab para, em ordem | Teclas conferidas |
+| --- | --- | --- |
+| Sistema · Órbitas | barra do Lume → grafo → Órbitas \| Fluxo → Autonomia | setas (mesma órbita e entre órbitas), Enter e Esc, Espaço pausa, ← → e Espaço na Autonomia e no seletor |
+| Sistema · Fluxo | barra do Lume → grafo → Órbitas \| Fluxo → Autonomia ou Entrega | setas (com rolagem), L + Enter liga, L sem destino mostra o motivo, T, ⌫ e ⌘Z, Enter e Esc, ← → e Espaço na Entrega |
+| Tarefas | filtro → editor de prompt → "Outra resposta…" | o Tab sai do editor sem mudar o texto |
+| Configuração do agente | filtro de quem escutar → busca → campo de regra → os dois controles segmentados do fim | só a ordem |
+| Log de decisões | busca | só a ordem |
+| Modelos | campo da chave | só a ordem |
+| Lançar | campo da conversa | só a ordem |
+| Aguardando você | nenhuma parada | os pedidos se resolvem pelo ⌘K ("Aprovar …", "Recusar …") ou pela notificação |
+| ⌘K e painel ⌥Espaço | o campo (o Tab não sai) | ↑ ↓, Enter, Esc (etapa 5) |
+
+Nas telas de baixo da tabela o que existe além dos campos são botões, menus e interruptores comuns. No macOS eles só entram no Tab com "Navegação por teclado" ligada nos Ajustes; com ela desligada, o caminho é o ⌘K, que abre telas, agentes, tarefas e pedidos. Não criei paradas próprias para eles: seria divergir do padrão do sistema, e a decisão 6 só pedia o grafo.
+
+**O que não foi conferido na etapa 7:**
+
+- **as telas com "Navegação por teclado" ligada.** É o critério "todas as telas navegáveis só pelo teclado" para Tarefas, Log, Modelos, Aguardando você e Configuração: com ela ligada, todo botão deveria entrar no Tab, porque são controles comuns do sistema. Ligar isso muda um ajuste do seu Mac inteiro, então não mexi; tentei ligar só para o processo de teste (argumento de linha de comando e pasta pessoal falsa) e o macOS ignorou. Vai no roteiro manual;
+- **o VoiceOver de verdade.** Os rótulos, as ações e os cabeçalhos estão no código e nos testes, mas não ouvi o VoiceOver ler nenhuma tela. Vai no roteiro manual;
+- **o Reduzir Movimento ligado no sistema.** Os testes cobrem a função que decide (parado com o ajuste ligado) e cada tipo de animação parando; não liguei o ajuste no seu Mac;
+- **a janela com o foco de verdade.** No modo de captura a janela não vira a janela ativa (para não tirar o teclado do que você está usando), e as teclas são entregues direto a ela. Apertar as teclas num teclado físico vai no roteiro manual.
 
 O que a etapa 6 entregou, e onde ficou diferente do que estava escrito aqui:
 

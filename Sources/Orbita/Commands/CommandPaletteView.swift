@@ -56,6 +56,8 @@ struct CommandPaletteView: View {
                     model.close()
                     return .handled
                 }
+                // O painel cobre a tela: o Tab não leva o foco para o que está por baixo dele.
+                .onKeyPress(.tab) { .handled }
                 .accessibilityLabel("Buscar ou comandar")
                 .accessibilityHint("Seta para baixo e para cima escolhem; Enter executa; Esc fecha")
         }

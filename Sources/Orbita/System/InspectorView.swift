@@ -11,23 +11,30 @@ struct SystemScreen: View {
     /// O que você digitou na barra do Lume: abre Lançar com essa mensagem.
     var onLume: (String) -> Void = { _ in }
 
+    /// Grafo ou inspetor: o Enter do grafo leva ao inspetor, e o Esc do inspetor volta.
+    @FocusState private var focus: SystemFocus?
+    /// A última parada que a pessoa escolheu, para devolver o foco a ela depois de trocar de modo.
+    @State private var lastFocus = SystemFocus.lume
+    /// O modo em que o foco já assentou; `nil` enquanto a janela abre.
+    @State private var settledMode: SystemMode?
+
     var body: some View {
         HStack(spacing: 0) {
             switch model.mode {
             case .orbitas:
-                OrbitsView(model: model, onLume: onLume)
+                OrbitsView(model: model, focus: $focus, onLume: onLume)
             case .fluxo:
-                FlowView(model: flow, onLume: onLume)
+                FlowView(model: flow, focus: $focus, onLume: onLume)
                     .onDisappear { flow.selectedTrajectory = nil }
             }
             Group {
                 if model.mode == .fluxo, let trajectory = flow.selected {
-                    TrajectoryInspector(model: flow, trajectory: trajectory)
+                    TrajectoryInspector(model: flow, trajectory: trajectory, focus: $focus)
                 } else if let agent = model.selectedAgent {
-                    InspectorView(model: model, agent: agent, onConfigure: onConfigure, onLog: onLog)
+                    InspectorView(model: model, agent: agent, focus: $focus, onConfigure: onConfigure, onLog: onLog)
                 } else {
                     VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-                        HUDLabel("Inspetor")
+                        HUDLabel("Inspetor").accessibilityAddTraits(.isHeader)
                         Text("Selecione um planeta para ver o que ele escuta, decide e produz.")
                             .font(Tokens.Fonts.body)
                             .foregroundStyle(Tokens.Colors.textTertiary)
@@ -40,6 +47,31 @@ struct SystemScreen: View {
             .background(Tokens.Colors.bgChrome)
             .overlay(alignment: .leading) { Hairline(axis: .vertical) }
         }
+        // Com o modo recém-trocado, quem mexeu no foco foi a troca de tela, não a pessoa: não conta.
+        .onChange(of: focus) { if let focus, model.mode == settledMode { lastFocus = focus } }
+        // Ao abrir: o grafo é a primeira parada da tela e o macOS dá o foco a ele. O foco começa
+        // na barra do Lume, como sempre: quem abre o app e digita continua falando com o Lume, e
+        // um espaço ou um L digitado sem querer não pausa nem liga ninguém. A escolha do macOS
+        // pode vir depois da primeira tentativa: confere por meio segundo. Foco fora daqui (o ⌘K
+        // aberto) não é tirado.
+        // Ao trocar de modo: a tela é outra, e o foco iria sozinho para a parada seguinte (o
+        // inspetor, onde uma seta e um Espaço mudariam a autonomia). Volta para onde estava: o
+        // seletor, para quem trocou pelo teclado.
+        .task(id: model.mode) {
+            let isOpening = settledMode == nil
+            let target = isOpening ? SystemFocus.lume : lastFocus
+            for _ in 0..<5 {
+                if isOpening {
+                    if focus == .graph { focus = target }
+                } else if focus == target {
+                    break
+                } else {
+                    focus = target
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            settledMode = model.mode
+        }
     }
 }
 
@@ -47,6 +79,8 @@ struct SystemScreen: View {
 struct InspectorView: View {
     let model: SystemModel
     let agent: AgentManifest
+    /// O Enter do grafo põe o foco em "Autonomia", o primeiro controle que o teclado alcança.
+    let focus: FocusState<SystemFocus?>.Binding
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
 
@@ -98,7 +132,9 @@ struct InspectorView: View {
                         set: { autonomy in Task { await model.setAutonomy(agent.id, autonomy) } }
                     )
                 )
-                .disabled(isBusy)
+                // Não desliga durante o pedido: desligado, perderia o foco do teclado de quem acabou
+                // de confirmar com Espaço. O modelo já recusa a segunda mudança até a primeira voltar.
+                .focused(focus, equals: .inspector)
             }
 
             HStack(spacing: Tokens.Space.s10) {
@@ -152,6 +188,8 @@ struct InspectorView: View {
         .padding(Tokens.Space.s20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
+        // Esc devolve o foco ao grafo.
+        .onExitCommand { focus.wrappedValue = .graph }
     }
 
     private var header: some View {
@@ -213,7 +251,7 @@ struct InspectorView: View {
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel(title)
+            HUDLabel(title).accessibilityAddTraits(.isHeader)
             content()
         }
     }

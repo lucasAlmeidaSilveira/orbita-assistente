@@ -191,6 +191,7 @@ struct TaskRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(spokenLabel)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
         .padding(.horizontal, Tokens.Space.s12)
@@ -199,8 +200,8 @@ struct TaskRow: View {
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(isSelected ? Tokens.Colors.accent : .clear, lineWidth: Tokens.Stroke.hairline))
     }
 
-    /// "· Ana · hoje": quem pediu (ou o agente que criou) e o prazo.
-    private var meta: String {
+    /// Quem pediu (ou o agente que criou) e o prazo.
+    private var metaParts: [String] {
         var parts: [String] = []
         if let sender = task.origin.senderName {
             parts.append(sender)
@@ -212,8 +213,28 @@ struct TaskRow: View {
         } else if let due = task.due {
             parts.append(DayLabel.text(for: due, relativeTo: now))
         }
-        let text = parts.joined(separator: " · ")
+        return parts
+    }
+
+    /// "· Ana · hoje".
+    private var meta: String {
+        let text = metaParts.joined(separator: " · ")
         return (task.needsCode || (task.urgency == .urgent && task.status != .done)) && !text.isEmpty ? "· \(text)" : text
+    }
+
+    /// A linha numa frase só para o VoiceOver, sem os símbolos:
+    /// "Enviar orçamento revisado, tarefa de código, prompt pronto, urgente, Ana, amanhã".
+    var spokenLabel: String {
+        var parts = [task.title]
+        if task.needsCode { parts.append("tarefa de código") }
+        switch task.status {
+        case .generatingPrompt: parts.append("gerando prompt")
+        case .promptReady: parts.append("prompt pronto")
+        case .inProgress: parts.append("em implementação")
+        case .open, .done: break
+        }
+        if task.urgency == .urgent, task.status != .done { parts.append("urgente") }
+        return (parts + metaParts).joined(separator: ", ")
     }
 }
 
@@ -418,7 +439,7 @@ private struct CodeTaskBody: View {
 
     private var header: some View {
         HStack(spacing: Tokens.Space.s10) {
-            HUDLabel("Prompt para Claude Code", color: Tokens.Colors.accent)
+            HUDLabel("Prompt para Claude Code", color: Tokens.Colors.accent).accessibilityAddTraits(.isHeader)
             if isGenerating {
                 Shimmer { Text("◌ gerando prompt…").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textTertiary) }
             } else if let prompt = task.prompt {
@@ -527,7 +548,7 @@ private struct CodeTaskBody: View {
 
     private var contextCard: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
-            HUDLabel("Contexto usado")
+            HUDLabel("Contexto usado").accessibilityAddTraits(.isHeader)
             let context = task.prompt?.context ?? []
             if context.isEmpty {
                 Text(task.prompt == nil ? "Aparece quando o prompt chegar." : "Só o pedido: nenhum repositório nem conversa.")

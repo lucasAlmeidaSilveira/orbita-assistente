@@ -473,7 +473,7 @@ public struct PermissionList: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel("PERMISSÕES")
+            HUDLabel("PERMISSÕES").accessibilityAddTraits(.isHeader)
             ForEach(allowed, id: \.self) { line in
                 row(line, icon: "checkmark", iconColor: Tokens.Colors.accent, textColor: Tokens.Colors.textSecondary, spoken: "Pode")
             }

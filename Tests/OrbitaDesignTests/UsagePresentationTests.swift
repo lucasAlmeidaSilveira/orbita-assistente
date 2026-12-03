@@ -88,7 +88,7 @@ struct UsagePresentationTests {
     func exhaustedState() {
         #expect(AgentStatus.budgetExceeded.symbol == "✕")
         #expect(AgentStatus.budgetExceeded.label == "ORÇAMENTO ESGOTADO")
-        #expect(AgentStatus.budgetExceeded.spokenLabel == "orçamento esgotado")
+        #expect(AgentStatus.budgetExceeded.spokenLabel == "orçamento esgotado, volta à meia-noite")
     }
 
     @Test("O esforço tem nome e uma dica do que muda; o padrão sai do que o agente produz")

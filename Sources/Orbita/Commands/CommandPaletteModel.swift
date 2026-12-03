@@ -123,15 +123,12 @@ final class CommandPaletteModel {
             await system.resolve(approval, approve: approve)
             settle()
         case .connect(let origin, let target):
-            if let reason = await flow.link(origin, to: target) {
+            // Mostra a ligação nova no Fluxo, já selecionada.
+            if let reason = await flow.linkAndSelect(origin, to: target) {
                 problem = reason
                 return
             }
-            // Mostra a ligação nova no Fluxo, já selecionada.
             system.mode = .fluxo
-            if let made = flow.trajectories.first(where: { $0.from == origin && $0.to == target }) {
-                flow.select(trajectory: made.id)
-            }
             finish(.route(.sistema))
         }
     }

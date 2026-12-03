@@ -173,21 +173,49 @@ struct DecisionLogRow: View {
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.card))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var secondLine: Text {
+    /// O que vai embaixo da mensagem: o resumo, o erro ou o primeiro passo do raciocínio.
+    private var secondBase: String {
         let decision = entry.decision
-        var base: String
-        if entry.message != nil {
-            base = decision.error ?? decision.summary
-        } else {
-            base = decision.error ?? decision.steps.first.map(\.text).flatMap { $0 == decision.summary ? nil : $0 } ?? ""
-        }
-        guard let correction = entry.correction, entry.isCorrected else { return Text(base) }
-        let note = correction.createdRule == nil ? "você corrigiu" : "você corrigiu · virou regra"
-        return Text(base.isEmpty ? "" : "\(base) · ") + Text(note).foregroundStyle(Tokens.Colors.projectChipText)
+        if entry.message != nil { return decision.error ?? decision.summary }
+        return decision.error ?? decision.steps.first.map(\.text).flatMap { $0 == decision.summary ? nil : $0 } ?? ""
     }
+
+    private var correctionNote: String? {
+        guard let correction = entry.correction, entry.isCorrected else { return nil }
+        return correction.createdRule == nil ? "você corrigiu" : "você corrigiu · virou regra"
+    }
+
+    private var secondLine: Text {
+        guard let note = correctionNote else { return Text(secondBase) }
+        return Text(secondBase.isEmpty ? "" : "\(secondBase) · ") + Text(note).foregroundStyle(Tokens.Colors.projectChipText)
+    }
+
+    /// A linha numa frase só para o VoiceOver, na ordem em que se entende e sem os símbolos:
+    /// "Proxima criou uma tarefa às 14:32. “Consegue…?”. Tarefa criada: … Confiança alta."
+    var spokenLabel: String {
+        let decision = entry.decision
+        let planet = agent?.planet ?? decision.agent.rawValue.capitalized
+        var parts = ["\(decision.verdict.headline(planet: planet)) às \(DayLabel.time(decision.createdAt))"]
+        switch decision.verdict.tagStyle(urgency: entry.urgency) {
+        case .urgent: parts.append("Urgente")
+        case .attention: parts.append("Atenção")
+        default: break
+        }
+        let first = entry.message.map { "“\($0.text)”" } ?? decision.summary
+        parts.append(first)
+        if !secondBase.isEmpty, secondBase != first { parts.append(secondBase) }
+        if let correctionNote { parts.append(correctionNote.replacingOccurrences(of: " · ", with: ", ").capitalizedFirst) }
+        if decision.verdict != .failed { parts.append("Confiança \(decision.confidence.displayName.lowercased())") }
+        return parts.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }.joined(separator: ". ") + "."
+    }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 extension Verdict {
@@ -286,7 +314,7 @@ private struct DecisionDetailView: View {
     @ViewBuilder private var context: some View {
         if let message = detail.entry.message {
             VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-                HUDLabel("Contexto · \(message.chatName)")
+                HUDLabel("Contexto · \(message.chatName)").accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: Tokens.Space.s6) {
                     ForEach(detail.context, id: \.id) { previous in
                         Text("\(Text("\(previous.senderName) \(DayLabel.time(previous.sentAt))").fontWeight(.medium).foregroundStyle(Tokens.Colors.textTertiary)) · \(previous.text)")
@@ -312,7 +340,7 @@ private struct DecisionDetailView: View {
             }
         } else if decision.verdict != .failed {
             VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-                HUDLabel("Contexto")
+                HUDLabel("Contexto").accessibilityAddTraits(.isHeader)
                 Text("A mensagem original já saiu do Mac (retenção). A decisão continua no log.")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textMuted)
@@ -323,7 +351,7 @@ private struct DecisionDetailView: View {
 
     private var reasoning: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            HUDLabel("Como o \(planet) pensou")
+            HUDLabel("Como o \(planet) pensou").accessibilityAddTraits(.isHeader)
             if decision.steps.isEmpty, detail.rules.isEmpty, decision.error == nil {
                 stepRow(.info, Text(decision.summary))
             }
@@ -367,7 +395,7 @@ private struct DecisionDetailView: View {
             ? "Você confirmou: estava certo."
             : "Você corrigiu: deveria ter sido “\(correction.expected.title.lowercased())”."
         return VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-            HUDLabel("Sua correção · \(DayLabel.text(for: correction.createdAt, relativeTo: Date(), withTime: true))", color: Tokens.Colors.projectChipText)
+            HUDLabel("Sua correção · \(DayLabel.text(for: correction.createdAt, relativeTo: Date(), withTime: true))", color: Tokens.Colors.projectChipText).accessibilityAddTraits(.isHeader)
             Text(what).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textSecondary)
             if let task = correction.taskOverride {
                 Text("Tarefa: “\(task.title)”").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary)
@@ -393,7 +421,7 @@ private struct CorrectionForm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-            HUDLabel("Corrigir · o que deveria ter acontecido?", color: Tokens.Colors.accent)
+            HUDLabel("Corrigir · o que deveria ter acontecido?", color: Tokens.Colors.accent).accessibilityAddTraits(.isHeader)
             FlowLayout(spacing: Tokens.Space.s8) {
                 ForEach(model.choices(for: detail.entry.decision), id: \.self) { option in
                     ChoiceChip(option.title, isSelected: model.choice == option, showsCheck: true, height: Tokens.Size.choiceChip) {

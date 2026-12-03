@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OrbitaCore
+import OrbitaDesign
 
 /// Reparte os avisos do Helper entre as telas. Há uma assinatura só (a do `SystemModel`);
 /// as outras telas ouvem daqui.
@@ -277,6 +278,19 @@ final class SystemModel {
     /// Liga ou pausa um agente. O estado na tela só muda quando o Helper confirma e avisa.
     func setEnabled(_ id: AgentID, _ isEnabled: Bool) async {
         await perform(on: id, .setEnabled(id, isEnabled))
+    }
+
+    // MARK: Teclado no grafo (fase 6)
+
+    /// A seta no Órbitas: a seleção vai para o planeta vizinho (`OrbitLayout.neighbor`).
+    func move(toward direction: GraphDirection) {
+        if let next = OrbitLayout.neighbor(of: selection, toward: direction, among: agents) { selection = next }
+    }
+
+    /// Espaço: pausa ou retoma o planeta selecionado. É o mesmo pedido do interruptor do inspetor.
+    func toggleSelected() async {
+        guard let agent = selectedAgent, !busy.contains(agent.id) else { return }
+        await setEnabled(agent.id, !agent.isEnabled)
     }
 
     func setAutonomy(_ id: AgentID, _ autonomy: Autonomy) async {

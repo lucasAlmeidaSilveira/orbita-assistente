@@ -73,7 +73,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `LumeMessage` | Avatar estrela 28 + label "LUME" em `#FFD27A` + texto 14/1.55. Perguntas em cards com chips de resposta. |
 | `UserBubble` | Alinhada à direita, fundo `#10202B`, borda `#1B3442`, cantos 16/16/4/16. |
 | `ChoiceChip` | Pill; selecionado: borda `accent`, fundo `accent` a 12%, check. |
-| `Segmented` | Fundo `surfaceRaised`, item ativo `#15212D`. |
+| `Segmented` | Fundo `surfaceRaised`, item ativo `#15212D`. É uma parada de foco só: ← → levam o anel de foco (borda `accent` de 1.5 pt) de um segmento ao outro sem mudar o valor, Espaço ou Enter confirmam. |
 | `VerdictTag` | Mono 10, raio 4, largura mínima 84: TAREFA (ciano), IGNORADA (cinza), URGENTE (âmbar), ATENÇÃO (`#8FE3EF`), PEDE VOCÊ (âmbar sobre `#2A2010`), ALERTA (verde), CORRIGIDA (violeta). |
 | `ApprovalCard` | Fundo `attentionBg`, borda `attentionBorder`, label mono âmbar, botão Aprovar âmbar + Recusar. Com `notice` (mesclar descarta um prompt), o título fica numa linha e o aviso vai embaixo, em âmbar 11 pt. 320 pt no Sistema; no painel da barra de menus ocupa a largura do painel. |
 | `GapCard` | Fundo `attentionCard`, borda `attentionBorder`, label mono âmbar "LACUNAS · 1 DE 2 RESOLVIDA", uma pergunta por bloco com `ChoiceChip`s e o campo "Outra resposta…"; divisória `#2A2010`. Marcadores ⟨…⟩ âmbar sobre `#2A2010` dentro do prompt. |
@@ -91,6 +91,8 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `NewPlanetSphere` | Esfera âmbar do planeta recém-lançado, com brilho; aparece no Lançar, no grafo e no inspetor até a primeira decisão. |
 | `UndoToast` | "Draugr entrou em órbita · escutando Grupo Produção" + Desfazer, no alto do grafo, por 30 s. |
 | `UsageBar` | Barra do consumo do dia: 6 pt de altura, 120 de largura em Modelos. Ciano até 80% do limite, âmbar daí em diante, `danger` e cheia quando o dia acabou. Fica sempre ao lado do texto ("34.200 de 200.000 tokens hoje · ≈ US$ 0,09 · 41 chamadas"), que é quem diz os números; o VoiceOver lê o texto e pula a barra. |
+| `KeyboardHint` | Pílula mono de 24 pt, em `accent`, que aparece só enquanto o grafo tem o foco do teclado: "TECLADO · ← → NA ÓRBITA · ↑ ↓ ENTRE ÓRBITAS · ↵ INSPETOR · ESPAÇO PAUSA" no Órbitas (embaixo da legenda) e "TECLADO · SETAS ESCOLHEM · ↵ INSPETOR · ESPAÇO PAUSA · L LIGAR · T TRAJETÓRIAS · ⌫ REMOVER" no Fluxo (em cima da barra do Lume). |
+| `FlowLinkMenu` | "LIGAR DRAUGR A…": lista de 264 pt, linhas de 34, ao lado do cartão de origem, com os destinos compatíveis (esfera, nome e "leva tarefa"), o escolhido com fundo `segmentActive` e ↵ à direita, e o rodapé "↑↓ ESCOLHER · ↵ LIGAR · ESC FECHAR". Abre com a tecla L. |
 
 ## Estados de agente
 
@@ -128,5 +130,14 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 
 - Contraste mínimo 4.5:1 para texto (3:1 a partir de 24 pt).
 - Todo controle é `Button`/`Toggle`/`TextField` real, com `accessibilityLabel` em botões só de ícone.
-- Planetas têm rótulo VoiceOver completo: "Proxima, escuta WhatsApp, em órbita".
-- Navegação por teclado no grafo (Tab entre planetas, Enter abre o inspetor), ⌘K busca/comando, ⌥Espaço painel global.
+- Planetas e cartões do Fluxo têm rótulo VoiceOver completo: "Proxima, escuta WhatsApp, em órbita"; com os estados da fase 6, "…, orçamento esgotado, volta à meia-noite" e "…, em órbita, novo". O rótulo falado nunca leva os símbolos da tela (●, ◐, ·).
+- No Fluxo, cada cartão e a fonte têm uma ação do VoiceOver por destino compatível ("Ligar a Kepler"): é o caminho sem arrastar.
+- Títulos de seção são cabeçalhos para o VoiceOver. Cada linha do log e cada tarefa é lida como uma frase: "Proxima criou uma tarefa às 14:32. “Consegue…?”. Tarefa criada: … Confiança alta." e "Corrigir o frete, tarefa de código, prompt pronto, urgente, Ana, amanhã".
+- ⌘K busca/comando, ⌥Espaço painel global. No ⌘K o Tab não sai do campo: o painel cobre a tela, e quem sai é o Esc.
+- **Teclado no grafo.** O Órbitas e o Fluxo são, cada um, uma parada de foco, mesmo com "Navegação por teclado" desligada nos Ajustes do macOS. Ordem do Tab: barra do Lume → grafo → Órbitas | Fluxo → inspetor (Autonomia, ou Entrega com uma trajetória selecionada). A janela abre com o foco na barra do Lume. Com o foco no grafo aparece o `KeyboardHint`.
+  - **Setas** escolhem. No Órbitas, ← → andam na mesma órbita (dando a volta) e ↑ ↓ trocam de órbita: ↑ para a de fora, ↓ para a de dentro, no planeta mais perto. No Fluxo vão para o cartão mais próximo naquela direção, e a área rola até ele se estiver fora da vista. Sem ninguém selecionado, a primeira seta (ou Enter) escolhe o primeiro.
+  - **Enter** leva o foco ao inspetor; **Esc** no inspetor devolve ao grafo. **Espaço** pausa ou retoma o selecionado.
+  - Só no Fluxo: **L** abre o `FlowLinkMenu` (sem destino possível, o balão "Não dá para ligar" diz por quê); **T** percorre as trajetórias do cartão selecionado, primeiro as que saem; **⌫** remove a trajetória selecionada e **⌘Z** desfaz enquanto o aviso "Trajetória removida" está na tela; **Esc** fecha o menu, o balão ou solta a trajetória.
+  - Trocar de modo pelo seletor mantém o foco no seletor.
+- No editor de prompt o Tab passa para o campo seguinte (⌥Tab escreve a tabulação). No manifesto em JSON o Tab escreve a tabulação; sai-se com Esc ou ⌘↩ (Aplicar).
+- Os demais botões seguem o macOS: entram na ordem do Tab com "Navegação por teclado" ligada nos Ajustes. Sem ela, o ⌘K alcança as telas, os agentes, os pedidos, as tarefas e "Ligar".

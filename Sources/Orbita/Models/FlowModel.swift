@@ -30,7 +30,17 @@ final class FlowModel {
         let index: Int
     }
 
+    /// "Ligar a…" aberto pelo teclado (L): o cartão de origem e os destinos que aceitam a ligação.
+    struct Linking: Equatable {
+        let origin: AgentID
+        let targets: [AgentID]
+        var index = 0
+
+        var target: AgentID { targets[index] }
+    }
+
     private(set) var layout: FlowGraphLayout?
+    private(set) var linking: Linking?
     private(set) var activity = FlowActivity.empty
     private(set) var passages: [TrajectoryPassage] = []
     private(set) var connection: Connection?
@@ -137,12 +147,132 @@ final class FlowModel {
     // MARK: Seleção
 
     func select(agent id: AgentID) {
+        linking = nil
         selectedTrajectory = nil
         system.selection = id
     }
 
     func select(trajectory id: Trajectory.ID) {
+        linking = nil
         selectedTrajectory = id
+    }
+
+    // MARK: Teclado (fase 6)
+
+    /// A seta: a seleção vai para o cartão vizinho, pela posição (`FlowGraphLayout.neighbor`).
+    func move(toward direction: GraphDirection) {
+        guard let layout, let next = layout.neighbor(of: system.selection, toward: direction) else { return }
+        select(agent: next)
+    }
+
+    /// Espaço: pausa ou retoma a trajetória selecionada; sem trajetória, o agente do cartão.
+    func toggleSelected() async {
+        if let trajectory = selected {
+            await setPaused(trajectory.id, !trajectory.isPaused)
+        } else {
+            await system.toggleSelected()
+        }
+    }
+
+    /// ⌫: remove a trajetória selecionada. O Desfazer aparece por 30 s, como no botão Remover.
+    func removeSelected() async {
+        if let id = selectedTrajectory { await remove(id) }
+    }
+
+    /// As trajetórias do cartão selecionado: primeiro as que saem dele, depois as que chegam.
+    var trajectoriesOfSelection: [Trajectory] {
+        guard let id = system.selection else { return [] }
+        return trajectories.filter { $0.from == .agent(id) } + trajectories.filter { $0.to == id && $0.from != .agent(id) }
+    }
+
+    /// T: passa pelas trajetórias do cartão selecionado; depois da última, volta ao cartão.
+    func cycleTrajectory() {
+        linking = nil
+        let list = trajectoriesOfSelection
+        guard !list.isEmpty else { return }
+        guard let current = list.firstIndex(where: { $0.id == selectedTrajectory }) else {
+            selectedTrajectory = list[0].id
+            return
+        }
+        selectedTrajectory = current + 1 < list.count ? list[current + 1].id : nil
+    }
+
+    /// Esc: fecha o "Ligar a…"; sem ele, sai da trajetória e volta ao cartão.
+    func cancelKeyboard() {
+        if linking != nil {
+            linking = nil
+        } else if refusal != nil {
+            dismissRefusal()
+        } else {
+            selectedTrajectory = nil
+        }
+    }
+
+    /// L: abre "Ligar a…" no cartão selecionado, com os destinos na ordem em que aparecem na tela.
+    /// Sem destino possível, o balão de recusa diz por quê.
+    func beginLinking() {
+        guard let id = system.selection, let origin = agent(id), system.connection == .connected else { return }
+        dismissRefusal()
+        let compatible = compatibleTargets(for: .agent(id))
+        let shown = layout?.cards.map(\.id) ?? []
+        // Os que estão escondidos ("Mostrar em eclipse" desligado) vêm depois, na ordem do sistema.
+        let order = shown + system.agents.map(\.id).filter { !shown.contains($0) }
+        let targets = order.filter(compatible.contains)
+        guard !targets.isEmpty else {
+            showRefusal("Nenhum agente aceita uma ligação nova de \(origin.planet).", at: portPoint(of: id))
+            return
+        }
+        linking = Linking(origin: id, targets: targets)
+    }
+
+    /// ↑ ↓ no "Ligar a…": para na primeira e na última linha.
+    func moveLinking(_ delta: Int) {
+        guard var linking else { return }
+        linking.index = min(max(linking.index + delta, 0), linking.targets.count - 1)
+        self.linking = linking
+    }
+
+    /// Enter (ou o clique numa linha) no "Ligar a…": liga e deixa a trajetória nova selecionada.
+    func confirmLinking(_ target: AgentID? = nil) async {
+        guard let linking else { return }
+        self.linking = nil
+        await connectAndSelect(.agent(linking.origin), to: target ?? linking.target)
+    }
+
+    /// Liga sem arrastar (teclado e ações do VoiceOver): a trajetória nova fica selecionada, e a
+    /// recusa aparece no balão, na porta de saída da origem.
+    func connectAndSelect(_ origin: EmitterID, to target: AgentID) async {
+        guard let reason = await linkAndSelect(origin, to: target) else { return }
+        let node: FlowNodeID? = switch origin {
+        case .agent(let id): .agent(id)
+        case .source(let source): .source(source)
+        case .lume, .user: nil
+        }
+        showRefusal(reason, at: node.flatMap { layout?.node($0)?.outPort } ?? .zero)
+    }
+
+    /// Os agentes que aceitam uma ligação nova desta origem, na ordem do sistema. É a lista das
+    /// ações "Ligar a…" que cada cartão oferece ao VoiceOver.
+    func linkTargets(for origin: EmitterID) -> [AgentManifest] {
+        let compatible = compatibleTargets(for: origin)
+        return system.agents.filter { compatible.contains($0.id) }
+    }
+
+    /// O que a ligação levaria: "tarefa", "mensagem e tarefa".
+    func carriesText(from origin: AgentID, to target: AgentID) -> String {
+        TrajectoryRules.list(rules.carries(from: .agent(origin), to: target))
+    }
+
+    /// Liga e seleciona a trajetória nova. Devolve o motivo quando não dá.
+    func linkAndSelect(_ origin: EmitterID, to target: AgentID) async -> String? {
+        if let reason = await link(origin, to: target) { return reason }
+        if let made = trajectories.first(where: { $0.from == origin && $0.to == target }) { select(trajectory: made.id) }
+        return nil
+    }
+
+    /// A porta de saída do cartão, em coordenadas do layout: onde o balão de recusa aparece.
+    private func portPoint(of id: AgentID) -> CGPoint {
+        layout?.node(.agent(id))?.outPort ?? .zero
     }
 
     // MARK: Ligar

@@ -12,6 +12,10 @@ struct LaunchScreen: View {
     @State private var input = ""
     @State private var editing: ManifestField?
     @State private var isShowingJSON = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A conversa desliza até a última fala; com Reduzir Movimento, pula direto.
+    private var scrollAnimation: Animation? { reduceMotion ? nil : .default }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -68,7 +72,7 @@ struct LaunchScreen: View {
                     .padding(.horizontal, Tokens.Space.s32 + Tokens.Space.s16)
                 }
                 .onChange(of: model.entries.count) {
-                    withAnimation {
+                    withAnimation(scrollAnimation) {
                         if model.isThinking {
                             proxy.scrollTo("pensando", anchor: .bottom)
                         } else if let last = model.entries.last?.id {
@@ -77,7 +81,7 @@ struct LaunchScreen: View {
                     }
                 }
                 .onChange(of: model.isThinking) {
-                    if model.isThinking { withAnimation { proxy.scrollTo("pensando", anchor: .bottom) } }
+                    if model.isThinking { withAnimation(scrollAnimation) { proxy.scrollTo("pensando", anchor: .bottom) } }
                 }
             }
 
@@ -263,7 +267,7 @@ struct LaunchScreen: View {
     private var describePanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-                HUDLabel("MANIFESTO EM FORMAÇÃO")
+                HUDLabel("MANIFESTO EM FORMAÇÃO").accessibilityAddTraits(.isHeader)
                 Text("Tudo o que o Lume entendeu aparece aqui. Clique em qualquer campo para corrigir.")
                     .font(Tokens.Fonts.body)
                     .foregroundStyle(Tokens.Colors.textTertiary)
@@ -286,7 +290,7 @@ struct LaunchScreen: View {
                 .padding([.horizontal, .top], Tokens.Space.s20)
             fieldCard([.source, .trigger, .model, .output])
                 .padding(.horizontal, Tokens.Space.s20)
-            HUDLabel("INTERFACE GERADA").padding(.horizontal, Tokens.Space.s20)
+            HUDLabel("INTERFACE GERADA").accessibilityAddTraits(.isHeader).padding(.horizontal, Tokens.Space.s20)
             WidgetRenderer(
                 model.presentation.testWidget(draft, items: model.testResult ?? [], days: LaunchModel.testDays),
                 emptyText: model.presentation.emptyTestText(draft, days: LaunchModel.testDays)
@@ -532,7 +536,7 @@ private struct JSONSheet: View {
     var body: some View {
         let problems = model.problems(inJSON: text) + refused
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-            HUDLabel("MANIFESTO EM JSON")
+            HUDLabel("MANIFESTO EM JSON").accessibilityAddTraits(.isHeader)
             TextEditor(text: $text)
                 .font(Tokens.Fonts.mono12)
                 .scrollContentBackground(.hidden)
@@ -565,6 +569,8 @@ private struct JSONSheet: View {
                     }
                 }
                 .buttonStyle(.orbita(.primary))
+                // No editor o Tab escreve tabulação (é JSON): a saída pelo teclado é Esc ou ⌘↩.
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!problems.isEmpty || isApplying)
             }
         }

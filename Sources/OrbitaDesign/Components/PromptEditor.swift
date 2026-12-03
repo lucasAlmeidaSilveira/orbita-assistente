@@ -115,6 +115,16 @@ final class PromptNSTextView: NSTextView {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(string, forType: .string)
     }
+
+    /// Tab sai do editor em vez de escrever uma tabulação: sem isso o teclado fica preso aqui,
+    /// e quem só passava pelo campo mudava o prompt. ⌥Tab continua escrevendo a tabulação.
+    override func insertTab(_ sender: Any?) {
+        window?.selectNextKeyView(self)
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        window?.selectPreviousKeyView(self)
+    }
 }
 
 private struct PromptTextView: NSViewRepresentable {
