@@ -42,11 +42,8 @@ Incorporar o Orbita que já existe (`../orbita`, o monitor de limites do Claude 
 - Orçamento: a contagem do que ficou sem decisão enquanto um agente estava sem orçamento fica só em memória; reiniciar o Helper no meio zera a contagem (o agente continua parado).
 - Teclado: no Fluxo as setas não chegam à fonte (ligar o WhatsApp a um agente sem mouse é pelo ⌘K) e arrastar um cartão é só com o mouse; "Aguardando você" não tem parada de Tab sem a "Navegação por teclado" do macOS.
 - Correção do Kepler: a tarefa que volta por "Não era duplicata" não vai sozinha ao Galileo (o prompt se pede na tarefa), e pedido de mover ou mesclar só aceita "Estava certo" no log.
-- "Lume sugere" usa a hora da última mensagem da conversa, que pode ser sua: o cartão diz "falou com você esta semana" mesmo assim.
 - `● NOVO`: um agente lançado com o nome de outro que foi apagado depois de decidir só aparece como novo na sessão em que foi lançado.
 - Embutir o Node no app ficou sem fase marcada.
-- Teste no histórico de um agente que ainda não existe é pago pela conta do Lume, que começa em 10 chamadas por minuto: um teste de 20 mensagens espera a janela (cerca de um minuto a mais, sem falhar). Subir o padrão do Lume é decisão sua.
-- O resumo agendado junta as mensagens do período pela hora de envio. Mensagem enviada antes do tique e entregue depois (celular sem rede) pode ficar fora dos dois resumos. É suspeita da revisão, não foi vista acontecer; consertar pede a hora de chegada no banco (migração).
 
 ## Decisões em aberto (responder antes de implementar)
 1. **Identidade do app final.** Manter `dev.orbita.assistente` ou adotar `io.github.lucasalmeidasilveira.orbita`. Adotar o antigo herda o item de login e as preferências, mas quem instalou o app público receberia o assistente inteiro como atualização.

@@ -17,7 +17,7 @@ Etapas 1 a 9 feitas: a passada de economia de tokens está completa, o app passo
 | 7. Acessibilidade | Feita: 648 testes passam |
 | 8. Transcrição e microfone | Feita: 682 testes passam, mais 40 do bridge (eram 35). Falta a conferência com o reconhecedor de verdade |
 | 9. Herança | Feita: 717 testes passam |
-| 10. Fechar | Feita: 737 testes passam, mais 41 do bridge |
+| 10. Fechar | Feita: 741 testes passam, mais 41 do bridge |
 
 O que a etapa 10 entregou:
 
@@ -38,10 +38,13 @@ A revisão (`spec-reviewer`, em três frentes: Helper e bridge, app, documentos 
 - **valores soltos** no ícone da barra de menus, na posição do painel ⌥Espaço e em três prévias viraram tokens;
 - **documentos**: `CONTRACTS.md` descreve o schema plano que o Lume recebe de fato (gatilho e filtro num objeto só, texto vazio no lugar de `null`), `AGENTS.md` lista `permissions` e `outputs` no bloco do manifesto, e o contrato acompanha as correções acima.
 
-O que a revisão apontou e ficou como está, para você decidir (também em "Herdado da fase 6", em `fase-7.md`):
+O que a revisão apontou e tinha ficado para você decidir. Em 03/12/2026 você mandou seguir as recomendações, e ficou assim:
 
-- **teste no histórico de um rascunho e as 10 chamadas por minuto do Lume.** O teste de um agente que ainda não existe é pago pela conta do Lume, que começa em 10 chamadas por minuto. Um teste de 20 mensagens passa do limite e espera a janela: demora cerca de um minuto a mais, sem falhar. Subir o padrão do Lume resolve; não mexi porque o limite é seu;
-- **período do resumo agendado.** O tique junta as mensagens pela hora de envio (`sentAt`). Uma mensagem enviada antes do tique e entregue depois (celular sem rede) pode ficar fora dos dois resumos. É suspeita, não vi acontecer; consertar pede uma coluna com a hora de chegada (migração);
+- **limite do Lume: de 10 para 30 chamadas por minuto.** O teste no histórico de um agente que ainda não existe é pago pela conta do Lume e faz até 20 chamadas; com 10 por minuto ele esperava a janela, cerca de um minuto a mais. O limite de tokens por dia (300.000) não mudou, e quem já tinha mexido no limite em Modelos fica com o que escolheu;
+- **período do resumo agendado: pela hora de chegada.** O tique juntava as mensagens pela hora de envio. Conferi no código e a falha era real: mensagem enviada antes de um resumo e entregue depois dele (bridge fora do ar por umas horas, celular sem rede) ficava fora desse resumo e de todos os seguintes. A tabela `messages` ganhou a hora de chegada (migração v9) e o período passou a contar por ela. As mensagens que já estavam guardadas ficam com a hora de envio;
+- **modelo padrão: Proxima e Kepler no Haiku** (revisão 6 da carga, em "D2");
+- **texto do "Lume sugere": "vocês conversaram esta semana"**, no lugar de "falou com você": a hora que o WhatsApp dá é a da última mensagem da conversa, que pode ser sua;
+- **permissão de fala do Helper: sem mudança.** A recomendação é esperar o item 17 do roteiro manual; só se o macOS não mostrar o pedido para o Helper a transcrição muda para o app;
 - **teclado** continua com os limites que a etapa 7 já registrou (fonte do Fluxo, arrastar cartão, "Aguardando você" sem a navegação por teclado do macOS).
 
 O que a etapa 9 entregou, e onde ficou diferente do que estava escrito aqui:
@@ -64,7 +67,7 @@ O que a etapa 9 entregou, e onde ficou diferente do que estava escrito aqui:
   - **diferença 2:** "Escutar Carlos" liga a conversa no rascunho, como o toggle da lista: vale quando você salva;
   - **diferença 3:** uma sugestão por vez (a de quem falou por último), e grupo não é sugerido;
   - **acréscimo:** desligar a escuta de alguém vale como "Agora não" para essa pessoa. Sem isso, quem você acabou de desligar e está num projeto voltaria na hora como sugestão;
-  - **ponto de atenção, "falou com você":** a hora que o WhatsApp dá é a da última mensagem da conversa, sua ou da pessoa. Se a última foi sua, o cartão ainda diz "falou com você esta semana". Mantive o texto do plano; trocar por "vocês conversaram esta semana" é uma linha, se você preferir;
+  - **ponto de atenção, "falou com você":** a hora que o WhatsApp dá é a da última mensagem da conversa, sua ou da pessoa. Se a última foi sua, "falou com você esta semana" não era verdade. Em 03/12/2026 o texto passou a "vocês conversaram esta semana";
   - na demonstração o Carlos entrou no projeto Loja para o cartão aparecer: o cartão do projeto mostra três nomes, um a mais que a imagem do design;
 - **conserto fora do escopo:** os chips do formulário de correção do log tinham uma sobra vertical em cada ponta da borda (a cápsula contínua de 30 pt). Sumiu com a cápsula circular.
 
@@ -258,7 +261,7 @@ Não medi com a API de verdade: os testes usam respostas prontas, sem rede e sem
 | Dúvida | Decisão |
 | --- | --- |
 | D1. O que o painel ⌥Espaço faz (não há desenho) | Comandos resolvidos em código, sem tokens; o que não for comando vira mensagem ao Lume e abre o Lançar. O ⌘K abre a mesma lista dentro da janela |
-| D2. Trocar o Proxima e o Kepler para o Haiku na carga | "Deve ser customizável": ninguém muda de modelo por conta do app. A escolha continua sua em Modelos, agora com o preço e o consumo à vista, e o esforço de raciocínio vira escolha também |
+| D2. Trocar o Proxima e o Kepler para o Haiku na carga | "Deve ser customizável": a escolha é sua em Modelos, com o preço e o consumo à vista, e o esforço de raciocínio vira escolha também. Em 03/12/2026 você decidiu trocar também o padrão: os dois vêm no Haiku, e a revisão 6 da carga troca no banco quem ainda está no Sonnet instalado |
 | D3. O que acontece quando o orçamento estoura | Tokens do dia: o agente para até a meia-noite e volta sozinho. Chamadas por minuto: espera a vez, sem perder nada |
 | D4. Prévia ao vivo | Por botão: "Atualizar prévia". Nada chama o modelo sem você pedir |
 
@@ -280,6 +283,8 @@ Não medi com a API de verdade: os testes usam respostas prontas, sem rede e sem
 
 Li a sua resposta assim: o app não escolhe modelo por você. Se a intenção era outra (trocar o padrão e deixar customizável), diga e eu faço a revisão 6 da carga.
 
+**03/12/2026: feita a revisão 6.** O Proxima e o Kepler passam a vir no Haiku 5.5. No banco que já existe, só muda quem ainda está no Sonnet da carga inicial; modelo escolhido em Modelos fica, e o esforço escolhido também. A Hypatia, que roda por agenda, continua no Sonnet. Voltar é uma escolha no menu de modelo do agente.
+
 - A seção "Modelo de cada agente" de Modelos mostra, ao lado de cada modelo, o preço por milhão de tokens (`ModelCatalog`: Haiku 5.5 US$ 0,10 / 0,50; Sonnet 5.5 US$ 2 / 10; Fable 5.2 US$ 8 / 40, lidos em 02/12/2026).
 - `ModelRef` ganha `effort` opcional (`low`, `medium`, `high`). Ausente, vale o padrão da tabela em "Economia de tokens". O menu "Esforço" fica ao lado do modelo: Baixo, Médio, Alto.
 - Cada linha mostra o consumo do dia, o limite e o custo estimado ("34.200 de 200.000 tokens · ≈ US$ 0,09").
@@ -298,7 +303,7 @@ Li a sua resposta assim: o app não escolhe modelo por você. Se a intenção er
   - prévia e teste respondem `.failure` com o mesmo motivo; a proposta de regra cai para o motivo escrito na correção; o Lume responde com o erro na conversa.
 - **Chamadas por minuto**: a chamada espera a janela de 60 s abrir. A fila do agente (200 eventos) segura o resto.
 - **Fila cheia** (herdado da fase 2): quando a caixa do agente descarta eventos numa rajada, o barramento conta. Na decisão seguinte o log ganha "12 eventos ficaram sem decisão: chegaram mais rápido que o limite de 20 chamadas por minuto." A fila da fonte WhatsApp (1.000) só registra no log do sistema: `receive` não chama o modelo e não deve encher.
-- **Lume**: orçamento próprio, gravado em `settings` e editável em Modelos. Padrão: 300.000 tokens por dia e 10 chamadas por minuto.
+- **Lume**: orçamento próprio, gravado em `settings` e editável em Modelos. Padrão: 300.000 tokens por dia e 30 chamadas por minuto (eram 10 até 03/12/2026; subiu para o teste no histórico de 20 mensagens caber na janela).
 - **Ciclos** continuam recusados. Com orçamento um ciclo teria teto, mas gastaria esse teto inteiro todos os dias.
 
 ### D4. Prévia por botão
@@ -387,7 +392,7 @@ Testes que quebram se o prompt voltar a crescer: o SYSTEM de cada agente da carg
 10. **Histórico do prompt** (herdado da fase 3). Tabela `prompt_versions` (migração v8; a v7 ficou com a `usage`), com as 10 últimas versões por tarefa. Em Tarefas, o número da versão vira um menu com data e "Restaurar"; restaurar cria uma versão nova com o texto antigo. Sem modelo.
 11. **Correção do Kepler pelo log** (herdado da fase 3). Duas correções: "Projeto errado" (escolhe o projeto e a tarefa muda na hora) e "Não era duplicata" (a tarefa apagada volta). As duas viram exemplo no prompt dele e podem virar regra. Decisão do Galileo aceita só "Estava certo": refazer o prompt é o "Gerar de novo" da tarefa.
 12. **Duplicata com confiança baixa** (herdado da fase 3): não apaga. A tarefa fica e a decisão ganha o passo "Possível duplicata, mantida por confiança baixa."
-13. **"Lume sugere: escutar Fulano"** (herdado da fase 4). Calculado em código, sem modelo e sem ler conversa não escutada: pessoa de um projeto que o agente não escuta nem bloqueia e que falou com você nos últimos 7 dias (`lastMessageAt` da lista de conversas). "Lume sugere: Carlos está no projeto Loja e falou com você esta semana. Escutar também?" com Escutar e Agora não. O exemplo do design ("mandou 3 pedidos com prazo") pediria ler o que não é escutado, o que a privacidade proíbe.
+13. **"Lume sugere: escutar Fulano"** (herdado da fase 4). Calculado em código, sem modelo e sem ler conversa não escutada: pessoa de um projeto que o agente não escuta nem bloqueia e com quem você conversou nos últimos 7 dias (`lastMessageAt` da lista de conversas). "Lume sugere: Carlos está no projeto Loja e vocês conversaram esta semana. Escutar também?" com Escutar e Agora não. O exemplo do design ("mandou 3 pedidos com prazo") pediria ler o que não é escutado, o que a privacidade proíbe.
 14. **Node embutido.** `ARCHITECTURE.md` deixava para esta fase embutir o binário do Node; `fase-6.md` não pede. Fica de fora (são cerca de 100 MB num app de uso pessoal) e a linha da arquitetura muda para "sem fase marcada".
 15. **Posição dos textos no Órbitas** (herdado da fase 5): meço a CPU com o painel aberto. Só guardo o resultado de `planetLabels` por posição e tamanho se a medida pedir.
 
@@ -529,7 +534,10 @@ Com o app empacotado (`Scripts/build-app.sh`, que encerra o app e o Helper deste
 23. No log, abra uma decisão em que o Kepler pôs uma tarefa num projeto: só há "Projeto errado" e "Estava certo". Escolha "Projeto errado" e escreva o motivo; o menu "Projeto certo" não lista o projeto em que a tarefa está. Escolha o projeto: aparece "Lume propõe uma regra nova" (esta é a única chamada ao modelo: o consumo do Kepler em Modelos sobe uma chamada). Mude o motivo: nada é pedido, e aparece o botão "Propor regra com o motivo", que pede outra. Aplique: em Tarefas a tarefa já está no projeto certo, e a regra aparece no manifesto do Kepler.
 24. Mande dois pedidos iguais em seguida, para o Kepler descartar o segundo como duplicata: a tarefa some. No log, nessa decisão, "Não era duplicata" e aplicar: a tarefa volta, com o trecho da mensagem e quem pediu. Se o Kepler tiver marcado confiança baixa, a tarefa nem chega a sumir e a decisão traz "Possível duplicata, mantida por confiança baixa."
 25. Abra uma decisão do Galileo: só "Estava certo", com a linha que manda ao "Gerar de novo" da tarefa.
-26. "Lume sugere" aparece na configuração de um agente que não escuta alguém que está num projeto e falou com você nos últimos 7 dias. Com dois agentes no WhatsApp isso acontece sozinho (a pessoa entrou no projeto pela configuração de um e o outro não a escuta); com um só, quem você desliga descansa 7 dias, então veja pela demonstração: `Scripts/run.sh -- --demo --screen=config:proxima`. "Agora não" tira o cartão, e ele continua fora ao reabrir a tela. "Escutar …" liga o toggle da pessoa e o rodapé pede para salvar.
+26. "Lume sugere" aparece na configuração de um agente que não escuta alguém que está num projeto e com quem você conversou nos últimos 7 dias ("… e vocês conversaram esta semana. Escutar também?"). Com dois agentes no WhatsApp isso acontece sozinho (a pessoa entrou no projeto pela configuração de um e o outro não a escuta); com um só, quem você desliga descansa 7 dias, então veja pela demonstração: `Scripts/run.sh -- --demo --screen=config:proxima`. "Agora não" tira o cartão, e ele continua fora ao reabrir a tela. "Escutar …" liga o toggle da pessoa e o rodapé pede para salvar.
+27. Depois de instalar esta versão, abra Modelos: o Proxima e o Kepler estão no Haiku 5.5, com o esforço que tinham, e a Hypatia continua no Sonnet 5.5. Quem você já tinha trocado de modelo à mão fica como estava. Para voltar um deles ao Sonnet, é o menu de modelo do agente. Nos primeiros dias, confira no log se o Proxima no Haiku decide como antes; se cair a qualidade, a correção de sempre ("Estava errado") e a troca de modelo continuam à mão.
+28. Em Modelos, o limite do Lume mostra 30 chamadas por minuto (se você já tinha mudado, mostra o seu). Teste no histórico de um rascunho com 20 mensagens termina sem a espera de um minuto.
+29. Resumo agendado com atraso de entrega: com a Hypatia (ou outro agente por agenda) escutando alguém, desligue o Wi-Fi do Mac, peça à pessoa uma mensagem, espere passar o horário de um resumo (ele diz "Nada novo desde o último resumo."), religue o Wi-Fi e espere a mensagem chegar. O resumo seguinte traz essa mensagem, com a hora em que foi enviada.
 
 Para ver cada tela sem Helper e sem gastar a chave: `Scripts/run.sh -- --demo` (e `--demo=orcamento`, `--demo=previa`, `--demo=organiza`, `--demo=cheio`).
 
