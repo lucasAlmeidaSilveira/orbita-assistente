@@ -135,6 +135,31 @@ struct FlowKeyboardTests {
         flow.system.stop()
     }
 
+    @Test("L com o cartão selecionado escondido (em eclipse, fora da tela) não abre a lista nem liga")
+    func linkFromAHiddenCard() async throws {
+        let (flow, client) = await makeFlow()
+        await flow.system.setEnabled(draugr, false)
+        await eventually { flow.system.status(of: draugr) == .eclipse }
+        flow.showsEclipse = false
+        await flow.relayout(flow.layoutInput(width: FlowGraphLayout.designWidth))
+        #expect(flow.layout?.node(.agent(draugr)) == nil)
+
+        // A seleção é a mesma do Órbitas: o Draugr continua selecionado, sem cartão no Fluxo.
+        flow.system.selection = draugr
+        flow.beginLinking()
+        #expect(flow.linking == nil)
+        #expect(flow.refusal == nil)
+        await flow.confirmLinking()
+        #expect(client.sentTrajectories.isEmpty)
+
+        // De volta à tela, o L abre a lista.
+        flow.showsEclipse = true
+        await flow.relayout(flow.layoutInput(width: FlowGraphLayout.designWidth))
+        flow.beginLinking()
+        #expect(flow.linking?.origin == draugr)
+        flow.system.stop()
+    }
+
     @Test("Esc fecha o “Ligar a…” sem ligar; outra vez, sai da trajetória e volta ao cartão")
     func escape() async throws {
         let (flow, client) = await makeFlow()

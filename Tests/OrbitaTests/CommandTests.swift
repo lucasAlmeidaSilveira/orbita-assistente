@@ -262,6 +262,36 @@ struct CommandPaletteModelTests {
         model.system.stop()
     }
 
+    @Test("Agente ainda ocupado com outro comando: o painel fica aberto, diz por quê e não manda nada")
+    func busyAgent() async throws {
+        let (model, client, trace) = await palette()
+        // O botão de pausar da janela foi clicado e o Helper ainda não respondeu.
+        client.holdsEnabled = true
+        let first = Task { await model.system.setEnabled(proxima, false) }
+        await eventually { model.system.busy.contains(proxima) }
+
+        await model.run(try command(model, "agente:proxima:pausar"))
+        #expect(model.problem == "Proxima ainda está terminando outro comando. Tente de novo.")
+        #expect(trace.closes == 0)
+        #expect(client.enabled.count == 1)
+
+        // Um pedido do mesmo agente também espera.
+        if let approval = model.system.snapshot.pendingApprovals.first(where: { $0.agent == proxima }) {
+            await model.run(try command(model, "pedido:\(approval.id):aprovar"))
+            #expect(model.problem == "Proxima ainda está terminando outro comando. Tente de novo.")
+            #expect(client.resolved.isEmpty)
+        }
+
+        client.releaseEnabled()
+        await first.value
+        await eventually { model.system.status(of: proxima) == .eclipse }
+        await model.run(try command(model, "agente:proxima:retomar"))
+        #expect(model.problem == nil)
+        #expect(trace.closes == 1)
+        #expect(client.enabled.map(\.isEnabled) == [false, true])
+        model.system.stop()
+    }
+
     @Test("Aprovar e recusar mandam o mesmo `resolveApproval` do botão; pedido já resolvido deixa o painel aberto com o motivo")
     func approvals() async throws {
         let (model, client, trace) = await palette()

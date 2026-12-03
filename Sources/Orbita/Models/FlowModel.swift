@@ -213,6 +213,9 @@ final class FlowModel {
     /// Sem destino possível, o balão de recusa diz por quê.
     func beginLinking() {
         guard let id = system.selection, let origin = agent(id), system.connection == .connected else { return }
+        // A lista abre ao lado do cartão. Com ele escondido ("Mostrar em eclipse" desligado) não há
+        // onde mostrá-la, e o Enter ligaria sem você ver a quê.
+        guard layout?.node(.agent(id)) != nil else { return }
         dismissRefusal()
         let compatible = compatibleTargets(for: .agent(id))
         let shown = layout?.cards.map(\.id) ?? []

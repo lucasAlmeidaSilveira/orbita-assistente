@@ -113,6 +113,7 @@ final class CommandPaletteModel {
         case .askLume(let text):
             talkToLume([text])
         case .setEnabled(let id, let isEnabled):
+            guard !isBusy(id) else { return }
             await system.setEnabled(id, isEnabled)
             settle()
         case .resolve(let id, let approve):
@@ -120,6 +121,7 @@ final class CommandPaletteModel {
                 problem = "Esse pedido já foi resolvido."
                 return
             }
+            guard !isBusy(approval.agent) else { return }
             await system.resolve(approval, approve: approve)
             settle()
         case .connect(let origin, let target):
@@ -131,6 +133,15 @@ final class CommandPaletteModel {
             system.mode = .fluxo
             finish(.route(.sistema))
         }
+    }
+
+    /// O agente ainda termina outro comando (pausar, aprovar): o modelo do sistema não aceita o
+    /// segundo, e fechar o painel aqui daria a entender que ele foi feito.
+    private func isBusy(_ id: AgentID) -> Bool {
+        guard system.busy.contains(id) else { return false }
+        let planet = system.agents.first { $0.id == id }?.planet ?? "Esse agente"
+        problem = "\(planet) ainda está terminando outro comando. Tente de novo."
+        return true
     }
 
     private func talkToLume(_ script: [String]) {

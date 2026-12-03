@@ -30,6 +30,9 @@ final class StagedClient: RuntimeClient {
     var holdsPreview = false
     var refusesManifest = false
     var refusesTrajectories = false
+    /// Segura a resposta do `setEnabled`, para o agente ficar ocupado de propósito.
+    var holdsEnabled = false
+    private var heldEnabled: [CheckedContinuation<Void, Never>] = []
     private(set) var writes: [String] = []
     /// Cada lista que o Fluxo mandou com `setTrajectories`, na ordem.
     private(set) var sentTrajectories: [[Trajectory]] = []
@@ -51,6 +54,13 @@ final class StagedClient: RuntimeClient {
     var heldPreviews: Int { held.count }
     /// O `refresh` de cada pedido de prévia, na ordem: `true` é o que chama o modelo.
     private(set) var previewRefreshes: [Bool] = []
+
+    func releaseEnabled() {
+        holdsEnabled = false
+        let waiting = heldEnabled
+        heldEnabled = []
+        waiting.forEach { $0.resume() }
+    }
 
     func releasePreviews() {
         let waiting = held
@@ -77,6 +87,7 @@ final class StagedClient: RuntimeClient {
             resolved.append((id, approve))
         case .setEnabled(let agent, let isEnabled):
             enabled.append((agent, isEnabled))
+            if holdsEnabled { await withCheckedContinuation { heldEnabled.append($0) } }
         case .deleteProject:
             writes.append("apagar projeto")
         case .upsertProject:
