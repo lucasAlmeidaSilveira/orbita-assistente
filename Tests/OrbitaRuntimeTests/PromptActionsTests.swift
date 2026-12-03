@@ -399,11 +399,26 @@ struct PromptActionsTests {
         let gone = failureMessage(await harness.service.handle(.restorePrompt(task: task.id, version: 1)))
         #expect(gone == "A versão 1 não está mais guardada: ficam as 10 últimas.")
 
+        // Histórico cheio, rascunho no editor e a versão pedida é a mais antiga (a v4): o rascunho
+        // vira a v14, a v4 volta como v15 e nenhum dos dois textos se perde.
+        let oldest = try #require(try await harness.database.tasks.prompt(of: task.id, version: 4))
+        let draft = try await harness.task(task.id).prompt!.markdown + "\nRascunho ainda sem gravar."
+        #expect(isOK(await harness.service.handle(.restorePrompt(task: task.id, version: 4, draft: draft))))
+        let restored = try #require(try await harness.task(task.id).prompt)
+        #expect(restored.version == 15)
+        #expect(restored.markdown == oldest.markdown)
+        #expect(try await harness.database.tasks.prompt(of: task.id, version: 14)?.markdown == draft)
+        #expect(await versions(harness, task.id).map(\.version) == Array((6...15).reversed()))
+        // Rascunho igual ao texto atual não é versão nova.
+        #expect(isOK(await harness.service.handle(.restorePrompt(task: task.id, version: 14, draft: oldest.markdown))))
+        #expect(try await harness.task(task.id).prompt?.version == 16)
+
         // Mudar só o andamento não cria versão.
+        let before = await versions(harness, task.id)
         var started = try await harness.task(task.id)
         started.status = .inProgress
         #expect(isOK(await harness.service.handle(.updateTask(started))))
-        #expect(await versions(harness, task.id) == list)
+        #expect(await versions(harness, task.id) == before)
 
         // A tarefa de outra pessoa não entra na conta, e tarefa que não existe não tem versões.
         let other = taskWithPrompt()

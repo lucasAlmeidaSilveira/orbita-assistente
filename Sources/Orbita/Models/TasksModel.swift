@@ -180,9 +180,10 @@ final class TasksModel {
         guard !busy.contains(task.id) else { return }
         busy.insert(task.id)
         defer { busy.remove(task.id) }
-        // O que está no editor é gravado antes, como versão: restaurar não joga fora o que você escreveu.
-        guard await commitDraft(task) else { return }
-        if await send(.restorePrompt(task: task.id, version: version)) {
+        // O que está no editor vai junto e o Helper o guarda como versão antes de restaurar: nada do
+        // que você escreveu se perde, e a versão pedida não sai do histórico por causa disso.
+        if await send(.restorePrompt(task: task.id, version: version, draft: drafts[task.id])) {
+            drafts[task.id] = nil
             confirmation = "Prompt de volta ao texto da v\(version)"
         }
     }

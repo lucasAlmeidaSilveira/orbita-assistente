@@ -34,8 +34,8 @@ private final class VersionClient: RuntimeClient {
             task = changed
             task.prompt?.version += 1
             return .ok
-        case .restorePrompt(_, let version):
-            sent.append("restaurar v\(version)")
+        case .restorePrompt(_, let version, let draft):
+            sent.append("restaurar v\(version)" + (draft.map { " com o rascunho: \($0)" } ?? ""))
             if let refusal { return .failure(message: refusal) }
             return .ok
         default:
@@ -80,12 +80,13 @@ struct PromptVersionTests {
         #expect(client.sent == ["versões"])
     }
 
-    @Test("Restaurar grava antes o que está no editor e só depois pede a versão antiga")
+    @Test("Restaurar manda o que está no editor no mesmo pedido: o Helper guarda o rascunho sem perder a versão pedida")
     func restoreKeepsTheDraft() async throws {
         let (model, client, task) = try await loaded()
         model.edit(task, text: "# Contexto\nTexto que eu estava escrevendo.")
         await model.restore(task, version: 1)
-        #expect(client.sent == ["gravar: # Contexto\nTexto que eu estava escrevendo.", "restaurar v1"])
+        // Um pedido só. Gravar o rascunho antes, em separado, tiraria a v1 de um histórico cheio.
+        #expect(client.sent == ["restaurar v1 com o rascunho: # Contexto\nTexto que eu estava escrevendo."])
         #expect(model.confirmation == "Prompt de volta ao texto da v1")
         #expect(model.notice == nil)
         #expect(!model.hasUnsavedEdit)
@@ -99,9 +100,12 @@ struct PromptVersionTests {
         #expect(client.sent == ["restaurar v2"])
 
         client.refusal = "A versão 1 não está mais guardada: ficam as 10 últimas."
+        model.edit(task, text: "# Contexto\nRascunho que não pode sumir.")
         await model.restore(task, version: 1)
         #expect(model.notice == "A versão 1 não está mais guardada: ficam as 10 últimas.")
         #expect(model.confirmation == nil)
+        // Recusado, o rascunho continua no editor.
+        #expect(model.hasUnsavedEdit)
     }
 
     @Test("Cada linha do menu diz a versão e quando ela foi gravada; as de antes do histórico, “sem data”")

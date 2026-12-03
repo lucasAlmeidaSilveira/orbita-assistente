@@ -175,8 +175,8 @@ extension RuntimeService {
             return try await openInClaudeCode(taskID)
         case .promptVersions(let taskID):
             return .promptVersions(try await database.tasks.promptVersions(of: taskID))
-        case .restorePrompt(let taskID, let version):
-            return try await restorePrompt(taskID, version: version)
+        case .restorePrompt(let taskID, let version, let draft):
+            return try await restorePrompt(taskID, version: version, draft: draft)
         default:
             return .failure(message: "Pedido fora do prompt.")
         }
@@ -213,7 +213,10 @@ extension RuntimeService {
     /// Volta ao texto de uma versão guardada: o prompt daquela versão (texto, lacunas e contexto,
     /// como estavam) vira uma versão nova. A atual continua no histórico; nada é apagado, e o
     /// modelo não é chamado.
-    private func restorePrompt(_ taskID: UUID, version: Int) async throws -> RuntimeResponse {
+    /// - Parameter draft: o texto que estava no editor, ainda sem gravar. Vira uma versão antes da
+    ///   restaurada, para não se perder. A versão pedida é lida primeiro: com o histórico cheio,
+    ///   guardar o rascunho tiraria justamente a mais antiga, que pode ser a pedida.
+    private func restorePrompt(_ taskID: UUID, version: Int, draft: String? = nil) async throws -> RuntimeResponse {
         guard var task = try await database.tasks.get(taskID), let current = task.prompt else {
             return .failure(message: "Essa tarefa não tem prompt.")
         }
@@ -227,7 +230,14 @@ extension RuntimeService {
         guard var restored = try await database.tasks.prompt(of: taskID, version: version) else {
             return .failure(message: "A versão \(version) não está mais guardada: ficam as \(PromptVersion.kept) últimas.")
         }
-        restored.version = current.version + 1
+        var latest = current
+        if let draft, draft != current.markdown {
+            latest.markdown = draft
+            latest.version += 1
+            task.prompt = latest
+            try await database.tasks.upsert(task, at: now())
+        }
+        restored.version = latest.version + 1
         restored.startInPlanMode = current.startInPlanMode
         task.prompt = restored
         try await database.tasks.upsert(task, at: now())

@@ -41,7 +41,9 @@ public enum RuntimeRequest: Codable, Sendable {
     /// As versões guardadas do prompt da tarefa, da mais nova para a mais antiga.
     case promptVersions(task: UUID)
     /// Volta ao texto de uma versão guardada, como versão nova. Não chama o modelo.
-    case restorePrompt(task: UUID, version: Int)
+    /// `draft`: o texto que está no editor e ainda não foi gravado. O Helper o guarda como versão
+    /// antes de restaurar, depois de ler a versão pedida (que assim não sai do histórico de 10).
+    case restorePrompt(task: UUID, version: Int, draft: String? = nil)
     // Projetos
     case projects
     case upsertProject(Project)

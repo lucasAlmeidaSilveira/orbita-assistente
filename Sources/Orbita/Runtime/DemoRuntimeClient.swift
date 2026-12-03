@@ -20,6 +20,9 @@ actor DemoRuntimeClient: RuntimeClient {
     private let transcription: TranscriptionStatus
     private var tasks: [TaskItem]
     private var log: [DecisionDetail]
+    /// A tarefa que cada decisão de quem organiza recebeu, pelo id do evento de entrada: é de onde
+    /// "Não era duplicata" traz a tarefa de volta (no Helper, o evento guardado).
+    private let received: [UUID: TaskDraft]
     private let proposal: String?
     private let flow: DemoSystem.FlowActivitySample
     /// Consumo de hoje por conta, e quem parou pelo orçamento.
@@ -28,6 +31,8 @@ actor DemoRuntimeClient: RuntimeClient {
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
     /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
     private var lumeTurns: [UUID: Int] = [:]
+    /// O texto de cada versão guardada do prompt, por tarefa (as 10 últimas).
+    private var promptHistory: [UUID: [Int: CodePrompt]] = [:]
     private var lumeDrafts: [UUID: AgentManifest] = [:]
     /// Rascunhos cuja prévia "já foi calculada" (o cache do Helper, de mentira).
     private var previewed: Set<PreviewKey> = []
@@ -64,6 +69,7 @@ actor DemoRuntimeClient: RuntimeClient {
         transcription = sample.transcription
         tasks = sample.tasks
         log = sample.log
+        received = sample.received
         proposal = sample.proposal
         flow = sample.flow
         usage = sample.usage
@@ -216,11 +222,13 @@ actor DemoRuntimeClient: RuntimeClient {
             changed.completedAt = changed.status == .done ? (stored.completedAt ?? Date()) : nil
             // Como o runtime: o texto editado sobe a versão; lacunas e contexto não mudam pela tela.
             if var prompt = tasks[index].prompt {
+                _ = history(of: task.id, current: prompt)
                 if let edited = task.prompt {
                     if edited.markdown != prompt.markdown { prompt.markdown = edited.markdown; prompt.version += 1 }
                     prompt.startInPlanMode = edited.startInPlanMode
                 }
                 changed.prompt = prompt
+                remember(prompt, of: task.id)
             }
             tasks[index] = changed
             send(.taskChanged(changed))
@@ -231,9 +239,11 @@ actor DemoRuntimeClient: RuntimeClient {
                   let gap = prompt.gaps.firstIndex(where: { $0.id == gapID }), prompt.gaps[gap].answer == nil else {
                 return .failure(message: "Essa lacuna não existe ou já foi respondida.")
             }
+            _ = history(of: taskID, current: prompt)
             prompt.markdown = prompt.markdown.replacingOccurrences(of: prompt.gaps[gap].placeholder, with: answer)
             prompt.gaps[gap].answer = answer
             prompt.version += 1
+            remember(prompt, of: taskID)
             tasks[index].prompt = prompt
             send(.taskChanged(tasks[index]))
             return .ok
@@ -247,21 +257,37 @@ actor DemoRuntimeClient: RuntimeClient {
             return .ok
 
         case .promptVersions(let taskID):
-            guard let current = tasks.first(where: { $0.id == taskID })?.prompt?.version else { return .promptVersions([]) }
-            // A demonstração não guarda os textos antigos: mostra as versões com datas de exemplo.
-            let oldest = max(1, current - PromptVersion.kept + 1)
-            return .promptVersions((oldest...current).reversed().map { version in
-                PromptVersion(version: version, savedAt: Date().addingTimeInterval(Double(version - current) * 5_400))
+            guard let current = tasks.first(where: { $0.id == taskID })?.prompt else { return .promptVersions([]) }
+            let kept = history(of: taskID, current: current)
+            return .promptVersions(kept.keys.sorted(by: >).map { version in
+                PromptVersion(version: version, savedAt: Date().addingTimeInterval(Double(version - current.version) * 5_400))
             })
 
-        case .restorePrompt(let taskID, let version):
-            guard let index = tasks.firstIndex(where: { $0.id == taskID }), var prompt = tasks[index].prompt else {
+        case .restorePrompt(let taskID, let version, let draft):
+            // As mesmas recusas do Helper, na mesma ordem.
+            guard let index = tasks.firstIndex(where: { $0.id == taskID }), let current = tasks[index].prompt else {
                 return .failure(message: "Essa tarefa não tem prompt.")
             }
-            guard version != prompt.version else { return .failure(message: "A versão \(version) já é a atual.") }
-            // Sem os textos antigos, restaurar aqui só cria a versão nova, com o texto de agora.
-            prompt.version += 1
-            tasks[index].prompt = prompt
+            guard tasks[index].status != .generatingPrompt else {
+                return .failure(message: "O prompt está sendo gerado de novo. Restaure quando ele chegar.")
+            }
+            guard tasks[index].status != .done else {
+                return .failure(message: "Tarefa concluída não muda de prompt. Reabra a tarefa para restaurar.")
+            }
+            guard version != current.version else { return .failure(message: "A versão \(version) já é a atual.") }
+            guard var restored = history(of: taskID, current: current)[version] else {
+                return .failure(message: "A versão \(version) não está mais guardada: ficam as \(PromptVersion.kept) últimas.")
+            }
+            var latest = current
+            if let draft, draft != current.markdown {
+                latest.markdown = draft
+                latest.version += 1
+                remember(latest, of: taskID)
+            }
+            restored.version = latest.version + 1
+            restored.startInPlanMode = current.startInPlanMode
+            remember(restored, of: taskID)
+            tasks[index].prompt = restored
             send(.taskChanged(tasks[index]))
             return .ok
 
@@ -294,9 +320,26 @@ actor DemoRuntimeClient: RuntimeClient {
                 return .failure(message: "Essa decisão não existe.")
             }
             let decision = log[index].entry.decision
+            guard agents.contains(where: { $0.id == decision.agent }) else {
+                return .failure(message: "O agente dessa decisão não existe mais: não há onde guardar a regra.")
+            }
             let mode = mode(of: decision)
+            // As recusas do Helper, na mesma ordem: o que o `correct` recusaria não vira proposta.
+            guard mode != .confirmOnly else {
+                return .failure(message: "Esta decisão só aceita “Estava certo”. Prompt se refaz pelo “Gerar de novo” da tarefa; mover ou mesclar tarefas se decide em “Aguardando você”.")
+            }
+            guard correction.contradicts(decision) else {
+                return .failure(message: "Sem correção não há regra a propor.")
+            }
+            if mode == .project, correction.expected != decision.verdict || correction.taskOverride == nil {
+                return .failure(message: "Para esta decisão a correção é “Projeto errado”: escolha o projeto certo.")
+            }
+            if mode == .duplicate, correction.expected != .task {
+                return .failure(message: "Para esta decisão a correção é “Não era duplicata”.")
+            }
             // A proposta pronta da demonstração fala de mensagens: só serve à correção de veredito.
-            guard mode != .confirmOnly, let text = correction.reason ?? (mode == .verdict ? proposal : nil) else {
+            let reason = correction.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let text = reason.isEmpty ? (mode == .verdict ? proposal : nil) : reason else {
                 return .failure(message: "Não deu para propor uma regra agora. Escreva o motivo da correção para ele virar a regra.")
             }
             guard mode == .verdict else {
@@ -317,9 +360,61 @@ actor DemoRuntimeClient: RuntimeClient {
             }
             let old = log[index]
             let mode = mode(of: old.entry.decision)
+            guard old.entry.correction == nil else { return .failure(message: "Essa decisão já foi corrigida.") }
             if mode == .verdict, (correction.expected == .task || correction.expected == .needsApproval), correction.taskOverride?.title.isEmpty ?? true {
                 return .failure(message: "Diga o título da tarefa.")
             }
+            // Decisão sobre tarefa: as mesmas recusas do Helper, antes de gravar qualquer coisa.
+            let confirms = !correction.contradicts(old.entry.decision)
+            var moved: (index: Int, project: Project?)?
+            var restored: TaskItem?
+            if mode != .verdict, !confirms {
+                switch mode {
+                case .project:
+                    guard let wanted = correction.taskOverride, correction.expected == old.entry.decision.verdict else {
+                        return .failure(message: "Para esta decisão a correção é “Projeto errado”: escolha o projeto certo.")
+                    }
+                    // A tarefa tem o id do evento que a criou, e esse evento é a entrada da decisão.
+                    guard let task = tasks.firstIndex(where: { $0.id == old.entry.decision.input }) else {
+                        return .failure(message: "A tarefa dessa decisão não existe mais.")
+                    }
+                    var target: Project?
+                    if let name = wanted.projectHint?.foldedForMatching, !name.isEmpty {
+                        guard let found = projects.first(where: { $0.name.foldedForMatching == name }) else {
+                            return .failure(message: "Esse projeto não existe mais. Escolha outro.")
+                        }
+                        target = found
+                    }
+                    guard tasks[task].project != target?.id else {
+                        return .failure(message: target.map { "A tarefa já está em “\($0.name)”." } ?? "A tarefa já está na Caixa geral.")
+                    }
+                    moved = (task, target)
+                case .duplicate:
+                    guard correction.expected == .task else {
+                        return .failure(message: "Para esta decisão a correção é “Não era duplicata”.")
+                    }
+                    guard let draft = received[old.entry.decision.input] else {
+                        return .failure(message: "O pedido que criou essa tarefa não está mais guardado.")
+                    }
+                    // A tarefa volta com o id do evento que a criou; se ainda existe, nada muda.
+                    if !tasks.contains(where: { $0.id == old.entry.decision.input }) {
+                        restored = TaskItem(
+                            id: old.entry.decision.input, title: draft.title,
+                            project: projects.first { $0.name.foldedForMatching == draft.projectHint?.foldedForMatching }?.id,
+                            due: draft.due, urgency: draft.urgency, needsCode: draft.needsCode,
+                            origin: TaskOrigin(agents: [old.entry.decision.agent], messageIDs: draft.sourceMessageIDs),
+                            correlationID: old.entry.decision.correlationID
+                        )
+                    }
+                default:
+                    return .failure(message: "Esta decisão só aceita “Estava certo”. Prompt se refaz pelo “Gerar de novo” da tarefa; mover ou mesclar tarefas se decide em “Aguardando você”.")
+                }
+            }
+            if rule != nil, !agents.contains(where: { $0.id == old.entry.decision.agent }) {
+                return .failure(message: "O agente dessa decisão não existe mais: não há onde guardar a regra.")
+            }
+            // De quem organiza a regra é sempre condição, venha da tela o tipo que vier.
+            let rule = rule.map { mode == .verdict ? $0 : Rule(id: $0.id, kind: .condition, text: $0.text, origin: $0.origin) }
             let stored = Correction(
                 id: correction.id, decision: correction.decision, expected: correction.expected,
                 taskOverride: correction.taskOverride, reason: correction.reason, createdRule: rule?.id,
@@ -333,11 +428,15 @@ actor DemoRuntimeClient: RuntimeClient {
                 agents[agent].rules.append(rule)
                 broadcast()
             }
-            if mode == .project, let draft = correction.taskOverride,
-               let moved = tasks.firstIndex(where: { $0.correlationID == old.entry.decision.correlationID }) {
+            if let moved {
                 // "Projeto errado": a tarefa da decisão muda de projeto, sem criar outra.
-                tasks[moved].project = projects.first { $0.name.foldedForMatching == draft.projectHint?.foldedForMatching }?.id
-                send(.taskChanged(tasks[moved]))
+                tasks[moved.index].project = moved.project?.id
+                send(.taskChanged(tasks[moved.index]))
+            }
+            if let restored {
+                // "Não era duplicata": a tarefa que ele descartou volta à lista.
+                tasks.insert(restored, at: 0)
+                send(.taskChanged(restored))
             }
             if mode == .verdict, correction.expected == .task, let draft = correction.taskOverride {
                 let task = TaskItem(
@@ -488,14 +587,50 @@ actor DemoRuntimeClient: RuntimeClient {
         subscribers.values.forEach { $0.yield(update) }
     }
 
+    /// As versões guardadas do prompt de uma tarefa, com o texto de cada uma: as 10 últimas, como no
+    /// Helper. As que a demonstração já traz prontas (anteriores à atual) nascem com o texto de agora.
+    private func history(of task: UUID, current: CodePrompt) -> [Int: CodePrompt] {
+        if promptHistory[task] == nil {
+            var seeded: [Int: CodePrompt] = [:]
+            for version in max(1, current.version - PromptVersion.kept + 1)...current.version {
+                var copy = current
+                copy.version = version
+                seeded[version] = copy
+            }
+            promptHistory[task] = seeded
+        }
+        remember(current, of: task)
+        return promptHistory[task] ?? [:]
+    }
+
+    private func remember(_ prompt: CodePrompt, of task: UUID) {
+        var kept = promptHistory[task] ?? [:]
+        kept[prompt.version] = prompt
+        for version in kept.keys.sorted(by: >).dropFirst(PromptVersion.kept) { kept[version] = nil }
+        promptHistory[task] = kept
+    }
+
     /// Que correção cabe, como o Helper decide: pelo que o agente faz e pelo veredito.
     private func mode(of decision: Decision) -> CorrectionMode {
-        guard let agent = agents.first(where: { $0.id == decision.agent }), case .event(.task) = agent.trigger else { return .verdict }
-        guard agent.outputs.contains(.task) else { return .confirmOnly }
+        let detail = log.first { $0.entry.id == decision.id }
+        guard let agent = agents.first(where: { $0.id == decision.agent }) else {
+            // O agente foi apagado: decisão sobre mensagem ainda aceita o veredito; sobre tarefa, só confirmação.
+            return detail?.entry.message == nil ? .confirmOnly : .verdict
+        }
+        guard case .event(.task) = agent.trigger else { return .verdict }
+        guard agent.outputs.contains(.task), decision.verdict != .failed else { return .confirmOnly }
         switch decision.verdict {
-        case .task, .reclassified: return .project
-        case .ignored: return .duplicate
-        default: return .confirmOnly
+        case .task, .reclassified:
+            // Mover ou mesclar tarefas que já existiam se decide em "Aguardando você".
+            let rearranges = (detail?.outputs ?? []).contains { output in
+                if case .task(let draft) = output.payload { return !draft.replaces.isEmpty }
+                return false
+            }
+            return rearranges ? .confirmOnly : .project
+        case .ignored:
+            return decision.isFromCode ? .confirmOnly : .duplicate
+        default:
+            return .confirmOnly
         }
     }
 
@@ -557,6 +692,8 @@ struct DemoSystem: Sendable {
     /// O que o "Helper" responde sobre a transcrição local.
     var transcription = TranscriptionStatus.ready
     var tasks: [TaskItem] = []
+    /// A tarefa recebida por cada decisão de quem organiza, pelo id do evento de entrada.
+    var received: [UUID: TaskDraft] = [:]
     var log: [DecisionDetail] = []
     /// A regra que a demonstração "propõe" quando a correção vem sem motivo.
     var proposal: String?
@@ -966,9 +1103,12 @@ struct DemoSystem: Sendable {
         let kepler = AgentID("kepler")
         guard let task = sample.tasks.first(where: { $0.title == "Enviar orçamento revisado" }),
               let latest = sample.log.first?.entry.decision.createdAt else { return sample }
-        func decision(_ verdict: Verdict, _ summary: String, steps: [ReasoningStep], correlation: UUID, minutes: Double) -> Decision {
+        // A entrada da decisão é o evento da tarefa, e a tarefa tem o id dele.
+        func decision(
+            _ verdict: Verdict, _ summary: String, steps: [ReasoningStep], input: UUID = UUID(), correlation: UUID, minutes: Double
+        ) -> Decision {
             Decision(
-                agent: kepler, input: UUID(), correlationID: correlation, verdict: verdict, confidence: .medium,
+                agent: kepler, input: input, correlationID: correlation, verdict: verdict, confidence: .medium,
                 summary: summary, steps: steps, rulesApplied: [],
                 usage: Usage(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), inputTokens: 912, outputTokens: 58, latencyMs: 1_400),
                 outputs: [], createdAt: latest.addingTimeInterval(minutes * 60)
@@ -980,7 +1120,7 @@ struct DemoSystem: Sendable {
                 ReasoningStep(kind: .ok, text: "Ana está nas pessoas do projeto Loja."),
                 ReasoningStep(kind: .info, text: "Nenhum sinal de outro projeto no pedido."),
             ],
-            correlation: task.correlationID, minutes: 4
+            input: task.id, correlation: task.correlationID, minutes: 4
         )
         let dropped = decision(
             .ignored, "Duplicada de “Revisar layout no staging” (Site novo)",
@@ -990,6 +1130,7 @@ struct DemoSystem: Sendable {
             ],
             correlation: UUID(), minutes: 2
         )
+        sample.received[dropped.input] = TaskDraft(title: "Revisar layout da página de produto", projectHint: "Site novo")
         sample.log.insert(contentsOf: [
             DecisionDetail(
                 entry: DecisionEntry(decision: placed),
