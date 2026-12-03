@@ -96,6 +96,8 @@ final class CommandPanelController: NSObject, NSWindowDelegate {
     }
 
     func hide() {
+        // O painel some, mas a view dele continua montada: o microfone desliga aqui.
+        Dictation.shared.stop()
         panel?.orderOut(nil)
     }
 

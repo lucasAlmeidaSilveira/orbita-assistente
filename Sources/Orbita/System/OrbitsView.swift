@@ -446,19 +446,14 @@ struct CommandBar: View {
             .onSubmit {
                 let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !message.isEmpty else { return }
+                // Enviou: o microfone desliga antes de o campo esvaziar.
+                Dictation.shared.stop()
                 text = ""
                 submit(message)
             }
             .accessibilityLabel("Comando para Lume")
             Spacer(minLength: 0)
-            Image(systemName: "mic")
-                .font(Tokens.Fonts.iconBar)
-                .foregroundStyle(Tokens.Colors.textSecondary)
-                .frame(width: Tokens.Size.button, height: Tokens.Size.button)
-                .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
-                .opacity(Tokens.Opacity.disabled)
-                .help("A voz chega numa próxima fase")
-                .accessibilityHidden(true)
+            MicButton(text: $text)
         }
         .padding(.horizontal, Tokens.Space.s16)
         .frame(height: Tokens.Size.commandBar)

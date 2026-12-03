@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 a 7 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, e o grafo passou a ser usado pelo teclado. As etapas 8 a 10 estão por fazer.
+Etapas 1 a 8 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, o grafo passou a ser usado pelo teclado, os áudios das conversas escutadas viram texto no Mac e o microfone dita nos campos. As etapas 9 e 10 estão por fazer. **A transcrição e o ditado ainda não rodaram com o reconhecedor de verdade** (ver "O que não foi conferido na etapa 8").
 
 | Etapa | Estado |
 | --- | --- |
@@ -15,7 +15,30 @@ Etapas 1 a 7 feitas: a passada de economia de tokens está completa, o app passo
 | 5. Painel ⌥Espaço e ⌘K | Feita: 596 testes passam |
 | 6. Notificações | Feita: 609 testes passam |
 | 7. Acessibilidade | Feita: 648 testes passam |
-| 8 a 10 | Por fazer |
+| 8. Transcrição e microfone | Feita: 682 testes passam, mais 40 do bridge (eram 35). Falta a conferência com o reconhecedor de verdade |
+| 9 e 10 | Por fazer |
+
+O que a etapa 8 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- **transcrição**: com "Transcrever áudios" ligado na configuração do Proxima, o áudio de quem é escutado é pedido ao bridge, transcrito no Mac (framework Speech, reconhecimento local obrigatório) e apagado; a mensagem segue com o texto `[áudio] …`. Áudio de conversa não escutada nunca é pedido ao bridge, e com o toggle desligado nada é baixado: as duas coisas têm teste na fonte e no runtime inteiro;
+- **bridge**: o método `audio` é o sexto do contrato e continua sendo leitura (um download da rede de mídia, nada pelo socket). O teste de superfície e a tabela da seção 9 mudaram juntos. O bridge guarda, só em memória, como baixar os 200 áudios mais recentes da sessão;
+- **toggle**: liga só com o pt-BR local disponível e a permissão de fala dada. Sem isso o Helper responde o motivo, a tela mostra, o toggle volta e nada do pedido é gravado. A linha do toggle diz o motivo antes de você tentar (permissão negada, Mac sem pt-BR local) e avisa "Ligada, mas parada" se a permissão for tirada depois;
+- **ditado**: o microfone da barra do Lume, do Lançar e do painel de comando escreve no campo o que você fala, também só com reconhecimento local. Um campo ouve por vez;
+- **etapa 0, o que deu para provar sem mexer no seu Helper**: o reconhecimento local em pt-BR existe neste Mac (`supportsOnDeviceRecognition` verdadeiro; em pt-PT não); o macOS abre Ogg Opus, o formato das notas de voz (uma nota montada com o codificador Opus do sistema abriu pelo `AVAudioFile` e virou PCM de 16 kHz, que é o formato que o reconhecedor pede). Um teste guarda isso com um tom de 1 s em Ogg Opus;
+- **diferença 1, parâmetro `dir`:** o plano dizia "conversa e id → caminho do arquivo". O Helper manda também a pasta, como já faz com a pasta da sessão, para o bridge não precisar saber onde o Órbita guarda as coisas;
+- **diferença 2, a ordem da conversa:** enquanto um áudio é transcrito, as mensagens seguintes da mesma conversa esperam por ele, e as das outras conversas seguem. O plano não dizia nada; sem isso, um "viu o áudio?" seria decidido antes do áudio;
+- **acréscimo, tetos:** além dos 10 minutos, o bridge recusa áudio de mais de 16 MB (e corta o download que passar disso, mesmo que a mensagem declare menos), e a transcrição que não termina em 5 minutos é cancelada para a fila andar;
+- **acréscimo, filtro conferido de novo:** se a conversa entrar em "Nunca ler" (ou sair da escuta) enquanto o áudio é transcrito, o texto é descartado; se a sessão for encerrada no meio, também;
+- **acréscimo, pedido `transcription`:** estava na tabela de contratos do plano sem o formato. Ficou `ready`, `needsPermission`, `denied` ou `unavailable`, com o motivo em uma frase. Só lê: quem pede a permissão é o `setPrivacy` que liga o toggle;
+- **acréscimo, o visual do microfone**, que não tem desenho: ouvindo, o ícone fica cheio e em ciano, com "● OUVINDO" ao lado, sem animação. Se não der para começar, um balão diz o motivo e o caminho nos Ajustes do Sistema (no painel de comando o motivo vai no rodapé: um balão fecharia o painel). O microfone desliga sozinho depois de 60 s, para nunca ficar aberto esquecido;
+- **dois consertos fora do escopo**, achados no caminho: um aviso de compilação antigo em `StateLabel.text` e um teste do Fluxo que falhava de vez em quando com a máquina ocupada (o intervalo dele era de 60 ms).
+
+**O que não foi conferido na etapa 8:**
+
+- **a permissão de fala do Helper.** É o item da etapa 0 que faltou: provar que o pedido de permissão aparece para um LaunchAgent. Para isso é preciso montar o app, reiniciar o Helper que você usa e fazer o macOS mostrar um pedido na sua tela, e eu não fiz isso sem você. O código está preparado para os dois resultados: se a permissão não vier, o toggle não liga e a tela diz por quê. Se o macOS não mostrar o pedido para o Helper, a alternativa do plano (transcrever no app, só com ele aberto) continua precisando da sua decisão;
+- **uma transcrição de verdade.** Nenhum áudio passou pelo reconhecedor do macOS: sem a permissão, ele não roda. Os testes usam um reconhecedor de mentira; o que roda de verdade neles é a leitura do áudio até o formato que o reconhecedor recebe. Fica para o roteiro manual: um áudio curto, um longo com pausas (para ver se o texto vem inteiro) e um de mais de 10 minutos;
+- **o microfone de verdade.** O ditado foi conferido na demonstração, com um ouvinte de mentira que "fala" uma frase pronta. O `AVAudioEngine` com o Speech, as duas permissões do app e o comportamento com pausas longas ficam para o roteiro manual;
+- **o download de um áudio real do WhatsApp.** O método `audio` foi testado com o download trocado por um de mentira; a chamada ao Baileys que baixa e decifra a mídia não rodou contra a rede.
 
 O que a etapa 7 entregou, e onde ficou diferente do que estava escrito aqui:
 
@@ -405,6 +428,6 @@ Escrito ao fim de cada etapa e reunido aqui. Fica para o fim de todas as fases, 
 - **Mínimo do cache.** O prefixo precisa de 512 tokens nos três modelos do catálogo. Abaixo disso a marca é ignorada sem erro e sem custo: a resposta diz, e o consumo mostra.
 - **Atalho em disputa.** Outros apps usam ⌥Espaço. Se o registro falhar, o painel continua abrindo pela barra de menus e o app avisa.
 - **Permissões com assinatura ad hoc.** Fala, microfone e notificações são concedidas ao binário: cada `build-app.sh` pode pedir de novo.
-- **Speech num LaunchAgent.** É a etapa 0 da transcrição: se o Helper não conseguir a permissão, a alternativa (transcrever no app, só com ele aberto) muda o comportamento e precisa da sua decisão.
+- **Speech num LaunchAgent.** É a etapa 0 da transcrição: se o Helper não conseguir a permissão, a alternativa (transcrever no app, só com ele aberto) muda o comportamento e precisa da sua decisão. **Continua em aberto depois da etapa 8**: o pt-BR local e o Ogg Opus foram provados, o pedido de permissão para o Helper não (ver "O que não foi conferido na etapa 8").
 - **Dois itens na barra de menus** até a fase 7: o anel do Orbita antigo e a estrela deste.
 - **Tamanho da fase.** São seis itens de escopo, a herança de quatro fases e a economia de tokens. As etapas 1 a 3 (custo) vêm primeiro e valem sozinhas.

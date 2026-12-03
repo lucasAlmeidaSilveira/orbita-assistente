@@ -6,6 +6,7 @@ import OrbitaDesign
 /// É a mesma view no painel ⌥Espaço e no ⌘K da janela.
 struct CommandPaletteView: View {
     @Bindable var model: CommandPaletteModel
+    var dictation = Dictation.shared
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -43,7 +44,10 @@ struct CommandPaletteView: View {
                 .font(Tokens.Fonts.bodyLarge)
                 .lineLimit(1)
                 .focused($isFocused)
-                .onSubmit { Task { await model.run() } }
+                .onSubmit {
+                    dictation.stop()
+                    Task { await model.run() }
+                }
                 .onKeyPress(.downArrow) {
                     model.move(1)
                     return .handled
@@ -53,6 +57,7 @@ struct CommandPaletteView: View {
                     return .handled
                 }
                 .onKeyPress(.escape) {
+                    dictation.stop()
                     model.close()
                     return .handled
                 }
@@ -60,14 +65,17 @@ struct CommandPaletteView: View {
                 .onKeyPress(.tab) { .handled }
                 .accessibilityLabel("Buscar ou comandar")
                 .accessibilityHint("Seta para baixo e para cima escolhem; Enter executa; Esc fecha")
+            // O motivo de o ditado não começar vai no rodapé: um balão tiraria o foco do painel e o fecharia.
+            MicButton(text: $model.query, dictation: dictation, showsFailure: false)
         }
-        .padding(.horizontal, Tokens.Space.s16)
+        .padding(.leading, Tokens.Space.s16)
+        .padding(.trailing, Tokens.Space.s8)
         .frame(height: Tokens.Size.commandBar)
     }
 
     private var footer: some View {
         HStack(spacing: Tokens.Space.s12) {
-            if let problem = model.problem {
+            if let problem = model.problem ?? dictation.failure?.message {
                 Text("✕ \(problem)")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.danger)

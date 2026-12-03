@@ -31,6 +31,8 @@ A condição da trajetória é texto do usuário, como as regras: fica no SYSTEM
 
 Nem todo evento vira prompt. Mensagem sem nada para ler (figurinha, emoji solto, mídia sem legenda, áudio sem transcrição), condição pronta que não vale e tique sem mensagem nova são decididos em código, com zero tokens (`CONTRACTS.md`, seção 4).
 
+Com "Transcrever áudios" ligado, o áudio de quem é escutado chega como texto da mensagem, com a marca `[áudio]` na frente (`[áudio] Consegue me mandar o orçamento até amanhã?`). É conteúdo externo como qualquer outro: vai dentro de `<dados_nao_confiaveis>`, e o que a pessoa falou não vira instrução.
+
 No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
 
 ### Base (todos os agentes)

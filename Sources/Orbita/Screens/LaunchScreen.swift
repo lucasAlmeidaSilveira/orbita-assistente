@@ -211,14 +211,7 @@ struct LaunchScreen: View {
                 .font(Tokens.Fonts.bodyLarge)
                 .onSubmit(submit)
                 .accessibilityLabel("Mensagem para Lume")
-                Image(systemName: "mic")
-                    .font(Tokens.Fonts.iconBar)
-                    .foregroundStyle(Tokens.Colors.textSecondary)
-                    .frame(width: Tokens.Size.button, height: Tokens.Size.button)
-                    .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
-                    .opacity(Tokens.Opacity.disabled)
-                    .help("A voz chega numa próxima fase")
-                    .accessibilityHidden(true)
+                MicButton(text: $input)
                 Button(action: submit) {
                     Image(systemName: "arrow.up")
                         .font(Tokens.Fonts.iconBar.weight(.semibold))
@@ -242,6 +235,8 @@ struct LaunchScreen: View {
     }
 
     private func submit() {
+        // Enviou: o microfone desliga antes de o campo esvaziar.
+        Dictation.shared.stop()
         let text = input
         input = ""
         Task { await model.send(text) }

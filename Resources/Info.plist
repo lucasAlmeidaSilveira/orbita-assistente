@@ -28,6 +28,8 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>O Órbita ouve o microfone só enquanto você dita, depois de clicar no microfone de um campo. A fala vira texto no próprio Mac.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>O Órbita transforma em texto, no próprio Mac, os áudios das conversas que você escolheu escutar e o que você dita. O áudio não é enviado a nenhum servidor.</string>
 </dict>
