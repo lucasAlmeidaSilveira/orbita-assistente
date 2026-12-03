@@ -128,6 +128,11 @@ struct LumeConversationTests {
         #expect(prompt.schema == LumeTurn.jsonSchema)
         #expect(prompt.system.contains("Você é o Lume"))
         #expect(prompt.system.contains("<nomes_em_uso>"))
+        // O schema vai só no pedido; o esforço é médio e o SYSTEM, igual na conversa toda, vai para o cache.
+        #expect(!prompt.system.contains("<formato>"))
+        #expect(prompt.system.count < 6_500, "SYSTEM do Lume com \(prompt.system.count) caracteres")
+        #expect(prompt.effort == .medium && prompt.cachesSystem)
+        #expect(prompt.maxTokens == 8_000)
         #expect(prompt.system.contains("claude-haiku-5-5"))
         #expect(prompt.system.contains("id kepler"))
         #expect(prompt.user.contains("perguntas_restantes: 3"))

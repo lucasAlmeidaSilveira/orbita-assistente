@@ -43,8 +43,10 @@ struct LumePromptInput: Sendable {
 }
 
 extension PromptAssembler {
-    /// Conversa no prompt: as últimas falas, para o prompt não crescer sem limite.
-    static let lumeMaxLines = 20
+    /// Conversa no prompt: as últimas falas, para o prompt não crescer sem limite. O rascunho já
+    /// carrega o que foi combinado antes, então poucas falas bastam.
+    static let lumeMaxLines = 12
+    static let lumeLineLimit = 600
 
     func lume(_ input: LumePromptInput, now: Date) -> Prompt {
         Prompt(system: lumeSystem(input), user: lumeUser(input, now: now))
@@ -66,7 +68,6 @@ extension PromptAssembler {
             tag("nomes_sugeridos", suggested.isEmpty ? "(a lista de partida está toda em uso)" : suggested.joined(separator: "\n")),
             tag("modelos", models.isEmpty ? "(nenhum provedor com chave: use anthropic e avise o usuário)" : models.joined(separator: "\n")),
             tag("agentes", agents.isEmpty ? "(nenhum)" : agents.joined(separator: "\n")),
-            tag("formato", LumeTurn.jsonSchema),
         ].joined(separator: "\n\n")
     }
 
@@ -84,8 +85,8 @@ extension PromptAssembler {
         }
 
         var draft: [String] = []
-        if let manifest = input.draft, let json = try? OrbitaJSON.encode(input.draftWithMarks(manifest), pretty: true) {
-            draft.append(Self.escape(String(decoding: json, as: UTF8.self)))
+        if let manifest = input.draft, let json = try? OrbitaJSON.promptString(input.draftWithMarks(manifest)) {
+            draft.append(Self.escape(json))
         } else {
             draft.append("(ainda não há rascunho)")
         }
@@ -96,7 +97,7 @@ extension PromptAssembler {
 
         // Os pedidos são do próprio usuário; ainda assim entram escapados, para não fecharem a tag.
         let conversation = input.lines.suffix(Self.lumeMaxLines).map { line in
-            "\(line.role == .user ? "usuário" : "lume"): \(Self.escape(Self.oneLine(line.text, limit: 1_200)))"
+            "\(line.role == .user ? "usuário" : "lume"): \(Self.escape(Self.oneLine(line.text, limit: Self.lumeLineLimit)))"
         }
 
         return [

@@ -51,7 +51,7 @@ struct WebSearchTests {
         let tool = try #require((body["tools"] as? [[String: Any]])?.first)
         #expect(tool["type"] as? String == "web_search_20260209")
         #expect(tool["name"] as? String == "web_search")
-        #expect(tool["max_uses"] as? Int == 3)
+        #expect(tool["max_uses"] as? Int == 2)
         #expect(tool["allowed_domains"] as? [String] == PlanetNames.allowedDomains)
         #expect(tool["allowed_callers"] as? [String] == ["direct"])
         #expect(body["output_config"] == nil)

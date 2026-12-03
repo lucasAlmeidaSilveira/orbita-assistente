@@ -158,7 +158,7 @@ struct DecisionLogTests {
         let data = try #require(request.user.range(of: "<dados_nao_confiaveis>"))
         let example = try #require(request.user.range(of: "@Lucas consegue ver isso hoje?"))
         #expect(data.upperBound <= example.lowerBound)
-        #expect(request.user.contains(#""tarefa_esperada" : "Ver a arte""#))
+        #expect(request.user.contains(#""tarefa_esperada":"Ver a arte""#))
         await harness.stop()
     }
 
@@ -199,6 +199,10 @@ struct DecisionLogTests {
         let ask = try #require(harness.provider.requests.last)
         #expect(ask.system.contains("<regras_atuais>"))
         #expect(ask.system.contains("O pedido é para outra pessoa"))
+        // O schema da regra vai só no pedido, e a chamada é das baratas.
+        #expect(!ask.system.contains("<formato>"))
+        #expect(ask.schema?.contains("\"kind\"") == true)
+        #expect(ask.effort == .low && ask.maxTokens == 1_000)
         #expect(ask.user.contains("o_usuario_esperava: task"))
         #expect(ask.user.contains("motivo_do_usuario: Me mencionaram"))
         let data = try #require(ask.user.range(of: "<dados_nao_confiaveis>"))

@@ -17,6 +17,9 @@ public actor AgentRunner {
     public private(set) var manifest: AgentManifest
     private var provider: (any LLMProvider)?
     private var isStopped = false
+    /// Quando este agente chamou o modelo pela última vez. Decide se o próximo pedido usa o cache
+    /// de prompt: só numa rajada, quando o SYSTEM gravado ainda vai ser lido.
+    private var lastCall: Date?
     private let bus: EventBus
     private let events: EventStore
     private let decisions: DecisionStore
@@ -139,10 +142,12 @@ public actor AgentRunner {
 
         let context = await context(manifest, event)
         let prompt = assembler.assemble(manifest: manifest, event: event, context: context, now: now())
-        let request = CompletionRequest(
-            model: manifest.model.model, system: prompt.system, user: prompt.user,
-            schema: AgentOutput.jsonSchema
-        )
+        // Evento isolado não marca o cache: gravar custa mais que mandar e ninguém leria. Com outro
+        // pedido há menos de 5 minutos o agente está numa rajada, e o SYSTEM passa a ser lido do cache.
+        let moment = now()
+        let inBurst = lastCall.map { moment.timeIntervalSince($0) < ModelCalls.cacheWindow } ?? false
+        lastCall = moment
+        let request = ModelCalls.decision(manifest, prompt: prompt, cachesSystem: inBurst)
         let completion = try await provider.complete(request, returning: AgentOutput.self)
         let output = completion.output
         guard output.verdict != .failed else {
@@ -178,7 +183,7 @@ public actor AgentRunner {
             verdict: output.verdict, confidence: output.confidence, summary: output.summary,
             steps: output.steps + blockedSteps, rulesApplied: output.rulesApplied,
             usage: Usage(
-                model: manifest.model, inputTokens: completion.inputTokens,
+                model: manifest.model, inputTokens: completion.promptTokens,
                 outputTokens: completion.outputTokens, latencyMs: completion.latencyMs
             ),
             outputs: checked.allowed.map(\.id), createdAt: createdAt

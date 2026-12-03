@@ -28,7 +28,7 @@ public struct PlanetNameSearch: Sendable {
             found = try await provider.searchWeb(WebSearchRequest(
                 model: model, system: Self.searchSystem,
                 user: "Ideia: \(query.idea)\nNomes em uso, não sugira: \(query.avoid.joined(separator: ", "))",
-                allowedDomains: PlanetNames.allowedDomains
+                allowedDomains: PlanetNames.allowedDomains, effort: ModelCalls.nameEffort
             ))
         } catch {
             return .unavailable((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
@@ -40,7 +40,7 @@ public struct PlanetNameSearch: Sendable {
         do {
             picked = try await provider.complete(CompletionRequest(
                 model: model, system: Self.pickSystem, user: Self.pickUser(query, found), schema: Self.pickSchema,
-                maxTokens: 4_000
+                maxTokens: ModelCalls.namePickMaxTokens, effort: ModelCalls.nameEffort
             ), returning: Picks.self).output.candidates
         } catch {
             return .unavailable((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)

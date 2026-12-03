@@ -182,7 +182,7 @@ private struct AgentModelRow: View {
                 }
                 ForEach(choices, id: \.model) { entry in
                     Toggle(isOn: Binding(
-                        get: { agent.model == entry.model },
+                        get: { agent.model.isSameModel(as: entry.model) },
                         set: { isOn in if isOn { Task { await system.setModel(agent.id, entry.model) } } }
                     )) {
                         Text("\(entry.model.displayName) · \(entry.note)")

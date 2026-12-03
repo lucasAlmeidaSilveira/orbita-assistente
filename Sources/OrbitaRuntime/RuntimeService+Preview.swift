@@ -50,7 +50,7 @@ extension RuntimeService {
 
             // A hora atual muda a cada pedido e não entra na chave; o dia entra, porque "amanhã" depende dele.
             var hasher = Hasher()
-            hasher.combine(prompt.system)
+            hasher.combine(prompt.fullSystem)
             hasher.combine(draft.model)
             hasher.combine(message)
             hasher.combine(shared)
@@ -59,9 +59,7 @@ extension RuntimeService {
             if let cached = previewCache[key] {
                 items[index] = cached
             } else {
-                jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, request: CompletionRequest(
-                    model: draft.model.model, system: prompt.system, user: prompt.user, schema: AgentOutput.jsonSchema
-                )))
+                jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, prompt: prompt))
             }
         }
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
@@ -96,7 +94,7 @@ extension RuntimeService {
             )
             let prompt = assembler.assemble(manifest: draft, event: event, context: context, now: moment)
             var hasher = Hasher()
-            hasher.combine(prompt.system)
+            hasher.combine(prompt.fullSystem)
             hasher.combine(draft.model)
             hasher.combine(event.id)
             hasher.combine(context)
@@ -105,9 +103,7 @@ extension RuntimeService {
             if let cached = previewCache[key] {
                 items[index] = cached
             } else {
-                jobs.append(PreviewJob(index: index, key: key, message: context.origin, task: task, request: CompletionRequest(
-                    model: draft.model.model, system: prompt.system, user: prompt.user, schema: AgentOutput.jsonSchema
-                )))
+                jobs.append(PreviewJob(index: index, key: key, message: context.origin, task: task, prompt: prompt))
             }
         }
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
@@ -120,30 +116,39 @@ extension RuntimeService {
         let key: Int
         let message: IncomingMessage?
         let task: TaskDraft?
-        let request: CompletionRequest
+        let prompt: PromptAssembler.Prompt
     }
 
-    /// Roda os pedidos que não estavam no cache, 4 por vez, e guarda no cache o que não falhou.
+    /// Roda os pedidos que não estavam no cache e guarda no cache o que não falhou.
+    ///
+    /// Num lote o SYSTEM é o mesmo em todos os pedidos, então ele vai para o cache de prompt do
+    /// provedor: o primeiro pedido roda sozinho e grava, os outros leem, 4 por vez. Lançados todos
+    /// juntos, os quatro primeiros pagariam o SYSTEM inteiro, porque nenhum acharia o cache pronto.
     private func run(
         _ jobs: [PreviewJob], into items: inout [PreviewItem?], draft: AgentManifest,
         provider: any LLMProvider, projects: [Project], now moment: Date
     ) async {
         let guardian = self.guardian
         let calendar = self.calendar
-        let fresh = await withTaskGroup(of: (PreviewJob, PreviewItem).self) { group in
+        let cachesSystem = jobs.count > 1
+        let decide: @Sendable (PreviewJob) async -> (PreviewJob, PreviewItem) = { job in
+            (job, await Self.previewItem(
+                message: job.message, task: job.task,
+                request: ModelCalls.decision(draft, prompt: job.prompt, cachesSystem: cachesSystem),
+                draft: draft, provider: provider, projects: projects, guardian: guardian, now: moment, calendar: calendar
+            ))
+        }
+        var fresh: [(PreviewJob, PreviewItem)] = []
+        if let first = jobs.first { fresh.append(await decide(first)) }
+        fresh += await withTaskGroup(of: (PreviewJob, PreviewItem).self) { group in
             var results: [(PreviewJob, PreviewItem)] = []
             var running = 0
-            for job in jobs {
+            for job in jobs.dropFirst() {
                 if running >= Self.previewConcurrency, let done = await group.next() {
                     results.append(done)
                     running -= 1
                 }
-                group.addTask {
-                    (job, await Self.previewItem(
-                        message: job.message, task: job.task, request: job.request, draft: draft, provider: provider,
-                        projects: projects, guardian: guardian, now: moment, calendar: calendar
-                    ))
-                }
+                group.addTask { await decide(job) }
                 running += 1
             }
             for await done in group { results.append(done) }

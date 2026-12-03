@@ -3,8 +3,18 @@ import Foundation
 /// Codificação JSON única do Órbita: datas em ISO 8601 com fuso, chaves ordenadas.
 public enum OrbitaJSON {
     public static func encode<Value: Encodable>(_ value: Value, pretty: Bool = false) throws -> Data {
+        try encode(value, formatting: pretty ? [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes] : [.sortedKeys])
+    }
+
+    /// JSON para ir num prompt: uma linha só e sem barra escapada. Indentação e `\/` não dizem
+    /// nada ao modelo e são cobrados como tokens.
+    public static func promptString<Value: Encodable>(_ value: Value) throws -> String {
+        String(decoding: try encode(value, formatting: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    private static func encode<Value: Encodable>(_ value: Value, formatting: JSONEncoder.OutputFormatting) throws -> Data {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = pretty ? [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes] : [.sortedKeys]
+        encoder.outputFormatting = formatting
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var container = encoder.singleValueContainer()
             try container.encode(date.formatted(fractional))

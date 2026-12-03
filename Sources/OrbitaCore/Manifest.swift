@@ -298,11 +298,26 @@ public struct ModelRef: Codable, Sendable, Hashable {
     public var provider: ProviderID
     /// Id do modelo no provedor, configurável na tela Modelos.
     public var model: String
+    /// Quanto o modelo raciocina antes de responder. `nil` = o padrão do tipo de chamada
+    /// (`CONTRACTS.md`, seção 2): baixo para decidir, médio para escrever prompt.
+    public var effort: Effort?
 
-    public init(provider: ProviderID, model: String) {
+    public init(provider: ProviderID, model: String, effort: Effort? = nil) {
         self.provider = provider
         self.model = model
+        self.effort = effort
     }
+
+    /// O mesmo modelo, sem olhar o esforço: é o que o catálogo e a tela Modelos comparam.
+    public func isSameModel(as other: ModelRef) -> Bool {
+        provider == other.provider && model == other.model
+    }
+}
+
+/// Esforço de raciocínio de uma chamada. O que o modelo pensa é cobrado como saída: quanto menor,
+/// mais barata e mais rápida a resposta.
+public enum Effort: String, Codable, Sendable, CaseIterable {
+    case low, medium, high
 }
 
 public enum ProviderID: String, Codable, Sendable, CaseIterable { case anthropic, openai, local, agentSDK }

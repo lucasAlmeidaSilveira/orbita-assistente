@@ -38,7 +38,9 @@ public struct AnthropicProvider: LLMProvider {
             throw ProviderError.invalidOutput("o pedido não tem um JSON Schema válido")
         }
         var body = baseBody(request)
-        body["output_config"] = ["format": ["type": "json_schema", "schema": schema]]
+        var config = body["output_config"] as? [String: Any] ?? [:]
+        config["format"] = ["type": "json_schema", "schema": schema]
+        body["output_config"] = config
         let urlRequest = try makeRequest(body: body)
 
         let clock = ContinuousClock()
@@ -65,7 +67,9 @@ public struct AnthropicProvider: LLMProvider {
             model: message.model,
             inputTokens: message.usage.inputTokens,
             outputTokens: message.usage.outputTokens,
-            latencyMs: Int(elapsed / .milliseconds(1))
+            latencyMs: Int(elapsed / .milliseconds(1)),
+            cacheReadTokens: message.usage.cacheReadTokens ?? 0,
+            cacheWriteTokens: message.usage.cacheWriteTokens ?? 0
         )
     }
 
@@ -142,13 +146,14 @@ public struct AnthropicProvider: LLMProvider {
         var text = ""
         var errors: [String] = []
         for _ in 0...Self.maxContinuations {
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "model": request.model,
                 "max_tokens": request.maxTokens,
                 "system": request.system,
                 "messages": messages,
                 "tools": [Self.webSearchTool(for: request)],
             ]
+            if let effort = request.effort { body["output_config"] = ["effort": effort.rawValue] }
             let data = try await sendWithRetry(try makeRequest(body: body))
             guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let content = message["content"] as? [[String: Any]]
@@ -254,12 +259,26 @@ public struct AnthropicProvider: LLMProvider {
     // MARK: Pedido
 
     private func baseBody(_ request: CompletionRequest) -> [String: Any] {
-        [
+        var body: [String: Any] = [
             "model": request.model,
             "max_tokens": request.maxTokens,
-            "system": request.system,
             "messages": [["role": "user", "content": request.user]],
         ]
+        if request.cachesSystem {
+            // A marca fecha o trecho que se repete. O que vem depois dela (a condição da
+            // trajetória) muda de pedido para pedido e fica fora do cache.
+            var blocks: [[String: Any]] = [
+                ["type": "text", "text": request.system, "cache_control": ["type": "ephemeral"]],
+            ]
+            if let suffix = request.systemSuffix, !suffix.isEmpty {
+                blocks.append(["type": "text", "text": suffix])
+            }
+            body["system"] = blocks
+        } else {
+            body["system"] = request.fullSystem
+        }
+        if let effort = request.effort { body["output_config"] = ["effort": effort.rawValue] }
+        return body
     }
 
     private func makeRequest(body: [String: Any]) throws -> URLRequest {
@@ -323,11 +342,16 @@ private struct MessageResponse: Decodable {
         let text: String?
     }
     struct Usage: Decodable {
+        /// Só o que não passou pelo cache: o prompt inteiro é a soma dos três campos de entrada.
         let inputTokens: Int
         let outputTokens: Int
+        let cacheReadTokens: Int?
+        let cacheWriteTokens: Int?
         enum CodingKeys: String, CodingKey {
             case inputTokens = "input_tokens"
             case outputTokens = "output_tokens"
+            case cacheReadTokens = "cache_read_input_tokens"
+            case cacheWriteTokens = "cache_creation_input_tokens"
         }
     }
     struct StopDetails: Decodable {

@@ -310,8 +310,10 @@ extension RuntimeService {
         let code = await codeContext(
             for: manifest, event: event, projects: projects, hasOrigin: origin != nil, database: database
         )
+        // A lista de projetos só serve a quem aponta um projeto: quem cria tarefa ou escreve prompt.
+        let usesProjects = manifest.outputs.contains(.task) || manifest.outputs.contains(.codePrompt)
         return PromptContext(
-            projects: projects, examples: examples, previous: previous, openTasks: openTasks,
+            projects: usesProjects ? projects : [], examples: examples, previous: previous, openTasks: openTasks,
             knownTasks: knownTasks, origin: origin,
             repository: code.repository, codeTask: code.target, answers: code.answers
         )

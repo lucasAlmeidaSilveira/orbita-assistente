@@ -1,0 +1,286 @@
+# Fase 6 — plano de implementação
+
+Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que você pediu em 02/12/2026 ("usar a IA somente no que for necessário"). Cada etapa termina com `swift build`, os testes dela passando e um commit pequeno.
+
+## Situação (02/12/2026)
+
+Etapa 1 feita. As etapas 2 a 10 estão por fazer.
+
+| Etapa | Estado |
+| --- | --- |
+| 1. Prompt e pedido mais baratos | Feita: 508 testes passam (eram 493) |
+| 2 a 10 | Por fazer |
+
+O que a etapa 1 mudou em cada chamada, pelo tamanho do texto (a medida real é o `usage` das respostas, que a etapa 2 passa a somar):
+
+- o SYSTEM do Proxima caiu de cerca de 8.300 para 2.350 caracteres, e o do Lume perdeu 4.773: o schema da saída ia duas vezes;
+- toda chamada diz o esforço de raciocínio, que antes ficava no padrão mais caro do modelo;
+- o USER vai em JSON de uma linha, com as mensagens anteriores cortadas em 500 caracteres;
+- em rajada, no lote da prévia e na conversa com o Lume, o SYSTEM é lido do cache de prompt.
+
+Não medi com a API de verdade: os testes usam respostas prontas, sem rede e sem gastar a sua chave.
+
+## O que o código de hoje faz e o que isso muda no plano
+
+- **Seis lugares chamam o modelo**, todos por `LLMProvider.complete` ou `searchWeb`:
+  - a decisão de um agente (`AgentRunner.decide`), que também serve ao reprocessamento depois de uma correção;
+  - a prévia ao vivo e o teste no histórico (`RuntimeService+Preview`), até 20 chamadas cada;
+  - a proposta de regra (`draftRule`), no modelo do agente corrigido;
+  - o Lume (`runLume`), no Fable 5.2, até 3 rodadas por mensagem;
+  - a busca de nomes de planetas (`PlanetNameSearch`): uma busca na web e uma escolha, no Haiku.
+- **Nada confere o `Budget`.** O estado `AgentStatus.budgetExceeded` existe no contrato e na interface ("ORÇAMENTO ESGOTADO"), e nada o produz.
+- **O JSON Schema da saída vai duas vezes em toda chamada**: em `output_config.format`, que é o que a API usa para restringir a resposta, e de novo como texto em `<formato>` no SYSTEM. O dos agentes tem 5.940 caracteres; o do Lume, 4.773.
+- **Nenhuma chamada diz o esforço de raciocínio.** Os três modelos do catálogo pensam por padrão, e o que pensam é cobrado como saída: o Sonnet 5.5 e o Fable 5.2 no nível `high`, o Haiku 5.5 no `medium`.
+- **Não há cache de prompt**, e o `Usage` só conhece tokens de entrada e de saída.
+- **A prévia ao vivo roda sozinha**: ao abrir a configuração, ao salvar, ao descartar e 0,8 s depois de cada edição. Mudar o texto de uma regra muda o SYSTEM e invalida o cache em memória: são até 20 chamadas a cada pausa na digitação.
+- **Um agente agendado decide no escuro.** O tique chega ao prompt sem nenhuma mensagem: `promptContext` só busca conversa anterior quando o evento é uma mensagem. A Hypatia, se ligada, gastaria uma chamada por semana para resumir nada.
+- **Proxima e Kepler estão no Sonnet 5.5** na carga inicial; Galileo e a busca de nomes, no Haiku 5.5; o Lume, no Fable 5.2.
+- **O app encerra ao fechar a janela** (`applicationShouldTerminateAfterLastWindowClosed`), e a assinatura dos avisos do Helper começa no `.task` da janela. Atalho global, item na barra de menus e notificação pedem o app vivo sem janela.
+- **"Aguardando você" está desligado na navegação.** O pedido pendente aparece só como um cartão no Sistema, um por vez.
+- **O bridge não baixa áudio**: `audioPath` é sempre `null`, e o Helper força `transcribeAudio = false`.
+- **O macOS desta máquina (26.3) lê Ogg Opus**, o formato dos áudios do WhatsApp (`afconvert -hf` lista `Oggf` com `opus`). Não há `ffmpeg` instalado.
+- **Teclado**: fora dos campos de texto, só há atalhos soltos (⌘C, ⌘↵, Esc, zoom do Fluxo). Não há navegação por setas no Órbitas nem no Fluxo. O rótulo falado dos planetas existe.
+- **A regra de quando animar está num lugar só** (`MotionGate`), mas há quatro `withAnimation`/`.animation` fora dele (Lançar, Órbitas, Controls) para conferir.
+
+## Dúvidas sobre a spec e o que ficou decidido (02/12/2026)
+
+| Dúvida | Decisão |
+| --- | --- |
+| D1. O que o painel ⌥Espaço faz (não há desenho) | Comandos resolvidos em código, sem tokens; o que não for comando vira mensagem ao Lume e abre o Lançar. O ⌘K abre a mesma lista dentro da janela |
+| D2. Trocar o Proxima e o Kepler para o Haiku na carga | "Deve ser customizável": ninguém muda de modelo por conta do app. A escolha continua sua em Modelos, agora com o preço e o consumo à vista, e o esforço de raciocínio vira escolha também |
+| D3. O que acontece quando o orçamento estoura | Tokens do dia: o agente para até a meia-noite e volta sozinho. Chamadas por minuto: espera a vez, sem perder nada |
+| D4. Prévia ao vivo | Por botão: "Atualizar prévia". Nada chama o modelo sem você pedir |
+
+### D1. Painel de comando
+
+- **Janela**: `NSPanel` sem borda, flutuante, 640 pt de largura, no terço de cima da tela em que o cursor está. Campo com a estrela do Lume, lista de até 8 resultados e a linha de atalhos ("↵ executar · esc fechar"). Clicar fora ou Esc fecha.
+- **Atalho**: ⌥Espaço registrado com `RegisterEventHotKey` (Carbon). Não pede permissão de Acessibilidade nem biblioteca. Se outro app já for dono do atalho, o item da barra de menus avisa.
+- **Comandos**, todos resolvidos em código (`CommandCatalog`, função pura):
+  - ir para Sistema, Fluxo, Tarefas, Aguardando você, Modelos, Log de decisões ou Lançar agente;
+  - por agente: abrir, pausar ou retomar, configurar, ver o log;
+  - por pedido pendente: aprovar ou recusar;
+  - por tarefa aberta: abrir a tarefa;
+  - ligar um agente a outro ("Ligar Draugr → Kepler · tarefa"), só os pares que `TrajectoryRules` aceita. É também o caminho sem mouse que o item 5 pede para o Fluxo.
+- **Busca**: sem acento e sem diferenciar maiúsculas; começo de palavra vale mais que meio.
+- **Lume**: a última linha é sempre "Pedir ao Lume: “…”". Enter nela abre a janela no Lançar com o texto, como a barra de baixo do Sistema.
+- **Fica fora**: o Lume executar ações ou responder perguntas por conversa. Ele continua só criando agentes.
+
+### D2. Modelo e esforço customizáveis
+
+Li a sua resposta assim: o app não escolhe modelo por você. Se a intenção era outra (trocar o padrão e deixar customizável), diga e eu faço a revisão 6 da carga.
+
+- A seção "Modelo de cada agente" de Modelos mostra, ao lado de cada modelo, o preço por milhão de tokens (`ModelCatalog`: Haiku 5.5 US$ 0,10 / 0,50; Sonnet 5.5 US$ 2 / 10; Fable 5.2 US$ 8 / 40, lidos em 02/12/2026).
+- `ModelRef` ganha `effort` opcional (`low`, `medium`, `high`). Ausente, vale o padrão da tabela em "Economia de tokens". O menu "Esforço" fica ao lado do modelo: Baixo, Médio, Alto.
+- Cada linha mostra o consumo do dia, o limite e o custo estimado ("34.200 de 200.000 tokens · ≈ US$ 0,09").
+- Para referência: com 300 mensagens por dia, o Proxima no Sonnet custa na ordem de US$ 3 a 6 por dia hoje; no Haiku, centavos.
+
+### D3. Orçamento
+
+- **O que conta**: toda chamada ao modelo, na conta de quem ela serve. Decisão, reprocessamento, prévia, teste no histórico e proposta de regra vão para a conta do agente. Lume, busca de nomes e o teste de um rascunho que ainda não é agente vão para a conta `lume`.
+- **Tokens**: entrada + saída, com o que foi lido ou escrito no cache contado como entrada. O limite é conferido antes da chamada, então pode passar por uma chamada.
+- **Onde fica**: tabela `usage` (migração v7), uma linha por conta, dia e finalidade, somada a cada chamada. As chamadas por minuto ficam só em memória.
+- **Tokens do dia esgotados**:
+  - o agente passa a `budgetExceeded` e para de decidir até a meia-noite do fuso do Mac;
+  - o log ganha uma entrada com o motivo, no evento que não pôde ser decidido: "Orçamento do dia esgotado: 200.000 tokens. Volta à meia-noite." (`failed`, com o texto em `error`);
+  - o que chegar nesse tempo é descartado sem chamar o modelo e contado. As mensagens continuam gravadas, como contexto;
+  - na volta (meia-noite, ou você subiu o limite em Modelos), outra entrada: "37 eventos ficaram sem decisão enquanto o orçamento estava esgotado." (`ignored`, sobre um tique do sistema);
+  - prévia, teste e proposta de regra respondem `.failure` com o mesmo motivo.
+- **Chamadas por minuto**: a chamada espera a janela de 60 s abrir. A fila do agente (200 eventos) segura o resto.
+- **Fila cheia** (herdado da fase 2): quando a caixa do agente descarta eventos numa rajada, o barramento conta. Na decisão seguinte o log ganha "12 eventos ficaram sem decisão: chegaram mais rápido que o limite de 20 chamadas por minuto." A fila da fonte WhatsApp (1.000) só registra no log do sistema: `receive` não chama o modelo e não deve encher.
+- **Lume**: orçamento próprio, gravado em `settings` e editável em Modelos. Padrão: 300.000 tokens por dia e 10 chamadas por minuto.
+- **Ciclos** continuam recusados. Com orçamento um ciclo teria teto, mas gastaria esse teto inteiro todos os dias.
+
+### D4. Prévia por botão
+
+- `previewRules` ganha `refresh`. Com `false`, o Helper devolve só o que está no cache em memória e quantas mensagens faltam; com `true`, chama o modelo para as que faltam.
+- A tela abre com `refresh: false`. Se falta alguma: "12 de 20 mensagens sem prévia" e o botão "Atualizar prévia". Editar uma regra só marca a prévia como desatualizada.
+- Mudar só o filtro continua sem custo, pelo cache.
+- A primeira chamada de um lote roda sozinha e as outras, 4 por vez, depois dela: assim elas leem o cache de prompt que a primeira gravou.
+
+## Economia de tokens
+
+Estimativas por tamanho de texto, a cerca de 3,3 caracteres por token. A medida de verdade é o `usage` de cada resposta, que passa a ser somado e mostrado em Modelos.
+
+### Menos tokens por chamada
+
+1. **Schema uma vez só.** Sai o `<formato>` do SYSTEM dos agentes, do Lume e da proposta de regra; o schema segue em `output_config.format`. Cerca de 1.800 tokens a menos por decisão (o SYSTEM do Proxima cai de uns 8.300 para 2.400 caracteres) e 1.400 por rodada do Lume.
+2. **Esforço explícito** em `output_config.effort`:
+
+   | Chamada | Esforço padrão |
+   | --- | --- |
+   | Decisão de agente, proposta de regra, escolha de nomes | `low` |
+   | Agente que escreve prompt (saída `codePrompt`) | `medium` |
+   | Lume | `medium` |
+
+   O do agente é o padrão quando `ModelRef.effort` está vazio (D2).
+3. **USER enxuto.** JSON compacto no lugar do indentado; cada mensagem anterior cortada em 500 caracteres (a atual segue inteira); a lista de projetos só para quem produz tarefa ou prompt.
+4. **Resposta curta.** A base passa a pedir no máximo 3 passos de uma frase, e um só quando o veredito é `ignored`.
+5. **Cache de prompt em rajada.** O SYSTEM vira um bloco estável (base, prompt do agente, manifesto, regras, exemplos) com `cache_control`; a condição da trajetória vai num segundo bloco, depois da marca. A marca só é posta quando o agente chamou o modelo nos últimos 5 minutos, num lote (prévia, teste, reprocessamento) ou na conversa com o Lume, que leva várias falas seguidas: tráfego esparso não paga os 25% a mais da escrita. Ler do cache custa de 2,5% a 10% do preço de entrada.
+6. **Lume menor.** A conversa no prompt cai de 20 falas de até 1.200 caracteres para 12 de até 600; o rascunho já carrega o estado.
+7. **`max_tokens` como freio**, não como ajuste: 4.000 nas decisões, 8.000 no Galileo e no Lume, 1.000 na regra, 2.000 na escolha de nomes.
+
+### Chamadas que deixam de existir
+
+8. **Mensagem sem conteúdo é decidida em código.** Texto sem nenhuma letra ou número (figurinha, emoji, imagem sem legenda, áudio sem transcrição) e sem anexo com nome de arquivo vira `ignored` com zero tokens e o passo "Sem texto para analisar: decidida sem chamar o modelo." Documento com nome ainda vai ao modelo. A correção pelo log funciona igual.
+9. **Condição pronta conferida em código** (herdado da fase 5). As cinco frases do menu viram conferência de campo: urgência URGENTE, exige código, tem prazo, nível URGENTE, me menciona. Quando não vale, o destino grava `ignored` com zero tokens e "A condição da trajetória não vale: tarefa sem prazo." Condição escrita à mão continua indo ao modelo.
+10. **Tique sem dados não chama o modelo.** Um agente agendado com a fonte WhatsApp e `readMessages` passa a receber as mensagens das conversas que escuta desde a última decisão dele (até 7 dias, as 60 mais recentes, 300 caracteres cada). Sem nenhuma, `ignored` em código: "Nada novo desde o último resumo."
+11. **O resumo do teste sai do código.** Depois de `testOnHistory`, o runtime escreve "Testei nos últimos 7 dias: 2 avisos, 1 tarefa, 9 ignoradas. Se estiver bom, é só confirmar para lançar." e não chama o Lume de novo. Uma rodada do Fable a menos por teste; o limite cai de 3 para 2 rodadas.
+12. **Menos buscas na web.** A lista de partida de nomes vai de 9 para cerca de 30 planetas reais (Sistema Solar e nomes oficiais da IAU), e `max_uses` da busca cai de 3 para 2.
+13. **Prévia por botão** (D4).
+
+### O que não muda, e por quê
+
+- **Uma decisão por mensagem.** Juntar mensagens seguidas numa chamada mexeria no log, na correção e na prévia. No Haiku economizaria centavos por mês.
+- **Recusa do modelo** segue virando decisão com falha. Tentar de novo em outro modelo gastaria mais.
+- **Regra proposta** segue no modelo do agente corrigido, mais barato que o do Lume.
+
+### Travas
+
+Testes que quebram se o prompt voltar a crescer: o SYSTEM de cada agente da carga tem um teto em caracteres, `<formato>` não aparece em nenhum SYSTEM, e o USER não tem indentação.
+
+## Decisões onde a spec é omissa (sigo assim se você não disser o contrário)
+
+1. **App residente.** Fechar a janela não encerra mais o app: ele sai do Dock (`.accessory`) e fica na barra de menus, com o atalho e as notificações. Abrir a janela volta ao Dock. ⌘Q encerra o app; o Helper segue. A assinatura dos avisos do Helper passa do `.task` da janela para a subida do app.
+2. **Barra de menus.** `MenuBarExtra` em estilo janela, 320 pt, com seções em lista para a fase 7 acrescentar a de limites:
+   - **Lume**: conectado ou Helper fora do ar, e "N em órbita";
+   - **Agentes**: esfera, nome e estado de cada um;
+   - **Aguardando você**: até 3 pedidos com Aprovar e Recusar, e "Ver todos";
+   - **Rodapé**: Abrir Órbita, Painel ⌥Espaço, Encerrar.
+
+   O ícone é a estrela do Lume, com o número de pedidos pendentes ao lado quando há algum.
+3. **Tela "Aguardando você".** O item da navegação passa a valer: a lista dos pedidos com o `ApprovalCard`. É para onde levam a notificação e o "Ver todos".
+4. **Notificações.**
+   - Quem publica é o app, com `UNUserNotificationCenter`. Com o app encerrado não há notificação; os pedidos aparecem ao abrir.
+   - **Pedido**: categoria com Aprovar e Recusar. A ação manda o mesmo `resolveApproval` do botão do app. Pedido resolvido em outro lugar tira a notificação.
+   - **Alerta**: o Helper avisa cada alerta publicado (`RuntimeUpdate.alertRaised`). Só o nível URGENTE notifica; ATENÇÃO fica no log. O texto é o título do alerta, sem o corpo.
+   - Clicar no corpo abre a janela em "Aguardando você" ou no log, na decisão.
+   - A permissão é pedida na primeira abertura. Sem pacote `.app` (`swift run`) e com `--demo`, as notificações ficam desligadas.
+5. **Orçamento na tela.** Modelos mostra consumo, limite e custo por agente e para o Lume, e edita os dois limites. O inspetor do planeta mostra "ORÇAMENTO ESGOTADO · volta 00:00 · 37 sem decisão".
+6. **Teclado no grafo.** O Órbitas e o Fluxo são, cada um, uma parada de foco:
+   - setas mudam a seleção (no Órbitas, ← → na mesma órbita e ↑ ↓ entre órbitas; no Fluxo, pela posição dos cartões);
+   - Enter abre o inspetor, Espaço pausa ou retoma;
+   - no Fluxo, L abre "Ligar a…" com os destinos compatíveis, e ⌫ remove a trajetória selecionada, com o Desfazer de sempre;
+   - Tab segue para o inspetor e para a barra do Lume.
+
+   Não depende de "Navegação por teclado" estar ligada nos Ajustes do macOS.
+7. **VoiceOver.** Cada planeta e cada cartão continua um elemento com rótulo completo, agora com os estados novos ("Proxima, escuta WhatsApp, orçamento esgotado, volta à meia-noite"). No Fluxo, cada cartão ganha uma ação por destino compatível ("Ligar a Kepler"). Títulos de seção marcados como cabeçalho; linhas do log e das tarefas lidas como uma frase.
+8. **Transcrição.**
+   - **Motor**: framework Speech do sistema, com reconhecimento local obrigatório (`requiresOnDeviceRecognition`). O WhisperKit ficou de fora: é uma dependência e um modelo de centenas de MB.
+   - **Áudio sob demanda**: o bridge ganha o método `audio` (conversa e id → caminho do arquivo). O Helper só o chama depois de a mensagem passar no `ListenFilter` e com o toggle ligado: áudio de conversa não escutada nunca vai a disco. O contrato da seção 9 e o teste de superfície do bridge mudam junto.
+   - O arquivo fica em `~/Library/Application Support/Orbita/audio/` (`0700`, arquivo `0600`) e é apagado ao fim da transcrição; sobra sai quando o Helper sobe.
+   - Um áudio por vez, até 10 minutos. O texto entra como "[áudio] …". Falhou ou passou do limite: a mensagem fica sem texto e cai no item 8 da economia.
+   - O toggle só liga se o reconhecimento local em pt-BR existe e a permissão foi dada; senão o Helper responde o motivo.
+   - **Microfone** da barra do Lume, do Lançar e do painel: ditado no app (`AVAudioEngine` + Speech local), que escreve no campo. O `Info.plist` ganha os dois textos de permissão.
+   - **Etapa 0**: antes de construir, provar no Helper de verdade que a permissão aparece para um LaunchAgent, que o pt-BR local está disponível e que o Ogg Opus abre. Se algo falhar, paro e pergunto.
+9. **`● NOVO` depois de reabrir.** O Helper diz quem é novo: agente não nativo sem nenhuma decisão no log. Vai no snapshot (`fresh`), sem tabela nova.
+10. **Histórico do prompt** (herdado da fase 3). Tabela `prompt_versions` (migração v7), com as 10 últimas versões por tarefa. Em Tarefas, o número da versão vira um menu com data e "Restaurar"; restaurar cria uma versão nova com o texto antigo. Sem modelo.
+11. **Correção do Kepler pelo log** (herdado da fase 3). Duas correções: "Projeto errado" (escolhe o projeto e a tarefa muda na hora) e "Não era duplicata" (a tarefa apagada volta). As duas viram exemplo no prompt dele e podem virar regra. Decisão do Galileo aceita só "Estava certo": refazer o prompt é o "Gerar de novo" da tarefa.
+12. **Duplicata com confiança baixa** (herdado da fase 3): não apaga. A tarefa fica e a decisão ganha o passo "Possível duplicata, mantida por confiança baixa."
+13. **"Lume sugere: escutar Fulano"** (herdado da fase 4). Calculado em código, sem modelo e sem ler conversa não escutada: pessoa de um projeto que o agente não escuta nem bloqueia e que falou com você nos últimos 7 dias (`lastMessageAt` da lista de conversas). "Lume sugere: Carlos está no projeto Loja e falou com você esta semana. Escutar também?" com Escutar e Agora não. O exemplo do design ("mandou 3 pedidos com prazo") pediria ler o que não é escutado, o que a privacidade proíbe.
+14. **Node embutido.** `ARCHITECTURE.md` deixava para esta fase embutir o binário do Node; `fase-6.md` não pede. Fica de fora (são cerca de 100 MB num app de uso pessoal) e a linha da arquitetura muda para "sem fase marcada".
+15. **Posição dos textos no Órbitas** (herdado da fase 5): meço a CPU com o painel aberto. Só guardo o resultado de `planetLabels` por posição e tamanho se a medida pedir.
+
+## Mudanças de contrato (`CONTRACTS.md`, no mesmo commit do código)
+
+| Onde | Mudança |
+| --- | --- |
+| Seção 2, `ModelRef` | `effort: Effort?` (`low`, `medium`, `high`); ausente vale o padrão por tipo de chamada |
+| Seção 2, `Budget` | O que conta, espera por minuto, esgotamento do dia e volta à meia-noite; orçamento do Lume em `settings` |
+| Seção 3, condição | Frases prontas conferidas em código; tique com as mensagens do período |
+| Seção 4 | Decisão tomada em código (zero tokens): mensagem sem conteúdo, condição pronta, tique sem dados; entradas de orçamento e de fila cheia; `Usage.inputTokens` inclui o cache; duplicata com confiança baixa não apaga |
+| Seção 5 | Histórico de versões do prompt |
+| Seção 7, pedidos | `usage` → `.usage(UsageReport)`; `setLumeBudget(Budget)`; `previewRules(_, refresh:)` → `.preview(PreviewResult)` (itens e quantos faltam); `promptVersions(task:)` e `restorePrompt(task:version:)`; `transcription` → `.transcription(TranscriptionStatus)` |
+| Seção 7, avisos | `alertRaised(AlertNotice)` |
+| Seção 7, tipos | `SystemSnapshot.fresh`; `budgetExceeded` passa a ser produzido; `PrivacySettings.transcribeAudio` passa a valer; correção de decisão do organizador |
+| Seção 8 | Lista de partida maior; `max_uses` 2 |
+| Seção 9 | Método `audio` no bridge, somente leitura |
+
+`AGENTS.md`: sai `<formato>` da montagem, a base ganha a regra dos passos curtos, o Lume perde o resumo do teste e ganha a lista maior. `ARCHITECTURE.md`: orçamento, acesso rápido, prévia, Node. `DESIGN.md`: painel de comando, painel da barra de menus, barra de consumo e a seção de acessibilidade.
+
+## Etapas
+
+### 1. Prompt e pedido mais baratos
+- Itens 1 a 7 da economia: `<formato>` fora, `effort`, USER compacto, passos curtos, cache em rajada, Lume menor, `max_tokens`.
+- `CompletionRequest` ganha `effort`, o trecho do SYSTEM que fica fora do cache e a marca de cache; `Completion` ganha os tokens lidos e escritos no cache.
+- Testes:
+  - o corpo do pedido leva `output_config.effort` e o SYSTEM em blocos, com `cache_control` só quando pedido;
+  - o `usage` com cache soma certo;
+  - teto de caracteres do SYSTEM por agente da carga, e nenhum `<formato>`;
+  - a condição da trajetória fica depois da marca de cache.
+
+### 2. Orçamento
+- `BudgetMeter` (actor), tabela `usage`, as seis chamadas passando por ele, esgotamento e volta, entradas no log, fila cheia.
+- `usage` e `setLumeBudget` no XPC; Modelos com consumo, limite, custo, preço e esforço.
+- Testes, com relógio controlado:
+  - critério de aceite: o agente que estoura entra em `budgetExceeded` e o log mostra o motivo;
+  - volta à meia-noite, com a entrada dos que ficaram de fora;
+  - a 21ª chamada do minuto espera, e nenhuma se perde;
+  - prévia, teste, regra, reprocessamento e Lume gastam da conta certa;
+  - subir o limite libera na hora;
+  - o consumo sobrevive a reiniciar o runtime.
+
+### 3. Chamadas evitadas em código
+- Itens 8 a 13 da economia: mensagem sem conteúdo, condição pronta, tique com dados, resumo do teste, nomes, prévia por botão.
+- Testes:
+  - figurinha, emoji e áudio sem transcrição viram `ignored` sem chamar o provedor; documento com nome chama;
+  - cada frase pronta, valendo e não valendo, sem chamada quando não vale;
+  - o tique leva as mensagens do período e, sem nenhuma, não chama;
+  - o teste pedido pelo Lume termina em uma rodada, com o texto do código;
+  - `previewRules` com `refresh: false` não chama o provedor.
+
+### 4. App residente e barra de menus
+- Ciclo de vida (decisão 1), `MenuBarExtra` (decisão 2), tela "Aguardando você" (decisão 3).
+- Demonstração e captura do painel da barra de menus; CPU e memória com a janela fechada, registradas aqui.
+- Testes do modelo da barra: seções, contagem e aprovar pelo menu.
+
+### 5. Painel ⌥Espaço e ⌘K
+- `CommandCatalog`, o `NSPanel`, o atalho global, a paleta dentro da janela.
+- Testes:
+  - a busca acha por começo de palavra e sem acento;
+  - "Ligar" só oferece pares compatíveis;
+  - cada comando manda o pedido certo;
+  - texto sem comando vira "Pedir ao Lume".
+- Critério de aceite (⌥Espaço de qualquer app, Esc fecha): conferido à mão e com captura.
+
+### 6. Notificações
+- Categorias, permissão, pedido e alerta urgente, ações.
+- Testes com uma central de notificações de mentira:
+  - critério de aceite: a ação Aprovar manda o mesmo `resolveApproval` do botão;
+  - pedido resolvido tira a notificação;
+  - só o alerta URGENTE notifica.
+
+### 7. Acessibilidade
+- Teclado no Órbitas e no Fluxo (decisão 6), VoiceOver (decisão 7), conferência do Reduzir movimento em todas as telas.
+- Testes:
+  - o vizinho de cada planeta em cada direção (função pura);
+  - os rótulos falados dos estados novos;
+  - nenhuma animação em ciclo com o Reduzir movimento, nas telas que ainda não tinham teste.
+- Critério de aceite (todas as telas só pelo teclado, VoiceOver lê planetas e estados): roteiro tela a tela, registrado aqui.
+
+### 8. Transcrição e microfone
+- Etapa 0, método `audio` no bridge, transcrição no Helper, toggle, ditado no app (decisão 8).
+- Testes: o bridge só expõe os métodos do contrato; áudio de conversa não escutada não é baixado; com o toggle desligado nada é transcrito; o arquivo some depois; o ditado escreve no campo (com reconhecedor de mentira).
+
+### 9. Herança
+- `● NOVO` pelo log, histórico do prompt, correção do Kepler, duplicata com confiança baixa, "Lume sugere" (decisões 9 a 13).
+- Um teste por item.
+
+### 10. Fechar
+- `CONTRACTS.md`, `AGENTS.md`, `ARCHITECTURE.md`, `DESIGN.md`, `fase-6.md` e a situação neste arquivo.
+- `ARCHITECTURE.md` e `fase-7.md` têm alterações suas ainda sem commit (fase 8): só as minhas linhas entram no commit.
+- `Scripts/test.sh`, revisão do app inteiro contra as fases 1 a 6 com o `spec-reviewer` e o roteiro do teste manual.
+
+## Roteiro do teste manual
+
+Escrito ao fim de cada etapa e reunido aqui. Fica para o fim de todas as fases, como você decidiu.
+
+## Riscos
+
+- **Esforço baixo decidindo pior.** É uma troca de custo por qualidade. O padrão é o recomendado para classificação; o menu de esforço por agente e a correção pelo log são a saída se o Proxima passar a errar.
+- **Sem `<formato>`, o modelo vê o schema só pela API.** A resposta continua presa ao schema, mas o texto dos prompts precisa dizer o que cada campo significa. Conferido no teste no histórico do roteiro manual.
+- **Mínimo do cache.** O prefixo precisa de 512 tokens nos três modelos do catálogo. Abaixo disso a marca é ignorada sem erro e sem custo: a resposta diz, e o consumo mostra.
+- **Atalho em disputa.** Outros apps usam ⌥Espaço. Se o registro falhar, o painel continua abrindo pela barra de menus e o app avisa.
+- **Permissões com assinatura ad hoc.** Fala, microfone e notificações são concedidas ao binário: cada `build-app.sh` pode pedir de novo.
+- **Speech num LaunchAgent.** É a etapa 0 da transcrição: se o Helper não conseguir a permissão, a alternativa (transcrever no app, só com ele aberto) muda o comportamento e precisa da sua decisão.
+- **Dois itens na barra de menus** até a fase 7: o anel do Orbita antigo e a estrela deste.
+- **Tamanho da fase.** São seis itens de escopo, a herança de quatro fases e a economia de tokens. As etapas 1 a 3 (custo) vêm primeiro e valem sozinhas.

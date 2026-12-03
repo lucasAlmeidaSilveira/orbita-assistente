@@ -161,10 +161,6 @@ extension RuntimeService {
             <regras_atuais>
             \(rules.isEmpty ? "(nenhuma regra ativa)" : rules)
             </regras_atuais>
-
-            <formato>
-            \(RuleDraft.schema)
-            </formato>
             """
 
         struct Evidence: Encodable {
@@ -181,7 +177,7 @@ extension RuntimeService {
             menciona_o_usuario: origin?.mentionsMe, resumo_da_decisao: decision.summary,
             passos_da_decisao: decision.steps.map(\.text), tarefa_esperada: correction.taskOverride?.title
         )
-        let data = (try? OrbitaJSON.encode(evidence, pretty: true)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let data = (try? OrbitaJSON.promptString(evidence)) ?? "{}"
         let reason = correction.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let user = """
             <correcao>
@@ -195,7 +191,8 @@ extension RuntimeService {
             """
 
         let request = CompletionRequest(
-            model: manifest.model.model, system: system, user: user, schema: RuleDraft.schema, maxTokens: 1_000
+            model: manifest.model.model, system: system, user: user, schema: RuleDraft.schema,
+            maxTokens: ModelCalls.ruleMaxTokens, effort: ModelCalls.ruleEffort
         )
         guard let draft = try? await provider.complete(request, returning: RuleDraft.self).output else { return nil }
         let text = Self.cleanRule(draft.text)

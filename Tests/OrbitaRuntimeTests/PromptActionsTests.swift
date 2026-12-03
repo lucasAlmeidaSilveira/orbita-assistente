@@ -98,7 +98,7 @@ struct PromptActionsTests {
         let user = try #require(harness.provider.requests.first).user
         #expect(user.contains("\"respostas_das_lacunas\""))
         #expect(user.contains("public\\/banners") || user.contains("public/banners"))
-        #expect(user.contains("\"emissor\" : \"user\""))
+        #expect(user.contains("\"emissor\":\"user\""))
         let decision = try #require(try await harness.decisions(of: "galileo").first)
         #expect(decision.verdict == .promptGenerated)
 

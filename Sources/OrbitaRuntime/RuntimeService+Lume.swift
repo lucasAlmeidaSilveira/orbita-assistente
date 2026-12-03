@@ -107,9 +107,11 @@ extension RuntimeService {
             let prompt = assembler.lume(input, now: now())
             let turn: LumeTurn
             do {
+                // Criar um agente leva várias falas em poucos minutos, com o mesmo SYSTEM: vale o cache.
                 turn = try await provider.complete(CompletionRequest(
                     model: ModelCatalog.lume.model, system: prompt.system, user: prompt.user,
-                    schema: LumeTurn.jsonSchema, maxTokens: LumeLimits.maxTokens
+                    schema: LumeTurn.jsonSchema, maxTokens: LumeLimits.maxTokens,
+                    effort: ModelCalls.lumeEffort, cachesSystem: true
                 ), returning: LumeTurn.self).output
             } catch ProviderError.invalidOutput {
                 return finishLume(id, error: Self.lumeOutOfFormat)

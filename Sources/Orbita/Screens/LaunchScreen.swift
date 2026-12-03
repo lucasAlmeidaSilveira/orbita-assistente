@@ -435,7 +435,7 @@ private struct FieldEditor: View {
             })
         case .model:
             choices(ModelCatalog.entries.map { entry in
-                ("\(entry.model.displayName) · \(entry.note)", entry.model == draft.model, { var m = draft; m.model = entry.model; return m }())
+                ("\(entry.model.displayName) · \(entry.note)", entry.model.isSameModel(as: draft.model), { var m = draft; m.model = entry.model; return m }())
             })
         case .autonomy:
             choices(Autonomy.allCases.map { autonomy in

@@ -85,7 +85,7 @@ struct KeplerFlowTests {
         #expect(prompt.user.contains("pessoas: \(anaJID)"))
         #expect(prompt.user.contains("sinais: banner"))
         #expect(prompt.user.contains("\"mensagem_de_origem\""))
-        #expect(prompt.user.contains("\"contato\" : \"\(anaJID)\""))
+        #expect(prompt.user.contains("\"contato\":\"\(anaJID)\""))
         // A mensagem de origem é dado: fica dentro de <dados_nao_confiaveis>.
         let data = try #require(prompt.user.range(of: "<dados_nao_confiaveis>"))
         #expect(prompt.user.range(of: "mensagem_de_origem")!.lowerBound > data.lowerBound)
@@ -138,7 +138,7 @@ struct KeplerFlowTests {
         // O Kepler viu a tarefa antiga com id e projeto, e não viu a que estava organizando.
         let prompt = try #require(harness.provider.requests.last).user
         #expect(prompt.contains(earlier.id.uuidString))
-        #expect(prompt.contains("\"projeto\" : \"Loja\""))
+        #expect(prompt.contains("\"projeto\":\"Loja\""))
         #expect(!prompt.contains("\"tarefas_abertas\""))
         await harness.service.stop()
     }

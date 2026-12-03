@@ -84,7 +84,9 @@ struct Rule: Codable, Sendable, Identifiable, Hashable {
 struct ModelRef: Codable, Sendable, Hashable {
     var provider: ProviderID
     var model: String                   // id do modelo no provedor, configurável na tela Modelos
+    var effort: Effort?                 // nil = o padrão do tipo de chamada (abaixo); nil não é gravado no JSON
 }
+enum Effort: String, Codable, Sendable { case low, medium, high }
 enum ProviderID: String, Codable, Sendable { case anthropic, openai, local, agentSDK }
 
 enum Permission: String, Codable, Sendable {
@@ -98,6 +100,23 @@ struct Budget: Codable, Sendable, Hashable {
     var maxCallsPerMinute: Int          // padrão 20
 }
 ```
+
+### Custo de uma chamada ao modelo
+
+O que o modelo raciocina é cobrado como saída, então toda chamada diz o esforço (`ModelCalls`, no runtime):
+
+| Chamada | Esforço padrão | Teto da resposta (`max_tokens`) |
+| --- | --- | --- |
+| Decisão de agente (runtime, prévia, teste no histórico) | `low` | 4.000 |
+| Agente que escreve prompt (saída `codePrompt`) | `medium` | 8.000 |
+| Proposta de regra | `low` | 1.000 |
+| Busca e escolha de nomes de planeta | `low` | 4.000 e 2.000 |
+| Lume | `medium` | 8.000 |
+
+- `ModelRef.effort`, quando preenchido, vence o padrão nas decisões do agente.
+- O teto é freio para resposta descontrolada, não ajuste: resposta cortada vira decisão `failed`.
+- O JSON Schema da saída vai uma vez só, no pedido (`output_config.format`). Ele não é repetido no texto do prompt.
+- Cache de prompt: o trecho do SYSTEM que se repete (tudo menos a condição da trajetória) é marcado para o cache quando outro pedido igual vem em seguida. Vale para o agente que chamou o modelo há menos de 5 minutos, para os lotes da prévia e do teste (o primeiro pedido roda sozinho e grava; os outros leem) e para o Lume. Pedido isolado não marca: gravar custa 25% a mais que mandar.
 
 ### Regras de validação (`ManifestValidator`)
 
@@ -340,7 +359,7 @@ struct ReasoningStep: Codable, Sendable, Hashable {
 
 struct Usage: Codable, Sendable, Hashable {
     let model: ModelRef
-    let inputTokens: Int
+    let inputTokens: Int                // o prompt inteiro, contando o que foi lido ou gravado no cache de prompt
     let outputTokens: Int
     let latencyMs: Int
 }
@@ -694,7 +713,7 @@ struct PlanetNameCandidate: Codable, Sendable, Hashable {
 
 A lista de partida de `AGENTS.md` seção 3 fica em código (`PlanetNames.starter`), com os domínios aceitos (`PlanetNames.allowedDomains`).
 
-`searchPlanetNames` é implementada no runtime (`PlanetNameSearch`) usando a busca na web do provedor do Lume no modelo `ModelCatalog.planetNames` (`claude-haiku-5-5`) (`LLMProvider.searchWeb`; na API da Anthropic, a ferramenta básica `web_search_20250305` no Haiku, ou `web_search_20260209` chamada direto, com `allowed_callers: ["direct"]`, nos modelos que a têm; `max_uses` 3), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. São duas chamadas, porque a busca sempre cita e a API não aceita citações com saída estruturada:
+`searchPlanetNames` é implementada no runtime (`PlanetNameSearch`) usando a busca na web do provedor do Lume no modelo `ModelCatalog.planetNames` (`claude-haiku-5-5`) (`LLMProvider.searchWeb`; na API da Anthropic, a ferramenta básica `web_search_20250305` no Haiku, ou `web_search_20260209` chamada direto, com `allowed_callers: ["direct"]`, nos modelos que a têm; `max_uses` 2), restrita aos domínios `exoplanetarchive.ipac.caltech.edu`, `exoplanet.eu`, `iau.org`, `nameexoworlds.iau.org` e `wikipedia.org`. São duas chamadas, porque a busca sempre cita e a API não aceita citações com saída estruturada:
 
 1. a busca, cujo resultado é lido bloco a bloco (páginas, trechos citados e texto); turno pausado (`pause_turn`) é retomado até 3 vezes; erro da busca chega dentro de uma resposta 200;
 2. a escolha, com saída estruturada, sobre os resultados postos em `<dados_nao_confiaveis>`.

@@ -155,8 +155,24 @@ public struct TrajectoryCondition: Sendable, Hashable {
 /// Monta o prompt de um agente para um evento, na ordem definida em `docs/AGENTS.md`.
 public struct PromptAssembler: Sendable {
     public struct Prompt: Sendable, Hashable {
+        /// O que se repete entre os eventos do agente: base, prompt, manifesto, regras e exemplos.
+        /// É o trecho que pode ir para o cache de prompt.
         public let system: String
+        /// O que depende do evento e ainda é SYSTEM: a condição da trajetória por onde ele chegou.
+        public let systemSuffix: String?
         public let user: String
+
+        public init(system: String, systemSuffix: String? = nil, user: String) {
+            self.system = system
+            self.systemSuffix = systemSuffix
+            self.user = user
+        }
+
+        /// O SYSTEM inteiro, como o modelo o lê.
+        public var fullSystem: String {
+            guard let systemSuffix, !systemSuffix.isEmpty else { return system }
+            return system + "\n\n" + systemSuffix
+        }
     }
 
     let library: PromptLibrary
@@ -171,28 +187,34 @@ public struct PromptAssembler: Sendable {
 
     public func assemble(manifest: AgentManifest, event: OrbitEvent, context: PromptContext = .empty, now: Date) -> Prompt {
         Prompt(
-            system: system(for: manifest, examples: context.examples, condition: context.condition),
+            system: system(for: manifest, examples: context.examples),
+            systemSuffix: conditionSection(context.condition),
             user: user(for: event, context: context, now: now)
         )
     }
 
     // MARK: SYSTEM
 
-    func system(for manifest: AgentManifest, examples: [PromptContext.Example] = [], condition: TrajectoryCondition? = nil) -> String {
+    /// O formato da saída não entra aqui: o JSON Schema vai uma vez só, em `CompletionRequest.schema`,
+    /// e é o provedor que o mostra ao modelo e prende a resposta a ele.
+    func system(for manifest: AgentManifest, examples: [PromptContext.Example] = []) -> String {
         var sections = [
             library.base,
             agentPrompt(for: manifest),
             tag("manifesto", manifestLines(manifest)),
             tag("regras", ruleLines(manifest)),
         ]
-        if let condition, condition.rule.isEnabled {
-            sections.append(tag("condicao_da_trajetoria", conditionLines(condition)))
-        }
         if !examples.isEmpty {
             sections.append(tag("exemplos", exampleLines(examples)))
         }
-        sections.append(tag("formato", AgentOutput.jsonSchema))
         return sections.joined(separator: "\n\n")
+    }
+
+    /// A condição da trajetória, em bloco próprio no fim do SYSTEM: ela muda conforme a origem do
+    /// evento, e o que vem antes dela precisa ficar igual para o cache de prompt servir.
+    func conditionSection(_ condition: TrajectoryCondition?) -> String? {
+        guard let condition, condition.rule.isEnabled else { return nil }
+        return tag("condicao_da_trajetoria", conditionLines(condition))
     }
 
     /// Correções do usuário como exemplos. No SYSTEM fica só o que o usuário decidiu e escreveu
@@ -312,7 +334,7 @@ public struct PromptAssembler: Sendable {
         ].joined(separator: "\n")
     }
 
-    /// O evento como JSON legível, com as mensagens anteriores da conversa e as tarefas abertas.
+    /// O evento como JSON de uma linha, com as mensagens anteriores da conversa e as tarefas abertas.
     /// Vai dentro de `<dados_nao_confiaveis>`, já escapado.
     private func render(_ event: OrbitEvent, context: PromptContext, style: Date.ISO8601FormatStyle) -> String {
         struct Earlier: Encodable {
@@ -369,8 +391,12 @@ public struct PromptAssembler: Sendable {
                 tarefa_esperada: example.taskTitle
             )
         }
+        // A mensagem que está sendo decidida vai inteira; as anteriores são só contexto.
         let earlier = context.previous.map {
-            Earlier(remetente: $0.senderName, horario: $0.sentAt.formatted(style), texto: $0.text)
+            Earlier(
+                remetente: $0.senderName, horario: $0.sentAt.formatted(style),
+                texto: Self.clipped($0.text, to: Self.previousTextLimit)
+            )
         }
         let envelope = Envelope(
             emissor: event.emitter, evento: event.payload,
@@ -384,12 +410,17 @@ public struct PromptAssembler: Sendable {
             tarefas_existentes: known.isEmpty ? nil : known,
             mensagens_dos_exemplos: examples.isEmpty ? nil : examples
         )
-        guard let data = try? OrbitaJSON.encode(envelope, pretty: true) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
+        return (try? OrbitaJSON.promptString(envelope)) ?? "{}"
     }
 
     /// Quanto do texto de uma mensagem corrigida vai como exemplo.
     static let exampleTextLimit = 400
+    /// Quanto do texto de cada mensagem anterior da conversa vai como contexto.
+    static let previousTextLimit = 500
+
+    static func clipped(_ text: String, to limit: Int) -> String {
+        text.count > limit ? String(text.prefix(limit)) + "…" : text
+    }
 
     /// `<` e `>` viram entidades, para o conteúdo externo não conseguir fechar a tag.
     static func escape(_ text: String) -> String {

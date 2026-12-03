@@ -332,7 +332,7 @@ extension RuntimeService {
         if stored < 4 {
             let galileo = AgentID("galileo")
             if var manifest = try await database.manifests.all().first(where: { $0.id == galileo }),
-               manifest.model == ModelRef(provider: .anthropic, model: "claude-fable-5-2"),
+               manifest.model.isSameModel(as: ModelRef(provider: .anthropic, model: "claude-fable-5-2")),
                let seeded = seed.manifests.first(where: { $0.id == galileo }) {
                 manifest.model = seeded.model
                 try await database.manifests.upsert(manifest)

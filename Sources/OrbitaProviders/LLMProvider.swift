@@ -34,14 +34,19 @@ public struct WebSearchRequest: Sendable, Hashable {
     public var allowedDomains: [String]
     public var maxUses: Int
     public var maxTokens: Int
+    public var effort: Effort?
 
-    public init(model: String, system: String, user: String, allowedDomains: [String], maxUses: Int = 3, maxTokens: Int = 4_000) {
+    public init(
+        model: String, system: String, user: String, allowedDomains: [String],
+        maxUses: Int = 2, maxTokens: Int = 4_000, effort: Effort? = nil
+    ) {
         self.model = model
         self.system = system
         self.user = user
         self.allowedDomains = allowedDomains
         self.maxUses = maxUses
         self.maxTokens = maxTokens
+        self.effort = effort
     }
 }
 
@@ -87,18 +92,39 @@ public struct WebSearchResult: Sendable, Hashable {
 public struct CompletionRequest: Sendable, Hashable {
     /// Id do modelo no provedor (`ModelRef.model`).
     public var model: String
+    /// A parte do SYSTEM que se repete de um pedido para o outro. É ela que pode ir para o cache.
     public var system: String
+    /// A parte do SYSTEM que muda a cada pedido (a condição da trajetória). Vai depois de `system`.
+    public var systemSuffix: String?
     public var user: String
     /// JSON Schema da saída. Obrigatório em `complete`, ignorado em `stream`.
     public var schema: String?
+    /// Teto de segurança, não ajuste fino: resposta cortada é chamada perdida.
     public var maxTokens: Int
+    /// Quanto o modelo raciocina. `nil` = o padrão do modelo, que costuma ser o mais caro.
+    public var effort: Effort?
+    /// Pede ao provedor para guardar `system` no cache de prompt. Só vale a pena quando outro
+    /// pedido igual vem em seguida: gravar custa mais que mandar, ler custa uma fração.
+    public var cachesSystem: Bool
 
-    public init(model: String, system: String, user: String, schema: String? = nil, maxTokens: Int = 16_000) {
+    public init(
+        model: String, system: String, systemSuffix: String? = nil, user: String, schema: String? = nil,
+        maxTokens: Int = 16_000, effort: Effort? = nil, cachesSystem: Bool = false
+    ) {
         self.model = model
         self.system = system
+        self.systemSuffix = systemSuffix
         self.user = user
         self.schema = schema
         self.maxTokens = maxTokens
+        self.effort = effort
+        self.cachesSystem = cachesSystem
+    }
+
+    /// O SYSTEM inteiro, como o modelo o lê.
+    public var fullSystem: String {
+        guard let systemSuffix, !systemSuffix.isEmpty else { return system }
+        return system + "\n\n" + systemSuffix
     }
 }
 
@@ -106,17 +132,30 @@ public struct Completion<Output: Sendable>: Sendable {
     public let output: Output
     /// Modelo que de fato respondeu, segundo o provedor.
     public let model: String
+    /// Tokens de entrada cobrados pelo preço cheio: o que não veio do cache nem foi gravado nele.
     public let inputTokens: Int
     public let outputTokens: Int
     public let latencyMs: Int
+    /// Tokens de entrada lidos do cache de prompt (uma fração do preço).
+    public let cacheReadTokens: Int
+    /// Tokens de entrada gravados no cache de prompt (um pouco acima do preço).
+    public let cacheWriteTokens: Int
 
-    public init(output: Output, model: String, inputTokens: Int, outputTokens: Int, latencyMs: Int) {
+    public init(
+        output: Output, model: String, inputTokens: Int, outputTokens: Int, latencyMs: Int,
+        cacheReadTokens: Int = 0, cacheWriteTokens: Int = 0
+    ) {
         self.output = output
         self.model = model
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.latencyMs = latencyMs
+        self.cacheReadTokens = cacheReadTokens
+        self.cacheWriteTokens = cacheWriteTokens
     }
+
+    /// O tamanho do prompt inteiro: o que o orçamento conta como entrada.
+    public var promptTokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens }
 }
 
 public enum ProviderError: Error, Sendable, Equatable {

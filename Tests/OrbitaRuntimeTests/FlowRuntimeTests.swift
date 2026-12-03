@@ -97,22 +97,26 @@ private func batched(_ seconds: Int = 900) -> Trajectory {
 struct FlowRuntimeTests {
     // MARK: Condição
 
-    @Test("A condição vai no SYSTEM depois das regras, em uma linha, com o id; desligada não vai")
+    @Test("A condição fecha o SYSTEM num bloco à parte, em uma linha, com o id; desligada não vai")
     func conditionInPrompt() throws {
         let rule = Rule(kind: .condition, text: "Só quando citar\nentrega")
         let condition = TrajectoryCondition(rule: rule, origin: "WhatsApp")
-        let system = testAssembler.system(for: draugr, condition: condition)
-        let rules = try #require(system.range(of: "<regras>"))
-        let block = try #require(system.range(of: "<condicao_da_trajetoria>"))
-        let format = try #require(system.range(of: "<formato>"))
-        #expect(rules.lowerBound < block.lowerBound && block.lowerBound < format.lowerBound)
-        #expect(system.contains("vinda de WhatsApp"))
-        #expect(system.contains("id=\(rule.id.uuidString) kind=condition texto: Só quando citar entrega"))
+        let prompt = testAssembler.assemble(
+            manifest: draugr, event: makeMessageEvent(), context: PromptContext(condition: condition), now: testDate
+        )
+        // O trecho que se repete (e vai para o cache de prompt) é igual com e sem condição.
+        #expect(prompt.system == testAssembler.system(for: draugr))
+        #expect(!prompt.system.contains("condicao_da_trajetoria"))
+        let suffix = try #require(prompt.systemSuffix)
+        #expect(suffix.hasPrefix("<condicao_da_trajetoria>") && suffix.hasSuffix("</condicao_da_trajetoria>"))
+        #expect(suffix.contains("vinda de WhatsApp"))
+        #expect(suffix.contains("id=\(rule.id.uuidString) kind=condition texto: Só quando citar entrega"))
+        #expect(prompt.fullSystem == prompt.system + "\n\n" + suffix)
 
         var off = rule
         off.isEnabled = false
-        #expect(!testAssembler.system(for: draugr, condition: TrajectoryCondition(rule: off, origin: "WhatsApp")).contains("condicao_da_trajetoria"))
-        #expect(!testAssembler.system(for: draugr).contains("condicao_da_trajetoria"))
+        #expect(testAssembler.conditionSection(TrajectoryCondition(rule: off, origin: "WhatsApp")) == nil)
+        #expect(testAssembler.conditionSection(nil) == nil)
     }
 
     @Test("O evento que chega pela trajetória com condição leva a condição; citar o id dela vale")
@@ -124,7 +128,8 @@ struct FlowRuntimeTests {
         try await eventually { try await !harness.decisions(of: "draugr").isEmpty }
 
         let request = try #require(harness.provider.requests.last { $0.system.contains("Você é Draugr") })
-        #expect(request.system.contains("Só quando citar entrega"))
+        #expect(request.systemSuffix?.contains("Só quando citar entrega") == true)
+        #expect(!request.system.contains("Só quando citar entrega"))
         let decision = try #require(try await harness.decisions(of: "draugr").first)
         #expect(decision.verdict == .task)
         #expect(decision.rulesApplied == [rule.id])
@@ -147,7 +152,7 @@ struct FlowRuntimeTests {
 
         let toKepler = harness.provider.requests.filter { $0.system.contains("Você é o Kepler") }
         #expect(toKepler.count == 2)
-        #expect(toKepler.filter { $0.system.contains("Só quando citar entrega") }.count == 1)
+        #expect(toKepler.filter { $0.fullSystem.contains("Só quando citar entrega") }.count == 1)
         await harness.service.stop()
     }
 
