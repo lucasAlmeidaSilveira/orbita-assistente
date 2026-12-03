@@ -28,7 +28,7 @@
     }
   ],
   "sensitivity": "balanced",
-  "model": { "provider": "anthropic", "model": "claude-sonnet-5-5" },
+  "model": { "provider": "anthropic", "model": "claude-haiku-5-5" },
   "autonomy": "suggest",
   "permissions": ["readMessages", "createTasks"],
   "outputs": ["task"],

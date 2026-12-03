@@ -376,13 +376,15 @@ extension RuntimeService {
     // MARK: Carga inicial
 
     static let seedRevisionKey = "seedRevision"
-    static let seedRevision = 5
+    static let seedRevision = 6
 
     /// Leva ao banco já semeado o que a carga inicial ganhou depois. Cada revisão roda uma vez:
     /// - 2 (fase 3): o Galileo, a trajetória Kepler → Galileo e o Kepler em `act`, lendo a mensagem de origem;
     /// - 3 (fase 4): `isNative` nos agentes da carga inicial, para continuarem com o prompt nativo;
     /// - 4 (fase 4): o Galileo passa do Fable para o Haiku, se o modelo dele ainda for o da carga inicial;
-    /// - 5 (fase 5): o Janssen da carga inicial sai, com as trajetórias dele (as decisões ficam no log).
+    /// - 5 (fase 5): o Janssen da carga inicial sai, com as trajetórias dele (as decisões ficam no log);
+    /// - 6 (fase 6): o Proxima e o Kepler passam do Sonnet para o Haiku, se o modelo de cada um ainda
+    ///   for o da carga inicial. O esforço escolhido em Modelos fica.
     func reviseSeed(_ seed: SeedData) async throws {
         let stored = try await database.settings.value(for: Self.seedRevisionKey).flatMap(Int.init) ?? 1
         guard stored < Self.seedRevision else { return }
@@ -405,6 +407,18 @@ extension RuntimeService {
             }
         }
         if stored < 5 { try await removeSeededJanssen(installedBeforeNative: stored < 3) }
+        if stored < 6 {
+            // Quem roda a cada mensagem e a cada tarefa vai no modelo mais barato. Só troca o que
+            // ainda está no modelo com que a carga inicial vinha: escolha feita em Modelos fica.
+            let sonnet = ModelRef(provider: .anthropic, model: "claude-sonnet-5-5")
+            let moved: Set<AgentID> = [AgentID("proxima"), AgentID("kepler")]
+            for var manifest in try await database.manifests.all()
+            where moved.contains(manifest.id) && manifest.isNative && manifest.model.isSameModel(as: sonnet) {
+                guard let seeded = seed.manifests.first(where: { $0.id == manifest.id }) else { continue }
+                manifest.model = ModelRef(provider: seeded.model.provider, model: seeded.model.model, effort: manifest.model.effort)
+                try await database.manifests.upsert(manifest)
+            }
+        }
         try await database.settings.set(String(Self.seedRevision), for: Self.seedRevisionKey)
     }
 

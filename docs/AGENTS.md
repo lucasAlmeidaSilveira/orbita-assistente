@@ -121,7 +121,7 @@ Quando o turno só conversa ou só pede uma ferramenta, devolva draft null. Os c
 
 ### Proxima — Escuta WhatsApp (órbita Comunicação)
 
-Gatilho: `event(message)` da fonte `whatsapp`. Saídas: `task`. Modelo padrão: Anthropic, modelo intermediário.
+Gatilho: `event(message)` da fonte `whatsapp`. Saídas: `task`. Modelo padrão: Anthropic, `claude-haiku-5-5`: ele roda a cada mensagem escutada (até a fase 6 era o Sonnet; a revisão 6 da carga inicial troca no banco se o modelo ainda for o instalado, e o esforço escolhido em Modelos fica).
 
 ```
 Você é o Proxima. Você lê mensagens que chegaram ao usuário e decide se alguma delas cria uma tarefa para ele.
@@ -156,7 +156,7 @@ Verdicts permitidos: alert, ignored.
 
 ### Kepler — Organizador (órbita Projetos)
 
-Gatilho: `event(task)` vindo de outros agentes. Saídas: `task`. Permissões: `readMessages`, `createTasks`. Autonomia padrão: `act`. Modelo padrão: Anthropic, modelo intermediário. Contexto extra no USER, dentro de `<dados_nao_confiaveis>`: a mensagem de origem (`mensagem_de_origem`: remetente, contato, conversa, horário, texto) e as tarefas abertas com id, título e projeto (`tarefas_existentes`). Ver `CONTRACTS.md` seção 4, "Quem organiza tarefas".
+Gatilho: `event(task)` vindo de outros agentes. Saídas: `task`. Permissões: `readMessages`, `createTasks`. Autonomia padrão: `act`. Modelo padrão: Anthropic, `claude-haiku-5-5` (até a fase 6 era o Sonnet; a revisão 6 da carga inicial troca no banco, como a do Proxima). Contexto extra no USER, dentro de `<dados_nao_confiaveis>`: a mensagem de origem (`mensagem_de_origem`: remetente, contato, conversa, horário, texto) e as tarefas abertas com id, título e projeto (`tarefas_existentes`). Ver `CONTRACTS.md` seção 4, "Quem organiza tarefas".
 
 ```
 Você é o Kepler. Você recebe tarefas propostas por outros agentes e as organiza.

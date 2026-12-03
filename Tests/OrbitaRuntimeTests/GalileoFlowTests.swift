@@ -367,7 +367,7 @@ struct SeedRevisionTests {
         let routes = try await database.trajectories.all()
         #expect(routes.filter { $0.from == .agent(AgentID("kepler")) && $0.to == AgentID("galileo") }.count == 1)
         #expect(routes.count == samples.trajectories.count)
-        #expect(try await database.settings.value(for: "seedRevision") == "5")
+        #expect(try await database.settings.value(for: "seedRevision") == "6")
         // Revisão 3: todos os agentes da carga inicial voltam a usar o prompt nativo, sem mudar de versão.
         #expect(manifests.allSatisfy { $0.isNative })
         let proxima = try #require(manifests.first { $0.id == AgentID("proxima") })
@@ -519,7 +519,7 @@ struct GalileoTargetTests {
             #expect(try await database.trajectories.all().contains(route) == !leaves)
             #expect(try await database.approvals.get(approval.id)?.status == (leaves ? .expired : .pending))
             #expect(try await database.decisions.get(decision.id) != nil)
-            #expect(try await database.settings.value(for: "seedRevision") == "5")
+            #expect(try await database.settings.value(for: "seedRevision") == "6")
         }
     }
 
@@ -552,5 +552,63 @@ struct GalileoTargetTests {
             let galileo = try #require(try await database.manifests.all().first { $0.id == AgentID("galileo") })
             #expect(galileo.model == expected)
         }
+    }
+
+    @Test("Revisão 6: Proxima e Kepler instalados no Sonnet passam para o Haiku, com o esforço que tinham; modelo escolhido à mão e agente que não é da carga ficam")
+    func proximaAndKeplerToHaiku() async throws {
+        let samples = try SeedData.load(from: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources"))
+        let haiku = ModelRef(provider: .anthropic, model: "claude-haiku-5-5")
+        let fable = ModelRef(provider: .anthropic, model: "claude-fable-5-2")
+        let proxima = AgentID("proxima"), kepler = AgentID("kepler"), hypatia = AgentID("hypatia")
+        // A carga nova já vem assim; a Hypatia, que roda por agenda, continua no Sonnet.
+        #expect(samples.manifests.first { $0.id == proxima }?.model == haiku)
+        #expect(samples.manifests.first { $0.id == kepler }?.model == haiku)
+        #expect(samples.manifests.first { $0.id == hypatia }?.model == sonnet)
+
+        func revised(_ change: (inout AgentManifest) -> Void) async throws -> [AgentManifest] {
+            let database = try OrbitaDatabase.inMemory()
+            let old = samples.manifests.map { manifest -> AgentManifest in
+                var manifest = manifest
+                change(&manifest)
+                return manifest
+            }
+            try await database.manifests.insert(old)
+            try await database.trajectories.replaceAll(samples.trajectories)
+            try await database.settings.set("1", for: "seeded")
+            try await database.settings.set("5", for: "seedRevision")
+            // Duas subidas: a revisão roda uma vez só.
+            for _ in 0..<2 {
+                let service = RuntimeService(
+                    database: database, providers: [], keyring: ProviderKeyring(store: InMemorySecretStore()),
+                    assembler: testAssembler, now: { testDate }
+                )
+                try await service.start(seed: samples)
+                await service.stop()
+            }
+            #expect(try await database.settings.value(for: "seedRevision") == "6")
+            return try await database.manifests.all()
+        }
+
+        // Como estava instalado até a fase 6: os dois no Sonnet, o Proxima com esforço alto escolhido em Modelos.
+        var after = try await revised { manifest in
+            if manifest.id == proxima { manifest.model = ModelRef(provider: .anthropic, model: sonnet.model, effort: .high); manifest.version = 7 }
+            if manifest.id == kepler { manifest.model = sonnet }
+        }
+        let moved = try #require(after.first { $0.id == proxima })
+        #expect(moved.model == ModelRef(provider: .anthropic, model: haiku.model, effort: .high))
+        // Não é alteração sua: a versão do manifesto fica.
+        #expect(moved.version == 7)
+        #expect(after.first { $0.id == kepler }?.model == haiku)
+        #expect(after.first { $0.id == hypatia }?.model == sonnet)
+
+        // Modelo escolhido à mão fica, e um "proxima" que não é o da carga também.
+        after = try await revised { manifest in
+            if manifest.id == proxima { manifest.model = sonnet; manifest.isNative = false }
+            if manifest.id == kepler { manifest.model = fable }
+        }
+        #expect(after.first { $0.id == proxima }?.model == sonnet)
+        #expect(after.first { $0.id == kepler }?.model == fable)
     }
 }
