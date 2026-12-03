@@ -213,7 +213,7 @@ final class AgentConfigModel {
     // MARK: Lume sugere
 
     /// "Lume sugere: escutar Fulano": alguém de um projeto que este agente não escuta nem
-    /// bloqueia e que falou com você nos últimos 7 dias. Sai da lista de conversas, sem modelo
+    /// bloqueia e com quem você conversou nos últimos 7 dias. Sai da lista de conversas, sem modelo
     /// e sem ler mensagem alguma.
     var suggestion: ListenSuggestion? {
         guard status.state == .connected else { return nil }

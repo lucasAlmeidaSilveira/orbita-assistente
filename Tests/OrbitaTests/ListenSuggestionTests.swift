@@ -30,7 +30,7 @@ struct ListenSuggestionTests {
     func suggestsProjectPerson() {
         let suggestion = pick([chat(carlos, "Carlos (fornecedor)", daysAgo: 2)], projects: [loja])
         #expect(suggestion == ListenSuggestion(contact: carlos, name: "Carlos (fornecedor)", project: "Loja"))
-        #expect(suggestion?.text == "Carlos (fornecedor) está no projeto Loja e falou com você esta semana. Escutar também?")
+        #expect(suggestion?.text == "Carlos (fornecedor) está no projeto Loja e vocês conversaram esta semana. Escutar também?")
         #expect(suggestion?.shortName == "Carlos")
     }
 

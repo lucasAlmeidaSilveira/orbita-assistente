@@ -3,7 +3,7 @@ import Foundation
 import OrbitaCore
 
 /// "Lume sugere: escutar Fulano" (fase 6, decisão 13): alguém de um projeto que este agente não
-/// escuta nem bloqueia e que falou com você nos últimos 7 dias. É calculada em código, sem modelo
+/// escuta nem bloqueia e com quem você conversou nos últimos 7 dias. É calculada em código, sem modelo
 /// e sem ler conversa não escutada: só entram a lista de conversas (nome e hora da última
 /// mensagem), os projetos e os filtros do agente.
 struct ListenSuggestion: Hashable, Identifiable {
@@ -17,7 +17,9 @@ struct ListenSuggestion: Hashable, Identifiable {
     var id: ContactID { contact }
 
     /// O que vem depois de "Lume sugere:".
-    var text: String { "\(name) está no projeto \(project) e falou com você esta semana. Escutar também?" }
+    /// "Vocês conversaram", e não "falou com você": a hora que a lista de conversas dá é a da
+    /// última mensagem, que pode ter sido sua.
+    var text: String { "\(name) está no projeto \(project) e vocês conversaram esta semana. Escutar também?" }
 
     /// O botão leva só o primeiro nome ("Escutar Carlos"); o VoiceOver ouve o nome inteiro.
     var shortName: String { name.split(separator: " ").first.map(String.init) ?? name }
