@@ -396,25 +396,25 @@ struct BudgetLumeAndQueueTests {
     func lumeHasItsOwnBudget() async throws {
         let harness = try await LumeHarness([
             lumeTurn("Pronto. Vou testar nas mensagens da semana.", draft: draugrDraft(), tool: "testOnHistory"),
-            lumeTurn("1 mensagem ignorada na semana. É só confirmar para lançar."),
         ], route: { request in
             request.system.contains("Você é Draugr, um agente do Órbita") ? .json(Outputs.ignored) : nil
         })
-        // 1.500 tokens: duas rodadas do Lume e o teste (576 cada) passam do limite.
-        #expect(isOK(await harness.service.handle(.setLumeBudget(Budget(maxTokensPerDay: 1_500, maxCallsPerMinute: 10)))))
+        // 1.000 tokens: a rodada do Lume e o teste (576 cada) passam do limite.
+        #expect(isOK(await harness.service.handle(.setLumeBudget(Budget(maxTokensPerDay: 1_000, maxCallsPerMinute: 10)))))
 
         let first = try await harness.send("Quero um agente que me avise de atraso no grupo Produção")
         #expect(first.error == nil)
         let rows = try await harness.database.usage.rows(day: "2026-12-02")
         #expect(rows.allSatisfy { $0.account == .lume })
         #expect(rows.map(\.purpose) == [.lume, .test])
-        #expect(rows.first { $0.purpose == .lume }?.totals.calls == 2)
+        // O resumo do teste sai do código: uma rodada do Lume só.
+        #expect(rows.first { $0.purpose == .lume }?.totals.calls == 1)
         #expect(rows.first { $0.purpose == .lume }?.model == "claude-fable-5-2")
         #expect(rows.first { $0.purpose == .test }?.totals.calls == 1)
 
         let calls = harness.provider.requests.count
         let second = try await harness.send("Troca o modelo")
-        #expect(second.error?.contains("Orçamento do dia esgotado: 1.500 tokens") == true)
+        #expect(second.error?.contains("Orçamento do dia esgotado: 1.000 tokens") == true)
         #expect(harness.provider.requests.count == calls)
         await harness.service.stop()
     }

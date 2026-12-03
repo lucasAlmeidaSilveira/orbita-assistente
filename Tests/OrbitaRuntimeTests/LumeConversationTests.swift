@@ -90,6 +90,47 @@ struct LumeHarness {
     }
 }
 
+@Suite("Lume · resumo do teste, escrito em código")
+struct LumeTestSummaryTests {
+    private func item(_ verdict: Verdict, detail: String = "x") -> PreviewItem {
+        PreviewItem(message: nil, task: nil, verdict: verdict, detail: detail)
+    }
+
+    private func tested(_ verdicts: [Verdict], trigger: Trigger = .event(.message), days: Int = 7) -> String {
+        LumeTestSummary.text(.tested(verdicts.map { item($0) }, trigger: trigger, days: days))
+    }
+
+    @Test("Conta os vereditos na ordem do que o agente faria, com singular e plural")
+    func counts() {
+        let verdicts: [Verdict] = [.ignored, .alert, .ignored, .task, .alert] + Array(repeating: .ignored, count: 7)
+        #expect(tested(verdicts) == "Testei nos últimos 7 dias: 2 avisos, 1 tarefa, 9 ignoradas. Se estiver bom, é só confirmar para lançar.")
+        #expect(tested([.alert]) == "Testei nos últimos 7 dias: 1 aviso. Se estiver bom, é só confirmar para lançar.")
+        #expect(LumeTestSummary.counts([.promptGenerated, .summary, .summary, .needsApproval, .failed].map { item($0) })
+            == "1 prompt, 2 resumos, 1 para confirmar, 1 falha")
+        #expect(LumeTestSummary.counts([.metric, .reclassified, .reclassified].map { item($0) }) == "1 métrica, 2 reclassificadas")
+        #expect(tested([.task], days: 1) == "Testei no último dia: 1 tarefa. Se estiver bom, é só confirmar para lançar.")
+    }
+
+    @Test("Sem itens, diz o que não havia para testar, conforme o gatilho")
+    func empty() {
+        #expect(tested([]) == "Testei nos últimos 7 dias: nenhuma mensagem para testar. Se estiver bom, é só confirmar para lançar.")
+        #expect(tested([], trigger: .event(.task)) == "Testei nos últimos 7 dias: nenhuma tarefa para testar. Se estiver bom, é só confirmar para lançar.")
+        #expect(tested([], trigger: .schedule(cron: "0 18 * * 5")) == "Este gatilho não tem histórico para testar. Se estiver bom, é só confirmar para lançar.")
+    }
+
+    @Test("Tudo falhou: diz o motivo da primeira falha e pede outro teste; parte falhou, entra na conta")
+    func failures() {
+        let failed = [item(.failed, detail: "Sem conexão com a internet."), item(.failed, detail: "Sem conexão com a internet.")]
+        #expect(LumeTestSummary.text(.tested(failed, trigger: .event(.message), days: 7))
+            == "Testei nos últimos 7 dias e as 2 decisões falharam: Sem conexão com a internet. Teste de novo antes de lançar.")
+        #expect(LumeTestSummary.text(.tested([failed[0]], trigger: .event(.message), days: 7))
+            == "Testei nos últimos 7 dias e a decisão falhou: Sem conexão com a internet. Teste de novo antes de lançar.")
+        #expect(tested([.task, .failed]) == "Testei nos últimos 7 dias: 1 tarefa, 1 falha. Se estiver bom, é só confirmar para lançar.")
+        #expect(LumeTestSummary.text(.unavailable("Orçamento do dia esgotado: 1.000 tokens. Volta à meia-noite"))
+            == "Não testei no histórico: Orçamento do dia esgotado: 1.000 tokens. Volta à meia-noite.")
+    }
+}
+
 @Suite("Lume · conversa")
 struct LumeConversationTests {
     @Test("Draugr do zero: pergunta, rascunho válido, conexão com o Kepler e teste pedido")
@@ -99,7 +140,6 @@ struct LumeConversationTests {
                  draft: draugrDraft(questions: [("filter", "Avisar de qualquer atraso ou só de entregas?", ["Qualquer atraso", "Só entregas"])]),
                  connections: keplerConnection, replies: #""Trocar modelo""#),
             lumeTurn("Pronto. Vou testar nas mensagens da semana.", draft: draugrDraft(), tool: "testOnHistory"),
-            lumeTurn("1 mensagem ignorada na semana. É só confirmar para lançar."),
         ], route: { request in
             request.system.contains("Você é Draugr, um agente do Órbita") ? .json(Outputs.ignored) : nil
         })
@@ -141,28 +181,79 @@ struct LumeConversationTests {
         // "Nunca ler" do Proxima não aparece para o Lume.
         #expect(!data.contains(blockedChat))
 
+        // O teste pedido pelo Lume termina na mesma rodada: quem escreve o resumo é o código.
         let second = try await harness.send("Qualquer atraso")
-        #expect(second.text == "1 mensagem ignorada na semana. É só confirmar para lançar.")
+        let summary = "Testei nos últimos 7 dias: 1 ignorada. Se estiver bom, é só confirmar para lançar."
+        #expect(second.text == "Pronto. Vou testar nas mensagens da semana.\n\n" + summary)
         #expect(second.questions.isEmpty)
         #expect(second.testResult?.map(\.verdict) == [.ignored])
-        // Duas rodadas do Lume nesta mensagem e uma chamada do Draugr no teste.
-        #expect(harness.provider.requests.count == 4)
-        let afterTool = try #require(harness.provider.requests.last?.user)
-        #expect(afterTool.contains("perguntas_restantes: 2"))
-        #expect(afterTool.contains("resultado_do_teste (últimos 7 dias):\n- ignored | Rita"))
-        #expect(afterTool.contains("rodada: 2 de 3"))
+        // Uma rodada do Lume nesta mensagem e uma chamada do Draugr no teste.
+        #expect(harness.provider.requests.count == 3)
+        let lumeRequests = harness.provider.requests.filter { $0.system.contains("Você é o Lume") }
+        #expect(lumeRequests.count == 2)
+        let asked = try #require(lumeRequests.last?.user)
+        #expect(asked.contains("perguntas_restantes: 2"))
+        #expect(asked.contains("rodada: 1 de 2"))
+        // As mensagens do teste não vão mais ao Lume.
+        #expect(!lumeRequests.contains { $0.user.contains("resultado_do_teste") })
+        // A fala guardada leva o resumo: na próxima mensagem o Lume sabe que o teste já rodou.
+        let stored = await harness.service.lumeConversations[harness.conversation]
+        #expect(stored?.lines.last?.text.hasSuffix(summary) == true)
     }
 
-    @Test("Se a rodada depois do teste muda o rascunho, o resultado não vai junto: ele não vale para o novo")
-    func testResultOnlyForTheTestedDraft() async throws {
+    @Test("Busca de nomes e teste na mesma mensagem cabem em duas rodadas do Lume")
+    func searchThenTest() async throws {
+        let arion = "https://pt.wikipedia.org/wiki/Arion_(planeta)"
+        let hits = WebSearchResult(hits: [.init(url: URL(string: arion)!, title: "Arion")], text: "Arion")
+        let option = #"{ "name": "Arion", "meaning": "Poeta e músico grego", "source": "\#(arion)" }"#
+        let harness = try await LumeHarness([
+            lumeTurn("Vou pesquisar.", tool: "searchPlanetNames", idea: "música"),
+            .json(#"{ "candidates": [\#(option)] }"#),
+            lumeTurn("Chamei de Arion. Vou testar.", draft: draugrDraft(planet: "Arion", source: arion), tool: "testOnHistory"),
+        ], search: hits, route: { request in
+            request.system.contains("Você é Arion, um agente do Órbita") ? .json(Outputs.ignored) : nil
+        })
+        let reply = try await harness.send("Um radar de atrasos do grupo Produção, com nome ligado a música")
+        #expect(reply.error == nil)
+        #expect(reply.text.hasPrefix("Chamei de Arion. Vou testar.\n\nTestei nos últimos 7 dias: 1 ignorada."))
+        #expect(reply.testResult?.count == 1)
+        #expect(harness.provider.requests.filter { $0.system.contains("Você é o Lume") }.count == 2)
+    }
+
+    @Test("A busca de nomes pedida na última rodada não roda: não haveria rodada para escolher")
+    func noSearchOnTheLastRound() async throws {
+        let harness = try await LumeHarness([
+            lumeTurn("Vou pesquisar.", tool: "searchPlanetNames", idea: "música"),
+            lumeTurn("Vou pesquisar de novo.", tool: "searchPlanetNames", idea: "ritmo"),
+            lumeTurn("Esta resposta não pode ser pedida."),
+        ])
+        let reply = try await harness.send("um nome ligado a música")
+        #expect(reply.text == "Vou pesquisar de novo.\n\n" + RuntimeService.lumeOffline)
+        #expect(harness.provider.requests.count == 2)
+    }
+
+    @Test("Rascunho com pergunta aberta não é testado, e a fala diz por quê")
+    func testNeedsACompleteDraft() async throws {
+        let harness = try await LumeHarness([
+            lumeTurn("Vou testar.", draft: draugrDraft(questions: [("filter", "Qualquer atraso ou só de entregas?", ["Qualquer atraso", "Só entregas"])]),
+                 tool: "testOnHistory"),
+        ])
+        let reply = try await harness.send("Um radar de atrasos do grupo Produção")
+        #expect(reply.text == "Vou testar.\n\nNão testei no histórico: o rascunho ainda tem problemas ou perguntas abertas.")
+        #expect(reply.testResult == nil)
+        #expect(harness.provider.requests.count == 1)
+    }
+
+    @Test("Teste em que tudo falhou: o resumo diz o motivo, e o resultado não vai como pronto para lançar")
+    func failedTestIsNotATest() async throws {
         let harness = try await LumeHarness([
             lumeTurn("Vou testar.", draft: draugrDraft(), tool: "testOnHistory"),
-            lumeTurn("Troquei para o Sonnet depois do teste.", draft: draugrDraft(model: "claude-sonnet-5-5")),
         ], route: { request in
-            request.system.contains("Você é Draugr, um agente do Órbita") ? .json(Outputs.ignored) : nil
+            request.system.contains("Você é Draugr, um agente do Órbita") ? .failure(.network("sem conexão")) : nil
         })
         let reply = try await harness.send("Um radar de atrasos do grupo Produção")
-        #expect(reply.manifestDraft?.model.model == "claude-sonnet-5-5")
+        #expect(reply.text.hasPrefix("Vou testar.\n\nTestei nos últimos 7 dias e a decisão falhou: "))
+        #expect(reply.text.hasSuffix(". Teste de novo antes de lançar."))
         #expect(reply.testResult == nil)
         // E o lançamento continua pedindo um teste do rascunho atual.
         let draft = try #require(reply.manifestDraft)

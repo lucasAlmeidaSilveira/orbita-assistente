@@ -40,7 +40,6 @@ struct LaunchTests {
     func launchFlow() async throws {
         let harness = try await LumeHarness([
             lumeTurn("Pronto, vou testar.", draft: draugrDraft(), connections: keplerConnection, tool: "testOnHistory"),
-            lumeTurn("1 aviso na semana. É só confirmar para lançar.", draft: nil, connections: keplerConnection),
         ], route: byAgent)
         let message = try await harness.send("Quero um radar de atrasos do grupo Produção")
         let tested = try #require(message.testResult)

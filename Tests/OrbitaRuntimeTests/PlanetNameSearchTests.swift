@@ -116,3 +116,27 @@ struct PlanetNameSearchTests {
         }
     }
 }
+
+@Suite("Nomes de planetas · lista de partida")
+struct StarterNamesTests {
+    @Test("Cerca de 30 nomes, sem repetição, cada um com um sentido curto")
+    func starterList() {
+        let names = PlanetNames.starter.map(\.name.foldedForMatching)
+        #expect(PlanetNames.starter.count == 31)
+        #expect(Set(names).count == names.count)
+        // As mesmas regras de um nome pesquisado: 2 a 24 caracteres.
+        #expect(PlanetNames.starter.allSatisfy { (2...24).contains($0.name.count) })
+        // Cada caractere daqui vai no SYSTEM de toda rodada do Lume: o sentido cabe em uma linha.
+        #expect(PlanetNames.starter.allSatisfy { (10...80).contains($0.meaning.count) })
+        // Planetas refutados depois de nomeados não entram.
+        #expect(!names.contains("orbitar") && !names.contains("dagon"))
+    }
+
+    @Test("Os nomes em uso saem da lista que vai ao Lume, sem contar acento e maiúscula")
+    func availableNames() {
+        let left = PlanetNames.available(excluding: ["proxima", "MERCURIO", "Júpiter"]).map(\.name)
+        #expect(left.count == 28)
+        #expect(!left.contains("Proxima") && !left.contains("Mercúrio") && !left.contains("Júpiter"))
+        #expect(left.contains("Arion") && left.contains("Guarani"))
+    }
+}

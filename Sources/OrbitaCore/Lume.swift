@@ -306,6 +306,31 @@ public enum PlanetNames {
         Starter(name: "Dimidium", meaning: "Primeiro planeta achado ao redor de uma estrela como o Sol"),
         Starter(name: "Mercúrio", meaning: "O mensageiro dos deuses"),
         Starter(name: "Saturno", meaning: "O planeta dos anéis: ciclos e recorrência"),
+        // Fase 6: com mais nomes prontos o Lume pesquisa menos na web. Os exoplanetas têm nome próprio
+        // aprovado pela IAU (NameExoWorlds 2015 e 2019); ficam de fora os que foram refutados depois
+        // (Orbitar, Dagon).
+        Starter(name: "Vênus", meaning: "O astro mais brilhante do céu depois do Sol e da Lua; não passa despercebido"),
+        Starter(name: "Marte", meaning: "Leva o nome do deus romano da guerra; para o que pede ação"),
+        Starter(name: "Júpiter", meaning: "O maior planeta do Sistema Solar; dá conta de volume"),
+        Starter(name: "Urano", meaning: "Gira deitado, com o eixo quase no plano da órbita; vê por outro ângulo"),
+        Starter(name: "Netuno", meaning: "Previsto por cálculo antes de ser visto; planejamento e previsão"),
+        Starter(name: "Brahe", meaning: "Tycho Brahe mediu o céu com precisão por décadas; registro e medida"),
+        Starter(name: "Lipperhey", meaning: "Fabricante de lentes ligado à invenção da luneta; enxerga longe"),
+        Starter(name: "Harriot", meaning: "Thomas Harriot desenhou a Lua vista pela luneta em 1609; anota o que observa"),
+        Starter(name: "Poltergeist", meaning: "Espírito barulhento do folclore alemão; faz barulho quando algo acontece"),
+        Starter(name: "Phobetor", meaning: "Na mitologia grega, dá forma aos pesadelos; vigia o que pode dar errado"),
+        Starter(name: "Smertrios", meaning: "Divindade gaulesa associada a Marte; para o que é urgente"),
+        Starter(name: "Spe", meaning: "“Esperança” em latim; acompanha o que ainda vai chegar"),
+        Starter(name: "Arion", meaning: "Poeta e músico da Grécia antiga; ligado a música e ritmo"),
+        Starter(name: "Tadmor", meaning: "Nome antigo de Palmira, cidade de caravanas; onde as rotas se cruzam"),
+        Starter(name: "Meztli", meaning: "Divindade asteca da noite e da Lua; cuida dos ciclos"),
+        Starter(name: "Saffar", meaning: "Ibn al-Saffar escreveu sobre o astrolábio em Córdoba; mede e orienta"),
+        Starter(name: "Majriti", meaning: "Al-Majriti revisou tabelas astronômicas em Al-Andalus; confere e corrige"),
+        Starter(name: "Fortitudo", meaning: "“Fortaleza” em latim; firmeza quando aperta"),
+        Starter(name: "Amateru", meaning: "De Amaterasu, deusa do Sol no xintoísmo; traz luz ao assunto"),
+        Starter(name: "Quijote", meaning: "O cavaleiro de Cervantes; persegue um ideal até o fim"),
+        Starter(name: "Sancho", meaning: "O escudeiro de Dom Quixote; prático, de pé no chão"),
+        Starter(name: "Guarani", meaning: "Povo indígena da América do Sul; nome escolhido pelo Brasil em 2019"),
     ]
 
     /// Domínios aceitos como fonte de um nome pesquisado (`CONTRACTS.md`, seção 8).

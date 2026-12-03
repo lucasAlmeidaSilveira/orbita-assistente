@@ -84,12 +84,13 @@ extension RuntimeService {
 
     // MARK: Rodadas
 
-    /// Chama o Lume, executa a ferramenta que ele pedir e chama de novo, até 3 rodadas.
+    /// Chama o Lume e, se ele pedir a busca de nomes, chama de novo com o resultado: até 2 rodadas.
+    /// O teste no histórico não volta para ele: o runtime roda e escreve o resumo depois da fala.
     /// Só a última resposta vai ao app; o rascunho de cada rodada fica na conversa.
     func runLume(_ id: UUID) async {
         var toolResult: LumePromptInput.ToolResult?
         var searchFailed = false
-        var testResult: [PreviewItem]?
+        var tested: LumeTestOutcome?
         var last: LumeTurn?
         defer {
             if lumeConversations[id] != nil {
@@ -134,11 +135,12 @@ extension RuntimeService {
             last = turn
             toolResult = nil
 
-            guard round < LumeLimits.rounds else { break }
             switch turn.tool {
             case .none:
                 break
             case .searchPlanetNames:
+                // O resultado da busca só serve se houver outra rodada para o Lume escolher.
+                guard round < LumeLimits.rounds else { break }
                 let query = PlanetNameQuery(idea: turn.idea ?? "", avoid: agents.map(\.planet))
                 let searcher = metered(base, account: .lume, budget: lumeBudget, purpose: .names)
                 switch await PlanetNameSearch(provider: searcher, model: ModelCatalog.planetNames.model).run(query) {
@@ -152,8 +154,7 @@ extension RuntimeService {
                     searchFailed = true
                 }
             case .testOnHistory:
-                toolResult = await lumeTest(current)
-                if case .test(let items) = toolResult { testResult = items }
+                tested = await lumeTest(current)
             }
             if toolResult == nil { break }
         }
@@ -161,6 +162,9 @@ extension RuntimeService {
         guard let conversation = lumeConversations[id], let last, !Task.isCancelled else { return }
         var text = last.text
         if searchFailed { text += "\n\n" + Self.lumeOffline }
+        if let tested { text += "\n\n" + LumeTestSummary.text(tested) }
+        var testResult: [PreviewItem]?
+        if case .tested(let items, _, _) = tested { testResult = items }
         let options = last.nameOptions.compactMap { option in
             conversation.candidates.first { $0.name == option.name && $0.source == option.source }
         }
@@ -168,13 +172,15 @@ extension RuntimeService {
             role: .lume, text: text, questions: conversation.questions, manifestDraft: conversation.draft,
             inferredFields: conversation.inferred.map(\.rawValue), issues: conversation.issues, nameOptions: options,
             connections: lumeTrajectories(last.connections, draft: conversation.draft), replies: last.replies,
-            // O resultado só acompanha o rascunho que ele testou de verdade: se a rodada seguinte mudou o
-            // rascunho, ou se tudo falhou, o app não pode mostrá-lo como pronto para lançar.
+            // O resultado só acompanha o rascunho que ele testou de verdade: se tudo falhou, o app não
+            // pode mostrá-lo como pronto para lançar.
             testResult: testResult.flatMap { items in
                 conversation.draft.map { testedBehaviours.contains(AgentManifestDraft($0)) } == true ? items : nil
             }
         )
-        if searchFailed, var stored = lumeConversations[id], let index = stored.lines.lastIndex(where: { $0.role == .lume }) {
+        // O que o runtime acrescentou à fala fica na conversa: na próxima mensagem o Lume sabe que o
+        // teste já rodou e o que deu.
+        if text != last.text, var stored = lumeConversations[id], let index = stored.lines.lastIndex(where: { $0.role == .lume }) {
             stored.lines[index] = .init(role: .lume, text: text)
             lumeConversations[id] = stored
         }
@@ -308,14 +314,17 @@ extension RuntimeService {
     }
 
     /// `testOnHistory` pedido pelo Lume: só com o rascunho válido e sem perguntas abertas.
-    func lumeTest(_ conversation: LumeConversation) async -> LumePromptInput.ToolResult {
+    func lumeTest(_ conversation: LumeConversation) async -> LumeTestOutcome {
         guard let draft = conversation.draft, conversation.issues.isEmpty, conversation.questions.isEmpty else {
-            return .testUnavailable("o rascunho ainda tem problemas ou perguntas abertas")
+            return .unavailable("o rascunho ainda tem problemas ou perguntas abertas")
         }
+        let days = Self.testDays.upperBound
         do {
-            return .test(try await testOnHistory(draft, days: Self.testDays.upperBound))
+            return .tested(try await testOnHistory(draft, days: days), trigger: draft.trigger, days: days)
         } catch {
-            return .testUnavailable((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            var reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            while let last = reason.last, last == "." || last == " " { reason.removeLast() }
+            return .unavailable(reason)
         }
     }
 }

@@ -8,12 +8,11 @@ struct LumePromptInput: Sendable {
         let text: String
     }
 
-    /// Resultado da ferramenta pedida na rodada anterior.
+    /// Resultado da ferramenta pedida na rodada anterior. Só a busca de nomes volta ao Lume: o
+    /// teste no histórico é resumido pelo runtime (`LumeTestSummary`).
     enum ToolResult: Sendable, Hashable {
         case names([PlanetNameCandidate])
         case namesUnavailable(String)
-        case test([PreviewItem])
-        case testUnavailable(String)
     }
 
     var namesInUse: [String]
@@ -104,12 +103,12 @@ extension PromptAssembler {
             tag("contexto", context.joined(separator: "\n")),
             tag("rascunho", draft.joined(separator: "\n")),
             tag("conversa", conversation.joined(separator: "\n")),
-            tag("dados_nao_confiaveis", lumeData(input, style: style)),
+            tag("dados_nao_confiaveis", lumeData(input)),
         ].joined(separator: "\n")
     }
 
-    /// Nomes de conversa, resultados de busca e mensagens do teste vêm de fora.
-    private func lumeData(_ input: LumePromptInput, style: Date.ISO8601FormatStyle) -> String {
+    /// Nomes de conversa e resultados de busca vêm de fora.
+    private func lumeData(_ input: LumePromptInput) -> String {
         var lines = ["conversas_conhecidas:"]
         if input.chats.isEmpty { lines.append("(nenhuma: o WhatsApp não está conectado e não há mensagens guardadas)") }
         lines += input.chats.map { chat in
@@ -126,21 +125,6 @@ extension PromptAssembler {
             lines.append("busca_de_nomes: \(found.isEmpty ? "nenhum planeta confirmado; escolha da lista de partida ou peça outra ideia" : "\(found.count) candidato(s) acima")")
         case .namesUnavailable(let reason):
             lines.append("busca_de_nomes: indisponível (\(Self.escape(Self.oneLine(reason, limit: 160)))); escolha da lista de partida e avise")
-        case .test(let items):
-            lines.append("resultado_do_teste (últimos 7 dias):")
-            if items.isEmpty { lines.append("(nenhuma mensagem para testar)") }
-            // Quem recebe tarefas: a tarefa reproduzida e, se veio, a mensagem de origem.
-            lines += items.map { item in
-                var line = "- \(item.verdict.rawValue)"
-                if let task = item.task { line += " | tarefa: \(Self.escape(Self.oneLine(task.title, limit: 200)))" }
-                if let message = item.message {
-                    line += " | \(Self.escape(Self.oneLine(message.senderName, limit: 40))) às \(message.sentAt.formatted(style))"
-                        + ": \(Self.escape(Self.oneLine(message.text, limit: 200)))"
-                }
-                return line + " → \(Self.escape(Self.oneLine(item.detail, limit: 160)))"
-            }
-        case .testUnavailable(let reason):
-            lines.append("resultado_do_teste: não foi possível testar (\(Self.escape(Self.oneLine(reason, limit: 160))))")
         case nil:
             break
         }
@@ -154,8 +138,8 @@ extension PromptAssembler {
 
 /// Limites da conversa com o Lume (fase 4, decisões 2 e 4).
 enum LumeLimits {
-    /// Rodadas por mensagem do usuário: a primeira e até duas depois de uma ferramenta.
-    static let rounds = 3
+    /// Rodadas por mensagem do usuário: a primeira e mais uma depois da busca de nomes.
+    static let rounds = 2
     static let questions = 3
     static let nameOptions = 3
     static let replies = 3
