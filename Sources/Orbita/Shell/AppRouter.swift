@@ -50,8 +50,12 @@ final class AppRouter {
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
         ) { _ in
-            // Fechou a janela: o app sai do Dock e continua na barra de menus.
-            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+            // Fechou a janela: o app sai do Dock e continua na barra de menus. O microfone desliga
+            // aqui: o app segue aberto, e a view do campo pode não avisar que saiu da tela.
+            MainActor.assumeIsolated {
+                Dictation.shared.stop()
+                _ = NSApp.setActivationPolicy(.accessory)
+            }
         }
     }
 

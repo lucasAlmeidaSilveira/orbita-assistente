@@ -8,6 +8,8 @@ struct CommandPaletteView: View {
     @Bindable var model: CommandPaletteModel
     var dictation = Dictation.shared
     @FocusState private var isFocused: Bool
+    /// O campo do microfone deste painel: o rodapé só mostra a falha dele, não a de outro campo do app.
+    @State private var micField = UUID()
 
     var body: some View {
         let results = model.results
@@ -33,7 +35,11 @@ struct CommandPaletteView: View {
         .foregroundStyle(Tokens.Colors.textPrimary)
         .preferredColorScheme(.dark)
         // A cada abertura o campo volta a ter o foco: o painel é reaproveitado.
-        .onChange(of: model.openings, initial: true) { isFocused = true }
+        .onChange(of: model.openings, initial: true) {
+            isFocused = true
+            // A falha do ditado da abertura anterior não volta com o painel.
+            dictation.dismissFailure(micField)
+        }
     }
 
     private var field: some View {
@@ -66,7 +72,7 @@ struct CommandPaletteView: View {
                 .accessibilityLabel("Buscar ou comandar")
                 .accessibilityHint("Seta para baixo e para cima escolhem; Enter executa; Esc fecha")
             // O motivo de o ditado não começar vai no rodapé: um balão tiraria o foco do painel e o fecharia.
-            MicButton(text: $model.query, dictation: dictation, showsFailure: false)
+            MicButton(text: $model.query, dictation: dictation, showsFailure: false, id: micField)
         }
         .padding(.leading, Tokens.Space.s16)
         .padding(.trailing, Tokens.Space.s8)
@@ -75,7 +81,7 @@ struct CommandPaletteView: View {
 
     private var footer: some View {
         HStack(spacing: Tokens.Space.s12) {
-            if let problem = model.problem ?? dictation.failure?.message {
+            if let problem = model.problem ?? dictation.message(for: micField) {
                 Text("✕ \(problem)")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.danger)

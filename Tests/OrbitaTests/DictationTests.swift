@@ -199,6 +199,29 @@ struct DictationTests {
         #expect(heard == ["pausar", "pausar o", "pausar o Draugr"])
     }
 
+    @Test("só o app aberto por uma pessoa ouve o microfone: demonstração e captura de tela usam o ouvinte de mentira")
+    func whoUsesTheMicrophone() {
+        #expect(Dictation.usesMicrophone(LaunchOptions(arguments: [])))
+        #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--demo"])))
+        #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--demo=cheio", "--screen=fluxo"])))
+        // A captura sem `--demo` fala com o Helper de verdade, mas não abre o microfone.
+        #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--snapshot=/tmp/orbita.png"])))
+        #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--snapshot=/tmp/orbita.png", "--screen=painel"])))
+    }
+
+    @Test("a falha é do campo que pediu: outro campo não a mostra, e dispensar um não mexe no outro")
+    func failureBelongsToTheField() async {
+        let dictation = Dictation(listener: MicrophoneListener())
+        let asked = Field(), other = Field()
+        dictation.toggle(asked.id, into: asked.binding)
+        await eventually { dictation.message(for: asked.id) != nil }
+        #expect(dictation.message(for: other.id) == nil)
+        dictation.dismissFailure(other.id)
+        #expect(dictation.message(for: asked.id) != nil)
+        dictation.dismissFailure(asked.id)
+        #expect(dictation.message(for: asked.id) == nil)
+    }
+
     @Test("fora do pacote do app o microfone de verdade nem pergunta a permissão")
     func realListenerNeedsTheBundle() async {
         // O processo de teste não tem os textos de permissão: perguntar encerraria o processo.

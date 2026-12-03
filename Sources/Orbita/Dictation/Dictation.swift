@@ -55,8 +55,15 @@ final class Dictation {
     private var session: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
 
-    /// O ditado do app. Na demonstração ninguém toca no microfone de verdade.
-    static let shared = Dictation(listener: LaunchOptions.current.demo ? DemoListener() : MicrophoneListener())
+    /// O ditado do app. Na demonstração e na captura de tela ninguém toca no microfone de verdade.
+    static let shared = Dictation(
+        listener: usesMicrophone(LaunchOptions.current) ? MicrophoneListener() : DemoListener()
+    )
+
+    /// Só o app aberto por uma pessoa ouve o microfone: `--demo` e `--snapshot` usam o ouvinte de mentira.
+    static func usesMicrophone(_ options: LaunchOptions) -> Bool {
+        !options.demo && options.snapshot == nil
+    }
 
     /// - Parameter limit: o microfone nunca fica aberto mais que isto, mesmo esquecido.
     init(listener: any SpeechListening, limit: Duration = .seconds(60)) {

@@ -8,8 +8,13 @@ struct MicButton: View {
     var dictation = Dictation.shared
     /// `false` onde um balão fecharia a janela (o painel ⌥Espaço): lá o motivo vai no rodapé.
     var showsFailure = true
+    /// O campo deste microfone para o ditado, quando quem o usa precisa saber qual é (para mostrar
+    /// a falha em outro lugar). Sem isto, o botão cria o seu.
+    var id: UUID?
     /// Cada microfone é um campo para o ditado, e só um ouve por vez.
-    @State private var field = UUID()
+    @State private var ownField = UUID()
+
+    private var field: UUID { id ?? ownField }
 
     var body: some View {
         let isListening = dictation.isListening(field)

@@ -444,10 +444,10 @@ struct CommandBar: View {
             .lineLimit(1)
             .focused(focus, equals: .lume)
             .onSubmit {
+                // Enter encerra o ditado, com texto ou sem: o microfone desliga antes de o campo esvaziar.
+                Dictation.shared.stop()
                 let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !message.isEmpty else { return }
-                // Enviou: o microfone desliga antes de o campo esvaziar.
-                Dictation.shared.stop()
                 text = ""
                 submit(message)
             }
