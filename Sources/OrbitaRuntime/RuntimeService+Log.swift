@@ -99,6 +99,8 @@ extension RuntimeService {
             if let manifest, case .event(.task) = manifest.trigger { return .confirmOnly }
             return .verdict
         }
+        // Aviso do próprio Órbita (orçamento, fila cheia): não é decisão do agente sobre nada.
+        guard !decision.isSystemNotice else { return .confirmOnly }
         guard input.kind == .task else { return .verdict }
         guard decision.verdict != .failed, let manifest, Self.organizes(manifest) else { return .confirmOnly }
         switch decision.verdict {
@@ -116,6 +118,8 @@ extension RuntimeService {
         }
     }
 
+    static let onlyWrongProject = "Para esta decisão a correção é “Projeto errado”: escolha o projeto certo."
+    static let onlyNotDuplicate = "Para esta decisão a correção é “Não era duplicata”."
     static let onlyConfirms = "Esta decisão só aceita “Estava certo”. Prompt se refaz pelo “Gerar de novo” da tarefa; mover ou mesclar tarefas se decide em “Aguardando você”."
 
     // MARK: Regra proposta
@@ -132,7 +136,17 @@ extension RuntimeService {
         guard correction.contradicts(decision) else {
             return .failure(message: "Sem correção não há regra a propor.")
         }
-        let origin = try await database.messages.origin(of: decision.correlationID)
+        // O que o `correct` recusaria é recusado aqui, antes de gastar uma chamada.
+        if mode == .project, correction.expected != decision.verdict || correction.taskOverride == nil {
+            return .failure(message: Self.onlyWrongProject)
+        }
+        if mode == .duplicate, correction.expected != .task {
+            return .failure(message: Self.onlyNotDuplicate)
+        }
+        // A mensagem só vai ao modelo se o agente pode lê-la e o contato não está em "Nunca ler".
+        let origin = Self.readable(
+            try await database.messages.origin(of: decision.correlationID), by: manifest, blocked: blockedContacts()
+        )
         // Reprocessar parecidas é da correção de veredito: refazer a organização de outras tarefas
         // mexeria em tarefas que você já pode ter arrumado à mão.
         let similar = mode == .verdict ? try await similarDecisions(to: decision, origin: origin) : []
@@ -155,7 +169,8 @@ extension RuntimeService {
             )
         }
         if let drafted = await draftRule(correction: correction, decision: decision, manifest: manifest, origin: origin, mode: mode) {
-            kind = drafted.kind
+            // De quem organiza a regra é sempre condição, responda o modelo o que responder.
+            if mode == .verdict { kind = drafted.kind }
             text = drafted.text
         }
         guard !text.isEmpty else {
@@ -425,7 +440,7 @@ extension RuntimeService {
             switch mode {
             case .project:
                 guard let wanted = incoming.taskOverride, incoming.expected == decision.verdict else {
-                    return .failure(message: "Para esta decisão a correção é “Projeto errado”: escolha o projeto certo.")
+                    return .failure(message: Self.onlyWrongProject)
                 }
                 // A tarefa tem o id do evento que a criou, e esse evento é a entrada da decisão.
                 guard var task = try await database.tasks.get(decision.input) else {
@@ -449,7 +464,7 @@ extension RuntimeService {
                 )
             case .duplicate:
                 guard incoming.expected == .task else {
-                    return .failure(message: "Para esta decisão a correção é “Não era duplicata”.")
+                    return .failure(message: Self.onlyNotDuplicate)
                 }
                 guard let input = try await database.events.get(decision.input), case .task(let draft) = input.payload else {
                     return .failure(message: "O pedido que criou essa tarefa não está mais guardado.")
@@ -464,7 +479,9 @@ extension RuntimeService {
         var createdRule: Rule.ID?
         if !confirms, let proposed {
             guard let manifest else { return .failure(message: "O agente dessa decisão não existe mais: não há onde guardar a regra.") }
-            switch try await adopt(proposed, in: manifest, from: decision) {
+            // De quem organiza a regra é sempre condição, venha do app o tipo que vier.
+            let condition = Rule(id: proposed.id, kind: .condition, text: proposed.text, origin: proposed.origin)
+            switch try await adopt(condition, in: manifest, from: decision) {
             case .added(let id): createdRule = id
             case .refused(let response): return response
             }

@@ -283,6 +283,15 @@ extension RuntimeService {
 
     // MARK: Contexto do prompt
 
+    /// A mensagem de onde uma tarefa ou uma decisão descende, como ela pode ir ao modelo de um
+    /// agente: só para quem tem `readMessages`, e só se a conversa e o remetente não estão em
+    /// "Nunca ler". Vale para a mensagem de origem, para os exemplos de correção e para a regra proposta.
+    static func readable(_ message: IncomingMessage?, by manifest: AgentManifest, blocked: Set<ContactID>) -> IncomingMessage? {
+        guard let message, manifest.permissions.contains(.readMessages),
+              !blocked.contains(message.chat), !blocked.contains(message.sender) else { return nil }
+        return message
+    }
+
     static func openTitles(_ tasks: [TaskItem]?, where keep: (TaskItem) -> Bool) -> [String] {
         Array((tasks ?? []).filter(keep).prefix(PromptContext.maxOpenTasks).map(\.title))
     }
@@ -298,10 +307,13 @@ extension RuntimeService {
         blocked: Set<ContactID> = []
     ) async -> PromptContext {
         let projects = (try? await database.projects.all()) ?? []
-        let corrections = (try? await database.corrections.recent(for: manifest.id, limit: PromptContext.maxExamples)) ?? []
+        let corrections = ((try? await database.corrections.recent(for: manifest.id, limit: PromptContext.maxExamples)) ?? [])
+            // "Estava certo" num aviso do próprio Órbita não ensina nada ao agente.
+            .filter { !$0.decision.isSystemNotice }
         let origins = (try? await database.messages.origins(of: corrections.map(\.decision.correlationID))) ?? [:]
         let examples = corrections.map { item in
-            let origin = origins[item.decision.correlationID]
+            // A mensagem do exemplo passa pelas mesmas conferências da mensagem de origem.
+            let origin = readable(origins[item.decision.correlationID], by: manifest, blocked: blocked)
             // "Projeto errado": o veredito era o mesmo; o que o usuário corrigiu foi o projeto.
             let placement: PromptContext.Example.Placement? = item.correction.movesProject(of: item.decision)
                 ? (item.correction.taskOverride?.projectHint).map { .project($0) } ?? .inbox : nil
@@ -340,10 +352,8 @@ extension RuntimeService {
         // A mensagem de origem de um evento que não é a própria mensagem (tarefa, prompt): só para
         // quem pode ler mensagens, só se ainda está guardada e não é de contato em "Nunca ler".
         var origin: IncomingMessage?
-        if case .message = event.payload {} else if manifest.permissions.contains(.readMessages),
-            let message = try? await database.messages.origin(of: event.correlationID),
-            !blocked.contains(message.chat), !blocked.contains(message.sender) {
-            origin = message
+        if case .message = event.payload {} else {
+            origin = readable(try? await database.messages.origin(of: event.correlationID), by: manifest, blocked: blocked)
         }
         let code = await codeContext(
             for: manifest, event: event, projects: projects, hasOrigin: origin != nil, database: database

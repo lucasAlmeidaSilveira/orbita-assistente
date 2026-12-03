@@ -273,6 +273,15 @@ struct BudgetRuntimeTests {
         // A falha foi do orçamento, não do agente: ele não fica "falhando".
         #expect(await harness.status().0 == .orbiting)
         #expect(await harness.status().1 == nil)
+        // O aviso é do Órbita, não uma decisão do agente: só aceita confirmação e não vira exemplo no prompt dele.
+        guard case .decisionDetail(let detail) = await harness.service.handle(.decisionDetail(notice.id)) else {
+            Issue.record("sem o detalhe do aviso"); return
+        }
+        #expect(detail.mode == .confirmOnly)
+        #expect(failureMessage(await harness.service.handle(.correct(Correction(decision: notice.id, expected: .task), rule: nil))) != nil)
+        #expect(isOK(await harness.service.handle(.correct(Correction(decision: notice.id, expected: .ignored), rule: nil))))
+        let context = await RuntimeService.promptContext(for: await harness.agent(), event: makeMessageEvent(), database: harness.database)
+        #expect(context.examples.isEmpty)
 
         try await harness.send("agora vai", expecting: 5)
         #expect(harness.provider.requests.count == 3)

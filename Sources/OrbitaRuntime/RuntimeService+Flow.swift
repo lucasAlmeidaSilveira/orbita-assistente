@@ -52,8 +52,7 @@ extension RuntimeService {
     private func lastRun(of agent: AgentID, before event: OrbitEvent) async -> Date? {
         let recent = (try? await database.decisions.query(DecisionQuery(agents: [agent], limit: 20))) ?? []
         guard let last = recent.first(where: { decision in
-            decision.verdict != .failed && decision.input != event.id
-                && decision.steps.map(\.text) != [AgentRunner.noticeStep]
+            decision.verdict != .failed && decision.input != event.id && !decision.isSystemNotice
         }) else { return nil }
         // A hora do tique, não a da resposta: mensagem que chegou enquanto o modelo pensava entra no próximo.
         let input = try? await database.events.get(last.input)

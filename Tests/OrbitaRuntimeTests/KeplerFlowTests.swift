@@ -463,6 +463,10 @@ struct OrganizerCorrectionTests {
         // Outro veredito não é correção de quem organiza.
         let asVerdict = Correction(decision: decision.id, expected: .ignored)
         #expect(failureMessage(await harness.service.handle(.correct(asVerdict, rule: nil)))?.contains("Projeto errado") == true)
+        // A proposta de regra recusa o mesmo, antes de gastar uma chamada.
+        let calls = harness.provider.requests.count
+        #expect(failureMessage(await harness.service.handle(.proposeRule(asVerdict)))?.contains("Projeto errado") == true)
+        #expect(harness.provider.requests.count == calls)
         #expect(try await harness.database.corrections.count(from: .distantPast, to: .distantFuture) == 0)
 
         #expect(isOK(await harness.service.handle(.correct(wrongProject(decision, nil), rule: nil))))
@@ -609,6 +613,55 @@ struct OrganizerCorrectionTests {
         #expect(other.provider.requests.last?.user.contains("o_usuario_esperava: task (não era duplicata: a tarefa recebida deveria ter ficado)") == true)
         await harness.service.stop()
         await other.service.stop()
+    }
+
+    @Test("Exemplo e regra proposta só levam a mensagem de origem a quem pode ler mensagens e nunca a de quem está em Nunca ler; a regra é sempre condição")
+    func examplesAndRulesRespectPermissions() async throws {
+        // Um organizador sem `readMessages`, e o modelo respondendo um tipo de regra que não cabe.
+        let harness = try FlowHarness([
+            .json(Outputs.task()), .json(keplerReply(project: "Loja")),
+            .json(#"{ "kind": "ignore", "text": "Pedidos de orçamento ficam em Site novo" }"#),
+            .json(Outputs.task(title: "Revisar layout")), .json(keplerReply(title: "Revisar layout", project: "Site novo")),
+        ])
+        await harness.addProject(Project(name: "Loja"))
+        await harness.addProject(Project(name: "Site novo"))
+        try await harness.startProximaKepler(kepler(permissions: [.createTasks]))
+        let decision = try await harness.organized()
+        try await eventually { try await harness.allTasks().first?.project != nil }
+
+        let correction = wrongProject(decision, "Site novo", reason: "É do site")
+        guard case .ruleProposal(let proposal) = await harness.service.handle(.proposeRule(correction)) else {
+            Issue.record("sem proposta de regra"); return
+        }
+        #expect(proposal.rule.kind == .condition)
+        let ruleRequest = try #require(harness.provider.requests.last)
+        #expect(ruleRequest.system.contains("Você escreve regras para Kepler"))
+        #expect(!ruleRequest.user.contains("Consegue me mandar"))
+
+        // O app devolve a regra com outro tipo: no manifesto ela entra como condição.
+        let tampered = Rule(id: proposal.rule.id, kind: .ignore, text: proposal.rule.text, origin: proposal.rule.origin)
+        #expect(isOK(await harness.service.handle(.correct(correction, rule: tampered))))
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot) else { Issue.record("sem snapshot"); return }
+        #expect(snapshot.agents.first { $0.id == AgentID("kepler") }?.rules.last?.kind == .condition)
+
+        // A decisão seguinte leva o exemplo, mas sem a mensagem que ele não pode ler.
+        _ = try await harness.organized("Dá para revisar o layout do site?", count: 2)
+        let request = try #require(harness.provider.requests.last)
+        #expect(request.system.contains("o mesmo, em outro projeto: “Site novo”"))
+        #expect(!request.user.contains("Consegue me mandar"))
+
+        // O mesmo exemplo, para quem pode ler: a mensagem entra, menos se o contato está em "Nunca ler".
+        let reader = kepler()
+        let open = await RuntimeService.promptContext(for: reader, event: makeMessageEvent(), database: harness.database)
+        #expect(open.examples.map(\.message) == ["Consegue me mandar o orçamento até amanhã?"])
+        #expect(open.examples.map(\.sender) == ["Ana"])
+        let never = await RuntimeService.promptContext(
+            for: reader, event: makeMessageEvent(), database: harness.database, blocked: ["5511900000001@s.whatsapp.net"]
+        )
+        #expect(never.examples.count == 1 && never.examples[0].message == nil && never.examples[0].sender == nil)
+        let blind = await RuntimeService.promptContext(for: kepler(permissions: [.createTasks]), event: makeMessageEvent(), database: harness.database)
+        #expect(blind.examples.count == 1 && blind.examples[0].message == nil && blind.examples[0].sender == nil)
+        await harness.service.stop()
     }
 
     @Test("Decisão do Galileo, pedido de mover ou mesclar e ignorada pelo código só aceitam Estava certo")

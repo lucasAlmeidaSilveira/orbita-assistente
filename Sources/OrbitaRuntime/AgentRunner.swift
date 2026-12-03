@@ -345,3 +345,11 @@ public actor AgentRunner {
     static let noticeLabel = "aviso do sistema"
     static let noticeStep = "Registrado pelo Órbita, sem chamar o modelo."
 }
+
+extension Decision {
+    /// Um registro que o próprio Órbita pôs no log do agente (orçamento que voltou, fila cheia):
+    /// não é decisão dele sobre mensagem nem tarefa.
+    var isSystemNotice: Bool {
+        steps.map(\.text) == [AgentRunner.noticeStep]
+    }
+}
