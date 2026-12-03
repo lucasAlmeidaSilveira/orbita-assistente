@@ -12,6 +12,9 @@ struct OrbitaApp: App {
     @State private var menuBar: MenuBarModel
     private let router = AppRouter.shared
     private let options = LaunchOptions.current
+    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
+    private let commandPanel: CommandPanelController
+    private let hotKey: GlobalHotKey
 
     init() {
         FontRegistry.registerBundledFonts()
@@ -27,9 +30,20 @@ struct OrbitaApp: App {
         system.mode = options.mode
         _model = State(initialValue: system)
         // A demonstração não mexe nas posições que você arrumou no Fluxo de verdade.
-        _flow = State(initialValue: FlowModel(system: system, defaults: isDemo ? Self.demoDefaults() : .standard))
+        let flow = FlowModel(system: system, defaults: isDemo ? Self.demoDefaults() : .standard)
+        _flow = State(initialValue: flow)
         _providers = State(initialValue: ProvidersModel(client: client))
-        _menuBar = State(initialValue: MenuBarModel(system: system))
+        let menuBar = MenuBarModel(system: system)
+        _menuBar = State(initialValue: menuBar)
+
+        let panel = CommandPanelController(model: CommandPaletteModel(system: system, flow: flow) { AppRouter.shared.open($0) })
+        commandPanel = panel
+        let hotKey = GlobalHotKey { panel.toggle() }
+        self.hotKey = hotKey
+        // A captura de tela não toma o ⌥Espaço da máquina: quem abre o painel nela é `--screen=painel`.
+        if options.snapshot == nil || options.forcesHotKey {
+            Task { @MainActor in menuBar.shortcutUnavailable = !hotKey.register() }
+        }
         // O app é residente: a conexão com o Helper nasce com o app, não com a janela. Com a
         // janela fechada, a barra de menus (e depois as notificações) continuam recebendo os avisos.
         system.start()
@@ -39,10 +53,10 @@ struct OrbitaApp: App {
         Window("Órbita", id: AppRouter.windowID) {
             AppShell(
                 model: model, flow: flow, providers: providers, router: router,
-                route: options.route, detail: options.detail, lumeScript: options.lume
+                route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette
             )
             .environment(\.orbitaMotionDisabled, options.still)
-            .task { await SnapshotRunner.run(options, model: model, flow: flow, router: router) }
+            .task { await SnapshotRunner.run(options, model: model, flow: flow, router: router, commandPanel: commandPanel) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
@@ -53,7 +67,7 @@ struct OrbitaApp: App {
         }
 
         MenuBarExtra {
-            MenuBarContent(model: menuBar, router: router)
+            MenuBarContent(model: menuBar, router: router, commandPanel: commandPanel)
         } label: {
             MenuBarLabel(model: menuBar)
         }
@@ -65,13 +79,21 @@ struct OrbitaApp: App {
 private struct MenuBarContent: View {
     let model: MenuBarModel
     let router: AppRouter
+    let commandPanel: CommandPanelController
     @State private var dismisser = MenuBarDismisser.Holder()
 
     var body: some View {
-        MenuBarPanel(model: model) { destination in
-            dismisser.dismiss()
-            router.open(destination)
-        }
+        MenuBarPanel(
+            model: model,
+            open: { destination in
+                dismisser.dismiss()
+                router.open(destination)
+            },
+            palette: {
+                dismisser.dismiss()
+                commandPanel.show()
+            }
+        )
         .background(MenuBarDismisser(holder: dismisser))
         .background(WindowOpenerLink(router: router))
     }

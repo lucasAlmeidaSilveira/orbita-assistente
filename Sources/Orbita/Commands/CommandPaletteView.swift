@@ -1,0 +1,159 @@
+import SwiftUI
+import OrbitaCore
+import OrbitaDesign
+
+/// O painel de comando: campo com a estrela do Lume, até 8 linhas e a linha de atalhos.
+/// É a mesma view no painel ⌥Espaço e no ⌘K da janela.
+struct CommandPaletteView: View {
+    @Bindable var model: CommandPaletteModel
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let results = model.results
+        let selected = model.selected
+        VStack(spacing: 0) {
+            field
+            Hairline(axis: .horizontal)
+            VStack(spacing: 0) {
+                ForEach(results) { command in
+                    CommandRow(command: command, isSelected: command == selected) {
+                        Task { await model.run(command) }
+                    }
+                }
+            }
+            .disabled(model.isRunning)
+            Hairline(axis: .horizontal)
+            footer
+        }
+        .frame(width: Tokens.Size.commandPalette)
+        .background(Tokens.Colors.surfaceRaised)
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+        .foregroundStyle(Tokens.Colors.textPrimary)
+        .preferredColorScheme(.dark)
+        // A cada abertura o campo volta a ter o foco: o painel é reaproveitado.
+        .onChange(of: model.openings, initial: true) { isFocused = true }
+    }
+
+    private var field: some View {
+        HStack(spacing: Tokens.Space.s12) {
+            LumeStar(size: Tokens.Size.lumeBar)
+            TextField("", text: $model.query, prompt: Text("Buscar ou comandar…").foregroundStyle(Tokens.Colors.textMuted))
+                .textFieldStyle(.plain)
+                .font(Tokens.Fonts.bodyLarge)
+                .lineLimit(1)
+                .focused($isFocused)
+                .onSubmit { Task { await model.run() } }
+                .onKeyPress(.downArrow) {
+                    model.move(1)
+                    return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    model.move(-1)
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    model.close()
+                    return .handled
+                }
+                .accessibilityLabel("Buscar ou comandar")
+                .accessibilityHint("Seta para baixo e para cima escolhem; Enter executa; Esc fecha")
+        }
+        .padding(.horizontal, Tokens.Space.s16)
+        .frame(height: Tokens.Size.commandBar)
+    }
+
+    private var footer: some View {
+        HStack(spacing: Tokens.Space.s12) {
+            if let problem = model.problem {
+                Text("✕ \(problem)")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.danger)
+                    .lineLimit(1)
+                    .help(problem)
+            } else {
+                Text("↑↓ escolher  ·  ↵ executar  ·  esc fechar")
+                    .font(Tokens.Fonts.mono11)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 0)
+            if !model.isOnline {
+                HUDLabel("✕ Helper fora do ar", color: Tokens.Colors.attention, tracking: Tokens.Tracking.legend)
+            }
+        }
+        .padding(.horizontal, Tokens.Space.s16)
+        .frame(height: Tokens.Size.commandFooter)
+        .background(Tokens.Colors.bgChrome)
+    }
+}
+
+/// Uma linha do painel: o assunto, o título e o detalhe. A escolhida tem fundo e a marca "↵".
+private struct CommandRow: View {
+    let command: Command
+    let isSelected: Bool
+    let run: () -> Void
+
+    private var kindColor: Color {
+        switch command.kind {
+        case .lume: Tokens.Colors.lumeTitle
+        case .approval: Tokens.Colors.attention
+        default: Tokens.Colors.textMuted
+        }
+    }
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: Tokens.Space.s12) {
+                HUDLabel(command.kind.rawValue, color: kindColor, tracking: Tokens.Tracking.legend)
+                    .frame(width: Tokens.Size.commandKind, alignment: .leading)
+                Text(command.title)
+                    .font(isSelected ? Tokens.Fonts.bodyLargeMedium : Tokens.Fonts.bodyLarge)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                if let detail = command.detail {
+                    Text(detail)
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(Tokens.Colors.textTertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: Tokens.Space.s8)
+                if isSelected {
+                    Text("↵")
+                        .font(Tokens.Fonts.mono11)
+                        .foregroundStyle(Tokens.Colors.textSecondary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, Tokens.Space.s16)
+            .frame(height: Tokens.Size.commandRow)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? Tokens.Colors.surfaceSelected : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(command.spokenLabel)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+#if DEBUG
+struct CommandPaletteView_Previews: PreviewProvider {
+    @MainActor
+    private static func palette(_ query: String = "", sample: DemoSystem = .design, helperProblem: String? = nil) -> some View {
+        let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
+        system.start()
+        let model = CommandPaletteModel(system: system, flow: FlowModel(system: system))
+        model.query = query
+        return CommandPaletteView(model: model).padding(Tokens.Space.s24).background(Tokens.Colors.bg)
+    }
+
+    static var previews: some View {
+        palette().previewDisplayName("Comandos · sem texto")
+        palette("kepler").previewDisplayName("Comandos · busca com resultados")
+        palette("ligar", sample: .flow).previewDisplayName("Comandos · ligar")
+        palette("resuma as mensagens da Ana toda sexta").previewDisplayName("Comandos · pedir ao Lume")
+        palette(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Comandos · Helper fora do ar")
+    }
+}
+#endif

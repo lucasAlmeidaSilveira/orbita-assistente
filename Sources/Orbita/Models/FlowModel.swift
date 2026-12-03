@@ -184,23 +184,23 @@ final class FlowModel {
     }
 
     func connect(_ origin: EmitterID, to target: AgentID, at point: CGPoint = .zero) async {
+        if let reason = await link(origin, to: target) { showRefusal(reason, at: point) }
+    }
+
+    /// Liga a origem ao destino, levando tudo o que um produz e o outro recebe. Devolve o motivo
+    /// quando não dá, ou `nil` se ligou. É o que o arraste e o comando "Ligar" do painel usam.
+    func link(_ origin: EmitterID, to target: AgentID) async -> String? {
         let current = trajectories
         let carries = rules.carries(from: origin, to: target)
         guard !carries.isEmpty else {
             // Sem tipo em comum: a recusa de uma ligação sozinha diz o que cada lado produz e recebe.
             let produced = rules.produces(origin)
             let probe = Trajectory(from: origin, to: target, carries: produced.isEmpty ? [.tick] : produced)
-            showRefusal(rules.refusal(for: probe) ?? "Esses dois não se ligam.", at: point)
-            return
+            return rules.refusal(for: probe) ?? "Esses dois não se ligam."
         }
         let candidate = Trajectory(from: origin, to: target, carries: carries)
-        if let reason = rules.refusal(for: current + [candidate], current: current) {
-            showRefusal(reason, at: point)
-            return
-        }
-        if let reason = await send(current + [candidate]) {
-            showRefusal(reason, at: point)
-        }
+        if let reason = rules.refusal(for: current + [candidate], current: current) { return reason }
+        return await send(current + [candidate])
     }
 
     /// O cartão cujo corpo (ou a entrada, um pouco à esquerda) está sob o ponto.

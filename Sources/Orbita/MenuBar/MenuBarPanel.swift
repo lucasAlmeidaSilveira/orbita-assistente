@@ -44,6 +44,8 @@ struct MenuBarPanel: View {
     let model: MenuBarModel
     /// Abre a janela, numa tela se pedido.
     var open: (AppDestination?) -> Void = { _ in }
+    /// Abre o painel de comando (o mesmo do ⌥Espaço).
+    var palette: () -> Void = {}
     var quit: () -> Void = { NSApp.terminate(nil) }
 
     var body: some View {
@@ -173,6 +175,20 @@ struct MenuBarPanel: View {
             MenuRow(help: "Abrir a janela do Órbita") { open(nil) } label: {
                 Text("Abrir Órbita").font(Tokens.Fonts.body)
                 Spacer(minLength: 0)
+            }
+            MenuRow(
+                help: model.shortcutUnavailable
+                    ? "Outro app já usa ⌥Espaço. O painel de comando abre por aqui."
+                    : "Buscar e comandar de qualquer app, com ⌥Espaço",
+                action: palette
+            ) {
+                Text("Painel de comando").font(Tokens.Fonts.body)
+                Spacer(minLength: Tokens.Space.s8)
+                if model.shortcutUnavailable {
+                    Text("⌥Espaço em uso").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.attention)
+                } else {
+                    Text("⌥Espaço").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+                }
             }
             MenuRow(help: "Encerrar o app. O Helper continua no ar e os agentes seguem decidindo.", action: quit) {
                 Text("Encerrar").font(Tokens.Fonts.body)

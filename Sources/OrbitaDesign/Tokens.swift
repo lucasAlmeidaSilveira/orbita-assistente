@@ -266,6 +266,14 @@ public enum Tokens {
         public static let menuBarIcon: CGFloat = 18
         /// Coluna da tela "Aguardando você".
         public static let approvalsColumn: CGFloat = 760
+        /// Painel de comando (⌥Espaço e ⌘K): largura fixa, altura pelas linhas.
+        public static let commandPalette: CGFloat = 640
+        public static let commandRow: CGFloat = 40
+        public static let commandFooter: CGFloat = 32
+        /// Coluna do assunto de cada linha ("IR PARA", "AGENTE").
+        public static let commandKind: CGFloat = 60
+        /// Distância do ⌘K até o topo da janela.
+        public static let commandPaletteTop: CGFloat = 96
 
         // Configuração do agente, tarefas e log
         public static let planetConfig: CGFloat = 52
@@ -415,6 +423,8 @@ public enum Tokens {
     public enum Opacity {
         /// Controle que aparece mas ainda não funciona (fases seguintes) ou está desligado.
         public static let disabled: Double = 0.55
+        /// Véu sobre a janela com o ⌘K aberto.
+        public static let scrim: Double = 0.5
         /// Fundo de item selecionado: a cor de destaque a 12%.
         public static let selectedFill: Double = 0.12
         public static let ringComunicacao: Double = 0.35

@@ -56,16 +56,23 @@ struct AppShell: View {
     @State private var log: DecisionLogModel
     @State private var config: AgentConfigModel?
     @State private var launch: LaunchModel?
+    /// O ⌘K: a mesma lista do painel ⌥Espaço, por cima da janela.
+    @State private var palette: CommandPaletteModel
+    @State private var isPaletteOpen = false
     private let lumeScript: [String]
+    private let showsPalette: Bool
 
     init(
         model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, router: AppRouter? = nil,
-        route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = []
+        route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false
     ) {
         self.lumeScript = lumeScript
+        self.showsPalette = showsPalette
         self.router = router
         self.model = model
-        self.flow = flow ?? FlowModel(system: model)
+        let flow = flow ?? FlowModel(system: model)
+        self.flow = flow
+        self._palette = State(initialValue: CommandPaletteModel(system: model, flow: flow))
         self.providers = providers
         self._route = State(initialValue: detail == nil ? route : .sistema)
         self._detail = State(initialValue: detail)
@@ -120,13 +127,37 @@ struct AppShell: View {
         return { window in router.attach(window) }
     }
 
+    private func openPalette() {
+        palette.navigate = { destination in go(to: destination) }
+        palette.close = { isPaletteOpen = false }
+        isPaletteOpen = true
+        Task { await palette.opened() }
+    }
+
     /// Aplica o pedido de navegação que veio de fora da janela.
     private func follow() {
         guard let destination = router?.take() else { return }
+        go(to: destination)
+    }
+
+    private func go(to destination: AppDestination) {
         switch destination {
         case .route(let target):
             leaveDetail()
             route = target
+        case .log(let agent):
+            leaveDetail()
+            openLog(agent: agent)
+        case .config(let id):
+            leaveDetail()
+            openConfig(id)
+        case .launch(let script):
+            openLaunch(script)
+        case .task(let id):
+            leaveDetail()
+            tasks.tab = .open
+            tasks.selection = id
+            route = .tarefas
         }
     }
 
@@ -178,7 +209,7 @@ struct AppShell: View {
         VStack(spacing: 0) {
             HeaderBar(
                 statusLine: model.statusLine, isOnline: model.connection == .connected,
-                canLaunch: model.connection == .connected
+                canLaunch: model.connection == .connected, onSearch: openPalette
             ) {
                 // Já em Lançar, o botão não descarta a conversa em curso.
                 if detail != .launch || launch == nil { openLaunch([]) }
@@ -196,6 +227,22 @@ struct AppShell: View {
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
             if new == .connected, old != .connected { launch?.helperRestarted() }
         }
+        .overlay {
+            if isPaletteOpen {
+                ZStack(alignment: .top) {
+                    // Clicar fora fecha, como o Esc.
+                    Color.black.opacity(Tokens.Opacity.scrim)
+                        .contentShape(Rectangle())
+                        .onTapGesture { isPaletteOpen = false }
+                        .accessibilityHidden(true)
+                    CommandPaletteView(model: palette)
+                        .shadow(color: .black.opacity(Tokens.Glow.toast.opacity), radius: Tokens.Glow.toast.radius, y: Tokens.Glow.toast.y)
+                        .padding(.top, Tokens.Size.commandPaletteTop)
+                        .accessibilityAddTraits(.isModal)
+                }
+            }
+        }
+        .task { if showsPalette { openPalette() } }
         // O pedido pode chegar com a janela aberta (muda) ou antes de ela existir (já está lá ao montar).
         .onChange(of: router?.pending, initial: true) { follow() }
         .frame(minWidth: Tokens.Size.windowMin.width, minHeight: Tokens.Size.windowMin.height)
@@ -229,6 +276,8 @@ struct HeaderBar: View {
     let statusLine: String
     let isOnline: Bool
     var canLaunch = false
+    /// Abre o ⌘K.
+    var onSearch: () -> Void = {}
     var onLaunch: () -> Void = {}
 
     var body: some View {
@@ -250,8 +299,7 @@ struct HeaderBar: View {
 
             Spacer(minLength: Tokens.Space.s16)
 
-            // Busca e lançamento de agentes chegam com o Lume (fase 4): os controles já ocupam o lugar.
-            Button {} label: {
+            Button(action: onSearch) {
                 HStack(spacing: Tokens.Space.s8) {
                     Image(systemName: "magnifyingglass").font(Tokens.Fonts.iconSearch)
                     Text("Buscar ou comandar").font(Tokens.Fonts.body)
@@ -265,8 +313,9 @@ struct HeaderBar: View {
                 .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
             }
             .buttonStyle(.plain)
-            .disabled(true)
-            .help("A busca chega numa próxima fase")
+            .keyboardShortcut("k", modifiers: .command)
+            .help("Buscar telas, agentes, pedidos e tarefas, ou pedir ao Lume (⌘K)")
+            .accessibilityLabel("Buscar ou comandar")
 
             Button(action: onLaunch) {
                 Label("Lançar agente", systemImage: "plus").labelStyle(.titleAndIcon)

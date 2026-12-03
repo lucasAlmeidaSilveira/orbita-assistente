@@ -30,6 +30,9 @@ final class MenuBarModel {
     static let agentLimit = 10
 
     @ObservationIgnored let system: SystemModel
+    /// `true` quando o sistema recusou o registro do ⌥Espaço: o painel de comando segue abrindo
+    /// por aqui, e a linha do rodapé avisa.
+    var shortcutUnavailable = false
 
     init(system: SystemModel) {
         self.system = system

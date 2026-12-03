@@ -23,6 +23,12 @@ import OrbitaCore
 ///                                        os cliques de --click caem no painel
 ///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
 ///                                        com --snapshot, reabre pela barra antes da captura
+///     Orbita --screen=painel             abre o painel de comando (o do ⌥Espaço) e captura o painel
+///     Orbita --screen=comandos           abre o ⌘K dentro da janela
+///     Orbita --type=<texto>              digita no campo que tem o foco (painel, ⌘K), tecla por tecla
+///     Orbita --key=<tecla>               depois de digitar: down, up, enter, esc ou cmd-k; pode repetir
+///     Orbita --atalho                    registra o ⌥Espaço mesmo numa captura (que por padrão não o toma),
+///                                        para ver no painel da barra se o sistema aceitou o registro
 ///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras)
@@ -58,6 +64,16 @@ struct LaunchOptions: Sendable {
     var showsMenuBarPanel = false
     /// `--window=fechada`: a janela fecha logo depois de abrir.
     var startsClosed = false
+    /// `--screen=painel`: a captura é do painel de comando, aberto como o ⌥Espaço abre.
+    var showsCommandPanel = false
+    /// `--screen=comandos`: o ⌘K aberto dentro da janela.
+    var showsPalette = false
+    /// `--type=<texto>`: o que digitar no campo com o foco.
+    var typed: String?
+    /// `--key=<tecla>`: teclas depois do texto, na ordem.
+    var keys: [String] = []
+    /// `--atalho`: registra o ⌥Espaço mesmo com `--snapshot`.
+    var forcesHotKey = false
 
     static let current = LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst()))
 
@@ -77,6 +93,7 @@ struct LaunchOptions: Sendable {
                 demo = true
                 stalePreview = true
             case ("--still", nil): still = true
+            case ("--atalho", nil): forcesHotKey = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
             case ("--select", let pair?) where pair.contains(">"):
                 let ends = pair.split(separator: ">", maxSplits: 1).map(String.init)
@@ -90,6 +107,10 @@ struct LaunchOptions: Sendable {
             case ("--screen", "lancar"?): detail = .launch
             case ("--screen", "fluxo"?): mode = .fluxo
             case ("--screen", "barra"?): showsMenuBarPanel = true
+            case ("--screen", "painel"?): showsCommandPanel = true
+            case ("--screen", "comandos"?): showsPalette = true
+            case ("--type", let text?): typed = text
+            case ("--key", let name?): keys.append(name)
             case ("--window", "fechada"?): startsClosed = true
             case ("--lume", let text?): lume.append(text)
             case ("--screen", let name?) where name.hasPrefix("config:"):
@@ -122,7 +143,9 @@ enum SnapshotRunner {
     /// A janela já foi fechada por `--window=fechada` nesta execução.
     private static var didClose = false
 
-    static func run(_ options: LaunchOptions, model: SystemModel, flow: FlowModel, router: AppRouter) async {
+    static func run(
+        _ options: LaunchOptions, model: SystemModel, flow: FlowModel, router: AppRouter, commandPanel: CommandPanelController
+    ) async {
         if options.startsClosed, !didClose {
             didClose = true
             // Fora da tarefa da janela: fechar a janela cancela a tarefa dela.
@@ -145,6 +168,12 @@ enum SnapshotRunner {
         if options.showsMenuBarPanel {
             target = await openMenuBarPanel()
             if target == nil { FileHandle.standardError.write(Data("o painel da barra de menus não abriu\n".utf8)) }
+        }
+        if options.showsCommandPanel {
+            // O mesmo caminho do atalho: o ⌥Espaço chama `toggle()`.
+            commandPanel.toggle()
+            await wait(seconds: 3) { commandPanel.isVisible }
+            target = commandPanel.window
         }
 
         if let agent = options.select { model.selection = agent }
@@ -174,11 +203,35 @@ enum SnapshotRunner {
             // Um clique que muda o sistema é esperado; os outros só mudam a tela.
             await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { model.snapshot != before }
         }
+        if options.typed != nil || !options.keys.isEmpty {
+            // O campo ganha o foco e as tarefas abertas chegam logo depois de o painel abrir.
+            try? await Task.sleep(for: .milliseconds(600))
+            for character in options.typed ?? "" {
+                key(String(character), code: 0, in: target)
+            }
+            for name in options.keys {
+                try? await Task.sleep(for: .milliseconds(150))
+                switch name {
+                case "down": key("\u{F701}", code: 125, in: target)
+                case "up": key("\u{F700}", code: 126, in: target)
+                case "enter": key("\r", code: 36, in: target)
+                case "esc": key("\u{1B}", code: 53, in: target)
+                case "cmd-k": shortcut("k", code: 40, in: target)
+                default: FileHandle.standardError.write(Data("tecla desconhecida: \(name)\n".utf8))
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        if options.showsCommandPanel {
+            FileHandle.standardError.write(Data("painel de comando \(commandPanel.isVisible ? "aberto" : "fechado")\n".utf8))
+        }
         // Deixa a janela assentar (fontes, decisões recentes, botões de janela).
         try? await Task.sleep(for: .milliseconds(900))
 
         // Um clique no painel pode ter levado à janela (que fecha o painel): a captura segue para ela.
         if let panel = target, !panel.isVisible { target = mainWindow(router) }
+        // ...ou ao painel de comando, que fica por cima de tudo.
+        if commandPanel.isVisible { target = commandPanel.window }
         let saved = capture(target, to: destination)
         FileHandle.standardError.write(Data((saved ? "captura gravada em \(destination.path)\n" : "não consegui capturar a janela\n").utf8))
         exit(saved ? EXIT_SUCCESS : EXIT_FAILURE)
@@ -208,6 +261,31 @@ enum SnapshotRunner {
             return panel != nil
         }
         return panel
+    }
+
+    /// Entrega uma tecla à janela, como se viesse do teclado: vai para quem tem o foco nela.
+    private static func key(_ characters: String, code: UInt16, in window: NSWindow?) {
+        guard let window else { return }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+            ) else { continue }
+            window.sendEvent(event)
+        }
+    }
+
+    /// Entrega um atalho com ⌘ à janela, pelo caminho dos atalhos de teclado.
+    private static func shortcut(_ characters: String, code: UInt16, in window: NSWindow?) {
+        guard let window, let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+        ) else { return }
+        if !window.performKeyEquivalent(with: event) {
+            FileHandle.standardError.write(Data("ninguém tratou o atalho ⌘\(characters.uppercased())\n".utf8))
+        }
     }
 
     /// Entrega um clique de mouse à janela, como se viesse do sistema: passa pelo teste de

@@ -1,0 +1,212 @@
+import Foundation
+import OrbitaCore
+import OrbitaDesign
+
+/// O que um comando faz. Todos são resolvidos em código, sem chamar o modelo: só "Pedir ao Lume"
+/// leva um texto para a conversa do Lançar, que é onde o Lume já trabalha.
+enum CommandAction: Hashable, Sendable {
+    case go(Route)
+    /// O Sistema no modo Fluxo.
+    case flow
+    /// O log de decisões; com um agente, já filtrado nele.
+    case log(AgentID?)
+    case launch
+    /// O Sistema com o planeta selecionado.
+    case openAgent(AgentID)
+    case setEnabled(AgentID, Bool)
+    case configure(AgentID)
+    case resolve(ApprovalRequest.ID, approve: Bool)
+    case openTask(TaskItem.ID)
+    case connect(from: EmitterID, to: AgentID)
+    case askLume(String)
+}
+
+/// Uma linha do painel de comando.
+struct Command: Identifiable, Hashable, Sendable {
+    /// O assunto do comando: é o rótulo à esquerda da linha.
+    enum Kind: String, Sendable {
+        case navigate = "Ir para"
+        case agent = "Agente"
+        case approval = "Pedido"
+        case task = "Tarefa"
+        case connect = "Ligar"
+        case lume = "Lume"
+    }
+
+    /// Estável entre uma busca e outra: "ir:tarefas", "agente:proxima:pausar".
+    let id: String
+    let kind: Kind
+    let title: String
+    var detail: String?
+    /// Palavras que também acham o comando, além do título e do detalhe.
+    var keywords: [String] = []
+    let action: CommandAction
+
+    /// O que o VoiceOver lê: "Ligar WhatsApp → Hypatia, leva mensagem".
+    var spokenLabel: String {
+        let head = kind == .agent || kind == .approval || kind == .lume ? title : "\(kind.rawValue) \(title)"
+        return [head, detail].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// Os comandos do painel ⌥Espaço e do ⌘K, e a busca neles. Função pura: recebe o estado do
+/// sistema e devolve a lista, sem pedir nada a ninguém.
+enum CommandCatalog {
+    struct Input: Sendable {
+        var agents: [AgentManifest] = []
+        var statuses: [AgentID: AgentStatus] = [:]
+        var trajectories: [Trajectory] = []
+        var approvals: [ApprovalRequest] = []
+        /// As tarefas abertas.
+        var tasks: [TaskItem] = []
+    }
+
+    /// Linhas do painel, contando a do Lume.
+    static let limit = 8
+
+    // MARK: Lista
+
+    /// Todos os comandos que valem agora, na ordem em que aparecem sem busca.
+    static func commands(_ input: Input) -> [Command] {
+        navigation(input) + approvals(input) + agents(input) + tasks(input) + connections(input)
+    }
+
+    private static func navigation(_ input: Input) -> [Command] {
+        let pending = input.approvals.count
+        return [
+            Command(id: "ir:sistema", kind: .navigate, title: "Sistema", detail: "Os planetas em volta do Lume", keywords: ["órbitas", "planetas"], action: .go(.sistema)),
+            Command(id: "ir:fluxo", kind: .navigate, title: "Fluxo", detail: "Quem alimenta quem", keywords: ["trajetórias", "grafo"], action: .flow),
+            Command(id: "ir:tarefas", kind: .navigate, title: "Tarefas", detail: plural(input.tasks.count, "aberta", "abertas"), action: .go(.tarefas)),
+            Command(
+                id: "ir:aguardando", kind: .navigate, title: "Aguardando você",
+                detail: pending == 0 ? "Nenhum pedido" : plural(pending, "pedido", "pedidos"), keywords: ["aprovações", "pedidos"],
+                action: .go(.aguardando)
+            ),
+            Command(id: "ir:modelos", kind: .navigate, title: "Modelos", detail: "Chave, modelo e orçamento de cada agente", keywords: ["provedores", "consumo", "limites", "tokens"], action: .go(.modelos)),
+            Command(id: "ir:log", kind: .navigate, title: "Log de decisões", detail: "O que cada agente decidiu, e por quê", keywords: ["raciocínio", "histórico"], action: .log(nil)),
+            Command(id: "ir:lancar", kind: .navigate, title: "Lançar agente", detail: "Criar um agente conversando com o Lume", keywords: ["novo", "criar"], action: .launch),
+        ]
+    }
+
+    private static func approvals(_ input: Input) -> [Command] {
+        input.approvals.flatMap { approval -> [Command] in
+            let planet = input.agents.first { $0.id == approval.agent }?.planet ?? approval.agent.rawValue.capitalized
+            let detail = [("\(planet) pede"), approval.notice].compactMap { $0 }.joined(separator: " · ")
+            return [
+                Command(id: "pedido:\(approval.id):aprovar", kind: .approval, title: "Aprovar: \(approval.title)", detail: detail, action: .resolve(approval.id, approve: true)),
+                Command(id: "pedido:\(approval.id):recusar", kind: .approval, title: "Recusar: \(approval.title)", detail: detail, action: .resolve(approval.id, approve: false)),
+            ]
+        }
+    }
+
+    private static func agents(_ input: Input) -> [Command] {
+        input.agents.flatMap { agent -> [Command] in
+            let key = "agente:\(agent.id.rawValue)"
+            let status = input.statuses[agent.id] ?? (agent.isEnabled ? .orbiting : .eclipse)
+            var list = [
+                Command(id: "\(key):abrir", kind: .agent, title: "Abrir \(agent.planet)", detail: "\(agent.role) · \(status.spokenLabel)", keywords: ["planeta", "inspetor"], action: .openAgent(agent.id)),
+                agent.isEnabled
+                    ? Command(id: "\(key):pausar", kind: .agent, title: "Pausar \(agent.planet)", detail: "Entra em eclipse e para de decidir", keywords: ["eclipse", "desligar"], action: .setEnabled(agent.id, false))
+                    : Command(id: "\(key):retomar", kind: .agent, title: "Retomar \(agent.planet)", detail: "Volta à órbita", keywords: ["ligar", "órbita"], action: .setEnabled(agent.id, true)),
+            ]
+            // A tela de configuração desta fase é a de quem escuta o WhatsApp.
+            if agent.sources.contains(where: { $0.source == .whatsapp }) {
+                list.append(Command(id: "\(key):configurar", kind: .agent, title: "Configurar \(agent.planet)", detail: "Quem escutar, regras e privacidade", keywords: ["editar", "manifesto"], action: .configure(agent.id)))
+            }
+            list.append(Command(id: "\(key):log", kind: .agent, title: "Ver o log de \(agent.planet)", detail: "As decisões dele", keywords: ["decisões"], action: .log(agent.id)))
+            return list
+        }
+    }
+
+    private static func tasks(_ input: Input) -> [Command] {
+        input.tasks.filter { $0.status != .done }.map { task in
+            Command(id: "tarefa:\(task.id)", kind: .task, title: task.title, detail: task.needsCode ? "Abrir a tarefa · código" : "Abrir a tarefa", keywords: ["abrir"], action: .openTask(task.id))
+        }
+    }
+
+    /// "Ligar": só os pares que `TrajectoryRules` aceita agora (tipo em comum, sem repetir uma
+    /// ligação e sem fechar ciclo). É o caminho sem mouse do Fluxo.
+    private static func connections(_ input: Input) -> [Command] {
+        let rules = TrajectoryRules(agents: input.agents)
+        let origins: [EmitterID] = [.source(.whatsapp)] + input.agents.map { .agent($0.id) }
+        var list: [Command] = []
+        for origin in origins {
+            for target in input.agents {
+                let carries = rules.carries(from: origin, to: target.id)
+                guard !carries.isEmpty else { continue }
+                let candidate = Trajectory(from: origin, to: target.id, carries: carries)
+                guard rules.refusal(for: input.trajectories + [candidate], current: input.trajectories) == nil else { continue }
+                let from: String = if case .agent(let id) = origin { id.rawValue } else { "whatsapp" }
+                list.append(Command(
+                    id: "ligar:\(from)>\(target.id.rawValue)", kind: .connect,
+                    title: "\(rules.name(of: origin)) → \(target.planet)", detail: "leva \(TrajectoryRules.list(carries))",
+                    keywords: ["conectar", "trajetória"], action: .connect(from: origin, to: target.id)
+                ))
+            }
+        }
+        return list
+    }
+
+    private static func plural(_ count: Int, _ one: String, _ many: String) -> String {
+        "\(count) \(count == 1 ? one : many)"
+    }
+
+    // MARK: Busca
+
+    /// O que o painel mostra para o texto digitado. Sem texto, os primeiros comandos da lista.
+    /// Com texto, os que casam (começo de palavra vale mais que meio) e, por último, sempre
+    /// "Pedir ao Lume": se nada casar, ela é a única linha.
+    static func results(for query: String, in commands: [Command], limit: Int = limit) -> [Command] {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return Array(commands.prefix(limit)) }
+        let terms = words(text)
+        var matches: [(score: Int, index: Int)] = []
+        for (index, command) in commands.enumerated() {
+            if let score = score(command, terms: terms) { matches.append((score, index)) }
+        }
+        matches.sort { $0.score == $1.score ? $0.index < $1.index : $0.score > $1.score }
+        return matches.prefix(max(0, limit - 1)).map { commands[$0.index] } + [lume(text)]
+    }
+
+    static func lume(_ text: String) -> Command {
+        Command(id: "lume", kind: .lume, title: "Pedir ao Lume: “\(text)”", detail: "Abre o Lançar com esta mensagem", action: .askLume(text))
+    }
+
+    /// Palavras para comparar: sem acento, sem maiúsculas, separadas pelo que não é letra nem número.
+    static func words(_ text: String) -> [String] {
+        text.foldedForMatching.split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    /// Pontos do comando para a busca, ou `nil` se algum termo não aparece nele.
+    /// Por termo: palavra inteira do título 6, começo de palavra do título 4, começo de palavra
+    /// do assunto 3 ("ligar" acha primeiro os comandos de ligar), de uma palavra-chave 2,
+    /// do detalhe 1, e meio de palavra do título 1.
+    static func score(_ command: Command, terms: [String]) -> Int? {
+        guard !terms.isEmpty else { return nil }
+        let title = words(command.title)
+        let kind = words(command.kind.rawValue)
+        let extra = command.keywords.flatMap(words)
+        let detail = command.detail.map(words) ?? []
+        var total = 0
+        for term in terms {
+            let points: Int
+            if title.contains(term) {
+                points = 6
+            } else if title.contains(where: { $0.hasPrefix(term) }) {
+                points = 4
+            } else if kind.contains(where: { $0.hasPrefix(term) }) {
+                points = 3
+            } else if extra.contains(where: { $0.hasPrefix(term) }) {
+                points = 2
+            } else if detail.contains(where: { $0.hasPrefix(term) }) {
+                points = 1
+            } else if term.count > 1, title.contains(where: { $0.contains(term) }) {
+                points = 1
+            } else {
+                return nil
+            }
+            total += points
+        }
+        return total
+    }
+}

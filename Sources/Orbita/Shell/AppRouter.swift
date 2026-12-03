@@ -3,10 +3,17 @@ import Observation
 import SwiftUI
 import OrbitaCore
 
-/// Para onde a janela vai quando algo de fora dela pede: a barra de menus hoje; as notificações
-/// e o painel de comando nas próximas etapas.
+/// Para onde a janela vai quando algo de fora dela pede: a barra de menus, o painel de comando
+/// e, na etapa seguinte, as notificações.
 enum AppDestination: Equatable, Sendable {
     case route(Route)
+    /// O log de decisões; com um agente, já filtrado nele.
+    case log(AgentID?)
+    case config(AgentID)
+    /// Lançar agente, com as mensagens que já vão ao Lume.
+    case launch([String])
+    /// Tarefas, com esta tarefa aberta.
+    case task(TaskItem.ID)
 }
 
 /// O app residente (fase 6, decisão 1): fechar a janela não encerra o app. Ele sai do Dock e

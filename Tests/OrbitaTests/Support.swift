@@ -38,6 +38,10 @@ final class StagedClient: RuntimeClient {
     private(set) var sentManifests: [AgentManifest] = []
     /// Cada `resolveApproval` mandado, na ordem: o pedido e se foi para aprovar.
     private(set) var resolved: [(id: ApprovalRequest.ID, approve: Bool)] = []
+    /// Cada `setEnabled` mandado, na ordem.
+    private(set) var enabled: [(agent: AgentID, isEnabled: Bool)] = []
+    /// Quantos pedidos chegaram ao todo, para ver que uma ação não pediu nada.
+    private(set) var requests = 0
     private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ base: DemoRuntimeClient) {
@@ -55,6 +59,7 @@ final class StagedClient: RuntimeClient {
     }
 
     func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        requests += 1
         if case .previewRules(_, let refresh) = request { previewRefreshes.append(refresh) }
         switch request {
         case .previewRules where holdsPreview:
@@ -70,6 +75,8 @@ final class StagedClient: RuntimeClient {
             activityLoads += 1
         case .resolveApproval(let id, let approve):
             resolved.append((id, approve))
+        case .setEnabled(let agent, let isEnabled):
+            enabled.append((agent, isEnabled))
         case .deleteProject:
             writes.append("apagar projeto")
         case .upsertProject:

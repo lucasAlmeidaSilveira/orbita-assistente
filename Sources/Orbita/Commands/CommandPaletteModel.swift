@@ -1,0 +1,160 @@
+import Foundation
+import Observation
+import OrbitaCore
+
+/// O painel de comando: o texto, os resultados, a linha escolhida e a execução.
+/// É o mesmo modelo no painel ⌥Espaço (fora da janela) e no ⌘K (dentro dela).
+///
+/// Buscar e escolher não pedem nada ao modelo: os comandos saem do estado que o app já tem
+/// (`CommandCatalog`). Abrir o painel relê as tarefas abertas, um pedido ao Helper.
+@Observable
+@MainActor
+final class CommandPaletteModel {
+    var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            selection = 0
+            problem = nil
+        }
+    }
+
+    /// A linha escolhida, dentro de `results`.
+    private(set) var selection = 0
+    private(set) var tasks: [TaskItem] = []
+    /// Por que o último comando não deu certo. O painel fica aberto para você ler.
+    private(set) var problem: String?
+    /// Um comando em andamento (pausar, aprovar, ligar): Enter não dispara outro.
+    private(set) var isRunning = false
+    /// Sobe a cada abertura: a view põe o foco no campo.
+    private(set) var openings = 0
+
+    @ObservationIgnored let system: SystemModel
+    @ObservationIgnored private let flow: FlowModel
+    /// Leva a janela a uma tela (abrindo a janela, se preciso).
+    @ObservationIgnored var navigate: @MainActor (AppDestination) -> Void
+    /// Fecha o painel.
+    @ObservationIgnored var close: @MainActor () -> Void = {}
+
+    init(system: SystemModel, flow: FlowModel, navigate: @escaping @MainActor (AppDestination) -> Void = { _ in }) {
+        self.system = system
+        self.flow = flow
+        self.navigate = navigate
+    }
+
+    // MARK: Leitura
+
+    var commands: [Command] {
+        CommandCatalog.commands(CommandCatalog.Input(
+            agents: system.agents, statuses: system.snapshot.agentStatus, trajectories: system.snapshot.trajectories,
+            approvals: system.snapshot.pendingApprovals, tasks: tasks
+        ))
+    }
+
+    var results: [Command] {
+        CommandCatalog.results(for: query, in: commands)
+    }
+
+    var selected: Command? {
+        let list = results
+        return list.indices.contains(selection) ? list[selection] : list.first
+    }
+
+    var isOnline: Bool { system.connection == .connected }
+
+    // MARK: Abrir e escolher
+
+    /// O painel abriu: campo limpo e as tarefas abertas de agora.
+    func opened() async {
+        query = ""
+        selection = 0
+        problem = nil
+        openings += 1
+        guard isOnline else { return }
+        let open = TaskQuery(status: TaskStatus.allCases.filter { $0 != .done })
+        if case .tasks(let list)? = try? await system.client.send(.tasks(open)) { tasks = list }
+    }
+
+    /// ↑ e ↓: anda pela lista e dá a volta nas pontas.
+    func move(_ delta: Int) {
+        let count = results.count
+        guard count > 0 else { return }
+        selection = ((selection + delta) % count + count) % count
+    }
+
+    func select(_ command: Command) {
+        if let index = results.firstIndex(of: command) { selection = index }
+    }
+
+    // MARK: Executar
+
+    /// Enter: executa a linha escolhida (ou a que foi clicada). Fecha o painel quando dá certo.
+    func run(_ command: Command? = nil) async {
+        guard !isRunning, let command = command ?? selected else { return }
+        isRunning = true
+        defer { isRunning = false }
+        problem = nil
+        switch command.action {
+        case .go(let route):
+            finish(.route(route))
+        case .flow:
+            system.mode = .fluxo
+            finish(.route(.sistema))
+        case .log(let agent):
+            finish(.log(agent))
+        case .openAgent(let id):
+            system.selection = id
+            finish(.route(.sistema))
+        case .configure(let id):
+            finish(.config(id))
+        case .openTask(let id):
+            finish(.task(id))
+        case .launch:
+            talkToLume([])
+        case .askLume(let text):
+            talkToLume([text])
+        case .setEnabled(let id, let isEnabled):
+            await system.setEnabled(id, isEnabled)
+            settle()
+        case .resolve(let id, let approve):
+            guard let approval = system.snapshot.pendingApprovals.first(where: { $0.id == id }) else {
+                problem = "Esse pedido já foi resolvido."
+                return
+            }
+            await system.resolve(approval, approve: approve)
+            settle()
+        case .connect(let origin, let target):
+            if let reason = await flow.link(origin, to: target) {
+                problem = reason
+                return
+            }
+            // Mostra a ligação nova no Fluxo, já selecionada.
+            system.mode = .fluxo
+            if let made = flow.trajectories.first(where: { $0.from == origin && $0.to == target }) {
+                flow.select(trajectory: made.id)
+            }
+            finish(.route(.sistema))
+        }
+    }
+
+    private func talkToLume(_ script: [String]) {
+        guard isOnline else {
+            problem = "O Helper precisa estar no ar para falar com o Lume."
+            return
+        }
+        finish(.launch(script))
+    }
+
+    private func finish(_ destination: AppDestination) {
+        close()
+        navigate(destination)
+    }
+
+    /// Depois de um comando que muda o sistema sem trocar de tela: o motivo, se o Helper recusou.
+    private func settle() {
+        if let notice = system.notice {
+            problem = notice
+        } else {
+            close()
+        }
+    }
+}

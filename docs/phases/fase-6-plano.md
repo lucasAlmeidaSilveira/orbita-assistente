@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 a 4 feitas: a passada de economia de tokens está completa e o app passou a morar na barra de menus. As etapas 5 a 10 estão por fazer.
+Etapas 1 a 5 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus e tem o painel de comando. As etapas 6 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
@@ -12,7 +12,22 @@ Etapas 1 a 4 feitas: a passada de economia de tokens está completa e o app pass
 | 2. Orçamento | Feita: 544 testes passam |
 | 3. Chamadas evitadas em código | Feita: 571 testes passam |
 | 4. App residente e barra de menus | Feita: 579 testes passam |
-| 5 a 10 | Por fazer |
+| 5. Painel ⌥Espaço e ⌘K | Feita: 596 testes passam |
+| 6 a 10 | Por fazer |
+
+O que a etapa 5 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- ⌥Espaço abre o painel de comando sobre o app que estiver na frente; ⌘K (ou o campo do cabeçalho, que estava desligado) abre a mesma lista dentro da janela; "Painel de comando" no rodapé da barra de menus também abre. Esc, executar um comando ou clicar fora fecham;
+- os comandos: ir para Sistema, Fluxo, Tarefas, Aguardando você, Modelos, Log de decisões e Lançar agente; por agente, abrir, pausar ou retomar, configurar e ver o log; por pedido, aprovar e recusar; por tarefa aberta, abrir; e "Ligar". Nenhum chama o modelo. Texto que não é comando vira "Pedir ao Lume", que abre o Lançar com o texto;
+- **diferença 1:** a linha do Lume conta nas 8: com texto, são até 7 comandos e ela;
+- **diferença 2:** "Ligar" oferece também WhatsApp → agente, além de agente → agente. É o caminho sem mouse do Fluxo, e a fonte é uma das pontas que se arrasta lá;
+- **diferença 3:** "Configurar" só aparece para quem escuta o WhatsApp, que é quem tem tela de configuração;
+- **diferença 4, o aviso de atalho em disputa quase nunca aparece.** O plano dizia que a barra de menus avisaria se outro app fosse dono do ⌥Espaço. O sistema aceita o registro mesmo assim: abri duas cópias do app pedindo o mesmo atalho e as duas receberam "ok". O aviso ("⌥Espaço em uso") só aparece se o sistema recusar o registro; se outro app disputar o atalho, o painel continua abrindo pela barra de menus;
+- **acréscimo:** depois de "Ligar", a janela abre no Fluxo com a ligação nova selecionada. Pausar, retomar, aprovar e recusar fecham o painel quando dão certo; se o Helper recusa, o painel fica aberto com o motivo no rodapé;
+- **acréscimo:** abrir o painel relê as tarefas abertas (um pedido ao Helper, sem modelo), para valer com a janela fechada;
+- para ver sem Helper: `.build/debug/Orbita --demo --screen=painel --type=kepler --still --snapshot=<arquivo.png>` abre o painel pelo mesmo caminho do atalho, digita e captura; `--key=down|up|enter|esc|cmd-k` manda teclas; `--screen=comandos` abre o ⌘K.
+
+Critério de aceite "⌥Espaço abre o painel de qualquer app; Esc fecha": conferi por captura que o painel abre pela função que o atalho chama, que o registro do atalho é aceito pelo sistema, que o texto digitado chega ao campo, que ↑↓ e Enter funcionam e que o Esc fecha. **Não apertei ⌥Espaço de verdade com outro app na frente**: isso pede uma tecla física (simular a tecla digitaria no app que estivesse aberto na sua frente) e fica no roteiro do teste manual.
 
 O que a etapa 4 entregou, e onde ficou diferente do que estava escrito aqui:
 
