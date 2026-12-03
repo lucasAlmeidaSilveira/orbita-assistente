@@ -61,7 +61,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 
 | Componente | Descrição |
 | --- | --- |
-| `PlanetView` | Esfera com gradiente da órbita. Tamanhos 14 (lista), 24–28 (cards, inspetor), 30–36 (grafo), 48 (cabeçalho). Brilho suave ao redor quando ativo. |
+| `PlanetView` | Esfera com gradiente da órbita. Tamanhos 14 (lista), 24–28 (cards, inspetor), 30–36 (grafo), 48 (cabeçalho). Brilho suave ao redor quando ativo. No Órbitas, o texto (nome e linha de estado) fica à direita, ou à esquerda perto da borda ou do Lume, e embaixo da mira no selecionado; se cruzar outro texto, uma esfera ou o Lume, vai para o outro lado, embaixo ou em cima (`OrbitLayout.labelSides`). |
 | `LumeStar` | Estrela central (48 no grafo, 18–28 em avatares) com coroa pulsando. |
 | `OrbitRings` | Elipses concêntricas (rx/ry ≈ 2.1) com traço 1 pt na cor da órbita a 22–35% de opacidade e o nome da órbita em `hudLabel` no topo de cada anel. |
 | `Reticle` | Mira de HUD (quatro cantos) ao redor do planeta selecionado; gira em 18 s. |
@@ -75,9 +75,9 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `ChoiceChip` | Pill; selecionado: borda `accent`, fundo `accent` a 12%, check. |
 | `Segmented` | Fundo `surfaceRaised`, item ativo `#15212D`. |
 | `VerdictTag` | Mono 10, raio 4, largura mínima 84: TAREFA (ciano), IGNORADA (cinza), URGENTE (âmbar), ATENÇÃO (`#8FE3EF`), PEDE VOCÊ (âmbar sobre `#2A2010`), ALERTA (verde), CORRIGIDA (violeta). |
-| `ApprovalCard` | Fundo `attentionBg`, borda `attentionBorder`, label mono âmbar, botão Aprovar âmbar + Recusar. |
+| `ApprovalCard` | Fundo `attentionBg`, borda `attentionBorder`, label mono âmbar, botão Aprovar âmbar + Recusar. Com `notice` (mesclar descarta um prompt), o título fica numa linha e o aviso vai embaixo, em âmbar 11 pt. |
 | `GapCard` | Fundo `attentionCard`, borda `attentionBorder`, label mono âmbar "LACUNAS · 1 DE 2 RESOLVIDA", uma pergunta por bloco com `ChoiceChip`s e o campo "Outra resposta…"; divisória `#2A2010`. Marcadores ⟨…⟩ âmbar sobre `#2A2010` dentro do prompt. |
-| `PromptEditor` | `NSTextView` editável: mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano. ⌘C sem seleção copia o prompt inteiro. |
+| `PromptEditor` | `NSTextView` editável: mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano, o nome do projeto depois de "Projeto " em violeta (`projectChipText`), lacunas ⟨…⟩ em âmbar sobre fundo, sem quebrar a linha no meio. ⌘C sem seleção copia o prompt inteiro. |
 | `Shimmer` | "◌ gerando prompt…": opacidade de 0.25 a 0.7 em 1.4 s, numa camada do Core Animation; parado (0.7) com Reduce Motion. |
 | `CommandBar` | Barra inferior 52 pt com estrela, campo, microfone; Enter abre o Lançar com o texto como primeira mensagem ao Lume. O microfone fica desligado até a voz existir. |
 | `LaunchStepper` | Descrever · Ajustar · Lançar: ponto de 10 pt (atual com anel ciano, feito cheio), ligações de 28 pt. |

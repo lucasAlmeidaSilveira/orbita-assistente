@@ -22,7 +22,7 @@ Decidido em 02/12/2026 (detalhes em `fase-5-plano.md`): o Janssen e a fonte `sys
 - O teste no histórico só reproduz mensagens. Um agente com gatilho `event(task)` conta como testado sem itens; reproduzir as tarefas dos últimos 7 dias pede um resultado de teste por tarefa (hoje `PreviewItem` é por mensagem).
 - A "interface gerada" do Lançar é o cartão do teste (`TestResultCard`). O `WidgetSpec` e o `WidgetRenderer` do item 3 entram nesse lugar.
 - A posição dos planetas segue tabelas fixas até cinco por órbita (`OrbitLayout.angle`). Com o modo Fluxo e mais agentes, conferir se os rótulos continuam sem se cruzar.
-- Da fase 3, sem tocar na fase 4: teste do contato posto em "Nunca ler" enquanto a tarefa esperava na fila; teste do `Shimmer` parado com Reduce Motion; o marcador ⟨…⟩ quebrando no fim da linha do editor; "Projeto Loja" em violeta no texto; mesclar tarefas descartando o prompt sem avisar; histórico de versões do prompt; correção pelo log de uma decisão do Kepler ou do Galileo; duplicata com confiança baixa.
+- Da fase 3, sem tocar na fase 4: teste do contato posto em "Nunca ler" enquanto a tarefa esperava na fila; teste do `Shimmer` parado com Reduce Motion; o marcador ⟨…⟩ quebrando no fim da linha do editor; "Projeto Loja" em violeta no texto; mesclar tarefas descartando o prompt sem avisar; histórico de versões do prompt; correção pelo log de uma decisão do Kepler ou do Galileo; duplicata com confiança baixa. Os três últimos seguem para a fase 6 (`fase-6.md`, "Herdado da fase 5").
 
 ## Critérios de aceite
 - Conectar e desconectar agentes no Fluxo muda o roteamento real do barramento (teste).

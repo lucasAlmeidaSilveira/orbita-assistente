@@ -8,7 +8,7 @@ Todos os tipos ficam em `OrbitaCore`, são `Codable`, `Sendable` e `Hashable` qu
 
 ```swift
 struct AgentID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }   // "proxima", "draugr"
-struct SourceID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }  // "whatsapp", "system"
+struct SourceID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }  // "whatsapp"; "system" só como emissor do tique (seção 3)
 typealias ContactID = String   // JID do WhatsApp: "5511999999999@s.whatsapp.net" (pessoa) ou "...@g.us" (grupo)
 
 enum EmitterID: Hashable, Codable, Sendable {
@@ -492,6 +492,13 @@ struct ListItem: Codable, Sendable, Hashable { let title: String; let detail: St
 ```
 
 Catálogo fechado: um caso novo exige mudar este arquivo, o renderizador e os testes.
+
+Quem desenha é o `WidgetRenderer` (`OrbitaDesign`), com os cinco casos; cada folha é um cartão e a pilha empilha cartões. Na fase 5 só o Lançar o usa: o teste no histórico vira `.stack([.list(…)])`, com o título "Draugr · Grupo Produção · TESTE · 7 DIAS". `AgentManifest.widget` continua sem uso até a fase 7, a primeira a preencher um widget com dados.
+
+- **Título**: os trechos finais em maiúsculas depois de " · " viram o selo do cartão ("TESTE · 7 DIAS").
+- **Lista**: `ListItem.tag` com o título de uma etiqueta do log (URGENTE, ATENÇÃO, TAREFA, IGNORADA, FALHOU…, sem diferença de maiúsculas) é desenhada como essa etiqueta; outro texto vira etiqueta neutra. Linha IGNORADA ou FALHOU fica apagada, como no log.
+- **Número**: até uma casa decimal em português ("72%", "3,5 GB"); com `limit`, uma barra do quanto o valor ocupa, na cor de atenção ao chegar no limite.
+- **Linha**: menos de dois pontos mostra "Sem pontos suficientes ainda."
 
 ## 7. XPC entre app e Helper
 

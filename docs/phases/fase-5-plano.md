@@ -246,6 +246,10 @@ Com o Helper de verdade (`Scripts/run.sh`) e a chave da Anthropic.
 8. Arraste dois cartões e clique em "Auto-organizar": eles voltam às colunas.
 9. Em Modelos, troque o modelo do Proxima para o Haiku e mande uma mensagem. Sem reiniciar nada, o detalhe da decisão no log mostra o Haiku.
 10. No Lançar, teste um rascunho: o resultado aparece como a "interface gerada" (o widget), com as mesmas etiquetas de antes.
+11. No Lançar, peça um agente com gatilho "nova tarefa" (ex.: "avise quando o Kepler mover uma tarefa para Loja") e teste: a lista mostra as tarefas que os agentes publicaram nos últimos 7 dias, citando o título; sem tarefas, "Nenhuma tarefa publicada pelos agentes nos últimos 7 dias: o teste conta como feito."
+12. Em Tarefas, abra uma tarefa de código com prompt: "Loja" depois de "Projeto " fica violeta, e estreitando a janela uma lacuna ⟨…⟩ desce inteira para a linha de baixo.
+13. Com duas tarefas parecidas, uma delas já com prompt, mande uma mensagem que leve o Kepler a pedir para mesclar: se a que sai tem prompt, o cartão do pedido mostra "O prompt de “…” sai junto." embaixo do título.
+14. Com Reduzir movimento ligado (Ajustes › Acessibilidade › Tela), gere um prompt: "◌ gerando prompt…" fica parado.
 
 ## Riscos
 - **Condição chamando o modelo à toa.** Um evento que não passa na condição ainda custa uma decisão do destino (D3). Se pesar, a fase 6 pode conferir em código as frases prontas.

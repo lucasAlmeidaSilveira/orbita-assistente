@@ -23,6 +23,15 @@ Acesso rápido, notificações, limites de gasto e acessibilidade revisada.
 - A busca ⌘K do cabeçalho continua desligada.
 - O `● NOVO` de um planeta recém-lançado vale só na sessão do app; ao reabrir, some. Decidir se o Helper guarda "ainda sem decisão".
 
+## Herdado da fase 5
+- Da fase 3, passando pelas fases 4 e 5:
+  - o prompt guarda só o número da versão, sem histórico; não há como voltar a uma versão anterior;
+  - corrigir pelo log uma decisão do Kepler ou do Galileo continua desligado: a correção da fase 2 só sabe mensagem → tarefa;
+  - duplicata com confiança baixa ainda espera a sua decisão: não apagar, ou abrir um pedido em "Aguardando você".
+- Um evento que não passa na condição de uma trajetória ainda custa uma decisão do destino (a condição é texto no prompt dele). Com o orçamento do item 4, decidir se as frases prontas ("Só tarefas com prazo", "Só tarefas que exigem código") são conferidas em código antes de chamar o modelo.
+- No Fluxo, ligar dois agentes só se faz arrastando a porta de saída. A navegação por teclado do item 5 precisa de um caminho para ligar sem o mouse, e o VoiceOver hoje só seleciona a trajetória.
+- A busca do lado do texto dos planetas no Órbitas (`OrbitLayout.labelSides`) roda a cada redesenho: 0,8 ms com 12 planetas e 4 ms no pior caso (24) em release. Se pesar com o painel ⌥Espaço aberto ao lado, guardar o resultado por posição e tamanho.
+
 ## Convivência com o Orbita antigo
 Até a fase 7 o app `../orbita` continua instalado e rodando ao lado deste, com o próprio item na barra de menus. Ver "Até lá: os dois apps convivem" em `fase-7.md`.
 
