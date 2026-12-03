@@ -26,6 +26,22 @@ actor DemoRuntimeClient: RuntimeClient {
     /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
     private var lumeTurns: [UUID: Int] = [:]
     private var lumeDrafts: [UUID: AgentManifest] = [:]
+    /// Rascunhos cuja prévia "já foi calculada" (o cache do Helper, de mentira).
+    private var previewed: Set<PreviewKey> = []
+
+    private struct PreviewKey: Hashable {
+        let agent: AgentID
+        let rules: [Rule]
+        let sensitivity: Sensitivity
+        let model: ModelRef
+
+        init(_ manifest: AgentManifest) {
+            agent = manifest.id
+            rules = manifest.rules
+            sensitivity = manifest.sensitivity
+            model = manifest.model
+        }
+    }
     private let lumeDelay: Duration
 
     init(sample: DemoSystem = .design, lumeDelay: Duration = .milliseconds(350)) {
@@ -38,6 +54,8 @@ actor DemoRuntimeClient: RuntimeClient {
         whatsapp = sample.whatsapp
         chats = sample.chats
         messages = sample.preview
+        // A demonstração abre com a prévia das regras gravadas já feita, como na imagem do design.
+        previewed = sample.previewCached ? Set(sample.agents.map(PreviewKey.init)) : []
         projects = sample.projects
         privacy = sample.privacy
         tasks = sample.tasks
@@ -152,11 +170,18 @@ actor DemoRuntimeClient: RuntimeClient {
             privacy = PrivacySettings(retentionDays: settings.retentionDays, transcribeAudio: false)
             return .privacy(privacy)
 
-        case .previewRules(let draft):
-            guard whatsapp.state == .connected else { return .preview([]) }
-            return .preview(messages.filter { preview in
+        case .previewRules(let draft, let refresh):
+            guard whatsapp.state == .connected else { return .preview(PreviewResult(items: [])) }
+            let heard = messages.filter { preview in
                 preview.item.message.map { Self.listens(draft.filters, to: $0) } ?? false
-            }.map { $0.decided(by: draft) })
+            }
+            // Como no Helper: o que decide (regras, sensibilidade, modelo) é a chave do cache. Mudar
+            // só o filtro aproveita o que já foi decidido; mudar uma regra deixa tudo sem prévia até
+            // o botão "Atualizar prévia".
+            let key = PreviewKey(draft)
+            if refresh { previewed.insert(key) }
+            guard previewed.contains(key) else { return .preview(PreviewResult(items: [], pending: heard.count)) }
+            return .preview(PreviewResult(items: heard.map { $0.decided(by: draft) }))
 
         case .tasks(let query):
             return .tasks(tasks.filter { task in
@@ -471,6 +496,8 @@ struct DemoSystem: Sendable {
     var whatsapp = WhatsAppStatus(state: .disconnected)
     var chats: [ChatSummary] = []
     var preview: [Preview] = []
+    /// `false`: nenhuma mensagem tem prévia ainda, como depois de mudar uma regra (`--demo=previa`).
+    var previewCached = true
     var projects: [Project] = []
     var privacy = PrivacySettings()
     var tasks: [TaskItem] = []

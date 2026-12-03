@@ -4,16 +4,26 @@ import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
 
-/// Prévia ao vivo: o que o rascunho do manifesto decidiria sobre as mensagens de hoje. Também
-/// serve ao teste no histórico, com mensagens ou tarefas. Nada daqui é gravado: nem evento, nem
-/// decisão, nem tarefa.
+/// Prévia: o que o rascunho do manifesto decidiria sobre as mensagens de hoje. Também serve ao
+/// teste no histórico, com mensagens ou tarefas. Nada daqui é gravado: nem evento, nem decisão,
+/// nem tarefa.
+///
+/// A prévia só chama o modelo quando a tela pede (`refresh`, o botão "Atualizar prévia"): abrir a
+/// tela ou editar uma regra devolve o que já está no cache e quantas mensagens faltam. Antes, cada
+/// pausa na digitação de uma regra custava até 20 chamadas.
 extension RuntimeService {
     static let previewLimit = 20
     private static let previewConcurrency = 4
     private static let previewCacheLimit = 200
 
-    func preview(_ draft: AgentManifest) async throws -> RuntimeResponse {
-        .preview(try await previewItems(draft, since: today().start, purpose: .preview))
+    func preview(_ draft: AgentManifest, refresh: Bool) async throws -> RuntimeResponse {
+        .preview(try await previewResult(draft, since: today().start, purpose: .preview, refresh: refresh))
+    }
+
+    /// O que o rascunho decidiria sobre as mensagens a partir de `since` (até as 20 mais recentes),
+    /// chamando o modelo para todas as que não estão no cache: é o teste no histórico (7 dias).
+    func previewItems(_ draft: AgentManifest, since start: Date, purpose: UsagePurpose) async throws -> [PreviewItem] {
+        try await previewResult(draft, since: start, purpose: purpose, refresh: true).items
     }
 
     /// O provedor do rascunho com o medidor na frente, na conta de quem paga a chamada.
@@ -25,12 +35,15 @@ extension RuntimeService {
         return (metered(provider, account: payer.id, budget: payer.budget, purpose: purpose), payer.id, payer.budget)
     }
 
-    /// O que o rascunho decidiria sobre as mensagens a partir de `since` (até as 20 mais recentes).
-    /// Serve à prévia (hoje) e ao teste no histórico (7 dias).
-    func previewItems(_ draft: AgentManifest, since start: Date, purpose: UsagePurpose) async throws -> [PreviewItem] {
+    /// As decisões do rascunho sobre as mensagens a partir de `since` (até as 20 mais recentes).
+    /// - Parameter refresh: `false` não chama o modelo: devolve o que o cache e o código já
+    ///   decidem e conta as que faltam.
+    func previewResult(
+        _ draft: AgentManifest, since start: Date, purpose: UsagePurpose, refresh: Bool
+    ) async throws -> PreviewResult {
         let (provider, account, budget) = try previewProvider(for: draft, purpose: purpose)
         let messages = try await previewMessages(for: draft, since: start)
-        guard !messages.chosen.isEmpty else { return [] }
+        guard !messages.chosen.isEmpty else { return PreviewResult(items: []) }
 
         let moment = now()
         let day = today().start
@@ -74,10 +87,13 @@ extension RuntimeService {
                 jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, prompt: prompt))
             }
         }
+        guard refresh, !jobs.isEmpty else {
+            return PreviewResult(items: items.compactMap { $0 }, total: messages.chosen.count, pending: jobs.count)
+        }
         // Com o orçamento do dia esgotado a prévia não roda: responde o motivo, em vez de 20 falhas.
-        if !jobs.isEmpty { try await meter.ensureOpen(account, budget: budget) }
+        try await meter.ensureOpen(account, budget: budget)
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
-        return items.compactMap { $0 }
+        return PreviewResult(items: items.compactMap { $0 }, total: messages.chosen.count)
     }
 
     /// O que o rascunho decidiria sobre as tarefas que os agentes publicaram desde `start` (até as 20

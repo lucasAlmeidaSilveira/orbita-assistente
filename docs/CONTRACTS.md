@@ -646,7 +646,7 @@ enum RuntimeRequest: Codable, Sendable {
     case whatsappConnect
     case whatsappDisconnect
     case listChats(query: String?)
-    case previewRules(AgentManifest)    // prévia ao vivo: decisões sobre as mensagens de hoje, sem gravar
+    case previewRules(AgentManifest, refresh: Bool)   // prévia: decisões sobre as mensagens de hoje, sem gravar; só refresh: true chama o modelo
     // Privacidade
     case privacy
     case setPrivacy(PrivacySettings)
@@ -668,7 +668,7 @@ enum RuntimeResponse: Codable, Sendable {
     case projects([Project])
     case privacy(PrivacySettings)
     case chats([ChatSummary])
-    case preview([PreviewItem])
+    case preview(PreviewResult)
     case testResult([PreviewItem])
     case whatsapp(WhatsAppStatus)
     case providers([ProviderStatus])
@@ -677,6 +677,13 @@ enum RuntimeResponse: Codable, Sendable {
     case trajectoryActivity([TrajectoryPassage])
     case usage(UsageReport)
     case failure(message: String)
+}
+
+/// A prévia de um rascunho sobre as mensagens de hoje das conversas que ele escuta (até 20).
+struct PreviewResult: Codable, Sendable, Hashable {
+    var items: [PreviewItem]            // o que já tem decisão, na ordem das mensagens
+    var total: Int                      // mensagens de hoje
+    var pending: Int                    // quantas ainda não têm prévia com este rascunho
 }
 
 /// "Hoje" começa à meia-noite do fuso do Mac. Uma decisão do destino conta para a trajetória
@@ -749,6 +756,8 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 ```
 
 **Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
+
+**Prévia por botão.** `previewRules` com `refresh: false` nunca chama o modelo: devolve em `items` o que o cache em memória já tem para aquele rascunho e o que o código decide sozinho (seção 4), e em `pending` quantas mensagens ficaram sem prévia. É o que a tela pede ao abrir e depois de cada mudança no rascunho. Com `refresh: true` (o botão "Atualizar prévia") o Helper chama o modelo para as que faltam, da conta do agente; com o orçamento do dia esgotado, responde `failure` com o motivo. A chave do cache é (prompt, modelo, mensagem, dia): mudar só o filtro aproveita o que já foi decidido, e mudar uma regra deixa todas as mensagens sem prévia até o botão. Falha do modelo não fica no cache. O teste no histórico (`testOnHistory`) sempre chama o modelo para o que falta.
 
 **Orçamento.** `usage` devolve o consumo de hoje; a tela Modelos pede ao abrir e de novo, com dois segundos de espera, a cada `decisionAppended`, `snapshot` ou `lumeMessage` enquanto está aberta. O limite de um agente muda por `upsertManifest` (limite fora da faixa volta como `.failure` com o motivo); o do Lume, por `setLumeBudget`. Subir o limite de quem está em `budgetExceeded` libera na hora. Estados do agente, em ordem: `eclipse`, `budgetExceeded`, `waitingForYou`, `failing`, `orbiting`. As regras estão em "Orçamento e consumo", na seção 2.
 

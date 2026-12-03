@@ -41,6 +41,7 @@ struct AgentConfigModelTests {
         #expect(model.preview.count == 5)
         #expect(model.previewTasks == 3)
         #expect(model.previewIgnored == 2)
+        #expect(model.previewPending == 0 && model.previewPendingText == nil)
         #expect(!model.hasChanges)
 
         model.tab = .people
@@ -52,26 +53,35 @@ struct AgentConfigModelTests {
         #expect(model.contacts.map(\.name) == ["Clientes VIP"])
     }
 
-    @Test("Mudar uma regra muda a prévia sem gravar nada; descartar volta ao que estava")
+    @Test("Mudar uma regra deixa as mensagens sem prévia; atualizar mostra a decisão nova; descartar volta ao que estava")
     func previewFollowsTheDraft() async throws {
         let (model, client) = await loaded()
         let rule = try #require(model.rules(.ignore).first { $0.text == "O pedido é para outra pessoa" })
 
         model.removeRule(rule.id)
         #expect(model.changeCount == 1)
-        await eventually { model.previewTasks == 4 }
-        #expect(model.previewIgnored == 1)
+        // A regra mudou: nada roda sozinho, as cinco mensagens ficam sem prévia.
+        await eventually { model.previewPending == 5 }
+        #expect(model.preview.isEmpty)
+        #expect(model.previewPendingText == "5 de 5 mensagens sem prévia")
+        await model.refreshPreview()
+        #expect(model.previewTasks == 4 && model.previewIgnored == 1)
+        #expect(model.previewPending == 0)
         // Nada foi gravado: o agente no runtime continua com as seis regras.
         #expect(await manifest(proxima, in: client)?.rules.count == 6)
 
         model.sensitivity = .conservative
         #expect(model.changeCount == 2)
-        await eventually { model.preview.contains { $0.detail == "sem pedido explícito" } }
+        await eventually { model.previewPending == 5 }
+        await model.refreshPreview()
+        #expect(model.preview.contains { $0.detail == "sem pedido explícito" })
 
+        // As regras gravadas já tinham prévia: descartar não precisa do botão.
         model.discard()
         #expect(!model.hasChanges)
         #expect(model.sensitivity == .balanced)
         await eventually { model.previewTasks == 3 && model.previewIgnored == 2 }
+        #expect(model.previewPending == 0)
         #expect(await manifest(proxima, in: client)?.rules.count == 6)
     }
 
@@ -232,7 +242,11 @@ struct AgentConfigModelTests {
         client.holdsPreview = true
         let rule = try #require(model.rules(.ignore).first)
         model.removeRule(rule.id)
+        // A conferência depois da mudança não chama o modelo e não mostra "atualizando".
         await eventually { client.heldPreviews == 1 }
+        #expect(model.previewState == .idle)
+        let refresh = Task { await model.refreshPreview() }
+        await eventually { client.heldPreviews == 2 }
         #expect(model.previewState == .loading)
 
         // Enquanto o modelo responde, o agente é pausado por outra tela: o rascunho recebe o que mudou.
@@ -244,8 +258,42 @@ struct AgentConfigModelTests {
 
         client.holdsPreview = false
         client.releasePreviews()
+        await refresh.value
         await eventually { model.previewState == .idle }
         #expect(model.hasChanges)
+    }
+
+    @Test("Só o botão “Atualizar prévia” pede a prévia com o modelo: abrir a tela e editar não pedem")
+    func onlyTheButtonCallsTheModel() async throws {
+        let client = StagedClient(DemoRuntimeClient(sample: .design))
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10))
+        await model.load()
+        #expect(client.previewRefreshes == [false])
+
+        model.addRule("Qualquer pedido com prazo", kind: .create)
+        await eventually { model.previewPending == 5 }
+        model.sensitivity = .conservative
+        model.setBlocked(vip, true)
+        await eventually { model.previewPending == 4 }
+        await model.save()
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(!client.previewRefreshes.contains(true))
+        #expect(model.previewPendingText == "4 de 4 mensagens sem prévia")
+
+        await model.refreshPreview()
+        #expect(client.previewRefreshes.filter { $0 } == [true])
+        #expect(model.previewPending == 0 && model.preview.count == 4)
+        #expect(model.previewState == .idle)
+    }
+
+    @Test("Uma mensagem só sem prévia tem a frase no singular")
+    func pendingText() async throws {
+        var sample = DemoSystem.design
+        sample.previewCached = false
+        sample.preview = Array(sample.preview.prefix(1))
+        let (model, _) = await loaded(sample)
+        #expect(model.preview.isEmpty && model.previewPending == 1)
+        #expect(model.previewPendingText == "1 mensagem sem prévia")
     }
 
     @Test("Manifesto recusado: nenhum projeto é apagado; aceito, o manifesto vai primeiro")

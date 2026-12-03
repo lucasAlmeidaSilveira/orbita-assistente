@@ -425,7 +425,14 @@ struct CodeDecisionRuntimeTests {
         let calls = harness.provider.requests.count
         #expect(calls == 1)
 
-        guard case .preview(let items) = await harness.service.handle(.previewRules(proxima)) else {
+        // Sem o botão a figurinha já aparece decidida: o código não precisa do modelo.
+        guard case .preview(let opened) = await harness.service.handle(.previewRules(proxima, refresh: false)) else {
+            Issue.record("sem prévia"); return
+        }
+        #expect(opened.items.map(\.message?.id) == ["STK1"] && opened.total == 2 && opened.pending == 1)
+        #expect(harness.provider.requests.count == calls)
+
+        guard case .preview(let preview) = await harness.service.handle(.previewRules(proxima, refresh: true)), case let items = preview.items else {
             Issue.record("sem prévia"); return
         }
         #expect(items.count == 2)

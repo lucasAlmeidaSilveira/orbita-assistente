@@ -118,6 +118,28 @@ struct JSONCodingTests {
         #expect(issues == [ManifestIssue(field: "id", message: "ruim")])
     }
 
+    @Test("O pedido de prévia leva o refresh, e a resposta diz quantas mensagens faltam")
+    func previewMessages() throws {
+        // Cada chamada de `Fixtures.manifest()` cria regras com id novo: compara com o mesmo valor.
+        let manifest = Fixtures.manifest()
+        for refresh in [false, true] {
+            let request = RuntimeRequest.previewRules(manifest, refresh: refresh)
+            guard case .previewRules(let draft, let back) = try OrbitaJSON.decode(RuntimeRequest.self, from: try json(request)) else {
+                Issue.record("pedido decodificado para outro caso"); return
+            }
+            #expect(draft == manifest && back == refresh)
+        }
+        let item = PreviewItem(message: Fixtures.message(), verdict: .ignored, detail: "conversa casual")
+        let result = PreviewResult(items: [item], total: 20, pending: 12)
+        guard case .preview(let decoded) = try OrbitaJSON.decode(RuntimeResponse.self, from: try json(RuntimeResponse.preview(result))) else {
+            Issue.record("resposta decodificada para outro caso"); return
+        }
+        #expect(decoded == result)
+        // Sem dizer o total, ele é o que já tem prévia mais o que falta.
+        #expect(PreviewResult(items: [item]).total == 1 && PreviewResult(items: [item]).pending == 0)
+        #expect(PreviewResult(items: [item], pending: 3).total == 4)
+    }
+
     @Test("A atividade do Fluxo vai e volta pelo XPC")
     func flowActivity() throws {
         let trajectory = UUID()

@@ -338,8 +338,14 @@ struct DecisionLogTests {
 
 @Suite("Prévia ao vivo")
 struct PreviewTests {
+    private func result(_ response: RuntimeResponse) -> PreviewResult {
+        if case .preview(let preview) = response { return preview }
+        Issue.record("sem prévia")
+        return PreviewResult(items: [])
+    }
+
     private func items(_ response: RuntimeResponse) -> [PreviewItem] {
-        if case .preview(let items) = response { return items }
+        if case .preview(let preview) = response { return preview.items }
         Issue.record("sem prévia")
         return []
     }
@@ -369,7 +375,13 @@ struct PreviewTests {
         let stateBefore = try await harness.dump()
         let draft = try #require(await harness.snapshot().agents.first)
 
-        let first = items(await harness.service.handle(.previewRules(draft)))
+        // Abrir a tela não chama o modelo: o Helper só diz quantas mensagens ainda não têm prévia.
+        let opened = result(await harness.service.handle(.previewRules(draft, refresh: false)))
+        #expect(opened == PreviewResult(items: [], total: 2, pending: 2))
+        #expect(harness.provider.requests.count == 1)
+
+        // O botão "Atualizar prévia" chama, uma vez por mensagem.
+        let first = items(await harness.service.handle(.previewRules(draft, refresh: true)))
         #expect(first.map(\.message?.id) == ["M1", "G1"])
         #expect(first.map(\.verdict) == [.task, .task])
         #expect(first.map(\.detail) == ["Loja · “Enviar orçamento revisado” · amanhã", "Loja · “Enviar orçamento revisado” · amanhã"])
@@ -378,14 +390,25 @@ struct PreviewTests {
         // A de ontem não é item da prévia, mas é conversa anterior da mensagem do Thiago.
         #expect(harness.provider.requests.filter { $0.user.contains("mensagem de ontem") }.count == 1)
 
-        // O mesmo rascunho não chama o modelo de novo.
-        #expect(items(await harness.service.handle(.previewRules(draft))) == first)
+        // O mesmo rascunho não chama o modelo de novo, com ou sem o botão: está tudo no cache.
+        #expect(items(await harness.service.handle(.previewRules(draft, refresh: true))) == first)
+        #expect(result(await harness.service.handle(.previewRules(draft, refresh: false))) == PreviewResult(items: first))
         #expect(harness.provider.requests.count == 3)
 
-        // Mudou uma regra no rascunho: a prévia roda de novo e a decisão muda.
+        // Mudou só o filtro: o que já foi decidido continua valendo, sem custo.
+        var narrowed = draft
+        narrowed.filters = [.chat(ana)]
+        let kept = result(await harness.service.handle(.previewRules(narrowed, refresh: false)))
+        #expect(kept.items.map(\.message?.id) == ["M1"] && kept.pending == 0)
+        #expect(harness.provider.requests.count == 3)
+
+        // Mudou uma regra no rascunho: nada é chamado sozinho, as duas mensagens ficam sem prévia.
         var changed = draft
         changed.rules = [Rule(kind: .ignore, text: "Ignore tudo o que não tiver prazo em dia útil.")]
-        let second = items(await harness.service.handle(.previewRules(changed)))
+        #expect(result(await harness.service.handle(.previewRules(changed, refresh: false))) == PreviewResult(items: [], total: 2, pending: 2))
+        #expect(harness.provider.requests.count == 3)
+        // Com o botão, a prévia roda de novo e a decisão muda.
+        let second = items(await harness.service.handle(.previewRules(changed, refresh: true)))
         #expect(second.map(\.verdict) == [.ignored, .ignored])
         #expect(second.map(\.detail) == ["conversa casual", "conversa casual"])
         #expect(harness.provider.requests.count == 5)
@@ -409,7 +432,7 @@ struct PreviewTests {
 
         var draft = try #require(await harness.snapshot().agents.first)
         draft.filters = [.chat(carlos), .chat(ana), .never(ana)]
-        let preview = items(await harness.service.handle(.previewRules(draft)))
+        let preview = items(await harness.service.handle(.previewRules(draft, refresh: true)))
         #expect(preview.map(\.message?.id) == ["C1"])
         #expect(harness.provider.requests.count == 1)
         #expect(try await harness.database.messages.count() == 0)
@@ -421,19 +444,21 @@ struct PreviewTests {
         let harness = try WhatsAppHarness([.failure(.missingKey(.anthropic)), .json(Outputs.ignored)])
         try await harness.start()
         let draft = try #require(await harness.snapshot().agents.first)
-        #expect(items(await harness.service.handle(.previewRules(draft))).isEmpty)
+        #expect(items(await harness.service.handle(.previewRules(draft, refresh: true))).isEmpty)
         #expect(harness.provider.requests.isEmpty)
 
         harness.bridge.setHistory(ana, [wireMessage("A1", chat: ana, text: "Bom dia!", sentAt: "2026-12-02T12:31:00.000Z")])
-        let failed = items(await harness.service.handle(.previewRules(draft)))
+        let failed = items(await harness.service.handle(.previewRules(draft, refresh: true)))
         #expect(failed.map(\.verdict) == [.failed])
         #expect(failed.first?.detail.contains("chave de API") == true)
-        let retried = items(await harness.service.handle(.previewRules(draft)))
+        // A falha não fica guardada: sem o botão, a mensagem volta a contar como sem prévia.
+        #expect(result(await harness.service.handle(.previewRules(draft, refresh: false))) == PreviewResult(items: [], total: 1, pending: 1))
+        let retried = items(await harness.service.handle(.previewRules(draft, refresh: true)))
         #expect(retried.map(\.verdict) == [.ignored])
 
         var foreign = draft
         foreign.model = ModelRef(provider: .openai, model: "gpt")
-        #expect(failureMessage(await harness.service.handle(.previewRules(foreign))) != nil)
+        #expect(failureMessage(await harness.service.handle(.previewRules(foreign, refresh: true))) != nil)
         await harness.stop()
     }
 }

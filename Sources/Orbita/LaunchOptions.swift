@@ -7,6 +7,8 @@ import OrbitaCore
 ///     Orbita --demo                      sistema fictício do design, sem Helper
 ///     Orbita --demo=cheio                o mesmo, com 10 planetas em Projetos
 ///     Orbita --demo=orcamento            o mesmo, com o Proxima parado por ter gasto os tokens do dia
+///     Orbita --demo=previa               o mesmo, sem prévia calculada: a configuração do agente abre
+///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
 ///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
@@ -30,6 +32,8 @@ struct LaunchOptions: Sendable {
     var crowded = false
     /// `--demo=orcamento`: o Proxima com o orçamento do dia esgotado.
     var exhausted = false
+    /// `--demo=previa`: nenhuma mensagem com prévia, como depois de mudar uma regra.
+    var stalePreview = false
     var still = false
     var snapshot: URL?
     var select: AgentID?
@@ -61,6 +65,9 @@ struct LaunchOptions: Sendable {
             case ("--demo", "orcamento"?):
                 demo = true
                 exhausted = true
+            case ("--demo", "previa"?):
+                demo = true
+                stalePreview = true
             case ("--still", nil): still = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
             case ("--select", let pair?) where pair.contains(">"):
@@ -93,7 +100,9 @@ extension LaunchOptions {
     var demoSample: DemoSystem {
         if exhausted { return .budgetExhausted }
         if mode == .fluxo { return .flow }
-        return crowded ? .crowded : .design
+        var sample: DemoSystem = crowded ? .crowded : .design
+        sample.previewCached = !stalePreview
+        return sample
     }
 }
 

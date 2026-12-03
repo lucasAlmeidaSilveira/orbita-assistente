@@ -47,8 +47,10 @@ public enum RuntimeRequest: Codable, Sendable {
     case whatsappConnect
     case whatsappDisconnect
     case listChats(query: String?)
-    /// Prévia ao vivo: decisões sobre as mensagens de hoje, sem gravar.
-    case previewRules(AgentManifest)
+    /// Prévia: decisões do rascunho sobre as mensagens de hoje, sem gravar. Com `refresh: false`
+    /// devolve só o que já está decidido (cache e código) e não chama o modelo; com `true`, chama
+    /// para as mensagens que faltam.
+    case previewRules(AgentManifest, refresh: Bool)
     // Privacidade
     case privacy
     case setPrivacy(PrivacySettings)
@@ -74,7 +76,7 @@ public enum RuntimeResponse: Codable, Sendable {
     case projects([Project])
     case privacy(PrivacySettings)
     case chats([ChatSummary])
-    case preview([PreviewItem])
+    case preview(PreviewResult)
     case testResult([PreviewItem])
     case whatsapp(WhatsAppStatus)
     case providers([ProviderStatus])
@@ -327,6 +329,22 @@ public struct ChatSummary: Codable, Sendable, Hashable {
         self.isGroup = isGroup
         self.participantCount = participantCount
         self.lastMessageAt = lastMessageAt
+    }
+}
+
+/// A prévia de um rascunho sobre as mensagens de hoje (fase 6, D4: o modelo só é chamado pelo botão).
+public struct PreviewResult: Codable, Sendable, Hashable {
+    /// As decisões que já existem, na ordem das mensagens: as do cache e as que o código toma sozinho.
+    public var items: [PreviewItem]
+    /// Mensagens de hoje nas conversas escutadas (até 20).
+    public var total: Int
+    /// Quantas ainda não têm prévia com este rascunho. Só são decididas com `refresh`.
+    public var pending: Int
+
+    public init(items: [PreviewItem], total: Int? = nil, pending: Int = 0) {
+        self.items = items
+        self.total = total ?? items.count + pending
+        self.pending = pending
     }
 }
 

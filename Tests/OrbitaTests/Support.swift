@@ -43,6 +43,8 @@ final class StagedClient: RuntimeClient {
     }
 
     var heldPreviews: Int { held.count }
+    /// O `refresh` de cada pedido de prévia, na ordem: `true` é o que chama o modelo.
+    private(set) var previewRefreshes: [Bool] = []
 
     func releasePreviews() {
         let waiting = held
@@ -51,6 +53,7 @@ final class StagedClient: RuntimeClient {
     }
 
     func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        if case .previewRules(_, let refresh) = request { previewRefreshes.append(refresh) }
         switch request {
         case .previewRules where holdsPreview:
             await withCheckedContinuation { held.append($0) }

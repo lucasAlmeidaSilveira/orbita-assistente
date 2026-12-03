@@ -197,7 +197,7 @@ O caminho de uma mensagem, em ordem:
 
 **Mensagens minhas.** O que eu envio numa conversa escutada é gravado com a marca `mine` e serve só de contexto: nunca dispara decisão nem aparece como item da prévia.
 
-**Prévia ao vivo.** `previewRules` roda o rascunho do manifesto sobre as mensagens de hoje das conversas que o rascunho escuta (banco + histórico do bridge, no máximo 20, 4 chamadas ao modelo por vez). Nada é gravado; o resultado fica num cache em memória por (prompt, modelo, mensagem, dia), então mudar só o filtro não gasta chamada.
+**Prévia ao vivo.** `previewRules` roda o rascunho do manifesto sobre as mensagens de hoje das conversas que o rascunho escuta (banco + histórico do bridge, no máximo 20, 4 chamadas ao modelo por vez). Nada é gravado; o resultado fica num cache em memória por (prompt, modelo, mensagem, dia), então mudar só o filtro não gasta chamada. Desde a fase 6 a prévia só chama o modelo pelo botão "Atualizar prévia" (`refresh: true`): abrir a tela ou editar uma regra devolve o que está no cache e quantas mensagens ficaram sem prévia. Antes, cada pausa na digitação de uma regra custava até 20 chamadas.
 
 **Correção.** Corrigir uma decisão no log grava uma `Correction` e nunca altera a decisão. O efeito (criar, apagar ou pedir confirmação de uma tarefa) vira evento, pedido ou decisão novos. Com o toggle ligado, a regra proposta entra no manifesto do agente com origem na correção, e as decisões parecidas de hoje são reprocessadas depois da resposta (o que a decisão antiga criou só sai quando a nova é gravada sem falha). Uma decisão já contrariada não aceita outra correção. As correções recentes entram no prompt do agente como `<exemplos>`.
 

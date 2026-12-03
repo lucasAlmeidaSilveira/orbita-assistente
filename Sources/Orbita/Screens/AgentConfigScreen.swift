@@ -901,9 +901,16 @@ private struct PreviewAside: View {
                     }
                 }
                 Text("Mensagens de hoje com as regras atuais").font(Tokens.Fonts.sectionTitle).accessibilityAddTraits(.isHeader)
-                Text("Mude qualquer regra ao lado e veja a decisão mudar aqui.")
+                Text("Mude as regras ao lado e atualize para ver a decisão mudar aqui.")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let pending = model.previewPendingText {
+                    PreviewRefreshRow(text: pending, isLoading: model.previewState == .loading) {
+                        Task { await model.refreshPreview() }
+                    }
+                    .padding(.top, Tokens.Space.s8)
+                }
             }
             .padding(.horizontal, Tokens.Space.s20)
             .padding(.top, Tokens.Space.s20)
@@ -917,7 +924,7 @@ private struct PreviewAside: View {
                             .foregroundStyle(Tokens.Colors.danger)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if model.preview.isEmpty, model.previewState == .idle {
+                    if model.preview.isEmpty, model.previewState == .idle, model.previewPending == 0 {
                         Text(model.status.state == .connected
                             ? "Nenhuma mensagem hoje nas conversas escutadas."
                             : "Conecte o WhatsApp e ligue alguma conversa para ver a prévia.")
@@ -936,7 +943,13 @@ private struct PreviewAside: View {
                 HStack {
                     Text("Hoje").foregroundStyle(Tokens.Colors.textTertiary)
                     Spacer()
-                    Text("\(Text(Self.count(model.previewTasks, "tarefa", "tarefas")).fontWeight(.semibold).foregroundStyle(Tokens.Colors.accent)) \(Text("· \(Self.count(model.previewIgnored, "ignorada", "ignoradas"))").foregroundStyle(Tokens.Colors.textMuted))")
+                    // Sem nenhuma prévia, "0 tarefas" diria o que não se sabe: fica só o que falta.
+                    if !model.preview.isEmpty || model.previewPending == 0 {
+                        Text("\(Text(Self.count(model.previewTasks, "tarefa", "tarefas")).fontWeight(.semibold).foregroundStyle(Tokens.Colors.accent)) \(Text("· \(Self.count(model.previewIgnored, "ignorada", "ignoradas"))").foregroundStyle(Tokens.Colors.textMuted))")
+                    }
+                    if model.previewPending > 0 {
+                        Text("\(model.preview.isEmpty ? "" : "· ")\(model.previewPending) sem prévia").foregroundStyle(Tokens.Colors.attention)
+                    }
                 }
                 .font(Tokens.Fonts.body)
 
@@ -977,6 +990,29 @@ private struct PreviewAside: View {
 
     static func count(_ value: Int, _ one: String, _ many: String) -> String {
         "\(value) \(value == 1 ? one : many)"
+    }
+}
+
+/// "◌ 12 de 20 mensagens sem prévia" e o botão que chama o modelo para elas. A prévia não roda
+/// sozinha: editar uma regra só deixa as mensagens sem prévia, e quem decide gastar é o usuário.
+struct PreviewRefreshRow: View {
+    let text: String
+    let isLoading: Bool
+    let refresh: () -> Void
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s10) {
+            Text("◌ \(text)")
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.attention)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: Tokens.Space.s6)
+            Button(isLoading ? "Atualizando…" : "Atualizar prévia", action: refresh)
+                .buttonStyle(.orbita(.secondary))
+                .disabled(isLoading)
+                .help("Chama o modelo para as mensagens sem prévia. Gasta do orçamento do agente.")
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1049,6 +1085,18 @@ struct AgentConfigScreen_Previews: PreviewProvider {
             $0.agents[0].filters = []
         }
         .previewDisplayName("Proxima · desconectado e vazio")
+        screen { $0.previewCached = false }
+            .previewDisplayName("Proxima · regra mudou, prévia por atualizar")
+        VStack(alignment: .leading, spacing: Tokens.Space.s12) {
+            PreviewRefreshRow(text: "12 de 20 mensagens sem prévia", isLoading: false) {}
+            PreviewRefreshRow(text: "12 de 20 mensagens sem prévia", isLoading: true) {}
+            PreviewRefreshRow(text: "1 mensagem sem prévia", isLoading: false) {}
+        }
+        .padding(Tokens.Space.s20)
+        .frame(width: Tokens.Size.previewAside)
+        .background(Tokens.Colors.bgChrome)
+        .foregroundStyle(Tokens.Colors.textPrimary)
+        .previewDisplayName("Prévia por atualizar · parada, atualizando e uma mensagem")
         VStack(spacing: Tokens.Space.s10) {
             ForEach(DemoSystem.design.preview.map(\.item), id: \.self) { PreviewCard(item: $0) }
             PreviewCard(item: PreviewItem(

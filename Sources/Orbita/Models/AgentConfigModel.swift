@@ -42,6 +42,9 @@ final class AgentConfigModel {
 
     private(set) var preview: [PreviewItem] = []
     private(set) var previewState = PreviewState.idle
+    /// Mensagens de hoje nas conversas escutadas e quantas ainda não têm prévia com o rascunho atual.
+    private(set) var previewTotal = 0
+    private(set) var previewPending = 0
 
     private(set) var isSaving = false
     /// Problemas da última tentativa de salvar, em frases.
@@ -159,6 +162,8 @@ final class AgentConfigModel {
                 status = fresh
                 chats = []
                 preview = []
+                previewTotal = 0
+                previewPending = 0
             case .failure(let message): connectionMessage = message
             default: connectionMessage = RuntimeClientError.badReply.errorDescription
             }
@@ -521,7 +526,22 @@ final class AgentConfigModel {
         schedulePreview(immediately: false)
     }
 
-    /// A prévia espera a digitação assentar: cada rodada chama o modelo para as mensagens de hoje.
+    /// "12 de 20 mensagens sem prévia"; `nil` quando todas têm.
+    var previewPendingText: String? {
+        guard previewPending > 0 else { return nil }
+        if previewTotal <= 1 { return "1 mensagem sem prévia" }
+        return "\(previewPending) de \(previewTotal) mensagens sem prévia"
+    }
+
+    /// O botão "Atualizar prévia": a única coisa nesta tela que chama o modelo. Gasta do orçamento
+    /// do agente, uma chamada por mensagem sem prévia.
+    func refreshPreview() async {
+        previewTask?.cancel()
+        await runPreview(refresh: true)
+    }
+
+    /// Depois de uma mudança, confere o que ainda vale da prévia. Não chama o modelo: o Helper
+    /// devolve o que tem no cache e quantas mensagens ficaram sem prévia. Espera a digitação assentar.
     private func schedulePreview(immediately: Bool) {
         previewTask?.cancel()
         previewTask = Task { [weak self, previewDelay] in
@@ -531,20 +551,23 @@ final class AgentConfigModel {
         }
     }
 
-    private func runPreview() async {
+    private func runPreview(refresh: Bool = false) async {
         let asked = draft
         previewRound += 1
         let round = previewRound
-        previewState = .loading
+        // "Atualizando" é só para quando o modelo está sendo chamado; a conferência do cache é imediata.
+        if refresh { previewState = .loading }
         do {
-            let response = try await client.send(.previewRules(asked))
+            let response = try await client.send(.previewRules(asked, refresh: refresh))
             // Uma resposta atrasada não pisa na de um pedido mais novo. Compara a rodada, não o
             // rascunho: ele também muda por fora (pausa, versão) sem que outra prévia seja pedida,
             // e a tela ficaria presa em "carregando".
             guard round == previewRound else { return }
             switch response {
-            case .preview(let items):
-                preview = items
+            case .preview(let result):
+                preview = result.items
+                previewTotal = result.total
+                previewPending = result.pending
                 previewState = .idle
             case .failure(let message):
                 previewState = .failed(message)

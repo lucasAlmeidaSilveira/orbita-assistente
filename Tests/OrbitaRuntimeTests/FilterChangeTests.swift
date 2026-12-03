@@ -135,7 +135,7 @@ struct FilterChangeTests {
         harness.bridge.notify("status", ["state": "connecting", "me": NSNull(), "lastSyncAt": NSNull()])
         try await eventually { await harness.source.status.me == nil }
         let draft = try #require(await harness.snapshot().agents.first)
-        guard case .preview(let items) = await harness.service.handle(.previewRules(draft)) else {
+        guard case .preview(let preview) = await harness.service.handle(.previewRules(draft, refresh: true)), case let items = preview.items else {
             Issue.record("sem prévia")
             return
         }

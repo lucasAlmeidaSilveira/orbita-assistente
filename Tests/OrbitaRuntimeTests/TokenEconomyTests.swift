@@ -195,14 +195,14 @@ struct PreviewBatchTests {
         harness.bridge.setHistory(ana, history(3))
         let draft = try #require(await harness.snapshot().agents.first)
 
-        let preview = Task { await harness.service.handle(.previewRules(draft)) }
+        let preview = Task { await harness.service.handle(.previewRules(draft, refresh: true)) }
         try await eventually { harness.provider.requests.count == 1 }
         // Com a primeira resposta presa, nenhum outro pedido sai.
         try await Task.sleep(for: .milliseconds(60))
         #expect(harness.provider.requests.count == 1)
 
         await latch.open()
-        guard case .preview(let items) = await preview.value else {
+        guard case .preview(let preview) = await preview.value, case let items = preview.items else {
             Issue.record("sem prévia"); return
         }
         #expect(items.count == 3)
@@ -220,7 +220,7 @@ struct PreviewBatchTests {
         harness.bridge.setHistory(ana, history(1))
         let draft = try #require(await harness.snapshot().agents.first)
 
-        guard case .preview(let items) = await harness.service.handle(.previewRules(draft)) else {
+        guard case .preview(let preview) = await harness.service.handle(.previewRules(draft, refresh: true)), case let items = preview.items else {
             Issue.record("sem prévia"); return
         }
         #expect(items.count == 1)

@@ -4,16 +4,16 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 e 2 feitas; da etapa 3, a primeira metade (itens 8 a 10). O resto da 3 e as etapas 4 a 10 estão por fazer.
+Etapas 1, 2 e 3 feitas: a passada de economia de tokens está completa. As etapas 4 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Prompt e pedido mais baratos | Feita: 508 testes passam (eram 493) |
 | 2. Orçamento | Feita: 544 testes passam |
-| 3. Chamadas evitadas em código | Itens 8 a 10 feitos (560 testes passam); faltam os itens 11 a 13 |
+| 3. Chamadas evitadas em código | Feita: 571 testes passam |
 | 4 a 10 | Por fazer |
 
-O que a primeira metade da etapa 3 entregou, e onde ficou diferente do que estava escrito aqui:
+O que a etapa 3 entregou, e onde ficou diferente do que estava escrito aqui:
 
 - figurinha, emoji solto, mídia sem legenda e áudio sem transcrição viram "ignorada" sem chamar o modelo; a condição pronta do Fluxo é conferida em código; o agente agendado recebe as mensagens do período e, sem nenhuma nova, não chama o modelo. As três valem também na prévia e no teste no histórico;
 - **diferença 1:** pontuação solta ("?", "!!") vai ao modelo. O plano dizia "sem nenhuma letra ou número", mas um "?" depois de um pedido é cobrança, e ignorar isso em código cortaria regra de negócio para economizar centavos;
@@ -21,7 +21,14 @@ O que a primeira metade da etapa 3 entregou, e onde ficou diferente do que estav
 - **diferença 3:** a condição pronta que **vale** sai do prompt do destino: o código já conferiu, e perguntar de novo gastaria tokens e deixaria o modelo discordar do campo;
 - **diferença 4:** o período do tique começa no tique da última decisão que **não falhou**. Depois de uma falha (chave inválida, servidor fora), o tique seguinte ainda leva as mensagens que o anterior não resumiu;
 - **acréscimo:** a decisão em código não tira o agente do estado "falhando". Uma figurinha não prova que a chave voltou a funcionar;
-- **acréscimo:** ela acontece antes da conferência do orçamento. Com o orçamento esgotado, o que não custa nada continua sendo decidido.
+- **acréscimo:** ela acontece antes da conferência do orçamento. Com o orçamento esgotado, o que não custa nada continua sendo decidido;
+- o resumo do teste no histórico é escrito pelo código, logo depois da fala do Lume ("Testei nos últimos 7 dias: 2 avisos, 1 tarefa, 9 ignoradas. Se estiver bom, é só confirmar para lançar."), e a conversa caiu para 2 rodadas por mensagem. As mensagens do teste não vão mais ao prompt do Lume;
+- **diferença 5:** o teste roda também quando o Lume o pede na última rodada (busca de nomes na primeira, rascunho e teste na segunda): ele não precisa de outra rodada. Com tudo falhando, o resumo diz o motivo e pede outro teste; com o rascunho incompleto ou o orçamento esgotado, "Não testei no histórico: …";
+- a lista de partida de nomes foi de 9 para 31 planetas (7 do Sistema Solar e 24 exoplanetas com nome aprovado pela IAU);
+- **diferença 6:** Orbitar e Dagon ficaram de fora: têm nome oficial, mas os planetas foram refutados depois. Conferi os nomes na lista de nomes próprios de exoplanetas da Wikipédia. O `max_uses` da busca já tinha caído para 2 na etapa 1;
+- a prévia da configuração do agente só chama o modelo pelo botão "Atualizar prévia". Abrir a tela, editar regra, salvar e descartar pedem com `refresh: false`, que devolve o cache e conta as mensagens sem prévia. Para ver sem gastar: `Scripts/run.sh -- --demo=previa --screen=config:proxima`;
+- **acréscimo:** sem nenhuma prévia, o rodapé da coluna mostra "5 sem prévia" no lugar de "0 tarefas · 0 ignoradas", que diria o que não se sabe;
+- **diferença 7:** o título da coluna continua "Prévia ao vivo", como na imagem do design, e a frase embaixo virou "Mude as regras ao lado e atualize para ver a decisão mudar aqui."
 
 O que a etapa 2 entregou, e onde ela ficou diferente do que estava escrito aqui:
 

@@ -519,8 +519,8 @@ public actor RuntimeService {
         case .decisionLog, .decisionDetail, .proposeRule, .correct:
             return try await respondToLog(request)
 
-        case .previewRules(let draft):
-            return try await preview(draft)
+        case .previewRules(let draft, let refresh):
+            return try await preview(draft, refresh: refresh)
 
         case .answerGap, .regeneratePrompt, .openInClaudeCode:
             return try await respondToPrompt(request)

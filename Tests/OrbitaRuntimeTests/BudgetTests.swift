@@ -351,7 +351,7 @@ struct BudgetRuntimeTests {
 
         // A prévia roda sobre a mensagem de hoje e gasta mais 576 tokens da mesma conta.
         let draft = await harness.agent()
-        guard case .preview(let items) = await harness.service.handle(.previewRules(draft)) else {
+        guard case .preview(let preview) = await harness.service.handle(.previewRules(draft, refresh: true)), case let items = preview.items else {
             Issue.record("sem prévia"); return
         }
         #expect(items.count == 1)
@@ -364,7 +364,13 @@ struct BudgetRuntimeTests {
         var changed = draft
         changed.rules = [Rule(kind: .ignore, text: "Ignore cumprimentos.")]
         let calls = harness.provider.requests.count
-        let message = failureMessage(await harness.service.handle(.previewRules(changed)))
+        // Abrir a tela não gasta nada, então responde mesmo com a conta fechada: diz o que falta.
+        guard case .preview(let stale) = await harness.service.handle(.previewRules(changed, refresh: false)) else {
+            Issue.record("sem prévia"); return
+        }
+        #expect(stale.items.isEmpty && stale.pending == 2)
+        // O botão é que esbarra no orçamento, com o motivo.
+        let message = failureMessage(await harness.service.handle(.previewRules(changed, refresh: true)))
         #expect(message == "Orçamento do dia esgotado: 1.500 tokens. Volta à meia-noite.")
         #expect(harness.provider.requests.count == calls)
         await harness.service.stop()
