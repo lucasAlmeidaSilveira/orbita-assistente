@@ -283,6 +283,54 @@ struct AudioTranscriptionTests {
         await harness.stop()
     }
 
+    @Test("áudio que esperava na fila não é baixado se a conversa saiu da escuta enquanto esperava")
+    func queuedAudioIsCheckedBeforeDownload() async throws {
+        let harness = AudioHarness()
+        try await harness.start()
+        harness.transcriber.hold()
+        harness.bridge.setAudio("A1", Data("da Ana".utf8))
+        harness.bridge.setAudio("G1", Data("do Thiago, que entrou em Nunca ler".utf8))
+        harness.bridge.emit(wireAudio("A1"))
+        harness.bridge.emit(wireAudio("G1", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: thiago, senderName: "Thiago"))
+        #expect(await eventually { harness.transcriber.files.count == 1 })
+
+        // O áudio do grupo ainda espera a vez quando o grupo entra em "Nunca ler".
+        await harness.source.configure(
+            listeners: [.init(agent: proxima, filters: [.chat(ana), .chat(grupo), .groupSenders(group: grupo, senders: [thiago])])],
+            blocked: [grupo]
+        )
+        harness.transcriber.open()
+        #expect(await harness.waitForDeliveries(1).map(\.text) == ["[áudio] da Ana"])
+        #expect(await eventually { await harness.source.discarded == 1 })
+        // Nunca foi a disco: o bridge só recebeu o pedido do primeiro.
+        #expect(harness.audioRequests == 1)
+        #expect(harness.transcriber.files.count == 1)
+        #expect(harness.leftovers.isEmpty)
+        await harness.stop()
+    }
+
+    @Test("transcrição desligada com áudio na fila: o da fila não é baixado e o que estava no meio segue sem o texto")
+    func turningOffStopsTheQueue() async throws {
+        let harness = AudioHarness()
+        try await harness.start()
+        harness.transcriber.hold()
+        harness.bridge.setAudio("A1", Data("já estava sendo transcrito".utf8))
+        harness.bridge.setAudio("G1", Data("esperava a vez".utf8))
+        harness.bridge.emit(wireAudio("A1"))
+        harness.bridge.emit(wireAudio("G1", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: thiago, senderName: "Thiago"))
+        #expect(await eventually { harness.transcriber.files.count == 1 })
+
+        await harness.source.setTranscription(false)
+        harness.transcriber.open()
+        let delivered = await harness.waitForDeliveries(2)
+        // As duas mensagens chegam, como áudio sem texto: nada de "[áudio] …" com o toggle desligado.
+        #expect(Set(delivered.map(\.id)) == ["A1", "G1"])
+        #expect(delivered.allSatisfy { !$0.text.hasPrefix(AudioInbox.prefix) })
+        #expect(harness.audioRequests == 1)
+        #expect(harness.leftovers.isEmpty)
+        await harness.stop()
+    }
+
     @Test("sobra de uma transcrição interrompida sai quando a fonte sobe")
     func sweepsLeftovers() async throws {
         let harness = AudioHarness()

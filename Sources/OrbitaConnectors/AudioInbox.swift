@@ -63,10 +63,17 @@ public actor AudioInbox {
 
     /// O texto de um áudio, ou `nil` se não deu: o bridge não tem mais o áudio, ele é longo
     /// demais, não tem fala. Espera a vez, porque só um áudio é transcrito por vez.
-    public func text(chat: ContactID, id: String, using client: BridgeClient) async -> String? {
+    /// - Parameter admits: perguntado quando a vez chega, logo antes de baixar. O áudio pode ter
+    ///   esperado minutos na fila; se a conversa saiu da escuta ou a transcrição foi desligada
+    ///   nesse meio-tempo, nada é baixado.
+    public func text(
+        chat: ContactID, id: String, using client: BridgeClient,
+        admits: @escaping @Sendable () async -> Bool = { true }
+    ) async -> String? {
         let previous = tail
         let task = Task { [weak self] () -> String? in
             _ = await previous?.value
+            guard await admits() else { return nil }
             return await self?.run(chat: chat, id: id, client: client)
         }
         tail = task

@@ -256,11 +256,14 @@ public actor WhatsAppSource {
     private func transcribe(_ message: IncomingMessage, with audio: AudioInbox, session started: Int) async {
         var text: String?
         if let client = try? await supervisor.client() {
-            text = await audio.text(chat: message.chat, id: message.id, using: client)
+            text = await audio.text(chat: message.chat, id: message.id, using: client) { [weak self] in
+                await self?.stillTranscribes(message, session: started) ?? false
+            }
         }
         // A sessão acabou enquanto o áudio era transcrito: o que foi lido já saiu junto com ela.
         guard started == session else { return }
-        let heard = text.map { message.replacingText(AudioInbox.prefix + $0) } ?? message
+        // Desligaram a transcrição no meio: o texto não é entregue, a mensagem segue como chegou.
+        let heard = (transcribes ? text : nil).map { message.replacingText(AudioInbox.prefix + $0) } ?? message
         // O filtro pode ter mudado no meio do caminho: vale o de agora.
         if let delivery = delivery(of: heard) {
             sink.yield(.message(delivery))
@@ -268,6 +271,12 @@ public actor WhatsAppSource {
             discarded += 1
         }
         for next in waiting.removeValue(forKey: message.chat) ?? [] { accept(next) }
+    }
+
+    /// A vez do áudio chegou na fila. Só é baixado se, agora, a transcrição continua ligada, a sessão
+    /// é a mesma e alguém ainda escuta a conversa e o remetente.
+    private func stillTranscribes(_ message: IncomingMessage, session started: Int) -> Bool {
+        transcribes && started == session && delivery(of: message) != nil
     }
 
     private func forgetPendingAudio() {
