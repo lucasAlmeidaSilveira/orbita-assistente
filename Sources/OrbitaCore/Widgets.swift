@@ -49,7 +49,8 @@ extension WidgetSpec: Codable {
             try container.encode(title, forKey: .title)
             try container.encode(value, forKey: .value)
             try container.encode(unit, forKey: .unit)
-            try container.encodeIfPresent(limit, forKey: .limit)
+            // A chave sai sempre, com `null` quando não há limite: é a forma do contrato.
+            try container.encode(limit, forKey: .limit)
         case .line(let title, let points):
             try container.encode(Kind.line, forKey: .type)
             try container.encode(title, forKey: .title)

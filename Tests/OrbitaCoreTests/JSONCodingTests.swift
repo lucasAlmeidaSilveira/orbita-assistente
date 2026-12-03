@@ -87,6 +87,15 @@ struct JSONCodingTests {
         #expect(try OrbitaJSON.decode(AgentManifest.self, from: try json(manifest)) == manifest)
     }
 
+    @Test("Widget de métrica sem limite leva a chave com null, como no contrato, e lê as duas formas")
+    func metricWithoutLimit() throws {
+        let widget = WidgetSpec.metric(title: "RAM", value: 70, unit: "%", limit: nil)
+        let text = try json(widget)
+        #expect(text.contains(#""limit":null"#))
+        #expect(try OrbitaJSON.decode(WidgetSpec.self, from: text) == widget)
+        #expect(try OrbitaJSON.decode(WidgetSpec.self, from: #"{"type":"metric","title":"RAM","value":70,"unit":"%"}"#) == widget)
+    }
+
     @Test("Snapshot codifica o estado por id de agente como objeto")
     func snapshot() throws {
         let snapshot = SystemSnapshot(
