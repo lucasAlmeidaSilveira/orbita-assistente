@@ -78,13 +78,16 @@ final class DecisionLogModel {
     var taskTitle = ""
     var projectName: String?
     /// Em "Projeto errado": para onde a tarefa vai. `nil` até você escolher.
-    var destination: Destination? { didSet { if destination != oldValue { schedulePropose(after: .zero) } } }
+    var destination: Destination? { didSet { if destination != oldValue { schedulePropose() } } }
     var due = Due.none
-    var reason = "" { didSet { if reason != oldValue { schedulePropose(after: .seconds(1)) } } }
+    /// Digitar o motivo não chama o modelo: a regra com ele sai pelo botão (`proposeAgain`).
+    var reason = ""
     var ruleText = ""
     var makesRule = true
     private(set) var proposal: RuleProposal?
     private(set) var proposalState = ProposalState.none
+    /// O motivo que foi junto no último pedido de regra.
+    private(set) var proposedReason: String?
 
     @ObservationIgnored private let client: any RuntimeClient
     @ObservationIgnored private let hub: UpdateHub?
@@ -265,8 +268,7 @@ final class DecisionLogModel {
     var destinationTitle: String {
         switch destination {
         case nil: "Escolher o projeto…"
-        case .inbox: "Caixa geral"
-        case .project(let name): name
+        case .some(let chosen): Self.title(of: chosen)
         }
     }
 
@@ -302,6 +304,7 @@ final class DecisionLogModel {
         makesRule = true
         proposal = nil
         proposalState = .none
+        proposedReason = nil
     }
 
     func cancelCorrection() {
@@ -323,7 +326,7 @@ final class DecisionLogModel {
         if needsTask, projectName == nil, let message = detail?.entry.message {
             projectName = projects.first { $0.people.contains(message.chat) || $0.people.contains(message.sender) }?.name
         }
-        schedulePropose(after: .zero)
+        schedulePropose()
     }
 
     private func correction(for detail: DecisionDetail, choice: Choice) -> Correction {
@@ -359,24 +362,71 @@ final class DecisionLogModel {
         )
     }
 
-    private func schedulePropose(after delay: Duration) {
+    private var trimmedReason: String { reason.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// O motivo mudou desde a regra que está na tela: dá para pedir outra, agora com ele. É um
+    /// botão, e não a digitação, que chama o modelo.
+    var canProposeAgain: Bool {
+        guard let choice, choice != .right, choice != .project || destination != nil else { return false }
+        guard proposalState != .none, proposalState != .loading, let proposedReason else { return false }
+        return trimmedReason != proposedReason
+    }
+
+    func proposeAgain() {
+        guard canProposeAgain else { return }
+        schedulePropose(keepingShown: true)
+    }
+
+    /// Os destinos de "Projeto certo": a Caixa geral e os projetos, menos onde o agente pôs a
+    /// tarefa, que é justamente o que está errado.
+    var destinationChoices: [Destination] {
+        let all = [Destination.inbox] + projects.map { .project($0.name) }
+        guard let detail else { return all }
+        for output in detail.outputs {
+            guard case .task(let draft) = output.payload else { continue }
+            let placed = draft.projectHint?.foldedForMatching ?? ""
+            return all.filter { choice in
+                switch choice {
+                case .inbox: !placed.isEmpty
+                case .project(let name): name.foldedForMatching != placed
+                }
+            }
+        }
+        return all
+    }
+
+    static func title(of destination: Destination) -> String {
+        switch destination {
+        case .inbox: "Caixa geral"
+        case .project(let name): name
+        }
+    }
+
+    /// Pede a regra que resultaria da correção que está no formulário. Só é chamado por uma escolha
+    /// (a opção, o projeto certo) ou pelo botão de propor de novo.
+    /// - Parameter keepingShown: o motivo mudou, a correção é a mesma: a regra que está na tela
+    ///   continua valendo até a nova chegar. Quando a opção ou o projeto mudam, ela sai na hora:
+    ///   quem aplicar nesse meio-tempo não leva a regra de outra correção.
+    private func schedulePropose(keepingShown: Bool = false) {
         proposeTask?.cancel()
+        if !keepingShown { proposal = nil }
         // Em "Projeto errado" a regra só é proposta depois de o projeto certo ser escolhido.
         guard let detail, let choice, choice != .right, choice != .project || destination != nil else {
             proposal = nil
             proposalState = .none
+            proposedReason = nil
             return
         }
-        // Com uma proposta já na tela (o motivo mudou), ela continua valendo até a nova chegar:
-        // quem aplicar nesse meio-tempo aplica o que está vendo.
         let shown = proposal
         if shown == nil { proposalState = .loading }
+        let asked = correction(for: detail, choice: choice)
+        let destination = self.destination
+        proposedReason = asked.reason ?? ""
         proposeTask = Task { [weak self] in
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled, let self else { return }
-            let asked = self.correction(for: detail, choice: choice)
+            guard let self else { return }
             let response = try? await self.client.send(.proposeRule(asked))
-            guard !Task.isCancelled, self.selection == detail.entry.id, self.choice == choice else { return }
+            guard !Task.isCancelled, self.selection == detail.entry.id, self.choice == choice,
+                  self.destination == destination else { return }
             switch response {
             case .ruleProposal(let fresh):
                 // Texto que a pessoa já editou à mão não é trocado pela proposta nova.

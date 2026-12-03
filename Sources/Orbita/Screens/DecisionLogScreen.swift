@@ -497,9 +497,8 @@ private struct CorrectionForm: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.s4) {
                     Text("Projeto certo").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
                     Menu {
-                        Button("Caixa geral") { model.destination = .inbox }
-                        ForEach(model.projects) { project in
-                            Button(project.name) { model.destination = .project(project.name) }
+                        ForEach(model.destinationChoices, id: \.self) { choice in
+                            Button(DecisionLogModel.title(of: choice)) { model.destination = choice }
                         }
                     } label: {
                         HStack {
@@ -563,7 +562,23 @@ private struct CorrectionForm: View {
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
+            proposeAgain
         case .ready:
+            readyProposal
+            proposeAgain
+        }
+    }
+
+    /// Escrever o motivo não chama o modelo: quem quer a regra com o motivo pede por aqui.
+    @ViewBuilder private var proposeAgain: some View {
+        if model.canProposeAgain {
+            Button("Propor regra com o motivo") { model.proposeAgain() }
+                .buttonStyle(.orbita(.secondary))
+                .help("Pede a regra de novo, agora com o motivo que você escreveu. Gasta do orçamento do \(planet).")
+        }
+    }
+
+    private var readyProposal: some View {
             HStack(alignment: .top, spacing: Tokens.Space.s10) {
                 LumeStar(size: Tokens.Size.lumeBar)
                     .padding(.top, Tokens.Space.s2)
@@ -595,7 +610,6 @@ private struct CorrectionForm: View {
                 RoundedRectangle(cornerRadius: Tokens.Radius.card)
                     .strokeBorder(Tokens.Colors.attentionBorder, style: StrokeStyle(lineWidth: Tokens.Stroke.hairline, dash: Tokens.Stroke.cardDash))
             )
-        }
     }
 }
 

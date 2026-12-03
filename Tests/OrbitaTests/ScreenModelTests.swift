@@ -639,8 +639,13 @@ struct DecisionLogModelTests {
         }
         #expect(model.canApply)
 
+        // Escrever o motivo não pede nada: a regra com ele sai pelo botão.
+        #expect(!model.canProposeAgain)
         model.reason = "Recado de staging não é pedido"
+        #expect(model.canProposeAgain)
+        model.proposeAgain()
         await eventually { model.proposalState == .ready }
+        #expect(!model.canProposeAgain)
         #expect(model.ruleText == "Recado de staging não é pedido")
         #expect(model.proposal?.rule.kind == .ignore)
         await model.applyCorrection()
@@ -670,10 +675,16 @@ struct DecisionLogModelTests {
         #expect(!model.canApply)
         #expect(model.proposalState == .none)
 
+        // O projeto em que o Kepler pôs a tarefa não está entre os certos.
+        #expect(model.destinationChoices.contains(.inbox))
+        #expect(!model.destinationChoices.contains(.project("Loja")))
+        #expect(model.destinationChoices.contains(.project("Site novo")))
+
+        model.reason = "Orçamento de site é do Site novo"
+        #expect(!model.canProposeAgain)
         model.destination = .project("Site novo")
         #expect(model.destinationTitle == "Site novo")
         #expect(model.canApply)
-        model.reason = "Orçamento de site é do Site novo"
         await eventually { model.proposalState == .ready }
         #expect(model.proposal?.rule.kind == .condition)
         #expect(model.proposal?.similar.isEmpty == true)
