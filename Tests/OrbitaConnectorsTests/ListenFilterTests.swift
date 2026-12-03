@@ -146,7 +146,8 @@ struct WhatsAppSourceTests {
         #expect(await eventually { await source.status.qrCode == nil })
         let status = await source.status
         #expect(status == WhatsAppStatus(state: .connected, qrCode: nil, me: me, lastSyncAt: noon))
-        #expect(await events.values.contains(.status(status)))
+        // O aviso sai logo depois de o estado mudar: com a máquina ocupada, chega um instante depois.
+        #expect(await eventually { await events.values.contains(.status(status)) })
         await source.stop()
     }
 
