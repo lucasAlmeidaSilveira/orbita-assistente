@@ -35,6 +35,8 @@ Com "Transcrever áudios" ligado, o áudio de quem é escutado chega como texto 
 
 No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
 
+Correção de quem organiza tarefas (fase 6): "Projeto errado" entra como `você decidiu: reclassified → o usuário esperava: o mesmo, em outro projeto: “Site novo” → motivo: …` (ou `o mesmo, na Caixa geral (projectHint null)`). O nome do projeto é texto do usuário e fica no SYSTEM; o título da tarefa pode ter vindo de uma mensagem e vai em "mensagens_dos_exemplos", no campo `tarefa_esperada`. "Não era duplicata" entra como `você decidiu: ignored → o usuário esperava: task`, com o título da tarefa que voltou no mesmo campo.
+
 ### Base (todos os agentes)
 
 ```

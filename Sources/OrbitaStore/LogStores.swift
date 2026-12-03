@@ -208,7 +208,11 @@ public struct DecisionStore: Sendable {
         }
         if query.onlyCorrected {
             // "Estava certo" grava a correção com o mesmo veredito: não conta como corrigida.
-            clauses.append("EXISTS (SELECT 1 FROM corrections c WHERE c.decision = decisions.id AND c.expected <> decisions.verdict)")
+            // Contraria a decisão: outro veredito, ou o mesmo em outro projeto (`Correction.contradicts`).
+            clauses.append("""
+                EXISTS (SELECT 1 FROM corrections c WHERE c.decision = decisions.id
+                    AND (c.expected <> decisions.verdict OR json_extract(c.json, '$.taskOverride') IS NOT NULL))
+                """)
         }
         if let search = query.search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
             let escaped = search

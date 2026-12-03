@@ -289,7 +289,7 @@ public struct DecisionEntry: Codable, Sendable, Hashable, Identifiable {
 
     /// A decisão foi contrariada pelo usuário ("Estava certo" não conta).
     public var isCorrected: Bool {
-        correction.map { $0.expected != decision.verdict } ?? false
+        correction.map { $0.contradicts(decision) } ?? false
     }
 
     public init(decision: Decision, message: IncomingMessage? = nil, correction: Correction? = nil, urgency: Urgency? = nil) {
@@ -308,12 +308,18 @@ public struct DecisionDetail: Codable, Sendable, Hashable {
     public let outputs: [OrbitEvent]
     /// As regras de `decision.rulesApplied` que ainda existem no manifesto.
     public let rules: [Rule]
+    /// Que correção cabe a esta decisão.
+    public let mode: CorrectionMode
 
-    public init(entry: DecisionEntry, context: [IncomingMessage] = [], outputs: [OrbitEvent] = [], rules: [Rule] = []) {
+    public init(
+        entry: DecisionEntry, context: [IncomingMessage] = [], outputs: [OrbitEvent] = [], rules: [Rule] = [],
+        mode: CorrectionMode = .verdict
+    ) {
         self.entry = entry
         self.context = context
         self.outputs = outputs
         self.rules = rules
+        self.mode = mode
     }
 }
 

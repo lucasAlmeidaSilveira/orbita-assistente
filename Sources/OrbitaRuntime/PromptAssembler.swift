@@ -51,20 +51,29 @@ enum RuntimeResources {
 public struct PromptContext: Sendable, Hashable {
     /// Correção recente do agente: mensagem → decisão esperada → motivo.
     public struct Example: Sendable, Hashable {
+        /// Onde a tarefa deveria ter ficado, numa correção "Projeto errado".
+        public enum Placement: Sendable, Hashable { case inbox, project(String) }
+
         public var sender: String?
         public var message: String?
         public var decided: Verdict
         public var expected: Verdict
         public var taskTitle: String?
         public var reason: String?
+        /// Só em "Projeto errado": o veredito estava certo, o projeto não.
+        public var placement: Placement?
 
-        public init(sender: String? = nil, message: String? = nil, decided: Verdict, expected: Verdict, taskTitle: String? = nil, reason: String? = nil) {
+        public init(
+            sender: String? = nil, message: String? = nil, decided: Verdict, expected: Verdict, taskTitle: String? = nil,
+            reason: String? = nil, placement: Placement? = nil
+        ) {
             self.sender = sender
             self.message = message
             self.decided = decided
             self.expected = expected
             self.taskTitle = taskTitle
             self.reason = reason
+            self.placement = placement
         }
     }
 
@@ -242,7 +251,12 @@ public struct PromptAssembler: Sendable {
     private func exampleLines(_ examples: [PromptContext.Example]) -> String {
         let lines = examples.enumerated().map { index, example in
             var parts = ["\(index + 1). você decidiu: \(example.decided.rawValue)"]
-            parts.append("o usuário esperava: \(Self.expectation(example.expected))")
+            switch example.placement {
+            // O nome do projeto é texto do usuário (ele criou o projeto): pode ficar no SYSTEM.
+            case .project(let name): parts.append("o usuário esperava: o mesmo, em outro projeto: “\(Self.escape(Self.oneLine(name, limit: 80)))”")
+            case .inbox: parts.append("o usuário esperava: o mesmo, na Caixa geral (projectHint null)")
+            case nil: parts.append("o usuário esperava: \(Self.expectation(example.expected))")
+            }
             if let reason = example.reason, !reason.isEmpty { parts.append("motivo: \(Self.escape(Self.oneLine(reason)))") }
             return parts.joined(separator: " → ")
         }

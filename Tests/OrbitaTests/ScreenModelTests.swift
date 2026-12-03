@@ -550,7 +550,7 @@ struct DecisionLogModelTests {
     func correctsWithRule() async throws {
         let (model, client) = await loaded()
         let entry = try await mention(model)
-        #expect(model.choices(for: entry.decision) == [.task, .confirm, .right])
+        #expect(model.choices(for: DecisionDetail(entry: entry)) == [.task, .confirm, .right])
         #expect(!model.canApply)
 
         model.choice = .task
@@ -631,7 +631,7 @@ struct DecisionLogModelTests {
         let entry = try #require(model.entries.first { $0.decision.verdict == .task })
         model.selection = entry.id
         await eventually { model.detail?.entry.id == entry.id }
-        #expect(model.choices(for: entry.decision) == [.ignore, .confirm, .right])
+        #expect(model.choices(for: DecisionDetail(entry: entry)) == [.ignore, .confirm, .right])
 
         model.choice = .ignore
         await eventually {
@@ -645,6 +645,113 @@ struct DecisionLogModelTests {
         #expect(model.proposal?.rule.kind == .ignore)
         await model.applyCorrection()
         #expect(await manifest(proxima, in: client)?.rules.last?.text == "Recado de staging não é pedido")
+    }
+
+    /// Seleciona uma decisão do Kepler da demonstração `organizing` e espera o detalhe.
+    private func keplerDecision(_ model: DecisionLogModel, _ verdict: Verdict) async throws -> DecisionDetail {
+        let entry = try #require(model.entries.first { $0.decision.agent == AgentID("kepler") && $0.decision.verdict == verdict && $0.correction == nil })
+        model.selection = entry.id
+        await eventually { model.detail?.entry.id == entry.id }
+        return try #require(model.detail)
+    }
+
+    @Test("Decisão do Kepler que pôs a tarefa num projeto: só “Projeto errado” e “Estava certo”, e a tarefa muda ao aplicar")
+    func wrongProject() async throws {
+        let (model, client) = await loaded(.organizing)
+        let detail = try await keplerDecision(model, .reclassified)
+        #expect(detail.mode == .project)
+        #expect(model.choices(for: detail) == [.project, .right])
+        #expect(model.confirmOnlyHint(for: detail) == nil)
+
+        model.choice = .project
+        #expect(!model.needsTask)
+        #expect(model.destinationTitle == "Escolher o projeto…")
+        // Sem o projeto certo não há o que aplicar nem regra a propor.
+        #expect(!model.canApply)
+        #expect(model.proposalState == .none)
+
+        model.destination = .project("Site novo")
+        #expect(model.destinationTitle == "Site novo")
+        #expect(model.canApply)
+        model.reason = "Orçamento de site é do Site novo"
+        await eventually { model.proposalState == .ready }
+        #expect(model.proposal?.rule.kind == .condition)
+        #expect(model.proposal?.similar.isEmpty == true)
+        await model.applyCorrection()
+        #expect(model.notice == nil)
+        #expect(model.choice == nil && model.destination == nil)
+
+        let corrected = try #require(model.entries.first { $0.id == detail.entry.id })
+        #expect(corrected.isCorrected)
+        // O veredito esperado é o mesmo: o que a correção leva é o projeto.
+        #expect(corrected.correction?.expected == .reclassified)
+        #expect(corrected.correction?.taskOverride?.projectHint == "Site novo")
+        #expect(corrected.correction?.taskOverride?.title == "Enviar orçamento revisado")
+        #expect(corrected.correction?.reprocessSimilar == false)
+        #expect(await manifest(AgentID("kepler"), in: client)?.rules.last?.text == "Orçamento de site é do Site novo")
+
+        guard case .tasks(let tasks) = await client.send(.tasks(TaskQuery())) else { Issue.record("sem tarefas"); return }
+        guard case .projects(let projects) = await client.send(.projects) else { Issue.record("sem projetos"); return }
+        let site = try #require(projects.first { $0.name == "Site novo" })
+        #expect(tasks.filter { $0.title == "Enviar orçamento revisado" }.map(\.project) == [site.id])
+        #expect(DecisionLogDetailText.summary(of: try #require(corrected.correction), decision: corrected.decision, mode: .project)
+            == "Você corrigiu: o projeto certo era “Site novo”.")
+    }
+
+    @Test("Projeto errado para a Caixa geral leva o projeto vazio")
+    func wrongProjectToInbox() async throws {
+        let (model, client) = await loaded(.organizing)
+        let detail = try await keplerDecision(model, .reclassified)
+        model.choice = .project
+        model.destination = .inbox
+        #expect(model.destinationTitle == "Caixa geral")
+        model.makesRule = false
+        await model.applyCorrection()
+
+        let corrected = try #require(model.entries.first { $0.id == detail.entry.id })
+        #expect(corrected.isCorrected)
+        #expect(corrected.correction?.taskOverride != nil)
+        #expect(corrected.correction?.taskOverride?.projectHint == nil)
+        guard case .tasks(let tasks) = await client.send(.tasks(TaskQuery())) else { Issue.record("sem tarefas"); return }
+        #expect(tasks.first { $0.title == "Enviar orçamento revisado" }?.project == nil)
+        #expect(DecisionLogDetailText.summary(of: try #require(corrected.correction), decision: corrected.decision, mode: .project)
+            == "Você corrigiu: o lugar certo era a Caixa geral.")
+    }
+
+    @Test("Decisão do Kepler que descartou a tarefa: só “Não era duplicata” e “Estava certo”")
+    func notADuplicate() async throws {
+        let (model, _) = await loaded(.organizing)
+        let detail = try await keplerDecision(model, .ignored)
+        #expect(detail.mode == .duplicate)
+        #expect(model.choices(for: detail) == [.notDuplicate, .right])
+
+        model.choice = .notDuplicate
+        #expect(!model.needsTask)
+        #expect(model.canApply)
+        model.makesRule = false
+        await model.applyCorrection()
+
+        let corrected = try #require(model.entries.first { $0.id == detail.entry.id })
+        #expect(corrected.isCorrected)
+        #expect(corrected.correction?.expected == .task)
+        #expect(DecisionLogDetailText.summary(of: try #require(corrected.correction), decision: corrected.decision, mode: .duplicate)
+            == "Você corrigiu: não era duplicata.")
+    }
+
+    @Test("Pedido de mover tarefas do Kepler só aceita “Estava certo”, e a tela diz por quê")
+    func onlyConfirms() async throws {
+        let (model, _) = await loaded(.organizing)
+        let detail = try await keplerDecision(model, .needsApproval)
+        #expect(detail.mode == .confirmOnly)
+        #expect(model.choices(for: detail) == [.right])
+        #expect(model.confirmOnlyHint(for: detail) == "Mover ou mesclar tarefas se decide em “Aguardando você”.")
+
+        model.choice = .right
+        #expect(model.canApply)
+        await model.applyCorrection()
+        let confirmed = try #require(model.entries.first { $0.id == detail.entry.id })
+        #expect(confirmed.correction?.expected == .needsApproval)
+        #expect(!confirmed.isCorrected)
     }
 
     @Test("Trocar de decisão ou cancelar limpa o formulário")
@@ -764,6 +871,15 @@ struct Phase2PresentationTests {
         #expect(Rule(kind: .condition, text: "RAM passa de 85%").sentence == "Pedir confirmação quando RAM passa de 85%")
         #expect(Sensitivity.balanced.hint == "Na dúvida, pergunta antes de criar.")
         #expect(Verdict.ignored.headline(planet: "Proxima") == "Proxima ignorou uma mensagem")
+        // Quem organiza tarefas decide sobre uma tarefa: o título do detalhe diz isso.
+        let discarded = Decision(
+            agent: AgentID("kepler"), input: UUID(), correlationID: UUID(), verdict: .ignored, confidence: .high, summary: "Duplicada",
+            steps: [], rulesApplied: [], usage: Usage(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), inputTokens: 0, outputTokens: 0, latencyMs: 0),
+            outputs: [], createdAt: Date()
+        )
+        #expect(DecisionLogDetailText.headline(of: discarded, planet: "Kepler", mode: .duplicate) == "Kepler descartou uma tarefa repetida")
+        #expect(DecisionLogDetailText.headline(of: discarded, planet: "Kepler", mode: .confirmOnly) == "Kepler ignorou uma tarefa")
+        #expect(DecisionLogDetailText.headline(of: discarded, planet: "Proxima", mode: .verdict) == "Proxima ignorou uma mensagem")
         #expect(QRCodeView.render("2@abc,def") != nil)
     }
 }

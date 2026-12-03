@@ -85,9 +85,11 @@ public struct Usage: Codable, Sendable, Hashable {
 public struct Correction: Codable, Sendable, Identifiable, Hashable {
     public let id: UUID
     public let decision: Decision.ID
-    /// `.task`, `.ignored` ou `.needsApproval` ("pedir minha confirmação").
+    /// `.task`, `.ignored` ou `.needsApproval` ("pedir minha confirmação"). Igual ao veredito da
+    /// decisão: "Estava certo", ou "Projeto errado" quando vem com `taskOverride`.
     public let expected: Verdict
-    /// Título, projeto e prazo corrigidos.
+    /// Título, projeto e prazo corrigidos. Em "Projeto errado" (decisão de quem organiza tarefas),
+    /// a tarefa com o projeto certo em `projectHint` (`nil` = Caixa geral).
     public let taskOverride: TaskDraft?
     public let reason: String?
     public let createdRule: Rule.ID?
@@ -108,6 +110,30 @@ public struct Correction: Codable, Sendable, Identifiable, Hashable {
         self.reprocessSimilar = reprocessSimilar
         self.createdAt = createdAt
     }
+
+    /// A correção contraria a decisão: pede outro veredito, ou o mesmo veredito em outro projeto.
+    /// "Estava certo" (mesmo veredito, sem tarefa corrigida) não contraria.
+    public func contradicts(_ decision: Decision) -> Bool {
+        expected != decision.verdict || taskOverride != nil
+    }
+
+    /// "Projeto errado": o veredito estava certo, o projeto não.
+    public func movesProject(of decision: Decision) -> Bool {
+        expected == decision.verdict && taskOverride != nil
+    }
+}
+
+/// Que correção cabe a uma decisão. Quem diz é o Helper, e é ele que confere ao aplicar.
+public enum CorrectionMode: String, Codable, Sendable {
+    /// Virar tarefa, ignorar, pedir confirmação ou "Estava certo": decisões sobre mensagem.
+    case verdict
+    /// "Projeto errado" ou "Estava certo": quem organiza tarefas pôs a tarefa num projeto.
+    case project
+    /// "Não era duplicata" ou "Estava certo": quem organiza tarefas descartou a tarefa como repetida.
+    case duplicate
+    /// Só "Estava certo": o prompt se refaz pelo "Gerar de novo" da tarefa, e mover ou mesclar
+    /// tarefas se decide em "Aguardando você".
+    case confirmOnly
 }
 
 /// Item da fila "Aguardando você".

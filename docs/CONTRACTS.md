@@ -426,12 +426,23 @@ struct Usage: Codable, Sendable, Hashable {
 struct Correction: Codable, Sendable, Identifiable {
     let id: UUID
     let decision: Decision.ID
-    let expected: Verdict               // .task, .ignored ou .needsApproval ("pedir minha confirmação")
-    let taskOverride: TaskDraft?        // título, projeto e prazo corrigidos
+    let expected: Verdict               // .task, .ignored ou .needsApproval ("pedir minha confirmação"); igual ao veredito: "Estava certo", ou "Projeto errado" quando vem com taskOverride
+    let taskOverride: TaskDraft?        // título, projeto e prazo corrigidos; em "Projeto errado", a tarefa com o projeto certo em projectHint (nil = Caixa geral)
     let reason: String?
     let createdRule: Rule.ID?
     let reprocessSimilar: Bool
     let createdAt: Date
+
+    func contradicts(_ decision: Decision) -> Bool      // expected != veredito, ou taskOverride preenchido
+    func movesProject(of decision: Decision) -> Bool    // expected == veredito e taskOverride preenchido: "Projeto errado"
+}
+
+// Que correção cabe a uma decisão (fase 6). O Helper calcula para o detalhe e confere de novo em `correct`.
+enum CorrectionMode: String, Codable, Sendable {
+    case verdict       // decisão sobre mensagem: virar tarefa, ignorar, pedir confirmação, "Estava certo"
+    case project       // quem organiza tarefas pôs a tarefa recebida num projeto: "Projeto errado" ou "Estava certo"
+    case duplicate     // quem organiza tarefas descartou a tarefa recebida: "Não era duplicata" ou "Estava certo"
+    case confirmOnly   // só "Estava certo"
 }
 
 struct ApprovalRequest: Codable, Sendable, Identifiable {
@@ -752,7 +763,7 @@ struct UsageReport: Codable, Sendable, Hashable {
 enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded }
 struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var maxConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
 struct DecisionEntry: Codable, Sendable { let decision: Decision; let message: IncomingMessage?; let correction: Correction?; let urgency: Urgency? }   // message é nil quando a retenção já apagou o texto; urgency vem do alerta ou da tarefa da decisão
-struct DecisionDetail: Codable, Sendable { let entry: DecisionEntry; let context: [IncomingMessage]; let outputs: [OrbitEvent]; let rules: [Rule] }
+struct DecisionDetail: Codable, Sendable { let entry: DecisionEntry; let context: [IncomingMessage]; let outputs: [OrbitEvent]; let rules: [Rule]; let mode: CorrectionMode }
 struct RuleProposal: Codable, Sendable { let rule: Rule; let similar: [Decision.ID] }
 struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio só fica true com o reconhecimento local pronto
 struct TranscriptionStatus: Codable, Sendable {
@@ -794,7 +805,15 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 
 **Quem pode conectar.** O Helper só aceita a conexão do executável `Contents/MacOS/Orbita` do mesmo pacote `.app` (checado pelo caminho do processo). Com assinatura ad hoc não há identidade de equipe para exigir; com Developer ID, trocar por `setCodeSigningRequirement`.
 
-**Log e correção.** `decisions` devolve só as decisões; `decisionLog` devolve cada uma com a mensagem de origem e a correção mais recente. A busca olha o resumo da decisão e o texto, o remetente e a conversa da mensagem. `onlyCorrected` conta só correções que contrariam o veredito: "Estava certo" grava uma `Correction` com `expected` igual ao veredito e serve de exemplo positivo. `correct` nunca altera a decisão: grava a `Correction`, aplica o efeito (cria a tarefa, apaga a tarefa ainda aberta ou abre um pedido em "Aguardando você") e, com `reprocessSimilar`, gera decisões novas para as parecidas de hoje.
+**Log e correção.** `decisions` devolve só as decisões; `decisionLog` devolve cada uma com a mensagem de origem e a correção mais recente. A busca olha o resumo da decisão e o texto, o remetente e a conversa da mensagem. `onlyCorrected` e `DecisionEntry.isCorrected` contam só correções que contrariam a decisão (`Correction.contradicts`): "Estava certo" grava uma `Correction` com `expected` igual ao veredito, sem `taskOverride`, e serve de exemplo positivo. Uma decisão já contrariada não é corrigida de novo. `correct` nunca altera a decisão: grava a `Correction`, aplica o efeito (cria a tarefa, apaga a tarefa ainda aberta ou abre um pedido em "Aguardando você") e, com `reprocessSimilar`, gera decisões novas para as parecidas de hoje.
+
+**Correção de quem organiza tarefas (fase 6).** O modo vem de `DecisionDetail.mode`, e `correct` e `proposeRule` recusam o que não cabe nele. A entrada da decisão é uma mensagem: `verdict`, o parágrafo acima. A entrada é uma tarefa:
+
+- `project`: o agente organiza tarefas (gatilho `.event(.task)` e saída `task`), o veredito é `task` ou `reclassified` e nenhuma saída tem `replaces`. "Projeto errado" manda `expected` igual ao veredito e `taskOverride.projectHint` com o projeto certo (`nil` = Caixa geral). A tarefa da decisão (a de id `decision.input`) muda de projeto na hora e sai um `taskChanged`; os pedidos pendentes dessa decisão são rejeitados. É recusado se a tarefa não existe mais, se o projeto não existe ou se ela já está nele. O Helper grava em `taskOverride` a tarefa como ela está, com o nome do projeto como está cadastrado.
+- `duplicate`: o agente organiza tarefas, o veredito é `ignored` e a decisão passou pelo modelo. "Não era duplicata" manda `expected: .task`. A tarefa apagada volta como o evento de entrada a criou (mesmo id, origem tirada da mensagem da correlação) e sai um `taskChanged`; o evento não é publicado de novo, então ela não passa outra vez pelo organizador. Se a tarefa ainda existe (duplicata com confiança baixa, seção 4), só a correção é gravada. O Helper grava em `taskOverride` o rascunho do evento de entrada.
+- `confirmOnly`: todo o resto com tarefa na entrada (quem escreve prompt, pedido de mover ou mesclar com `replaces`, decisão tomada em código, falha, agente que não existe mais). Mudança é recusada com uma mensagem que aponta para o "Gerar de novo" da tarefa e para "Aguardando você".
+
+Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimilar` é ignorado e `proposeRule` devolve `similar` vazio e uma regra `condition`, pedida ao modelo do agente como na correção de veredito (sem resposta, o motivo do usuário vira a regra). As duas correções entram nos exemplos do prompt do agente (`docs/AGENTS.md`).
 
 **Prompt da tarefa.** `answerGap`, `regeneratePrompt`, `openInClaudeCode` e `restorePrompt` respondem `.ok` (ou `.failure` com o motivo) e o resultado chega por `taskChanged`.
 

@@ -284,16 +284,24 @@ actor DemoRuntimeClient: RuntimeClient {
             guard let detail = log.first(where: { $0.entry.id == id }) else {
                 return .failure(message: "Essa decisão não existe.")
             }
-            return .decisionDetail(detail)
+            return .decisionDetail(DecisionDetail(
+                entry: detail.entry, context: detail.context, outputs: detail.outputs, rules: detail.rules,
+                mode: mode(of: detail.entry.decision)
+            ))
 
         case .proposeRule(let correction):
             guard let index = log.firstIndex(where: { $0.entry.id == correction.decision }) else {
                 return .failure(message: "Essa decisão não existe.")
             }
-            guard let text = correction.reason ?? proposal else {
+            let decision = log[index].entry.decision
+            let mode = mode(of: decision)
+            // A proposta pronta da demonstração fala de mensagens: só serve à correção de veredito.
+            guard mode != .confirmOnly, let text = correction.reason ?? (mode == .verdict ? proposal : nil) else {
                 return .failure(message: "Não deu para propor uma regra agora. Escreva o motivo da correção para ele virar a regra.")
             }
-            let decision = log[index].entry.decision
+            guard mode == .verdict else {
+                return .ruleProposal(RuleProposal(rule: Rule(kind: .condition, text: text, origin: .correction(decision.id)), similar: []))
+            }
             let similar = log.map(\.entry).filter {
                 $0.id != decision.id && $0.decision.agent == decision.agent && $0.decision.verdict == decision.verdict
                     && !$0.isCorrected && $0.message?.chat == log[index].entry.message?.chat
@@ -308,7 +316,8 @@ actor DemoRuntimeClient: RuntimeClient {
                 return .failure(message: "Essa decisão não existe.")
             }
             let old = log[index]
-            if (correction.expected == .task || correction.expected == .needsApproval), correction.taskOverride?.title.isEmpty ?? true {
+            let mode = mode(of: old.entry.decision)
+            if mode == .verdict, (correction.expected == .task || correction.expected == .needsApproval), correction.taskOverride?.title.isEmpty ?? true {
                 return .failure(message: "Diga o título da tarefa.")
             }
             let stored = Correction(
@@ -324,7 +333,13 @@ actor DemoRuntimeClient: RuntimeClient {
                 agents[agent].rules.append(rule)
                 broadcast()
             }
-            if correction.expected == .task, let draft = correction.taskOverride {
+            if mode == .project, let draft = correction.taskOverride,
+               let moved = tasks.firstIndex(where: { $0.correlationID == old.entry.decision.correlationID }) {
+                // "Projeto errado": a tarefa da decisão muda de projeto, sem criar outra.
+                tasks[moved].project = projects.first { $0.name.foldedForMatching == draft.projectHint?.foldedForMatching }?.id
+                send(.taskChanged(tasks[moved]))
+            }
+            if mode == .verdict, correction.expected == .task, let draft = correction.taskOverride {
                 let task = TaskItem(
                     title: draft.title,
                     project: projects.first { $0.name.foldedForMatching == draft.projectHint?.foldedForMatching }?.id,
@@ -471,6 +486,17 @@ actor DemoRuntimeClient: RuntimeClient {
 
     private func send(_ update: RuntimeUpdate) {
         subscribers.values.forEach { $0.yield(update) }
+    }
+
+    /// Que correção cabe, como o Helper decide: pelo que o agente faz e pelo veredito.
+    private func mode(of decision: Decision) -> CorrectionMode {
+        guard let agent = agents.first(where: { $0.id == decision.agent }), case .event(.task) = agent.trigger else { return .verdict }
+        guard agent.outputs.contains(.task) else { return .confirmOnly }
+        switch decision.verdict {
+        case .task, .reclassified: return .project
+        case .ignored: return .duplicate
+        default: return .confirmOnly
+        }
     }
 
     private var snapshot: SystemSnapshot {
@@ -891,7 +917,9 @@ struct DemoSystem: Sendable {
                     entry: DecisionEntry(
                         decision: bannerDecision,
                         correction: Correction(
-                            decision: bannerDecision.id, expected: .task, reason: "Banner é sempre da Loja.",
+                            decision: bannerDecision.id, expected: .reclassified,
+                            taskOverride: TaskDraft(title: "Trocar foto do banner", projectHint: "Loja"),
+                            reason: "Banner é sempre da Loja.",
                             createdRule: UUID(), createdAt: day.addingTimeInterval(at(18, 30) - 86_400)
                         )
                     )
@@ -929,6 +957,48 @@ struct DemoSystem: Sendable {
 
     /// O Fluxo de `Fluxo.dc.html`: a carga de demonstração (sem o Janssen) mais o Draugr, que
     /// escuta o WhatsApp e leva as urgências ao Kepler. É o que abre com `--screen=fluxo`.
+    /// O sistema do design com duas decisões do Kepler ainda sem correção no topo do log: uma
+    /// tarefa posta num projeto ("Projeto errado") e uma descartada como repetida ("Não era
+    /// duplicata"). É o que abre com `--demo=organiza`.
+    static let organizing: DemoSystem = {
+        var sample = DemoSystem.design
+        let kepler = AgentID("kepler")
+        guard let task = sample.tasks.first(where: { $0.title == "Enviar orçamento revisado" }),
+              let latest = sample.log.first?.entry.decision.createdAt else { return sample }
+        func decision(_ verdict: Verdict, _ summary: String, steps: [ReasoningStep], correlation: UUID, minutes: Double) -> Decision {
+            Decision(
+                agent: kepler, input: UUID(), correlationID: correlation, verdict: verdict, confidence: .medium,
+                summary: summary, steps: steps, rulesApplied: [],
+                usage: Usage(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), inputTokens: 912, outputTokens: 58, latencyMs: 1_400),
+                outputs: [], createdAt: latest.addingTimeInterval(minutes * 60)
+            )
+        }
+        let placed = decision(
+            .reclassified, "Tarefa “Enviar orçamento revisado”: Caixa geral → Loja",
+            steps: [
+                ReasoningStep(kind: .ok, text: "Ana está nas pessoas do projeto Loja."),
+                ReasoningStep(kind: .info, text: "Nenhum sinal de outro projeto no pedido."),
+            ],
+            correlation: task.correlationID, minutes: 4
+        )
+        let dropped = decision(
+            .ignored, "Duplicada de “Revisar layout no staging” (Site novo)",
+            steps: [
+                ReasoningStep(kind: .ok, text: "Mesmo remetente e mesmo assunto de uma tarefa aberta."),
+                ReasoningStep(kind: .warning, text: "O pedido novo fala do layout da página de produto."),
+            ],
+            correlation: UUID(), minutes: 2
+        )
+        sample.log.insert(contentsOf: [
+            DecisionDetail(
+                entry: DecisionEntry(decision: placed),
+                outputs: [OrbitEvent(emitter: .agent(kepler), payload: .task(TaskDraft(title: task.title, projectHint: "Loja")))]
+            ),
+            DecisionDetail(entry: DecisionEntry(decision: dropped)),
+        ], at: 0)
+        return sample
+    }()
+
     /// O sistema do design com Projetos cheio (10 planetas): no Órbitas, a linha de estado fica
     /// curta onde o texto inteiro cruzaria.
     static let crowded: DemoSystem = {

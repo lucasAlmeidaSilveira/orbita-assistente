@@ -156,9 +156,11 @@ public struct ChoiceChip: View {
             .foregroundStyle(isSelected ? Tokens.Colors.textPrimary : Tokens.Colors.textTertiary)
             .padding(.horizontal, Tokens.Space.s12)
             .frame(height: height)
-            .background(isSelected ? Tokens.Colors.accent.opacity(Tokens.Opacity.selectedFill) : .clear, in: Capsule())
-            .overlay(Capsule().strokeBorder(isSelected ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-            .contentShape(Capsule())
+            // Cápsula circular: com 30 pt de altura, a contínua (o padrão) desenha a borda com uma
+            // sobra vertical em cada ponta.
+            .background(isSelected ? Tokens.Colors.accent.opacity(Tokens.Opacity.selectedFill) : .clear, in: Capsule(style: .circular))
+            .overlay(Capsule(style: .circular).strokeBorder(isSelected ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+            .contentShape(Capsule(style: .circular))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

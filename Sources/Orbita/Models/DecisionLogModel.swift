@@ -12,6 +12,8 @@ final class DecisionLogModel {
     /// O que deveria ter acontecido.
     enum Choice: Hashable {
         case task, ignore, confirm, right
+        /// Só em decisão de quem organiza tarefas: o projeto estava errado, ou a tarefa não era repetida.
+        case project, notDuplicate
 
         var title: String {
             switch self {
@@ -19,18 +21,24 @@ final class DecisionLogModel {
             case .ignore: "Ignorar"
             case .confirm: "Pedir minha confirmação"
             case .right: "Estava certo"
+            case .project: "Projeto errado"
+            case .notDuplicate: "Não era duplicata"
             }
         }
 
         func verdict(for decision: Decision) -> Verdict {
             switch self {
-            case .task: .task
+            case .task, .notDuplicate: .task
             case .ignore: .ignored
             case .confirm: .needsApproval
-            case .right: decision.verdict
+            // "Projeto errado" mantém o veredito: o que muda é o projeto, em `taskOverride`.
+            case .right, .project: decision.verdict
             }
         }
     }
+
+    /// O projeto certo, em "Projeto errado".
+    enum Destination: Hashable { case inbox, project(String) }
 
     enum Due: Hashable { case none, today, tomorrow }
 
@@ -69,6 +77,8 @@ final class DecisionLogModel {
     var choice: Choice? { didSet { if choice != oldValue { choiceChanged() } } }
     var taskTitle = ""
     var projectName: String?
+    /// Em "Projeto errado": para onde a tarefa vai. `nil` até você escolher.
+    var destination: Destination? { didSet { if destination != oldValue { schedulePropose(after: .zero) } } }
     var due = Due.none
     var reason = "" { didSet { if reason != oldValue { schedulePropose(after: .seconds(1)) } } }
     var ruleText = ""
@@ -214,11 +224,30 @@ final class DecisionLogModel {
 
     // MARK: Correção
 
-    /// As opções que fazem sentido para esta decisão: o que ela já fez não é oferecido.
-    func choices(for decision: Decision) -> [Choice] {
-        var options: [Choice] = [.task, .ignore, .confirm].filter { $0.verdict(for: decision) != decision.verdict }
+    /// As opções que fazem sentido para esta decisão: o que ela já fez não é oferecido, e quem
+    /// diz que tipo de correção cabe é o Helper (`DecisionDetail.mode`).
+    func choices(for detail: DecisionDetail) -> [Choice] {
+        let decision = detail.entry.decision
+        var options: [Choice]
+        switch detail.mode {
+        case .verdict: options = [.task, .ignore, .confirm].filter { $0.verdict(for: decision) != decision.verdict }
+        case .project: options = [.project]
+        case .duplicate: options = [.notDuplicate]
+        case .confirmOnly: options = []
+        }
         if decision.verdict != .failed { options.append(.right) }
         return options
+    }
+
+    /// Por que só dá para confirmar, quando é o caso.
+    func confirmOnlyHint(for detail: DecisionDetail) -> String? {
+        guard detail.mode == .confirmOnly else { return nil }
+        switch detail.entry.decision.verdict {
+        case .failed: return "Uma falha não tem o que corrigir aqui: a tarefa ficou como estava."
+        case .promptGenerated: return "Para refazer o prompt, use “Gerar de novo” na tarefa."
+        case .needsApproval, .task, .reclassified: return "Mover ou mesclar tarefas se decide em “Aguardando você”."
+        default: return "Esta decisão só aceita confirmação."
+        }
     }
 
     var needsTask: Bool { choice == .task || choice == .confirm }
@@ -228,7 +257,26 @@ final class DecisionLogModel {
         if choice == .task || choice == .confirm {
             return !taskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+        if choice == .project { return destination != nil }
         return true
+    }
+
+    /// "Escolher o projeto…", "Caixa geral" ou o nome do projeto.
+    var destinationTitle: String {
+        switch destination {
+        case nil: "Escolher o projeto…"
+        case .inbox: "Caixa geral"
+        case .project(let name): name
+        }
+    }
+
+    /// O exemplo no campo do motivo muda com o que está sendo corrigido.
+    var reasonPrompt: String {
+        switch choice {
+        case .project: "Ex.: pedido sobre o site é do Site novo."
+        case .notDuplicate: "Ex.: são dois clientes diferentes."
+        default: "Ex.: quando me marcam com @, é comigo."
+        }
     }
 
     /// "Loja · hoje"
@@ -247,6 +295,7 @@ final class DecisionLogModel {
         choice = nil
         taskTitle = ""
         projectName = nil
+        destination = nil
         due = .none
         reason = ""
         ruleText = ""
@@ -293,6 +342,16 @@ final class DecisionLogModel {
                 sourceMessageIDs: detail.entry.message.map { [$0.id] } ?? []
             )
         }
+        if choice == .project, let destination {
+            // O título é o da tarefa que o organizador recebeu; o Helper confere e grava o de agora.
+            var title = ""
+            for output in detail.outputs {
+                if case .task(let draft) = output.payload { title = draft.title; break }
+            }
+            var name: String?
+            if case .project(let chosen) = destination { name = chosen }
+            override = TaskDraft(title: title, projectHint: name)
+        }
         let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         return Correction(
             decision: detail.entry.id, expected: choice.verdict(for: detail.entry.decision), taskOverride: override,
@@ -302,7 +361,8 @@ final class DecisionLogModel {
 
     private func schedulePropose(after delay: Duration) {
         proposeTask?.cancel()
-        guard let detail, let choice, choice != .right else {
+        // Em "Projeto errado" a regra só é proposta depois de o projeto certo ser escolhido.
+        guard let detail, let choice, choice != .right, choice != .project || destination != nil else {
             proposal = nil
             proposalState = .none
             return

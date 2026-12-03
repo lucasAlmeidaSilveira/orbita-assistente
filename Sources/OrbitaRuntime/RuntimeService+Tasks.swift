@@ -157,23 +157,45 @@ extension RuntimeService {
             task.project = isOrganizer ? project : (project ?? task.project)
             task.origin.agents.append(agent)
         } else {
-            let origin = try await database.messages.origin(of: event.correlationID)
-            task = TaskItem(
-                id: event.id, title: draft.title, project: project,
-                origin: TaskOrigin(
-                    agents: agent.map { [$0] } ?? [],
-                    messageIDs: draft.sourceMessageIDs.isEmpty ? (origin.map { [$0.id] } ?? []) : draft.sourceMessageIDs,
-                    quote: origin.map { String($0.text.prefix(Self.quoteLimit)) },
-                    senderName: origin?.senderName
-                ),
-                correlationID: event.correlationID, createdAt: now()
-            )
+            task = try await newTask(for: draft, from: event, by: agent, project: project)
         }
         task.due = draft.due
         task.urgency = draft.urgency
         task.needsCode = draft.needsCode
         try await database.tasks.upsert(task)
         return task
+    }
+
+    /// A tarefa como o evento a cria: com o id dele e a origem tirada da mensagem da correlação.
+    private func newTask(
+        for draft: TaskDraft, from event: OrbitEvent, by agent: AgentID?, project: Project.ID?
+    ) async throws -> TaskItem {
+        let origin = try await database.messages.origin(of: event.correlationID)
+        return TaskItem(
+            id: event.id, title: draft.title, project: project,
+            origin: TaskOrigin(
+                agents: agent.map { [$0] } ?? [],
+                messageIDs: draft.sourceMessageIDs.isEmpty ? (origin.map { [$0.id] } ?? []) : draft.sourceMessageIDs,
+                quote: origin.map { String($0.text.prefix(Self.quoteLimit)) },
+                senderName: origin?.senderName
+            ),
+            correlationID: event.correlationID, createdAt: now()
+        )
+    }
+
+    /// "Não era duplicata": a tarefa que o organizador apagou volta como o evento de entrada a
+    /// criou, com o mesmo id. O evento não é publicado de novo (voltaria ao organizador, que a
+    /// apagaria outra vez). Se a tarefa nunca saiu, nada muda.
+    func restoreTask(from input: OrbitEvent, draft: TaskDraft) async throws {
+        guard try await database.tasks.get(input.id) == nil else { return }
+        var agent: AgentID?
+        if case .agent(let id) = input.emitter { agent = id }
+        var task = try await newTask(for: draft, from: input, by: agent, project: try await project(named: draft.projectHint))
+        task.due = draft.due
+        task.urgency = draft.urgency
+        task.needsCode = draft.needsCode
+        try await database.tasks.upsert(task)
+        broadcast(.taskChanged(task))
     }
 
     /// A tarefa de onde este evento descende: o evento saiu de uma decisão cuja entrada foi o
@@ -280,10 +302,13 @@ extension RuntimeService {
         let origins = (try? await database.messages.origins(of: corrections.map(\.decision.correlationID))) ?? [:]
         let examples = corrections.map { item in
             let origin = origins[item.decision.correlationID]
+            // "Projeto errado": o veredito era o mesmo; o que o usuário corrigiu foi o projeto.
+            let placement: PromptContext.Example.Placement? = item.correction.movesProject(of: item.decision)
+                ? (item.correction.taskOverride?.projectHint).map { .project($0) } ?? .inbox : nil
             return PromptContext.Example(
                 sender: origin?.senderName, message: origin?.text,
                 decided: item.decision.verdict, expected: item.correction.expected,
-                taskTitle: item.correction.taskOverride?.title, reason: item.correction.reason
+                taskTitle: item.correction.taskOverride?.title, reason: item.correction.reason, placement: placement
             )
         }
         var previous = known ?? []

@@ -374,3 +374,305 @@ struct KeplerFlowTests {
         await harness.service.stop()
     }
 }
+
+private extension FlowHarness {
+    func detail(_ id: Decision.ID) async throws -> DecisionDetail {
+        guard case .decisionDetail(let detail) = await service.handle(.decisionDetail(id)) else {
+            throw ProviderError.invalidOutput("sem o detalhe da decisão")
+        }
+        return detail
+    }
+
+    /// A mensagem vira tarefa pelo Proxima e o Kepler decide sobre ela. Devolve a decisão do Kepler.
+    func organized(_ text: String? = nil, count: Int = 1) async throws -> Decision {
+        await service.publish(text.map { makeMessageEvent($0) } ?? makeMessageEvent())
+        try await waitForDecision(of: "kepler", count: count)
+        return try #require(try await decisions(of: "kepler").first)
+    }
+}
+
+@Suite("Corrigir o Kepler pelo log")
+struct OrganizerCorrectionTests {
+    private func wrongProject(_ decision: Decision, _ project: String?, reason: String? = nil) -> Correction {
+        Correction(decision: decision.id, expected: decision.verdict, taskOverride: TaskDraft(title: "", projectHint: project), reason: reason)
+    }
+
+    @Test("Projeto errado: a tarefa muda de projeto na hora, sem modelo, e a correção vira exemplo no prompt do Kepler")
+    func wrongProjectMovesTheTask() async throws {
+        let harness = try FlowHarness([
+            .json(Outputs.task()), .json(keplerReply(project: "Loja")),
+            .json(Outputs.task(title: "Revisar layout")), .json(keplerReply(title: "Revisar layout", project: "Site novo")),
+        ])
+        let loja = Project(name: "Loja"), site = Project(name: "Site novo")
+        await harness.addProject(loja)
+        await harness.addProject(site)
+        try await harness.startProximaKepler()
+        let decision = try await harness.organized()
+        try await eventually { try await harness.allTasks().first?.project == loja.id }
+        let task = try #require(try await harness.allTasks().first)
+
+        #expect(try await harness.detail(decision.id).mode == .project)
+        let updates = await harness.service.updates()
+        let calls = harness.provider.requests.count
+        let correction = wrongProject(decision, "site novo", reason: "É do site,\nnão da loja")
+        #expect(isOK(await harness.service.handle(.correct(correction, rule: nil))))
+
+        // A mesma tarefa, no projeto certo, e a tela é avisada.
+        let moved = try #require(try await harness.database.tasks.get(task.id))
+        #expect(moved.project == site.id)
+        #expect(try await harness.allTasks().count == 1)
+        let told = await firstUpdate(in: updates) { update -> TaskItem? in
+            if case .taskChanged(let changed) = update { return changed }
+            return nil
+        }
+        #expect(told?.project == site.id)
+        #expect(harness.provider.requests.count == calls)
+
+        // No log a decisão conta como corrigida, com o projeto certo guardado.
+        let entry = try await harness.detail(decision.id).entry
+        #expect(entry.isCorrected)
+        #expect(entry.correction?.expected == decision.verdict)
+        #expect(entry.correction?.taskOverride?.projectHint == "Site novo")
+        #expect(entry.correction?.taskOverride?.title == "Enviar orçamento revisado")
+        guard case .decisionLog(let corrected) = await harness.service.handle(.decisionLog(DecisionQuery(onlyCorrected: true))) else {
+            Issue.record("sem log"); return
+        }
+        #expect(corrected.map(\.id) == [decision.id])
+        #expect(failureMessage(await harness.service.handle(.correct(wrongProject(decision, "Loja"), rule: nil))) == "Essa decisão já foi corrigida.")
+
+        // A próxima decisão do Kepler leva o exemplo: o que o usuário escreveu no SYSTEM, o que veio de fora no USER.
+        _ = try await harness.organized("Dá para revisar o layout do site?", count: 2)
+        let request = try #require(harness.provider.requests.last)
+        #expect(request.system.contains("1. você decidiu: reclassified → o usuário esperava: o mesmo, em outro projeto: “Site novo” → motivo: É do site, não da loja"))
+        #expect(request.user.contains("\"tarefa_esperada\":\"Enviar orçamento revisado\""))
+        #expect(!request.system.contains("Enviar orçamento revisado"))
+        await harness.service.stop()
+    }
+
+    @Test("Projeto errado para a Caixa geral; projeto que não existe e o projeto em que a tarefa já está são recusados")
+    func wrongProjectEdges() async throws {
+        let harness = try FlowHarness([.json(Outputs.task()), .json(keplerReply(project: "Loja"))])
+        let loja = Project(name: "Loja")
+        await harness.addProject(loja)
+        try await harness.startProximaKepler()
+        let decision = try await harness.organized()
+        try await eventually { try await harness.allTasks().first?.project == loja.id }
+
+        #expect(failureMessage(await harness.service.handle(.correct(wrongProject(decision, "Fantasma"), rule: nil))) == "Esse projeto não existe mais. Escolha outro.")
+        #expect(failureMessage(await harness.service.handle(.correct(wrongProject(decision, "LOJA"), rule: nil))) == "A tarefa já está em “Loja”.")
+        // Outro veredito não é correção de quem organiza.
+        let asVerdict = Correction(decision: decision.id, expected: .ignored)
+        #expect(failureMessage(await harness.service.handle(.correct(asVerdict, rule: nil)))?.contains("Projeto errado") == true)
+        #expect(try await harness.database.corrections.count(from: .distantPast, to: .distantFuture) == 0)
+
+        #expect(isOK(await harness.service.handle(.correct(wrongProject(decision, nil), rule: nil))))
+        #expect(try await harness.allTasks().first?.project == nil)
+        let stored = try await harness.detail(decision.id).entry.correction
+        #expect(stored?.taskOverride?.projectHint == nil)
+        #expect(stored.map { $0.movesProject(of: decision) } == true)
+
+        // Na Caixa geral o exemplo diz isso, sem nome de projeto.
+        let context = await RuntimeService.promptContext(for: kepler(), event: makeMessageEvent(), database: harness.database)
+        #expect(context.examples.first?.placement == .inbox)
+        let system = testAssembler.system(for: kepler(), examples: context.examples)
+        #expect(system.contains("o usuário esperava: o mesmo, na Caixa geral (projectHint null)"))
+        await harness.service.stop()
+    }
+
+    @Test("Estava certo numa decisão do Kepler não mexe na tarefa nem conta como corrigida")
+    func confirming() async throws {
+        let harness = try FlowHarness([.json(Outputs.task()), .json(keplerReply(project: "Loja"))])
+        let loja = Project(name: "Loja")
+        await harness.addProject(loja)
+        try await harness.startProximaKepler()
+        let decision = try await harness.organized()
+        try await eventually { try await harness.allTasks().first?.project == loja.id }
+
+        #expect(isOK(await harness.service.handle(.correct(Correction(decision: decision.id, expected: decision.verdict), rule: nil))))
+        let entry = try await harness.detail(decision.id).entry
+        #expect(entry.correction != nil)
+        #expect(!entry.isCorrected)
+        #expect(try await harness.allTasks().first?.project == loja.id)
+        // Depois de confirmar ainda dá para corrigir.
+        #expect(isOK(await harness.service.handle(.correct(wrongProject(decision, nil), rule: nil))))
+        await harness.service.stop()
+    }
+
+    @Test("Não era duplicata: a tarefa apagada volta com o mesmo id e a origem, e não passa de novo pelo Kepler")
+    func notADuplicateRestoresTheTask() async throws {
+        let harness = try FlowHarness([
+            .json(Outputs.task()),
+            .json(keplerReply(verdict: "ignored", summary: "Duplicada de “Enviar orçamento” (Loja)", project: nil, noOutput: true)),
+        ])
+        let loja = Project(name: "Loja")
+        await harness.addProject(loja)
+        let earlier = TaskItem(title: "Enviar orçamento", project: loja.id, createdAt: testDate.addingTimeInterval(-60))
+        #expect(isOK(await harness.service.handle(.updateTask(earlier))))
+        try await harness.startProximaKepler()
+        let decision = try await harness.organized()
+        try await eventually { try await harness.allTasks().map(\.id) == [earlier.id] }
+
+        #expect(try await harness.detail(decision.id).mode == .duplicate)
+        // Outra correção não cabe aqui.
+        let wrong = Correction(decision: decision.id, expected: .needsApproval)
+        #expect(failureMessage(await harness.service.handle(.correct(wrong, rule: nil))) == "Para esta decisão a correção é “Não era duplicata”.")
+
+        let calls = harness.provider.requests.count
+        let correction = Correction(decision: decision.id, expected: .task, reason: "São dois orçamentos diferentes")
+        #expect(isOK(await harness.service.handle(.correct(correction, rule: nil))))
+
+        let back = try #require(try await harness.database.tasks.get(decision.input))
+        #expect(back.title == "Enviar orçamento revisado")
+        #expect(back.project == loja.id)
+        #expect(back.status == .open)
+        #expect(back.origin.agents == [AgentID("proxima")])
+        #expect(back.origin.senderName == "Ana")
+        #expect(back.origin.messageIDs == ["MSG1"])
+        #expect(back.correlationID == decision.correlationID)
+        #expect(try await harness.allTasks().count == 2)
+
+        // Não voltou ao Kepler (que a apagaria de novo) nem chamou modelo algum.
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(harness.provider.requests.count == calls)
+        #expect(try await harness.decisions(of: "kepler").count == 1)
+        #expect(try await harness.allTasks().count == 2)
+
+        let entry = try await harness.detail(decision.id).entry
+        #expect(entry.isCorrected)
+        #expect(entry.correction?.taskOverride?.title == "Enviar orçamento revisado")
+        let context = await RuntimeService.promptContext(for: kepler(), event: makeMessageEvent(), database: harness.database)
+        #expect(context.examples.first?.placement == nil)
+        let system = testAssembler.system(for: kepler(), examples: context.examples)
+        #expect(system.contains("1. você decidiu: ignored → o usuário esperava: task → motivo: São dois orçamentos diferentes"))
+        await harness.service.stop()
+    }
+
+    @Test("Não era duplicata com a tarefa ainda lá (confiança baixa) só grava a correção")
+    func notADuplicateWithTheTaskKept() async throws {
+        let harness = try FlowHarness([
+            .json(Outputs.task()),
+            .json(keplerReply(verdict: "ignored", confidence: "low", project: nil, noOutput: true)),
+        ])
+        try await harness.startProximaKepler()
+        let decision = try await harness.organized()
+        let before = try await harness.allTasks()
+        #expect(before.count == 1)
+
+        #expect(isOK(await harness.service.handle(.correct(Correction(decision: decision.id, expected: .task), rule: nil))))
+        #expect(try await harness.allTasks() == before)
+        #expect(try await harness.detail(decision.id).entry.isCorrected)
+        await harness.service.stop()
+    }
+
+    @Test("A correção do Kepler pode virar regra dele: uma condição, sem reprocessar parecidas")
+    func correctionBecomesARule() async throws {
+        let harness = try FlowHarness([
+            .json(Outputs.task()), .json(keplerReply(project: "Loja")),
+            .json(#"{ "kind": "condition", "text": "Pedidos sobre o layout do site ficam em Site novo" }"#),
+        ])
+        await harness.addProject(Project(name: "Loja"))
+        await harness.addProject(Project(name: "Site novo"))
+        try await harness.startProximaKepler()
+        let decision = try await harness.organized()
+        try await eventually { try await harness.allTasks().first?.project != nil }
+
+        let correction = wrongProject(decision, "Site novo", reason: "É do site")
+        guard case .ruleProposal(let proposal) = await harness.service.handle(.proposeRule(correction)) else {
+            Issue.record("sem proposta de regra"); return
+        }
+        #expect(proposal.rule.kind == .condition)
+        #expect(proposal.rule.text == "Pedidos sobre o layout do site ficam em Site novo")
+        #expect(proposal.similar.isEmpty)
+        let request = try #require(harness.provider.requests.last)
+        #expect(request.system.contains("Você escreve regras para Kepler"))
+        #expect(request.system.contains("O agente organiza tarefas"))
+        #expect(request.user.contains("o_usuario_esperava: a mesma tarefa, no projeto Site novo"))
+        #expect(request.user.contains("\"tarefa_esperada\":\"Enviar orçamento revisado\""))
+
+        #expect(isOK(await harness.service.handle(.correct(correction, rule: proposal.rule))))
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot) else { Issue.record("sem snapshot"); return }
+        let rule = try #require(snapshot.agents.first { $0.id == AgentID("kepler") }?.rules.last)
+        #expect(rule.text == "Pedidos sobre o layout do site ficam em Site novo")
+        #expect(rule.origin == .correction(decision.id))
+        #expect(try await harness.detail(decision.id).entry.correction?.createdRule == rule.id)
+
+        // Sem resposta do modelo, o motivo do usuário vira a regra, como condição.
+        let other = try FlowHarness([.json(Outputs.task()), .json(keplerReply(verdict: "ignored", project: nil, noOutput: true))])
+        try await other.startProximaKepler()
+        let ignored = try await other.organized()
+        let notDuplicate = Correction(decision: ignored.id, expected: .task, reason: "Clientes diferentes não são a mesma tarefa")
+        guard case .ruleProposal(let fallback) = await other.service.handle(.proposeRule(notDuplicate)) else {
+            Issue.record("sem proposta de regra"); return
+        }
+        #expect(fallback.rule.kind == .condition)
+        #expect(fallback.rule.text == "Clientes diferentes não são a mesma tarefa")
+        #expect(other.provider.requests.last?.user.contains("o_usuario_esperava: task (não era duplicata: a tarefa recebida deveria ter ficado)") == true)
+        await harness.service.stop()
+        await other.service.stop()
+    }
+
+    @Test("Decisão do Galileo, pedido de mover ou mesclar e ignorada pelo código só aceitam Estava certo")
+    func onlyConfirm() async throws {
+        let harness = try FlowHarness()
+        try await harness.service.start(seed: SeedData(manifests: [kepler(), galileoManifest()]))
+        let existing = TaskItem(title: "Trocar banner", createdAt: testDate)
+        func record(_ agent: String, _ verdict: Verdict, replaces: [UUID] = [], steps: [ReasoningStep] = []) async throws -> Decision {
+            let input = OrbitEvent(
+                emitter: .agent(AgentID("proxima")),
+                payload: .task(TaskDraft(title: "Trocar banner da home", needsCode: true)), createdAt: testDate
+            )
+            var outputs: [OrbitEvent] = []
+            if !replaces.isEmpty {
+                outputs = [OrbitEvent(
+                    emitter: .agent(AgentID(agent)), payload: .task(TaskDraft(title: "Trocar banner", projectHint: "Loja", replaces: replaces)),
+                    correlationID: input.correlationID, createdAt: testDate
+                )]
+            }
+            let decision = Decision(
+                agent: AgentID(agent), input: input.id, correlationID: input.correlationID, verdict: verdict, confidence: .high,
+                summary: "Decisão de teste", steps: steps, rulesApplied: [],
+                usage: Usage(model: sonnet, inputTokens: 0, outputTokens: 0, latencyMs: 0), outputs: outputs.map(\.id), createdAt: testDate
+            )
+            try await harness.database.events.append([input])
+            try await harness.database.decisions.record(decision, outputs: outputs)
+            return decision
+        }
+
+        let prompt = try await record("galileo", .promptGenerated)
+        let merge = try await record("kepler", .task, replaces: [existing.id])
+        let failed = try await record("kepler", .failed)
+        for decision in [prompt, merge, failed] {
+            #expect(try await harness.detail(decision.id).mode == .confirmOnly)
+            let change = Correction(decision: decision.id, expected: .ignored)
+            #expect(failureMessage(await harness.service.handle(.correct(change, rule: nil))) == RuntimeService.onlyConfirms)
+            #expect(failureMessage(await harness.service.handle(.proposeRule(change))) == RuntimeService.onlyConfirms)
+        }
+        #expect(isOK(await harness.service.handle(.correct(Correction(decision: prompt.id, expected: .promptGenerated), rule: nil))))
+        #expect(try await harness.detail(prompt.id).entry.isCorrected == false)
+        // "Projeto errado" não cabe a um pedido de mover ou mesclar.
+        let moveFix = Correction(decision: merge.id, expected: .task, taskOverride: TaskDraft(title: "", projectHint: nil))
+        #expect(failureMessage(await harness.service.handle(.correct(moveFix, rule: nil))) == RuntimeService.onlyConfirms)
+
+        // Decisão sobre mensagem continua com a correção de veredito.
+        let message = makeMessageEvent()
+        let onMessage = Decision(
+            agent: AgentID("proxima"), input: message.id, correlationID: message.correlationID, verdict: .ignored, confidence: .high,
+            summary: "Conversa casual", steps: [], rulesApplied: [],
+            usage: Usage(model: sonnet, inputTokens: 0, outputTokens: 0, latencyMs: 0), outputs: [], createdAt: testDate
+        )
+        try await harness.database.events.append([message])
+        try await harness.database.decisions.record(onMessage)
+        #expect(try await harness.detail(onMessage.id).mode == .verdict)
+
+        // Sem o evento de entrada guardado, decisão de quem recebe tarefas não ganha a correção de veredito.
+        let orphan = Decision(
+            agent: AgentID("kepler"), input: UUID(), correlationID: UUID(), verdict: .task, confidence: .high,
+            summary: "Tarefa organizada", steps: [], rulesApplied: [],
+            usage: Usage(model: sonnet, inputTokens: 0, outputTokens: 0, latencyMs: 0), outputs: [], createdAt: testDate
+        )
+        try await harness.database.decisions.record(orphan)
+        #expect(try await harness.detail(orphan.id).mode == .confirmOnly)
+        #expect(failureMessage(await harness.service.handle(.correct(Correction(decision: orphan.id, expected: .ignored), rule: nil))) == RuntimeService.onlyConfirms)
+        await harness.service.stop()
+    }
+}

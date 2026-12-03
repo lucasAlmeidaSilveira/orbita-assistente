@@ -235,6 +235,32 @@ extension Verdict {
     }
 }
 
+/// As frases do detalhe que dependem do tipo de correção.
+enum DecisionLogDetailText {
+    /// O título do detalhe. Quem organiza tarefas decide sobre uma tarefa, não sobre uma mensagem.
+    static func headline(of decision: Decision, planet: String, mode: CorrectionMode) -> String {
+        switch (mode, decision.verdict) {
+        case (.duplicate, _): "\(planet) descartou uma tarefa repetida"
+        case (.project, .task): "\(planet) organizou uma tarefa"
+        case (.confirmOnly, .ignored): "\(planet) ignorou uma tarefa"
+        default: decision.verdict.headline(planet: planet)
+        }
+    }
+
+    /// O que a correção disse, em uma frase.
+    static func summary(of correction: Correction, decision: Decision, mode: CorrectionMode) -> String {
+        if correction.movesProject(of: decision) {
+            guard let project = correction.taskOverride?.projectHint, !project.isEmpty else {
+                return "Você corrigiu: o lugar certo era a Caixa geral."
+            }
+            return "Você corrigiu: o projeto certo era “\(project)”."
+        }
+        guard correction.contradicts(decision) else { return "Você confirmou: estava certo." }
+        if mode == .duplicate { return "Você corrigiu: não era duplicata." }
+        return "Você corrigiu: deveria ter sido “\(correction.expected.title.lowercased())”."
+    }
+}
+
 private struct DecisionDetailView: View {
     @Bindable var model: DecisionLogModel
     let detail: DecisionDetail
@@ -248,7 +274,7 @@ private struct DecisionDetailView: View {
             HStack(spacing: Tokens.Space.s12) {
                 PlanetSphere(orbit: agent?.orbit ?? .comunicacao, size: Tokens.Size.planetDetail)
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                    Text(decision.verdict.headline(planet: planet))
+                    Text(DecisionLogDetailText.headline(of: decision, planet: planet, mode: detail.mode))
                         .font(Tokens.Fonts.title())
                         .accessibilityAddTraits(.isHeader)
                     HUDLabel(stamp, tracking: Tokens.Tracking.planet).lineLimit(1)
@@ -391,13 +417,11 @@ private struct DecisionDetailView: View {
     }
 
     private func past(_ correction: Correction) -> some View {
-        let what: String = correction.expected == decision.verdict
-            ? "Você confirmou: estava certo."
-            : "Você corrigiu: deveria ter sido “\(correction.expected.title.lowercased())”."
+        let what = DecisionLogDetailText.summary(of: correction, decision: decision, mode: detail.mode)
         return VStack(alignment: .leading, spacing: Tokens.Space.s4) {
             HUDLabel("Sua correção · \(DayLabel.text(for: correction.createdAt, relativeTo: Date(), withTime: true))", color: Tokens.Colors.projectChipText).accessibilityAddTraits(.isHeader)
             Text(what).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textSecondary)
-            if let task = correction.taskOverride {
+            if let task = correction.taskOverride, !task.title.isEmpty {
                 Text("Tarefa: “\(task.title)”").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary)
             }
             if let reason = correction.reason {
@@ -423,7 +447,7 @@ private struct CorrectionForm: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
             HUDLabel("Corrigir · o que deveria ter acontecido?", color: Tokens.Colors.accent).accessibilityAddTraits(.isHeader)
             FlowLayout(spacing: Tokens.Space.s8) {
-                ForEach(model.choices(for: detail.entry.decision), id: \.self) { option in
+                ForEach(model.choices(for: detail), id: \.self) { option in
                     ChoiceChip(option.title, isSelected: model.choice == option, showsCheck: true, height: Tokens.Size.choiceChip) {
                         model.choice = model.choice == option ? nil : option
                     }
@@ -469,8 +493,51 @@ private struct CorrectionForm: View {
                 }
             }
 
+            if model.choice == .project {
+                VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+                    Text("Projeto certo").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
+                    Menu {
+                        Button("Caixa geral") { model.destination = .inbox }
+                        ForEach(model.projects) { project in
+                            Button(project.name) { model.destination = .project(project.name) }
+                        }
+                    } label: {
+                        HStack {
+                            Text(model.destinationTitle).font(Tokens.Fonts.caption).lineLimit(1)
+                            Spacer(minLength: Tokens.Space.s6)
+                            Image(systemName: "chevron.down").font(Tokens.Fonts.iconClose)
+                        }
+                        .foregroundStyle(model.destination == nil ? Tokens.Colors.textSecondary : Tokens.Colors.textPrimary)
+                        .padding(.horizontal, Tokens.Space.s10)
+                        .frame(height: Tokens.Size.buttonBar)
+                        .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.small))
+                        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+                        .contentShape(Rectangle())
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("Projeto certo: \(model.destinationTitle)")
+                    Text("A tarefa muda de projeto assim que você aplicar.")
+                        .font(Tokens.Fonts.small)
+                        .foregroundStyle(Tokens.Colors.textMuted)
+                }
+            } else if model.choice == .notDuplicate {
+                Text("A tarefa que o \(planet) apagou volta para a lista. Se ela não chegou a sair, nada muda.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let hint = model.confirmOnlyHint(for: detail), model.choice == nil {
+                Text(hint)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let choice = model.choice, choice != .right {
-                LabeledField(label: "Por quê? (opcional)", text: $model.reason, prompt: "Ex.: quando me marcam com @, é comigo.")
+                LabeledField(label: "Por quê? (opcional)", text: $model.reason, prompt: model.reasonPrompt)
                 proposal
             } else if model.choice == .right {
                 Text("Nada muda. A confirmação vira um exemplo de acerto para o \(planet).")
@@ -535,17 +602,21 @@ private struct CorrectionForm: View {
 #if DEBUG
 struct DecisionLogScreen_Previews: PreviewProvider {
     @MainActor
-    private static func screen(_ change: (inout DemoSystem) -> Void = { _ in }, choice: DecisionLogModel.Choice? = nil) -> some View {
-        var sample = DemoSystem.design
+    private static func screen(
+        _ change: (inout DemoSystem) -> Void = { _ in }, from base: DemoSystem = .design, row: Int = 1,
+        choice: DecisionLogModel.Choice? = nil, destination: DecisionLogModel.Destination? = nil
+    ) -> some View {
+        var sample = base
         change(&sample)
         let model = DecisionLogModel(client: DemoRuntimeClient(sample: sample))
         return DecisionLogScreen(model: model, agents: sample.agents)
             .task {
-                guard let choice else { return }
+                guard choice != nil || row != 1 else { return }
                 await model.load()
-                model.selection = sample.log[1].entry.id
+                model.selection = sample.log[row].entry.id
                 try? await Task.sleep(for: .milliseconds(200))
                 model.choice = choice
+                model.destination = destination
             }
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height)
             .foregroundStyle(Tokens.Colors.textPrimary)
@@ -557,6 +628,12 @@ struct DecisionLogScreen_Previews: PreviewProvider {
         screen(choice: .task).previewDisplayName("Log · corrigindo para tarefa, com regra proposta")
         screen({ $0.proposal = nil }, choice: .ignore).previewDisplayName("Log · correção sem regra proposta")
         screen(choice: .right).previewDisplayName("Log · estava certo")
+        screen(from: .organizing, row: 0, choice: .project).previewDisplayName("Log · Kepler · projeto errado, antes de escolher")
+        screen(from: .organizing, row: 0, choice: .project, destination: .project("Site novo"))
+            .previewDisplayName("Log · Kepler · projeto errado, com o projeto certo")
+        screen(from: .organizing, row: 1, choice: .notDuplicate).previewDisplayName("Log · Kepler · não era duplicata")
+        screen(row: 4).previewDisplayName("Log · Kepler · só dá para confirmar")
+        screen(row: 7).previewDisplayName("Log · Kepler · projeto já corrigido")
         screen { $0.log = [] }.previewDisplayName("Log · vazio")
     }
 }
