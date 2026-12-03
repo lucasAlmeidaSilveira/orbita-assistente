@@ -38,7 +38,7 @@ O código fica num pacote SwiftPM com vários targets. O `OrbitaCore` não depen
 | `OrbitaCore` | Modelos de domínio (manifesto, eventos, decisões, tarefas, projetos) e protocolos | — |
 | `OrbitaRuntime` | Barramento de eventos, scheduler, execução dos agentes, Lume (orquestrador), fila de aprovação | Core, Store, Providers, Connectors |
 | `OrbitaProviders` | Protocolo `LLMProvider` e adaptadores (Anthropic, OpenAI, Ollama/MLX, Agent SDK) | Core |
-| `OrbitaConnectors` | Fontes de eventos: WhatsApp, métricas do sistema, arquivos, limites do Claude Code (fase 7) | Core |
+| `OrbitaConnectors` | Fontes de eventos: WhatsApp, arquivos, limites do Claude Code (fase 7) | Core |
 | `OrbitaStore` | Persistência: manifestos, tarefas, log de decisões, retenção | Core |
 | `OrbitaDesign` | Tokens, componentes (planeta, órbitas, linhas de manifesto) e renderizador de widgets | Core |
 | `Orbita` (app) | Interface SwiftUI, painel ⌥Espaço, menu bar | Design, cliente XPC |
@@ -164,8 +164,8 @@ protocol LLMProvider: Sendable {
 | Adaptador | Uso típico | Como fala |
 | --- | --- | --- |
 | `AnthropicProvider` | Proxima, Draugr, Kepler, Galileo, Lume | API Messages via `URLSession`, saída estruturada por ferramenta/JSON |
-| `OpenAIProvider` | Agentes que você quiser testar com GPT | API via `URLSession` |
-| `LocalProvider` | Janssen e tarefas simples, sem custo | Ollama (HTTP local) ou MLX |
+| `OpenAIProvider` | Agentes que você quiser testar com GPT (sem fase marcada) | API via `URLSession` |
+| `LocalProvider` | Tarefas simples, sem custo (sem fase marcada) | Ollama (HTTP local) ou MLX |
 | `AgentSDKProvider` | Tarefas agênticas com ferramentas e MCP | Sidecar `agent-bridge` (Node) |
 
 **Sidecars.** O Claude Agent SDK e o Baileys são TypeScript, então rodam como processos filhos do `OrbitaHelper`:
@@ -258,6 +258,6 @@ Detalhes e critérios de aceite em `phases/`.
 2. **Proxima no ar.** whatsapp-bridge somente leitura, ListenFilter, configuração com prévia ao vivo, tarefas, log com correção.
 3. **Kepler e Galileo.** Projetos com repositório, classificação, prompt com lacunas, "Copiar" e "Abrir no Claude Code".
 4. **Lume.** Lançar agente conversando, geração e validação de manifesto, testar no histórico.
-5. **Sistema completo.** Modo Fluxo editável, Janssen, widgets declarativos, OpenAI e provedor local.
+5. **Sistema completo.** Modo Fluxo editável, widgets declarativos e a troca do modelo de cada agente.
 6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente, acessibilidade revisada.
-7. **Um Órbita só.** Incorporar o Orbita atual (`../orbita`, limites do Claude Code na barra de menus): fonte `claude-code` no Helper, anel e painel de limites no menu bar, migração das preferências e aposentadoria do app antigo.
+7. **Um Órbita só.** Incorporar o Orbita atual (`../orbita`, limites do Claude Code na barra de menus): fonte `claude-code` no Helper (a primeira de métricas), anel e painel de limites no menu bar, migração das preferências e aposentadoria do app antigo.

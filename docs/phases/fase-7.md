@@ -11,10 +11,10 @@ Incorporar o Orbita que já existe (`../orbita`, o monitor de limites do Claude 
 - Testes de decodificação, do cliente (com fixtures) e da matemática dos limites.
 
 ## Ler antes
-`CLAUDE.md`, `docs/ARCHITECTURE.md` (Módulos, Runtime, Interface), `docs/CONTRACTS.md` seções 3, 6 e 7, `docs/DESIGN.md`, `docs/phases/fase-5.md` (fonte `system` e widgets) e `fase-6.md` (`MenuBarExtra`), e o código de `../orbita` (`Sources/OrbitaCore`, `Sources/OrbitaUI`, `Tests/OrbitaCoreTests`, `README.md`).
+`CLAUDE.md`, `docs/ARCHITECTURE.md` (Módulos, Runtime, Interface), `docs/CONTRACTS.md` seções 3, 6 e 7, `docs/DESIGN.md`, `docs/phases/fase-5.md` (widgets) e `fase-6.md` (`MenuBarExtra`), e o código de `../orbita` (`Sources/OrbitaCore`, `Sources/OrbitaUI`, `Tests/OrbitaCoreTests`, `README.md`).
 
 ## Depende de
-- Fase 5: fonte que publica `MetricSample` sem LLM (padrão do Janssen) e `WidgetRenderer`.
+- Fase 5: `WidgetRenderer`. A fase 5 não tem fonte de métricas: a `claude-code` é a primeira que publica `MetricSample`, sem LLM.
 - Fase 6: `MenuBarExtra` do Órbita. O anel de limites entra nele; não pode haver dois itens na barra de menus.
 
 ## Escopo
