@@ -164,10 +164,20 @@ struct WhatsAppSourceTests {
         #expect(await eventually { await source.status.state == .connected })
         #expect(await source.overflowed == 0)
 
-        for index in 0..<1_010 { bridge.emit(wireMessage("M\(index)", chat: ana, text: "mensagem \(index)")) }
-        // As 1.000 primeiras cabem (com os avisos de estado que já estavam lá); o resto é contado.
-        #expect(await eventually { await source.overflowed >= 10 })
-        #expect(await source.overflowed <= 20)
+        // Em lotes, e cada lote só sai depois de a fonte ter lido o anterior: os dois repasses antes
+        // dela (cliente JSON-RPC e supervisor) também têm teto, e uma rajada só poderia transbordar
+        // neles antes de chegar aqui. O marcador é uma mensagem de conversa não escutada, que a fonte
+        // descarta e conta: a ordem é a de chegada, então ele passou depois do lote inteiro.
+        for batch in 0..<10 {
+            for index in 0..<101 { bridge.emit(wireMessage("M\(batch)-\(index)", chat: ana, text: "mensagem \(index)")) }
+            bridge.emit(wireMessage("fim-\(batch)", chat: thiago, senderName: "Thiago", text: "marcador"))
+            #expect(await eventually { await source.discarded == batch + 1 })
+        }
+        // 1.010 mensagens escutadas: 1.000 cabem (contando os avisos de estado que já estavam lá) e
+        // o resto é contado, uma a uma.
+        let overflowed = await source.overflowed
+        #expect(overflowed >= 10)
+        #expect(overflowed <= 20)
         await source.stop()
     }
 
