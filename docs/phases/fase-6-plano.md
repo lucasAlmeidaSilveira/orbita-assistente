@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 a 8 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, o grafo passou a ser usado pelo teclado, os áudios das conversas escutadas viram texto no Mac e o microfone dita nos campos. As etapas 9 e 10 estão por fazer. **A transcrição e o ditado ainda não rodaram com o reconhecedor de verdade** (ver "O que não foi conferido na etapa 8").
+Etapas 1 a 9 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, o grafo passou a ser usado pelo teclado, os áudios das conversas escutadas viram texto no Mac, o microfone dita nos campos, e a herança das fases 3 e 4 foi paga (selo NOVO, histórico do prompt, correção do Kepler, duplicata em dúvida, "Lume sugere"). A etapa 10 fecha a fase: documentos, revisão contra a spec e o roteiro do teste manual, que está no fim deste arquivo. **A transcrição e o ditado ainda não rodaram com o reconhecedor de verdade** (ver "O que não foi conferido na etapa 8").
 
 | Etapa | Estado |
 | --- | --- |
@@ -16,7 +16,46 @@ Etapas 1 a 8 feitas: a passada de economia de tokens está completa, o app passo
 | 6. Notificações | Feita: 609 testes passam |
 | 7. Acessibilidade | Feita: 648 testes passam |
 | 8. Transcrição e microfone | Feita: 682 testes passam, mais 40 do bridge (eram 35). Falta a conferência com o reconhecedor de verdade |
-| 9 e 10 | Por fazer |
+| 9. Herança | Feita: 717 testes passam |
+| 10. Fechar | Em andamento |
+
+O que a etapa 9 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- **`● NOVO` depois de reabrir** (decisão 9): o Helper diz no snapshot (`fresh`) quem foi lançado e ainda não decidiu nada. O selo sobrevive a fechar e abrir o app e some na primeira decisão do agente;
+  - **limite:** se você apagar um agente que já decidiu e lançar outro com o mesmo nome, o novo só aparece como NOVO na sessão em que foi lançado (as decisões antigas ficam no log com aquele id);
+- **histórico do prompt** (decisão 10): ficam as 10 últimas versões de cada tarefa. Em Tarefas, "editável · v3" virou um menu com "Restaurar v2 · ontem 18:40". Restaurar não chama o modelo e cria uma versão nova com o texto antigo: nada se perde, e dá para voltar atrás da volta;
+  - **diferença 1:** os prompts que já existiam antes desta etapa entram no histórico sem data ("Restaurar v1 · sem data");
+  - **diferença 2:** tarefa concluída não restaura (o prompt dela não muda mais; reabra a tarefa), e o pedido é recusado enquanto um prompt está sendo gerado;
+  - **diferença 3:** as lacunas voltam como estavam naquela versão, respondidas ou não;
+- **correção do Kepler pelo log** (decisão 11): a decisão em que o Kepler pôs a tarefa num projeto oferece "Projeto errado" (escolhe o projeto certo ou a Caixa geral, e a tarefa muda na hora) e "Estava certo". A decisão em que ele descartou a tarefa como repetida oferece "Não era duplicata" (a tarefa apagada volta, com a mesma origem) e "Estava certo". As duas entram nos exemplos do prompt dele e podem virar regra. Decisão do Galileo só aceita "Estava certo". Quem diz qual correção cabe é o Helper, e ele confere de novo ao aplicar;
+  - **diferença 1:** pedido do Kepler para mover ou mesclar tarefas que já existiam também só aceita "Estava certo": isso se decide em "Aguardando você". O mesmo vale para a decisão que o código tomou no lugar dele (condição pronta do Fluxo que não vale) e para falha;
+  - **diferença 2:** a regra que nasce dessas correções é sempre uma condição ("Pedidos sobre o site ficam em Site novo"), e não há "reprocessar parecidas": refazer a organização de outras tarefas mexeria no que você já pode ter arrumado à mão;
+  - **diferença 3:** a tarefa que volta não passa de novo pelo Kepler (ele a apagaria outra vez) nem vai sozinha ao Galileo. Se era de código, o prompt se pede em "Gerar prompt", na tarefa;
+  - **acréscimo:** o título do detalhe fala de tarefa nas decisões do Kepler ("Kepler descartou uma tarefa repetida"; antes dizia "ignorou uma mensagem");
+  - para ver sem Helper: `Scripts/run.sh -- --demo=organiza --screen=log` abre o log com duas decisões do Kepler ainda sem correção no topo;
+- **duplicata com confiança baixa** (decisão 12): não é mais apagada. A tarefa fica e a decisão ganha o passo "Possível duplicata, mantida por confiança baixa.";
+- **"Lume sugere: escutar Fulano"** (decisão 13): no fim de "Quem escutar", na configuração do agente. Sai da lista de conversas (nome e hora da última mensagem), dos projetos e dos filtros do agente: nenhum modelo é chamado e nenhuma mensagem é lida;
+  - **diferença 1, "Agora não":** o plano não dizia por quanto tempo. A sugestão daquela pessoa descansa 7 dias para aquele agente. Fica guardado nas preferências do app, com a pessoa só como resumo (SHA-256), para o arquivo não virar uma lista de telefones;
+  - **diferença 2:** "Escutar Carlos" liga a conversa no rascunho, como o toggle da lista: vale quando você salva;
+  - **diferença 3:** uma sugestão por vez (a de quem falou por último), e grupo não é sugerido;
+  - **acréscimo:** desligar a escuta de alguém vale como "Agora não" para essa pessoa. Sem isso, quem você acabou de desligar e está num projeto voltaria na hora como sugestão;
+  - **ponto de atenção, "falou com você":** a hora que o WhatsApp dá é a da última mensagem da conversa, sua ou da pessoa. Se a última foi sua, o cartão ainda diz "falou com você esta semana". Mantive o texto do plano; trocar por "vocês conversaram esta semana" é uma linha, se você preferir;
+  - na demonstração o Carlos entrou no projeto Loja para o cartão aparecer: o cartão do projeto mostra três nomes, um a mais que a imagem do design;
+- **conserto fora do escopo:** os chips do formulário de correção do log tinham uma sobra vertical em cada ponta da borda (a cápsula contínua de 30 pt). Sumiu com a cápsula circular.
+
+Diferenças do cartão "Lume sugere" para a imagem do design (`proxima.png`): o texto (o do design, "mandou 3 pedidos com prazo esta semana", pediria ler conversa não escutada) e o segundo botão, "Agora não" no lugar de "Ignorar" (é o que este plano decidiu; "Ignorar" neste app é o veredito). O resto confere: fundo, borda tracejada, estrela, "Lume sugere:" em âmbar e o botão "Escutar Carlos".
+
+Decisões 14 e 15, que não tinham etapa:
+
+- **Node embutido (14):** a linha da arquitetura passou a dizer que embutir o Node não tem fase marcada;
+- **posição dos textos no Órbitas (15):** medi a CPU do app em 10 s com a tela parada, na versão release, com a demonstração (`--measure=10`, que lê o tempo de CPU do próprio processo): 0,004 a 0,005 s nos sete casos, ou 0,0 %, com e sem o painel de comando aberto e com texto digitado, inclusive com 10 planetas em Projetos (`--demo=cheio`). O painel é outra janela, com outro modelo: digitar nele não redesenha o Órbitas. O resultado de `planetLabels` não precisou ser guardado.
+
+**O que não foi conferido na etapa 9:**
+
+- **os dois menus abertos.** O menu de versões do prompt e o menu "Projeto certo" são menus nativos, que a captura não abre (abrir um prenderia o teclado da sua tela). O conteúdo deles tem teste; a aparência aberta vai no roteiro manual;
+- **as correções com o Kepler de verdade.** Os testes usam respostas prontas. A regra proposta a partir de uma correção do Kepler nunca foi pedida a um modelo, e não vi uma decisão dele mudar por causa de um exemplo;
+- **a sugestão com as conversas de verdade.** Não conferi com o WhatsApp conectado se a lista traz a hora da última mensagem de todas as conversas.
+
 
 O que a etapa 8 entregou, e onde ficou diferente do que estava escrito aqui:
 
@@ -419,7 +458,55 @@ Testes que quebram se o prompt voltar a crescer: o SYSTEM de cada agente da carg
 
 ## Roteiro do teste manual
 
-Escrito ao fim de cada etapa e reunido aqui. Fica para o fim de todas as fases, como você decidiu.
+Fica para o fim de todas as fases, como você decidiu. Reúne o que as etapas deixaram sem conferir: o que depende do app empacotado, do Helper de verdade, de uma permissão do macOS ou de um ajuste do seu Mac.
+
+Com o app empacotado (`Scripts/build-app.sh`, que encerra o app e o Helper deste pacote antes de montar), o Helper de verdade, o WhatsApp conectado e a chave da Anthropic.
+
+**Orçamento e economia**
+
+1. Em Modelos, ponha no Proxima um limite baixo de tokens por dia (ex.: 1.000) e mande duas mensagens de um contato escutado. O Proxima entra em eclipse com "SEM ORÇAMENTO", o cabeçalho diz "1 SEM ORÇAMENTO" e o log mostra o motivo. Suba o limite: ele volta sozinho, e o log ganha a entrada do que ficou sem decisão.
+2. Mande uma figurinha e um emoji solto: as duas aparecem no log como ignoradas, com "SEM MODELO" no lugar do nome do modelo, e o consumo em Modelos não muda.
+3. Abra a configuração do Proxima: a coluna da prévia não chama o modelo sozinha (o consumo em Modelos não muda ao abrir a tela nem ao editar uma regra). "Atualizar prévia" chama.
+4. No Fluxo, ponha "Só tarefas com prazo" em Proxima → Kepler e mande um pedido sem prazo: o Kepler aparece no log como ignorada, "SEM MODELO".
+
+**Barra de menus e painel de comando**
+
+5. Feche a janela: o app sai do Dock e continua na barra de menus, com a estrela do Lume e o número de pedidos. O painel tem Lume, Agentes e Aguardando você. "Abrir Órbita" traz a janela de volta; "Encerrar" encerra o app e o Helper segue.
+6. Com outro app na frente (o Safari, por exemplo), aperte ⌥Espaço: o painel abre por cima. Digite "kepler": aparecem os comandos do Kepler. ↑ ↓ escolhem, Enter executa, Esc fecha, e clicar fora também fecha.
+7. No painel, escreva uma frase que não é comando ("avise quando chegar pedido urgente") e aperte Enter: a janela abre no Lançar, com a frase como primeira mensagem ao Lume.
+8. Na janela, ⌘K abre a mesma lista. "Ligar WhatsApp a …" cria a ligação e abre o Fluxo com ela selecionada.
+
+**Notificações**
+
+9. Com o Kepler em Sugerir, provoque um pedido (duas tarefas parecidas, para ele pedir para mesclar). Na primeira vez o macOS pergunta se o Órbita pode notificar. Com outro app na frente, chega a faixa com Aprovar e Recusar. Aprovar pela faixa tem o mesmo efeito do botão do app: a tarefa muda e o pedido sai de "Aguardando você", da barra de menus e da Central de Notificações.
+10. Com o Órbita na frente, um pedido novo vai só para a Central, sem faixa.
+11. Um alerta urgente (o Draugr, ou outro agente que emita alerta) notifica com som; clicar abre o log na decisão. Um alerta de nível "atenção" só aparece no log.
+
+**Teclado, VoiceOver e movimento**
+
+12. No Órbitas, com o teclado físico: Tab leva da barra do Lume ao grafo (aparece a linha "TECLADO · …"), setas escolhem o planeta, Enter leva ao inspetor, Esc volta, Espaço pausa e retoma.
+13. No Fluxo: setas, L + Enter liga, T percorre as trajetórias, ⌫ remove e ⌘Z desfaz.
+14. Ligue "Navegação por teclado" (Ajustes › Teclado) e percorra com Tab: Tarefas, Log de decisões, Modelos, Aguardando você e a configuração do Proxima. Todo botão, menu e interruptor precisa ser alcançado. Desligue depois, se era como estava.
+15. Ligue o VoiceOver (⌘F5): ele lê cada planeta com o estado ("Proxima, em órbita…", "…, orçamento esgotado, volta à meia-noite"), cada linha do log como uma frase e, no Fluxo, oferece a ação "Ligar a …".
+16. Ligue Reduzir movimento (Ajustes › Acessibilidade › Tela): as órbitas param, os feixes param, "◌ gerando prompt…" fica parado e a conversa do Lançar não rola animada.
+
+**Transcrição e ditado**
+
+17. Na configuração do Proxima, em Privacidade, ligue "Transcrever áudios". **É o item em aberto da etapa 0:** o macOS precisa perguntar se o Órbita pode usar o reconhecimento de fala, e quem pergunta é o Helper. Se o pedido não aparecer, ou o toggle voltar com um motivo, me diga qual: a alternativa (transcrever no app, só com ele aberto) precisa da sua decisão.
+18. De um contato escutado, mande uma nota de voz curta: a decisão aparece no log com o texto "[áudio] …". Depois uma longa, com pausas (o texto vem inteiro?), e uma de mais de 10 minutos (fica sem texto e é ignorada sem modelo). A pasta `~/Library/Application Support/Orbita/audio` fica vazia depois de cada uma.
+19. De um contato que não é escutado, mande uma nota de voz: nada é baixado nem transcrito.
+20. Clique no microfone da barra do Lume: o macOS pede o microfone e o reconhecimento de fala para o app. Fale: o texto aparece no campo, com "● OUVINDO" ao lado. Outro clique para. Repita no Lançar e no painel ⌥Espaço. Com um campo ouvindo, clicar no microfone de outro passa a escuta para ele. Deixe ligado: ele desliga sozinho em 60 s.
+
+**Herança**
+
+21. Lance um agente pelo Lançar: ele aparece com "● NOVO". Encerre o app (⌘Q) e abra de novo: o selo continua. Depois da primeira decisão dele, some.
+22. Em Tarefas, abra uma tarefa de código com prompt e edite o prompt duas vezes. Clique em "editável · v3": o menu lista "Restaurar v2 · hoje HH:MM" e "Restaurar v1 · …". Restaure a v1: o texto volta, a versão vira v4 e o consumo em Modelos não muda.
+23. No log, abra uma decisão em que o Kepler pôs uma tarefa num projeto: só há "Projeto errado" e "Estava certo". Escolha "Projeto errado", o projeto no menu "Projeto certo" e escreva o motivo: aparece "Lume propõe uma regra nova" (esta é a única chamada ao modelo). Aplique: em Tarefas a tarefa já está no projeto certo, e a regra aparece no manifesto do Kepler.
+24. Mande dois pedidos iguais em seguida, para o Kepler descartar o segundo como duplicata: a tarefa some. No log, nessa decisão, "Não era duplicata" e aplicar: a tarefa volta, com o trecho da mensagem e quem pediu. Se o Kepler tiver marcado confiança baixa, a tarefa nem chega a sumir e a decisão traz "Possível duplicata, mantida por confiança baixa."
+25. Abra uma decisão do Galileo: só "Estava certo", com a linha que manda ao "Gerar de novo" da tarefa.
+26. "Lume sugere" aparece na configuração de um agente que não escuta alguém que está num projeto e falou com você nos últimos 7 dias. Com dois agentes no WhatsApp isso acontece sozinho (a pessoa entrou no projeto pela configuração de um e o outro não a escuta); com um só, quem você desliga descansa 7 dias, então veja pela demonstração: `Scripts/run.sh -- --demo --screen=config:proxima`. "Agora não" tira o cartão, e ele continua fora ao reabrir a tela. "Escutar …" liga o toggle da pessoa e o rodapé pede para salvar.
+
+Para ver cada tela sem Helper e sem gastar a chave: `Scripts/run.sh -- --demo` (e `--demo=orcamento`, `--demo=previa`, `--demo=organiza`, `--demo=cheio`).
 
 ## Riscos
 

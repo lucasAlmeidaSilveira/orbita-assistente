@@ -37,6 +37,8 @@ import OrbitaCore
 ///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras)
 ///     Orbita --still                     sem animações em ciclo
+///     Orbita --measure=<segundos>        antes da captura, fica esse tempo parado e diz no stderr quanto
+///                                        de CPU o app gastou nele (com o painel aberto, se foi pedido)
 ///
 /// Os valores vão colados com `=`: um argumento solto seria lido pelo AppKit como arquivo
 /// para abrir, e o app não criaria a janela.
@@ -58,6 +60,8 @@ struct LaunchOptions: Sendable {
     var mode = SystemMode.orbitas
     var toggle: AgentID?
     var clicks: [CGPoint] = []
+    /// `--measure=<segundos>`: quanto tempo medir a CPU com a tela parada, antes da captura.
+    var measure: Double?
     var click: CGPoint? { clicks.first }
     var route = Route.sistema
     var detail: ShellDetail?
@@ -104,6 +108,7 @@ struct LaunchOptions: Sendable {
                 demo = true
                 organizing = true
             case ("--still", nil): still = true
+            case ("--measure", let seconds?): measure = Double(seconds)
             case ("--atalho", nil): forcesHotKey = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
             case ("--select", let pair?) where pair.contains(">"):
@@ -253,6 +258,13 @@ enum SnapshotRunner {
         }
         // Deixa a janela assentar (fontes, decisões recentes, botões de janela).
         try? await Task.sleep(for: .milliseconds(900))
+        if let seconds = options.measure, seconds > 0 {
+            let before = cpuSeconds()
+            try? await Task.sleep(for: .seconds(seconds))
+            let used = cpuSeconds() - before
+            let line = String(format: "CPU em %.0f s com a tela parada: %.3f s (%.1f %%)\n", seconds, used, used / seconds * 100)
+            FileHandle.standardError.write(Data(line.utf8))
+        }
 
         // Um clique no painel pode ter levado à janela (que fecha o painel): a captura segue para ela.
         if let panel = target, !panel.isVisible { target = mainWindow(router) }
@@ -329,6 +341,14 @@ enum SnapshotRunner {
 
     /// Entrega um clique de mouse à janela, como se viesse do sistema: passa pelo teste de
     /// acerto e pelo botão de verdade.
+    /// Tempo de CPU (usuário e sistema) que este processo já gastou.
+    private static func cpuSeconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000 }
+        return seconds(usage.ru_utime) + seconds(usage.ru_stime)
+    }
+
     private static func click(at point: CGPoint, in window: NSWindow?) {
         guard let window else { return }
         let location = NSPoint(x: point.x, y: window.frame.height - point.y)
