@@ -268,13 +268,13 @@ private struct DecisionDetailView: View {
         }
     }
 
-    /// "HOJE 13:47 · CLAUDE SONNET · 1,2 s · 820 TOKENS"
+    /// "HOJE 13:47 · CLAUDE SONNET · 1,2 s · 820 TOKENS"; decidida em código, "HOJE 13:47 · SEM MODELO".
     private var stamp: String {
         let usage = decision.usage
         var parts = [DayLabel.text(for: decision.createdAt, relativeTo: Date()) + " " + DayLabel.time(decision.createdAt)]
         // "Claude Sonnet" → "Sonnet": a linha tem de caber no painel.
         let name = usage.model.displayName
-        parts.append(name.hasPrefix("Claude ") ? String(name.dropFirst("Claude ".count)) : name)
+        parts.append(decision.isFromCode ? "sem modelo" : name.hasPrefix("Claude ") ? String(name.dropFirst("Claude ".count)) : name)
         if usage.latencyMs > 0 {
             parts.append((Double(usage.latencyMs) / 1000).formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "pt_BR"))) + " s")
         }

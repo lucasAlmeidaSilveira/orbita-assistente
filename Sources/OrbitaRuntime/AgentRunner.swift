@@ -140,6 +140,12 @@ public actor AgentRunner {
         let manifest = self.manifest
         let provider = self.provider
         guard await admits(manifest, event) else { return nil }
+        var context = await context(manifest, event)
+        // O que o código decide sozinho não chama o modelo nem gasta do orçamento.
+        if let quick = CodeDecision.make(for: event, context: context) {
+            return await record(quick, event: event, manifest: manifest)
+        }
+        context = CodeDecision.settled(context, for: event)
         do {
             if let meter {
                 switch await meter.gate(manifest.id, budget: manifest.budget) {
@@ -158,7 +164,7 @@ public actor AgentRunner {
                 }
             }
             try await events.append([event])
-            let (decision, outputs) = try await decide(on: event, manifest: manifest, provider: provider)
+            let (decision, outputs) = try await decide(on: event, manifest: manifest, provider: provider, context: context)
             let outcome = gate.release(outputs, decision: decision, manifest: manifest)
             try await decisions.record(decision, outputs: outputs, approval: outcome.approval)
 
@@ -191,7 +197,7 @@ public actor AgentRunner {
     }
 
     private func decide(
-        on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?
+        on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?, context: PromptContext
     ) async throws -> (Decision, [OrbitEvent]) {
         guard let base = provider else { throw ProviderError.unavailable(manifest.model.provider) }
         // Toda decisão passa pelo medidor: ele confere o orçamento, espera a vez no minuto e soma o gasto.
@@ -199,7 +205,6 @@ public actor AgentRunner {
             MeteredProvider(base: base, meter: $0, account: manifest.id, purpose: .decision, budget: manifest.budget)
         } ?? base
 
-        let context = await context(manifest, event)
         let prompt = assembler.assemble(manifest: manifest, event: event, context: context, now: now())
         // Evento isolado não marca o cache: gravar custa mais que mandar e ninguém leria. Com outro
         // pedido há menos de 5 minutos o agente está numa rajada, e o SYSTEM passa a ser lido do cache.
@@ -250,6 +255,20 @@ public actor AgentRunner {
         return (decision, checked.allowed)
     }
 
+    /// Grava a decisão que o código tomou. É uma decisão como as outras (vai ao log, pode ser
+    /// corrigida), só que sem saída e sem custo.
+    private func record(_ quick: CodeDecision, event: OrbitEvent, manifest: AgentManifest) async -> Decision? {
+        let decision = quick.decision(for: event, manifest: manifest, at: now())
+        do {
+            try await events.append([event])
+            try await decisions.record(decision)
+            await onDecision(decision, nil)
+            return decision
+        } catch {
+            return await recordFailure(error, event: event, manifest: manifest)
+        }
+    }
+
     /// - Parameter isNotice: a falha é do orçamento, não do agente: ela vai ao log, mas não deixa
     ///   o agente no estado "falhando".
     private func recordFailure(
@@ -284,7 +303,7 @@ public actor AgentRunner {
         let decision = Decision(
             agent: manifest.id, input: event.id, correlationID: event.correlationID,
             verdict: .ignored, confidence: .high, summary: summary,
-            steps: [ReasoningStep(kind: .info, text: "Registrado pelo Órbita, sem chamar o modelo.")],
+            steps: [ReasoningStep(kind: .info, text: Self.noticeStep)],
             rulesApplied: [], usage: Usage(model: manifest.model, inputTokens: 0, outputTokens: 0, latencyMs: 0),
             outputs: [], createdAt: moment
         )
@@ -298,4 +317,5 @@ public actor AgentRunner {
     }
 
     static let noticeLabel = "aviso do sistema"
+    static let noticeStep = "Registrado pelo Órbita, sem chamar o modelo."
 }

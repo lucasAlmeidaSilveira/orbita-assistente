@@ -4,13 +4,24 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 e 2 feitas. As etapas 3 a 10 estão por fazer.
+Etapas 1 e 2 feitas; da etapa 3, a primeira metade (itens 8 a 10). O resto da 3 e as etapas 4 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Prompt e pedido mais baratos | Feita: 508 testes passam (eram 493) |
-| 2. Orçamento | Feita: 541 testes passam |
-| 3 a 10 | Por fazer |
+| 2. Orçamento | Feita: 544 testes passam |
+| 3. Chamadas evitadas em código | Itens 8 a 10 feitos (560 testes passam); faltam os itens 11 a 13 |
+| 4 a 10 | Por fazer |
+
+O que a primeira metade da etapa 3 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- figurinha, emoji solto, mídia sem legenda e áudio sem transcrição viram "ignorada" sem chamar o modelo; a condição pronta do Fluxo é conferida em código; o agente agendado recebe as mensagens do período e, sem nenhuma nova, não chama o modelo. As três valem também na prévia e no teste no histórico;
+- **diferença 1:** pontuação solta ("?", "!!") vai ao modelo. O plano dizia "sem nenhuma letra ou número", mas um "?" depois de um pedido é cobrança, e ignorar isso em código cortaria regra de negócio para economizar centavos;
+- **diferença 2:** o texto do log ficou "Figurinha: sem texto para analisar." no resumo e "Decidida pelo Órbita, sem chamar o modelo." no passo, o mesmo passo para os três casos. O log mostra "SEM MODELO" onde iria o nome do modelo;
+- **diferença 3:** a condição pronta que **vale** sai do prompt do destino: o código já conferiu, e perguntar de novo gastaria tokens e deixaria o modelo discordar do campo;
+- **diferença 4:** o período do tique começa no tique da última decisão que **não falhou**. Depois de uma falha (chave inválida, servidor fora), o tique seguinte ainda leva as mensagens que o anterior não resumiu;
+- **acréscimo:** a decisão em código não tira o agente do estado "falhando". Uma figurinha não prova que a chave voltou a funcionar;
+- **acréscimo:** ela acontece antes da conferência do orçamento. Com o orçamento esgotado, o que não custa nada continua sendo decidido.
 
 O que a etapa 2 entregou, e onde ela ficou diferente do que estava escrito aqui:
 

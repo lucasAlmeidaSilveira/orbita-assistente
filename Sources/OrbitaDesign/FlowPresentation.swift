@@ -23,13 +23,9 @@ extension PayloadKind {
     }
 
     /// Frases prontas do menu de condição.
+    /// São as de `ConditionPreset`: o runtime confere essas em código, sem chamar o modelo.
     public var conditionPresets: [String] {
-        switch self {
-        case .task: ["Só quando a urgência for URGENTE", "Só tarefas que exigem código", "Só tarefas com prazo"]
-        case .alert: ["Só quando o nível for URGENTE"]
-        case .message: ["Só mensagens que me mencionam"]
-        case .metric, .summary, .codePrompt, .tick: []
-        }
+        ConditionPreset.presets(for: self).map(\.rawValue)
     }
 }
 

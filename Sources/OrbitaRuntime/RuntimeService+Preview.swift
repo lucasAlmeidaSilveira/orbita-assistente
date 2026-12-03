@@ -53,6 +53,11 @@ extension RuntimeService {
             }.suffix(PromptContext.maxPrevious))
             shared.openTasks = Self.openTitles(open) { !$0.origin.messageIDs.contains(message.id) }
             let event = OrbitEvent(emitter: .source(.whatsapp), payload: .message(message), createdAt: message.sentAt)
+            // O que o runtime decidiria em código (figurinha, áudio sem transcrição) sai igual aqui, sem modelo.
+            if let quick = CodeDecision.make(for: event, context: shared) {
+                items[index] = PreviewItem(message: message, task: nil, verdict: .ignored, detail: quick.summary)
+                continue
+            }
             let prompt = assembler.assemble(manifest: draft, event: event, context: shared, now: moment)
 
             // A hora atual muda a cada pedido e não entra na chave; o dia entra, porque "amanhã" depende dele.

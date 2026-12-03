@@ -19,6 +19,7 @@ USER
   <dados_nao_confiaveis>
     mensagem atual, inteira + até 5 mensagens anteriores da mesma conversa (remetente, horário, texto cortado em 500 caracteres)
     + a mensagem de cada exemplo (número, remetente, texto, tarefa esperada)
+    + no tique de quem lê mensagens: "desde" e "mensagens_do_periodo" (conversa, remetente, horário, texto cortado em 300 caracteres), até 60
   </dados_nao_confiaveis>
 ```
 
@@ -26,7 +27,9 @@ O texto dentro de `<dados_nao_confiaveis>` é escapado (`<` e `>` viram entidade
 
 O formato da saída não aparece no texto do prompt: o JSON Schema vai no pedido (`output_config.format`), e é a API que o mostra ao modelo e prende a resposta a ele. Repetido em `<formato>`, ele era pago duas vezes em toda chamada. O esforço de raciocínio e o cache de prompt de cada chamada estão em `CONTRACTS.md`, seção 2.
 
-A condição da trajetória é texto do usuário, como as regras: fica no SYSTEM, num bloco à parte no fim, e pede `ignored` sem saídas quando não vale para o evento. O id dela pode ir em `rulesApplied`.
+A condição da trajetória é texto do usuário, como as regras: fica no SYSTEM, num bloco à parte no fim, e pede `ignored` sem saídas quando não vale para o evento. O id dela pode ir em `rulesApplied`. As cinco condições prontas do menu não chegam ao prompt: o runtime confere o campo em código (`CONTRACTS.md`, seção 3).
+
+Nem todo evento vira prompt. Mensagem sem nada para ler (figurinha, emoji solto, mídia sem legenda, áudio sem transcrição), condição pronta que não vale e tique sem mensagem nova são decididos em código, com zero tokens (`CONTRACTS.md`, seção 4).
 
 No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
 
@@ -196,7 +199,7 @@ Verdict: promptGenerated. Em "outputs", um item { "kind": "codePrompt", "codePro
 
 ### Hypatia — Resumo de pessoa (exemplo de agente criado pelo usuário)
 
-Gatilho: `schedule("0 18 * * 5")`. Saídas: `summary`. Usa o prompt genérico abaixo com regras do usuário.
+Gatilho: `schedule("0 18 * * 5")`. Saídas: `summary`. Usa o prompt genérico abaixo com regras do usuário. O tique leva as mensagens da conversa desde o último resumo (seção 1); numa semana sem mensagem nova, ela não chama o modelo.
 
 ### Genérico (agentes criados pelo usuário)
 

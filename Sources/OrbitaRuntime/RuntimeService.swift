@@ -267,6 +267,7 @@ public actor RuntimeService {
                         filter: ListenFilter(manifest.filters, blocked: blocked), blocked: blocked
                     )
                     context.condition = await self?.condition(for: event, at: manifest.id)
+                    context.period = await self?.period(for: manifest, tick: event)
                     return context
                 },
                 admits: { [weak self] manifest, event in
@@ -312,7 +313,9 @@ public actor RuntimeService {
             lastFailure[decision.agent] = nil
         } else if decision.verdict == .failed {
             lastFailure[decision.agent] = decision.error ?? "Falha ao decidir"
-        } else {
+        } else if !decision.isFromCode {
+            // Só uma resposta do modelo mostra que o agente voltou a funcionar: o que o código
+            // decide sozinho não tira ninguém do estado "falhando".
             lastFailure[decision.agent] = nil
         }
         await removeDuplicate(after: decision)

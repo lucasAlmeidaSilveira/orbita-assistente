@@ -1,5 +1,7 @@
 import Foundation
+import OrbitaConnectors
 import OrbitaCore
+import OrbitaStore
 
 /// O que o modo Fluxo pede ao runtime: condição no prompt, entrega agrupada e atividade do dia
 /// (fase 5, D3 e decisões 4, 5 e 10).
@@ -12,6 +14,50 @@ extension RuntimeService {
         guard let route = trajectories.first(where: { $0.from == event.emitter && $0.to == agent && $0.carries.contains(event.kind) }),
               let rule = route.condition else { return nil }
         return TrajectoryCondition(rule: rule, origin: TrajectoryRules(agents: agents).name(of: route.from))
+    }
+
+    // MARK: Tique com dados
+
+    static let periodDays = 7.0
+    static let periodLimit = 60
+
+    /// O que um agente agendado lê num tique: as mensagens das conversas que ele escuta desde a
+    /// última vez que decidiu (no máximo 7 dias atrás), as 60 mais recentes. Sem isso o tique chegava
+    /// vazio e o modelo não tinha o que resumir. `nil` para quem não é agendado ou não lê mensagens.
+    func period(for manifest: AgentManifest, tick event: OrbitEvent) async -> PromptContext.Period? {
+        guard case .tick = event.payload, manifest.permissions.contains(.readMessages),
+              manifest.sources.contains(where: { $0.source == .whatsapp }) else { return nil }
+        switch manifest.trigger {
+        case .schedule, .continuous: break
+        case .event, .manual: return nil
+        }
+        let filter = ListenFilter(manifest.filters, blocked: blockedContacts())
+        var chats: [ContactID] = []
+        for case .chat(let chat) in manifest.filters where filter.listens(to: chat) && !chats.contains(chat) {
+            chats.append(chat)
+        }
+        let floor = event.createdAt.addingTimeInterval(-Self.periodDays * 86_400)
+        let since = max(await lastRun(of: manifest.id, before: event) ?? floor, floor)
+        let stored = (try? await database.messages.messages(in: chats, since: since, limit: Self.periodLimit * 4)) ?? []
+        // O filtro de agora vale para o período todo: quem deixou de ser escutado não entra.
+        let kept = stored
+            .filter { $0.isMine ? filter.listens(to: $0.message.chat) : filter.allows($0.message) }
+            .suffix(Self.periodLimit)
+        return PromptContext.Period(since: since, messages: kept.map(\.message), incoming: kept.filter { !$0.isMine }.count)
+    }
+
+    /// Quando o agente rodou pela última vez com resultado: a hora do tique da última decisão dele
+    /// que não falhou. Falha não conta (as mensagens daquele período ainda não foram vistas), nem
+    /// os avisos que o próprio Órbita põe no log.
+    private func lastRun(of agent: AgentID, before event: OrbitEvent) async -> Date? {
+        let recent = (try? await database.decisions.query(DecisionQuery(agents: [agent], limit: 20))) ?? []
+        guard let last = recent.first(where: { decision in
+            decision.verdict != .failed && decision.input != event.id
+                && decision.steps.map(\.text) != [AgentRunner.noticeStep]
+        }) else { return nil }
+        // A hora do tique, não a da resposta: mensagem que chegou enquanto o modelo pensava entra no próximo.
+        let input = try? await database.events.get(last.input)
+        return input?.createdAt ?? last.createdAt
     }
 
     // MARK: Publicação

@@ -363,6 +363,17 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 ### Condição e entrega
 
 - **Condição**: o runtime acha a trajetória pelo emissor do evento (uma origem por destino) e passa a condição ao prompt do destino. O id dela vale em `rulesApplied` só para o evento que chegou por essa trajetória; citado em outro, é saída inválida (`failed`).
+- **Condição pronta** (`ConditionPreset`): as cinco frases do menu do Fluxo são conferidas em código, pelo texto (sem contar maiúsculas, acentos e espaços nas pontas), e não vão ao modelo:
+
+  | Frase | Tipo | Vale quando |
+  | --- | --- | --- |
+  | Só quando a urgência for URGENTE | `task` | `urgency == .urgent` |
+  | Só tarefas que exigem código | `task` | `needsCode` |
+  | Só tarefas com prazo | `task` | `due != nil` |
+  | Só quando o nível for URGENTE | `alert` | `level == .urgent` |
+  | Só mensagens que me mencionam | `message` | `mentionsMe` |
+
+  Não vale: o destino grava uma decisão em código (seção 4) com "A condição da trajetória não vale: tarefa sem prazo." e o id da condição em `rulesApplied`. Vale: o evento segue para o modelo sem a condição no prompt. Evento de outro tipo que a frase não olha, e condição escrita à mão, continuam com o modelo.
 - **`batched(everySeconds:)`**: o evento espera na tabela `deliveries` e sai na primeira marca do relógio depois do mais antigo da fila, contada da meia-noite local (com 900: :00, :15, :30, :45; a última do dia é a meia-noite; mínimo de 60 s). Na marca, a fila sai inteira, na ordem de chegada.
 - A fila sobrevive a reinício do Helper: ao subir, o que já passou da hora sai. Pausar guarda a fila (e o que chega pausado não entra, como em `accepts`); retomar ou voltar a `immediate` entrega o que esperava; remover a trajetória (ou o agente) descarta a fila.
 - Mensagem do WhatsApp à espera segue as regras de `messages`: sai pela retenção, ao desconectar e quando o telefone encerra a sessão.
@@ -370,6 +381,8 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 - Evento que chega para uma trajetória já removida não entra na fila.
 
 `TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
+
+**Tique com dados.** O tique de um agente agendado (`schedule` ou `continuous`) com a fonte WhatsApp e `readMessages` leva as mensagens das conversas que ele escuta (`Filter.chat`, com os remetentes do grupo e o "Nunca ler" de agora) desde o tique da última decisão dele que não falhou, no máximo 7 dias atrás: as 60 mais recentes, da mais antiga para a mais nova, com as minhas no meio, cada texto cortado em 300 caracteres. Vão no USER, em `desde` e `mensagens_do_periodo` (`AGENTS.md`, seção 1). Sem nenhuma mensagem de outra pessoa no período, o agente grava uma decisão em código (seção 4): "Nada novo desde o último resumo."
 
 Fontes e saídas fixas (não são agentes): a fonte `whatsapp`; saídas `tasks`, `notifications`, `notes`, `widgets`. `source:system` não é fonte: é o emissor do tique dos gatilhos `schedule` e `continuous`. A primeira fonte de métricas (`claude-code`) chega na fase 7; `readSystemMetrics` e `metric` ficam no contrato para ela. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
 
@@ -433,6 +446,16 @@ struct ApprovalRequest: Codable, Sendable, Identifiable {
     enum Status: String, Codable, Sendable { case pending, approved, rejected, expired }
 }
 ```
+
+**Decisão em código.** O runtime decide sozinho, sem chamar o modelo e antes de olhar o orçamento, três casos. A decisão é como as outras (vai ao log, pode ser corrigida), sempre `ignored`, `confidence: high`, sem saídas, com `usage` de zero tokens e o passo `info` "Decidida pelo Órbita, sem chamar o modelo.". Zero tokens com veredito diferente de `failed` é o que a identifica (`Decision.isFromCode`): o log mostra "sem modelo" no lugar do nome do modelo, e ela não tira o agente do estado `failing`, porque não prova que o provedor voltou.
+
+| Caso | `summary` |
+| --- | --- |
+| Condição pronta da trajetória que não vale (seção 3) | "A condição da trajetória não vale: tarefa sem prazo." (`rulesApplied` leva o id da condição) |
+| Mensagem sem o que ler: texto sem nenhuma letra, número ou pontuação e nenhum anexo com nome de arquivo | "Figurinha: sem texto para analisar." (também "Áudio sem transcrição", "Imagem sem legenda", "Vídeo sem legenda", "Localização sem texto", "Anexo sem texto", "Só emoji", "Mensagem sem texto") |
+| Tique de quem lê mensagens, sem nenhuma de outra pessoa no período (seção 3) | "Nada novo desde o último resumo." |
+
+A conferência segue esta ordem. Pontuação solta ("?") vai ao modelo: depois de um pedido é cobrança, e quem entende isso é o modelo, com a conversa anterior. A prévia e o teste no histórico usam a mesma conferência e também não gastam chamada nesses casos.
 
 ### Saída estruturada de todo agente (o que o LLM devolve)
 

@@ -116,6 +116,25 @@ public struct PromptContext: Sendable, Hashable {
     /// Condição da trajetória por onde o evento chegou (fase 5, D3): vai no SYSTEM, depois das regras.
     public var condition: TrajectoryCondition?
 
+    /// O que um agente agendado lê num tique: as mensagens das conversas que ele escuta desde a
+    /// última decisão dele.
+    public struct Period: Sendable, Hashable {
+        public var since: Date
+        /// Da mais antiga para a mais nova, com as minhas no meio da conversa.
+        public var messages: [IncomingMessage]
+        /// Quantas vieram de outras pessoas. Zero: não há nada novo para o agente.
+        public var incoming: Int
+
+        public init(since: Date, messages: [IncomingMessage], incoming: Int) {
+            self.since = since
+            self.messages = messages
+            self.incoming = incoming
+        }
+    }
+
+    /// Só para o tique de agente agendado com a fonte WhatsApp e `readMessages`; `nil` para os outros.
+    public var period: Period?
+
     public init(
         projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = [],
         knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil,
@@ -364,9 +383,17 @@ public struct PromptAssembler: Sendable {
             let pergunta: String
             let resposta: String
         }
+        struct PeriodMessage: Encodable {
+            let conversa: String
+            let remetente: String
+            let horario: String
+            let texto: String
+        }
         struct Envelope: Encodable {
             let emissor: EmitterID
             let evento: EventPayload
+            let desde: String?
+            let mensagens_do_periodo: [PeriodMessage]?
             let mensagem_de_origem: Origin?
             let claude_md: String?
             let arvore_do_repositorio: [String]?
@@ -398,8 +425,16 @@ public struct PromptAssembler: Sendable {
                 texto: Self.clipped($0.text, to: Self.previousTextLimit)
             )
         }
+        let period = context.period?.messages.map {
+            PeriodMessage(
+                conversa: $0.chatName, remetente: $0.senderName, horario: $0.sentAt.formatted(style),
+                texto: Self.clipped($0.text, to: Self.periodTextLimit)
+            )
+        }
         let envelope = Envelope(
             emissor: event.emitter, evento: event.payload,
+            desde: context.period.map { $0.since.formatted(style) },
+            mensagens_do_periodo: period,
             mensagem_de_origem: origin,
             claude_md: context.repository?.claudeMD,
             arvore_do_repositorio: context.repository.map(\.tree),
@@ -417,6 +452,8 @@ public struct PromptAssembler: Sendable {
     static let exampleTextLimit = 400
     /// Quanto do texto de cada mensagem anterior da conversa vai como contexto.
     static let previousTextLimit = 500
+    /// Quanto do texto de cada mensagem do período vai para o agente agendado.
+    static let periodTextLimit = 300
 
     static func clipped(_ text: String, to limit: Int) -> String {
         text.count > limit ? String(text.prefix(limit)) + "…" : text
