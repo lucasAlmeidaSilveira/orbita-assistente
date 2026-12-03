@@ -26,10 +26,10 @@ struct MenuBarLabel: View {
                 NSBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
             }
             NSColor.black.setFill()
-            disc(side * 0.26).fill()
-            NSColor.black.withAlphaComponent(0.55).setStroke()
-            let corona = disc(side * 0.42)
-            corona.lineWidth = 1.2
+            disc(side * Tokens.Size.menuBarDiscRatio).fill()
+            NSColor.black.withAlphaComponent(Tokens.Opacity.menuBarCorona).setStroke()
+            let corona = disc(side * Tokens.Size.menuBarCoronaRatio)
+            corona.lineWidth = Tokens.Stroke.menuBarCorona
             corona.stroke()
             return true
         }

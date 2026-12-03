@@ -264,6 +264,15 @@ public enum Tokens {
         public static let menuBarRow: CGFloat = 28
         public static let menuBarSphere: CGFloat = 12
         public static let menuBarIcon: CGFloat = 18
+        /// A estrela do ícone, em fração do lado: o raio do disco e o da coroa.
+        public static let menuBarDiscRatio: CGFloat = 0.26
+        public static let menuBarCoronaRatio: CGFloat = 0.42
+        /// O painel ⌥Espaço abre com o topo a esta fração da altura útil da tela, contada de cima.
+        public static let commandPanelDrop: CGFloat = 0.22
+        /// A menor área em que o Órbitas ainda cabe (janela mínima, com o inspetor aberto): só nas prévias.
+        public static let orbitsMin = CGSize(width: 700, height: 748)
+        /// A tela de Modelos numa janela estreita: só nas prévias.
+        public static let modelsPreview = CGSize(width: 900, height: 760)
         /// Coluna da tela "Aguardando você".
         public static let approvalsColumn: CGFloat = 760
         /// Painel de comando (⌥Espaço e ⌘K): largura fixa, altura pelas linhas.
@@ -404,6 +413,8 @@ public enum Tokens {
     /// Traços do grafo.
     public enum Stroke {
         public static let hairline: CGFloat = 1
+        /// A coroa da estrela no ícone da barra de menus.
+        public static let menuBarCorona: CGFloat = 1.2
         public static let reticle: CGFloat = 1.4
         public static let beam: CGFloat = 1.6
         public static let beamDash: [CGFloat] = [6, 14]
@@ -433,6 +444,8 @@ public enum Tokens {
     public enum Opacity {
         /// Controle que aparece mas ainda não funciona (fases seguintes) ou está desligado.
         public static let disabled: Double = 0.55
+        /// A coroa da estrela no ícone da barra de menus, mais fraca que o disco.
+        public static let menuBarCorona: Double = 0.55
         /// Véu sobre a janela com o ⌘K aberto.
         public static let scrim: Double = 0.5
         /// Fundo de item selecionado: a cor de destaque a 12%.

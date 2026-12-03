@@ -453,7 +453,7 @@ struct ModelsScreen_Previews: PreviewProvider {
         let system = SystemModel(client: client)
         system.start()
         return ModelsScreen(model: ProvidersModel(client: client), system: system)
-            .frame(width: 900, height: 760)
+            .frame(width: Tokens.Size.modelsPreview.width, height: Tokens.Size.modelsPreview.height)
     }
 
     static var previews: some View {

@@ -130,7 +130,7 @@ final class CommandPanelController: NSObject, NSWindowDelegate {
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
-        let top = visible.maxY - visible.height * 0.22
+        let top = visible.maxY - visible.height * Tokens.Size.commandPanelDrop
         let origin = NSPoint(x: visible.midX - Tokens.Size.commandPalette / 2, y: top - height)
         panel.setFrame(NSRect(origin: origin, size: NSSize(width: Tokens.Size.commandPalette, height: height)), display: true)
     }

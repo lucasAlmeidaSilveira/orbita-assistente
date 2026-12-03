@@ -535,10 +535,10 @@ struct OrbitsView_Previews: PreviewProvider {
             .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
             .previewDisplayName("Órbitas · Projetos cheio, linha de estado curta")
         SystemFocusHost { OrbitsView(model: model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])), focus: $0) }
-            .frame(width: 700, height: 748)
+            .frame(width: Tokens.Size.orbitsMin.width, height: Tokens.Size.orbitsMin.height)
             .previewDisplayName("Órbitas · sem agentes, janela mínima")
         SystemFocusHost { OrbitsView(model: model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."), focus: $0) }
-            .frame(width: 700, height: 748)
+            .frame(width: Tokens.Size.orbitsMin.width, height: Tokens.Size.orbitsMin.height)
             .previewDisplayName("Órbitas · Helper indisponível")
         VStack(spacing: Tokens.Space.s12) {
             ApprovalCard(approval: approval(), planet: "Kepler", isBusy: false) { _ in }
