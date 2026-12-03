@@ -140,7 +140,7 @@ actor AgentRunner {
 **Gatilhos e limites.**
 
 - **Scheduler:** gatilhos `schedule` e `continuous` viram `Task`s com `ContinuousClock` e publicam um evento sintético, como "sexta 18:00".
-- **Orçamento por agente:** tokens por dia e chamadas por minuto. Ao estourar, o agente entra em eclipse e avisa.
+- **Orçamento por agente:** tokens por dia e chamadas por minuto, conferidos em código antes de toda chamada ao modelo (`BudgetMeter`). Gastos os tokens do dia, o agente para (`budgetExceeded`), o log diz o motivo e ele volta sozinho à meia-noite ou quando o limite sobe; no limite por minuto, a chamada espera a vez. O Lume tem orçamento próprio. Regras em `CONTRACTS.md`, seção 2.
 - **Retentativa:** backoff exponencial só em erros transitórios (rede, 429, 5xx).
 - **Permissões checadas em código:** o runtime recusa saídas fora de `permissions` mesmo que o modelo as peça. O prompt nunca é a única barreira.
 

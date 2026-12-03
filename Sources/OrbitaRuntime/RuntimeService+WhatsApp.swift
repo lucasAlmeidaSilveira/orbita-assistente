@@ -150,6 +150,9 @@ extension RuntimeService {
             try await database.messages.purge(olderThan: cutoff)
             try await database.messages.enforceCap()
             try await database.deliveries.discard(heldBefore: cutoff)
+            // O consumo não tem conteúdo de ninguém: fica 30 dias, seja qual for a retenção das mensagens.
+            let oldest = now().addingTimeInterval(-Double(Self.usageDays) * 86_400)
+            try await database.usage.purge(before: BudgetMeter.dayKey(oldest, calendar: calendar))
         } catch {
             Self.log.error("Retenção falhou: \(String(describing: type(of: error)), privacy: .public)")
         }

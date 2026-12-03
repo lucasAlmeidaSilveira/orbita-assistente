@@ -90,6 +90,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | `PermissionList` | "PERMISSÕES": o que pode (check ciano) e o que não pode (✕ cinza). |
 | `NewPlanetSphere` | Esfera âmbar do planeta recém-lançado, com brilho; aparece no Lançar, no grafo e no inspetor até a primeira decisão. |
 | `UndoToast` | "Draugr entrou em órbita · escutando Grupo Produção" + Desfazer, no alto do grafo, por 30 s. |
+| `UsageBar` | Barra do consumo do dia: 6 pt de altura, 120 de largura em Modelos. Ciano até 80% do limite, âmbar daí em diante, `danger` e cheia quando o dia acabou. Fica sempre ao lado do texto ("34.200 de 200.000 tokens hoje · ≈ US$ 0,09 · 41 chamadas"), que é quem diz os números; o VoiceOver lê o texto e pula a barra. |
 
 ## Estados de agente
 
@@ -99,7 +100,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | Pede você | Anel âmbar inclinado pulsando (erupção) | `◐ PEDE VOCÊ` |
 | Eclipse (pausado) | Esfera escura, borda tracejada | `○ ECLIPSE` |
 | Novo | Mira + trajetória de entrada âmbar | `● NOVO` |
-| Falhando / orçamento | Esfera com contorno `danger` | `✕ FALHANDO` / `ORÇAMENTO ESGOTADO` |
+| Falhando / orçamento | Esfera com contorno `danger` | `✕ FALHANDO` / `✕ ORÇAMENTO ESGOTADO`; no inspetor, a linha de baixo diz `VOLTA 00:00 · 37 SEM DECISÃO` e o cartão vermelho explica como voltar antes. No cabeçalho, quem parou pelo orçamento sai da conta de "em órbita": `… · 1 SEM ORÇAMENTO` |
 
 ## Movimento
 
@@ -116,6 +117,7 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | Lançar · 3 Em órbita | `Lancar3.dc.html` | Planeta novo entra no anel com trajetória, aviso com Desfazer, inspetor do novo agente. |
 | Configuração do Proxima | `Proxima.dc.html` | Conexão, quem escutar (pessoas, grupos, filtro por remetente, bloqueados, sugestão do Lume), projetos, regras criar/ignorar, sensibilidade, privacidade, prévia ao vivo com Salvar/Descartar. |
 | Log de decisões | `Log.dc.html` | Linha do tempo com filtros, detalhe com contexto, raciocínio passo a passo, correção que vira regra e reprocessamento. |
+| Modelos | sem desenho (fases 5 e 6) | Coluna de 760 pt. Um cartão por provedor, com a chave. "Modelo de cada agente": o Lume (modelo fixo) e cada planeta, com o menu do modelo (nome, quando usar e preço por milhão), o menu do esforço (padrão do agente, baixo, médio, alto), a `UsageBar` com o consumo de hoje e o botão "Limites", que abre os dois limites num popover. Com o dia esgotado, a linha ganha "✕ Esgotado · volta 00:00 · 37 sem decisão. Para voltar antes, suba o limite." No alto da seção, o total do dia; embaixo, os preços de tabela e o aviso de que o custo é estimativa. |
 | Tarefas | `Tarefa.dc.html` | Lista por projeto com marca `</> código`, detalhe com origem, andamento, prompt editável, lacunas, contexto usado, Copiar / Abrir no Claude Code / modo plano. |
 
 ## Acessibilidade

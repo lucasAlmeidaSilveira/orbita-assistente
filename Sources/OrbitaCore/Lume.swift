@@ -335,16 +335,26 @@ public enum ModelCatalog {
         public let label: String
         /// Quando usar, em uma frase: vai para o Lume e para o menu de modelo.
         public let note: String
+        /// Preço de tabela, lido em 02/12/2026. Serve à estimativa de custo em Modelos.
+        public let price: ModelPrice
     }
 
     public static let entries: [Entry] = [
         Entry(model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"), label: "Haiku 5.5",
-              note: "rápido e barato, para quem roda a cada mensagem"),
+              note: "rápido e barato, para quem roda a cada mensagem",
+              price: ModelPrice(input: 0.10, output: 0.50, cacheRead: 0.1)),
         Entry(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), label: "Sonnet 5.5",
-              note: "intermediário, para decisões com mais contexto"),
+              note: "intermediário, para decisões com mais contexto",
+              price: ModelPrice(input: 2, output: 10, cacheRead: 0.05)),
         Entry(model: ModelRef(provider: .anthropic, model: "claude-fable-5-2"), label: "Fable 5.2",
-              note: "o mais capaz, para raciocínio pesado e prompts longos"),
+              note: "o mais capaz, para raciocínio pesado e prompts longos",
+              price: ModelPrice(input: 8, output: 40, cacheRead: 0.025)),
     ]
+
+    /// O preço de um modelo pelo id no provedor. `nil` para modelo fora do catálogo.
+    public static func price(of model: String) -> ModelPrice? {
+        entries.first { $0.model.model == model }?.price
+    }
 
     /// O modelo do Lume: o mais capaz.
     public static let lume = ModelRef(provider: .anthropic, model: "claude-fable-5-2")

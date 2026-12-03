@@ -7,6 +7,11 @@ public actor EventBus {
     private var routes: [Trajectory] = []
     private var tap: Tap?
     private var hold: Hold?
+    /// Eventos que não couberam na caixa de entrada de cada agente desde a última conferência.
+    private var dropped: [AgentID: Int] = [:]
+
+    /// Quantos eventos a caixa de entrada de um agente segura enquanto ele decide.
+    public static let inboxLimit = 200
 
     /// Vê todo evento publicado antes dos agentes. É por onde as tarefas viram `TaskItem`.
     public typealias Tap = @Sendable (OrbitEvent) async -> Void
@@ -20,7 +25,7 @@ public actor EventBus {
         inboxes[agent]?.finish()
         let (stream, inbox) = AsyncStream.makeStream(
             of: OrbitEvent.self,
-            bufferingPolicy: .bufferingNewest(200)
+            bufferingPolicy: .bufferingNewest(Self.inboxLimit)
         )
         inboxes[agent] = inbox
         return stream
@@ -28,6 +33,7 @@ public actor EventBus {
 
     public func unsubscribe(_ agent: AgentID) {
         inboxes.removeValue(forKey: agent)?.finish()
+        dropped[agent] = nil
     }
 
     public func setTap(_ tap: Tap?) {
@@ -53,14 +59,28 @@ public actor EventBus {
             if case .batched = route.delivery, let hold {
                 await hold(route, event)
             } else {
-                inboxes[route.to]?.yield(event)
+                enqueue(event, for: route.to)
             }
         }
     }
 
     /// Entrega direta, sem trajetória: usada pelo scheduler, cujo tique pertence a um só agente.
     public func deliver(_ event: OrbitEvent, to agent: AgentID) {
-        inboxes[agent]?.yield(event)
+        enqueue(event, for: agent)
+    }
+
+    /// Com a caixa cheia, o evento mais antigo sai para o novo entrar. O que saiu não some calado:
+    /// fica contado, e o agente registra no log quantos ficaram sem decisão.
+    private func enqueue(_ event: OrbitEvent, for agent: AgentID) {
+        guard let inbox = inboxes[agent] else { return }
+        if case .dropped = inbox.yield(event) {
+            dropped[agent, default: 0] += 1
+        }
+    }
+
+    /// Quantos eventos a caixa do agente descartou desde a última pergunta. Zera a conta.
+    public func takeDropped(_ agent: AgentID) -> Int {
+        dropped.removeValue(forKey: agent) ?? 0
     }
 
     public func setRoutes(_ routes: [Trajectory]) {

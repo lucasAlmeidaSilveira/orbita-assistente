@@ -15,7 +15,7 @@ struct OrbitaApp: App {
         FontRegistry.registerBundledFonts()
         let options = LaunchOptions.current
         let client: any RuntimeClient = options.demo
-            ? DemoRuntimeClient(sample: options.mode == .fluxo ? .flow : options.crowded ? .crowded : .design)
+            ? DemoRuntimeClient(sample: options.demoSample)
             : XPCRuntimeClient()
         let isDemo = options.demo
         let register: @MainActor () async -> String? = { isDemo ? nil : await HelperRegistration.ensureRegistered() }

@@ -255,6 +255,8 @@ public enum Tokens {
         /// Largura máxima de um aviso sobre o grafo e de uma coluna de leitura.
         public static let banner: CGFloat = 420
         public static let readingColumn: CGFloat = 640
+        /// Coluna da tela Modelos: cabe o planeta, o modelo, o esforço e o consumo numa linha.
+        public static let modelsColumn: CGFloat = 760
         public static let commandBar: CGFloat = 52
         public static let approvalCard: CGFloat = 320
 
@@ -336,6 +338,8 @@ public enum Tokens {
         /// Widgets (CONTRACTS 6): altura do gráfico de linha e da barra da métrica com limite.
         public static let widgetChart: CGFloat = 88
         public static let widgetBar: CGFloat = 6
+        /// Largura da barra de consumo do dia em Modelos.
+        public static let usageBar: CGFloat = 120
         public static let flowLabel: CGFloat = 22
         /// Faixa de órbita sem nenhum nó: só o nome.
         public static let flowLaneCollapsed: CGFloat = 32

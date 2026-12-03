@@ -140,11 +140,13 @@ extension RuntimeService {
     }
 
     /// Pede ao modelo do agente corrigido uma regra que generalize a correção.
-    /// `nil` quando não há provedor ou a resposta não serve: quem chama usa o motivo do usuário.
+    /// `nil` quando não há provedor, o orçamento do agente acabou ou a resposta não serve: quem
+    /// chama usa o motivo do usuário, sem modelo.
     private func draftRule(
         correction: Correction, decision: Decision, manifest: AgentManifest, origin: IncomingMessage?
     ) async -> (kind: Rule.Kind, text: String)? {
-        guard let provider = providers[manifest.model.provider] else { return nil }
+        guard let base = providers[manifest.model.provider] else { return nil }
+        let provider = metered(base, account: manifest.id, budget: manifest.budget, purpose: .rule)
 
         let rules = manifest.rules.filter(\.isEnabled).enumerated()
             .map { "\($0 + 1). kind=\($1.kind.rawValue) texto: \($1.text)" }.joined(separator: "\n")

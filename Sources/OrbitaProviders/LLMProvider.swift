@@ -80,12 +80,20 @@ public struct WebSearchResult: Sendable, Hashable {
     public let text: String
     /// Código de erro da busca quando nenhuma deu certo ("unavailable", "too_many_requests"…).
     public let failure: String?
+    /// Tokens gastos pela busca, somando as retomadas. As páginas que a busca lê contam como entrada.
+    public let inputTokens: Int
+    public let outputTokens: Int
 
-    public init(hits: [Hit], citations: [Citation] = [], text: String = "", failure: String? = nil) {
+    public init(
+        hits: [Hit], citations: [Citation] = [], text: String = "", failure: String? = nil,
+        inputTokens: Int = 0, outputTokens: Int = 0
+    ) {
         self.hits = hits
         self.citations = citations
         self.text = text
         self.failure = failure
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
     }
 }
 
@@ -156,6 +164,27 @@ public struct Completion<Output: Sendable>: Sendable {
 
     /// O tamanho do prompt inteiro: o que o orçamento conta como entrada.
     public var promptTokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens }
+}
+
+/// Onde o provedor anota o que custou uma resposta que chegou mas terminou em erro (cortada,
+/// recusada, fora do schema). O erro não carrega o consumo, e o orçamento precisa dele: uma
+/// resposta cortada é a mais cara de todas. Quem mede liga o coletor em volta da chamada
+/// (`BilledUsage.$current.withValue`); a resposta que dá certo traz o consumo nela mesma e não passa por aqui.
+public final class BilledUsage: @unchecked Sendable {
+    @TaskLocal public static var current: BilledUsage?
+
+    private let lock = NSLock()
+    private var total = UsageTotals()
+
+    public init() {}
+
+    public func add(_ totals: UsageTotals) {
+        lock.withLock { total = total + totals }
+    }
+
+    public var totals: UsageTotals {
+        lock.withLock { total }
+    }
 }
 
 public enum ProviderError: Error, Sendable, Equatable {

@@ -13,6 +13,9 @@ public actor AgentRunner {
     /// Última conferência antes de decidir, com o manifesto de agora. O evento pode ter esperado na
     /// fila enquanto o filtro mudava ou a mensagem era apagada; `false` descarta sem gravar nem chamar modelo.
     public typealias Admission = @Sendable (AgentManifest, OrbitEvent) async -> Bool
+    /// Chamado depois de cada registro que o próprio Órbita põe no log do agente, sem modelo:
+    /// orçamento esgotado, a volta dele e eventos que a caixa de entrada descartou.
+    public typealias NoticeHandler = @Sendable (Decision) async -> Void
 
     public private(set) var manifest: AgentManifest
     private var provider: (any LLMProvider)?
@@ -28,8 +31,11 @@ public actor AgentRunner {
     private let assembler: PromptAssembler
     private let now: @Sendable () -> Date
     private let onDecision: DecisionHandler
+    private let onNotice: NoticeHandler
     private let context: ContextProvider
     private let admits: Admission
+    /// `nil` só em teste que não olha orçamento: no runtime toda chamada passa pelo medidor.
+    private let meter: BudgetMeter?
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "agente")
 
@@ -41,10 +47,12 @@ public actor AgentRunner {
         decisions: DecisionStore,
         gate: AutonomyGate,
         assembler: PromptAssembler,
+        meter: BudgetMeter? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         context: @escaping ContextProvider = { _, _ in .empty },
         admits: @escaping Admission = { _, _ in true },
-        onDecision: @escaping DecisionHandler = { _, _ in }
+        onDecision: @escaping DecisionHandler = { _, _ in },
+        onNotice: @escaping NoticeHandler = { _ in }
     ) {
         self.manifest = manifest
         self.provider = provider
@@ -55,8 +63,10 @@ public actor AgentRunner {
         self.assembler = assembler
         self.now = now
         self.onDecision = onDecision
+        self.onNotice = onNotice
         self.context = context
         self.admits = admits
+        self.meter = meter
     }
 
     /// Assina o barramento e consome a caixa de entrada até ela ser encerrada ou a tarefa cancelada.
@@ -70,7 +80,32 @@ public actor AgentRunner {
         for await event in inbox {
             guard !isStopped, !Task.isCancelled else { return }
             await handle(event)
+            await reportDropped()
         }
+    }
+
+    /// A caixa de entrada segura 200 eventos. Numa rajada maior os mais antigos saem sem decisão:
+    /// o log diz quantos, em vez de eles sumirem calados.
+    private func reportDropped() async {
+        let dropped = await bus.takeDropped(manifest.id)
+        guard dropped > 0 else { return }
+        let limit = manifest.budget.maxCallsPerMinute
+        await recordNotice(
+            "\(Self.missedText(dropped)): chegaram mais rápido que o limite de \(limit) chamadas por minuto.",
+            manifest: manifest
+        )
+    }
+
+    /// O dia virou ou o limite subiu. Se o agente estava parado pelo orçamento e voltou, o log
+    /// ganha quantos eventos ficaram de fora.
+    public func refreshBudget() async {
+        let manifest = self.manifest
+        guard let meter, let missed = await meter.reopen(manifest.id, budget: manifest.budget), missed > 0 else { return }
+        await recordNotice("\(Self.missedText(missed)) enquanto o orçamento estava esgotado.", manifest: manifest)
+    }
+
+    static func missedText(_ count: Int) -> String {
+        count == 1 ? "1 evento ficou sem decisão" : "\(BudgetMeter.grouped(count)) eventos ficaram sem decisão"
     }
 
     /// Troca o manifesto sem fechar a caixa de entrada: o evento em andamento termina com o
@@ -106,6 +141,22 @@ public actor AgentRunner {
         let provider = self.provider
         guard await admits(manifest, event) else { return nil }
         do {
+            if let meter {
+                switch await meter.gate(manifest.id, budget: manifest.budget) {
+                case .closed(let isFirst):
+                    // Só o evento que bateu no limite vai ao log, com o motivo. Os seguintes são
+                    // contados e saem sem gravar nem chamar o modelo, até o orçamento voltar.
+                    guard isFirst else { return nil }
+                    try await events.append([event])
+                    return await recordFailure(
+                        BudgetError(limit: manifest.budget.maxTokensPerDay), event: event, manifest: manifest, isNotice: true
+                    )
+                case .open(let missed):
+                    if missed > 0 {
+                        await recordNotice("\(Self.missedText(missed)) enquanto o orçamento estava esgotado.", manifest: manifest)
+                    }
+                }
+            }
             try await events.append([event])
             let (decision, outputs) = try await decide(on: event, manifest: manifest, provider: provider)
             let outcome = gate.release(outputs, decision: decision, manifest: manifest)
@@ -118,6 +169,10 @@ public actor AgentRunner {
             return decision
         } catch is CancellationError {
             return nil
+        } catch let error as BudgetError {
+            // O orçamento acabou entre a conferência e a chamada (a prévia gasta da mesma conta).
+            _ = await meter?.gate(manifest.id, budget: manifest.budget)
+            return await recordFailure(error, event: event, manifest: manifest, isNotice: true)
         } catch {
             return await recordFailure(error, event: event, manifest: manifest)
         }
@@ -138,7 +193,11 @@ public actor AgentRunner {
     private func decide(
         on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?
     ) async throws -> (Decision, [OrbitEvent]) {
-        guard let provider else { throw ProviderError.unavailable(manifest.model.provider) }
+        guard let base = provider else { throw ProviderError.unavailable(manifest.model.provider) }
+        // Toda decisão passa pelo medidor: ele confere o orçamento, espera a vez no minuto e soma o gasto.
+        let provider: any LLMProvider = meter.map {
+            MeteredProvider(base: base, meter: $0, account: manifest.id, purpose: .decision, budget: manifest.budget)
+        } ?? base
 
         let context = await context(manifest, event)
         let prompt = assembler.assemble(manifest: manifest, event: event, context: context, now: now())
@@ -191,13 +250,21 @@ public actor AgentRunner {
         return (decision, checked.allowed)
     }
 
-    private func recordFailure(_ error: any Error, event: OrbitEvent, manifest: AgentManifest) async -> Decision? {
+    /// - Parameter isNotice: a falha é do orçamento, não do agente: ela vai ao log, mas não deixa
+    ///   o agente no estado "falhando".
+    private func recordFailure(
+        _ error: any Error, event: OrbitEvent, manifest: AgentManifest, isNotice: Bool = false
+    ) async -> Decision? {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         do {
             let decision = try await decisions.recordFailure(
                 message, event: event, agent: manifest.id, model: manifest.model, at: now()
             )
-            await onDecision(decision, nil)
+            if isNotice {
+                await onNotice(decision)
+            } else {
+                await onDecision(decision, nil)
+            }
             return decision
         } catch {
             // Nunca registre o conteúdo do evento: só o agente e o tipo do erro.
@@ -205,4 +272,30 @@ public actor AgentRunner {
             return nil
         }
     }
+
+    /// Um registro do próprio Órbita no log do agente: decisão "ignorada" sobre um tique do sistema,
+    /// com zero tokens, que diz o que aconteceu sem o modelo.
+    private func recordNotice(_ summary: String, manifest: AgentManifest) async {
+        let moment = now()
+        let event = OrbitEvent(
+            emitter: .source(.system), payload: .tick(ScheduledTick(firedAt: moment, label: Self.noticeLabel)),
+            createdAt: moment
+        )
+        let decision = Decision(
+            agent: manifest.id, input: event.id, correlationID: event.correlationID,
+            verdict: .ignored, confidence: .high, summary: summary,
+            steps: [ReasoningStep(kind: .info, text: "Registrado pelo Órbita, sem chamar o modelo.")],
+            rulesApplied: [], usage: Usage(model: manifest.model, inputTokens: 0, outputTokens: 0, latencyMs: 0),
+            outputs: [], createdAt: moment
+        )
+        do {
+            try await events.append([event])
+            try await decisions.record(decision)
+            await onNotice(decision)
+        } catch {
+            Self.log.error("Aviso de \(manifest.id.rawValue, privacy: .public) não pôde ser gravado: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
+    static let noticeLabel = "aviso do sistema"
 }

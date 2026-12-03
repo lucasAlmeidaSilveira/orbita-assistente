@@ -42,6 +42,11 @@ public actor RuntimeService {
     let now: @Sendable () -> Date
     let validator = ManifestValidator()
     let bus = EventBus()
+    /// Confere o orçamento de cada conta antes de toda chamada ao modelo.
+    let meter: BudgetMeter
+    /// O orçamento do Lume, que não tem manifesto. Gravado em `settings`.
+    var lumeBudget = Budget.lume
+    var budgetTimer: Task<Void, Never>?
     private let gate: AutonomyGate
     private let scheduler: Scheduler
     /// `nil` quando o bridge não está instalado (ou nos testes que não usam WhatsApp).
@@ -91,8 +96,12 @@ public actor RuntimeService {
         whatsapp: WhatsAppSource? = nil,
         handoff: ClaudeCodeHandoff = ClaudeCodeHandoff(),
         terminal: any TerminalLauncher = SystemTerminal(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = assembler.timeZone
+        self.meter = BudgetMeter(store: database.usage, calendar: calendar, now: now, sleep: sleep)
         self.handoff = handoff
         self.terminal = terminal
         self.database = database
@@ -124,6 +133,7 @@ public actor RuntimeService {
             try await database.settings.set(String(Self.seedRevision), for: Self.seedRevisionKey)
         }
         if let seed { try await reviseSeed(seed) }
+        await loadLumeBudget()
         agents = try await database.manifests.all()
         trajectories = try await database.trajectories.all()
         await bus.setRoutes(trajectories)
@@ -140,6 +150,7 @@ public actor RuntimeService {
         try? await database.deliveries.discard(keeping: Set(trajectories.map(\.id)))
         await deliverDue()
         await runRetention()
+        scheduleBudgetReset()
         maintenance = Task { [weak self] in
             // A retenção é conferida algumas vezes por dia; o Helper dorme no intervalo.
             while !Task.isCancelled {
@@ -161,6 +172,8 @@ public actor RuntimeService {
     public func stop() async {
         intake?.cancel()
         maintenance?.cancel()
+        budgetTimer?.cancel()
+        budgetTimer = nil
         await whatsapp?.stop()
         await bus.setTap(nil)
         await bus.setHold(nil)
@@ -238,11 +251,13 @@ public actor RuntimeService {
         let provider = providers[manifest.model.provider]
         if let running = runners[manifest.id] {
             await running.runner.update(manifest: manifest, provider: provider)
+            // O limite pode ter subido: quem estava parado pelo orçamento volta agora.
+            await running.runner.refreshBudget()
         } else {
             let runner = AgentRunner(
                 manifest: manifest, provider: provider, bus: bus,
                 events: database.events, decisions: database.decisions,
-                gate: gate, assembler: assembler, now: now,
+                gate: gate, assembler: assembler, meter: meter, now: now,
                 context: { [weak self, database] manifest, event in
                     // As mensagens anteriores passam pelo filtro de agora: quem deixou de ser escutado
                     // não volta ao modelo como contexto.
@@ -259,6 +274,9 @@ public actor RuntimeService {
                 },
                 onDecision: { [weak self] decision, approval in
                     await self?.didDecide(decision, approval: approval)
+                },
+                onNotice: { [weak self] decision in
+                    await self?.didNotice(decision)
                 }
             )
             // Assina antes de criar a tarefa: evento publicado logo em seguida já encontra a caixa aberta.
@@ -325,9 +343,15 @@ public actor RuntimeService {
         }
         let waiting = Set(pending.map(\.agent))
         var status: [AgentID: AgentStatus] = [:]
+        var pauses: [AgentID: BudgetPause] = [:]
+        let resumesAt = await meter.resetsAt()
         for manifest in agents {
             if !manifest.isEnabled {
                 status[manifest.id] = .eclipse
+            } else if await meter.isExhausted(manifest.id, budget: manifest.budget) {
+                // Parado até a meia-noite: vale mais que "pede você" ou "falhando", porque nada anda.
+                status[manifest.id] = .budgetExceeded
+                pauses[manifest.id] = BudgetPause(resumesAt: resumesAt, missed: await meter.missedCount(manifest.id))
             } else if waiting.contains(manifest.id) {
                 status[manifest.id] = .waitingForYou
             } else if let failure = lastFailure[manifest.id] {
@@ -336,7 +360,10 @@ public actor RuntimeService {
                 status[manifest.id] = .orbiting
             }
         }
-        return SystemSnapshot(agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: pending)
+        return SystemSnapshot(
+            agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: pending,
+            budgetPauses: pauses
+        )
     }
 
     func broadcastSnapshot() async {
@@ -389,6 +416,7 @@ public actor RuntimeService {
             }
             let issues = validator.validate(manifest, existing: agents, mode: .update)
             guard issues.isEmpty else { return .invalid(issues) }
+            if let problem = manifest.budget.problem { return .failure(message: problem) }
             try await save(manifest)
             return .ok
 
@@ -502,6 +530,12 @@ public actor RuntimeService {
 
         case .launch(let manifest, let trajectories):
             return try await launch(manifest, trajectories: trajectories)
+
+        case .usage:
+            return .usage(await usageReport())
+
+        case .setLumeBudget(let budget):
+            return try await setLumeBudget(budget)
         }
     }
 

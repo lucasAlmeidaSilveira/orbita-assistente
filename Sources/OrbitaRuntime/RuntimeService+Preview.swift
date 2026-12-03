@@ -13,15 +13,22 @@ extension RuntimeService {
     private static let previewCacheLimit = 200
 
     func preview(_ draft: AgentManifest) async throws -> RuntimeResponse {
-        .preview(try await previewItems(draft, since: today().start))
+        .preview(try await previewItems(draft, since: today().start, purpose: .preview))
+    }
+
+    /// O provedor do rascunho com o medidor na frente, na conta de quem paga a chamada.
+    private func previewProvider(for draft: AgentManifest, purpose: UsagePurpose) throws -> (provider: any LLMProvider, account: AgentID, budget: Budget) {
+        guard let provider = providers[draft.model.provider] else {
+            throw ProviderError.unavailable(draft.model.provider)
+        }
+        let payer = account(for: draft)
+        return (metered(provider, account: payer.id, budget: payer.budget, purpose: purpose), payer.id, payer.budget)
     }
 
     /// O que o rascunho decidiria sobre as mensagens a partir de `since` (até as 20 mais recentes).
     /// Serve à prévia (hoje) e ao teste no histórico (7 dias).
-    func previewItems(_ draft: AgentManifest, since start: Date) async throws -> [PreviewItem] {
-        guard let provider = providers[draft.model.provider] else {
-            throw ProviderError.unavailable(draft.model.provider)
-        }
+    func previewItems(_ draft: AgentManifest, since start: Date, purpose: UsagePurpose) async throws -> [PreviewItem] {
+        let (provider, account, budget) = try previewProvider(for: draft, purpose: purpose)
         let messages = try await previewMessages(for: draft, since: start)
         guard !messages.chosen.isEmpty else { return [] }
 
@@ -62,6 +69,8 @@ extension RuntimeService {
                 jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, prompt: prompt))
             }
         }
+        // Com o orçamento do dia esgotado a prévia não roda: responde o motivo, em vez de 20 falhas.
+        if !jobs.isEmpty { try await meter.ensureOpen(account, budget: budget) }
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
         return items.compactMap { $0 }
     }
@@ -70,10 +79,8 @@ extension RuntimeService {
     /// mais recentes): o teste no histórico de quem tem gatilho `event(task)`. O contexto é o mesmo
     /// do runtime, então a mensagem de origem só entra para quem pode ler mensagens e se o contato
     /// não está em "Nunca ler". Nada é gravado.
-    func taskPreviewItems(_ draft: AgentManifest, since start: Date) async throws -> [PreviewItem] {
-        guard let provider = providers[draft.model.provider] else {
-            throw ProviderError.unavailable(draft.model.provider)
-        }
+    func taskPreviewItems(_ draft: AgentManifest, since start: Date, purpose: UsagePurpose) async throws -> [PreviewItem] {
+        let (provider, account, budget) = try previewProvider(for: draft, purpose: purpose)
         // Quem escreve prompt só trabalha em tarefa que exige código, como no runtime.
         let events = try await database.events.published(
             .task, since: start, limit: Self.previewLimit, excluding: .agent(draft.id), onlyCode: Self.writesCode(draft)
@@ -106,6 +113,7 @@ extension RuntimeService {
                 jobs.append(PreviewJob(index: index, key: key, message: context.origin, task: task, prompt: prompt))
             }
         }
+        if !jobs.isEmpty { try await meter.ensureOpen(account, budget: budget) }
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
         return items.compactMap { $0 }
     }

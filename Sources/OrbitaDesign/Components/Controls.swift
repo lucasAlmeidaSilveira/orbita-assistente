@@ -26,13 +26,18 @@ public struct HUDLabel: View {
 public struct StateLabel: View {
     private let text: String
     private let color: Color
+    private var truncates = false
 
     /// - Parameters:
     ///   - isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
     ///   - isCompact: órbita cheia no Órbitas: só o estado, sem a função ("● EM ÓRBITA", "● NOVO").
-    public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false, isCompact: Bool = false) {
+    ///   - truncates: numa linha de lista, corta com reticências em vez de empurrar os vizinhos.
+    public init(
+        manifest: AgentManifest, status: AgentStatus, isNew: Bool = false, isCompact: Bool = false, truncates: Bool = false
+    ) {
         self.text = Self.text(manifest: manifest, status: status, isNew: isNew, isCompact: isCompact)
         self.color = isNew && status == .orbiting ? Tokens.Colors.accent : status.color(in: manifest.orbit)
+        self.truncates = truncates
     }
 
     /// Só o estado, sem a função: "○ ECLIPSE".
@@ -53,7 +58,7 @@ public struct StateLabel: View {
             .tracking(Tokens.Tracking.planet)
             .foregroundStyle(color)
             .lineLimit(1)
-            .fixedSize()
+            .fixedSize(horizontal: !truncates, vertical: !truncates)
     }
 }
 

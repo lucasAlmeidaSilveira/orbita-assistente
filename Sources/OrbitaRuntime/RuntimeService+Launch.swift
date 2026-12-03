@@ -18,9 +18,9 @@ extension RuntimeService {
         var items: [PreviewItem] = []
         let since = now().addingTimeInterval(-Double(days) * 86_400)
         if manifest.trigger == .event(.message) {
-            items = try await previewItems(manifest, since: since)
+            items = try await previewItems(manifest, since: since, purpose: .test)
         } else if manifest.trigger == .event(.task) {
-            items = try await taskPreviewItems(manifest, since: since)
+            items = try await taskPreviewItems(manifest, since: since, purpose: .test)
         }
         // Teste em que tudo falhou (rede, chave) não vale como teste.
         if items.isEmpty || items.contains(where: { $0.verdict != .failed }) {

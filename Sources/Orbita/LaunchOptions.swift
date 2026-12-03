@@ -6,6 +6,7 @@ import OrbitaCore
 ///
 ///     Orbita --demo                      sistema fictício do design, sem Helper
 ///     Orbita --demo=cheio                o mesmo, com 10 planetas em Projetos
+///     Orbita --demo=orcamento            o mesmo, com o Proxima parado por ter gasto os tokens do dia
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
 ///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
@@ -27,6 +28,8 @@ struct LaunchOptions: Sendable {
     var demo = false
     /// `--demo=cheio`: 10 planetas em Projetos, para ver a linha de estado curta.
     var crowded = false
+    /// `--demo=orcamento`: o Proxima com o orçamento do dia esgotado.
+    var exhausted = false
     var still = false
     var snapshot: URL?
     var select: AgentID?
@@ -55,6 +58,9 @@ struct LaunchOptions: Sendable {
             case ("--demo", "cheio"?):
                 demo = true
                 crowded = true
+            case ("--demo", "orcamento"?):
+                demo = true
+                exhausted = true
             case ("--still", nil): still = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
             case ("--select", let pair?) where pair.contains(">"):
@@ -79,6 +85,15 @@ struct LaunchOptions: Sendable {
             default: break
             }
         }
+    }
+}
+
+extension LaunchOptions {
+    /// A carga fictícia que o `--demo` pediu.
+    var demoSample: DemoSystem {
+        if exhausted { return .budgetExhausted }
+        if mode == .fluxo { return .flow }
+        return crowded ? .crowded : .design
     }
 }
 

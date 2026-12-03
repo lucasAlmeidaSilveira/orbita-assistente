@@ -100,9 +100,11 @@ extension RuntimeService {
 
         for round in 1...LumeLimits.rounds {
             guard let conversation = lumeConversations[id], !Task.isCancelled else { return }
-            guard let provider = providers[ModelCatalog.lume.provider] else {
+            guard let base = providers[ModelCatalog.lume.provider] else {
                 return finishLume(id, error: ProviderError.unavailable(ModelCatalog.lume.provider).localizedDescription)
             }
+            // A conversa e a busca de nomes gastam do orçamento do próprio Lume.
+            let provider = metered(base, account: .lume, budget: lumeBudget, purpose: .lume)
             let input = await lumeInput(conversation, toolResult: toolResult, round: round)
             let prompt = assembler.lume(input, now: now())
             let turn: LumeTurn
@@ -115,6 +117,8 @@ extension RuntimeService {
                 ), returning: LumeTurn.self).output
             } catch ProviderError.invalidOutput {
                 return finishLume(id, error: Self.lumeOutOfFormat)
+            } catch let error as BudgetError {
+                return finishLume(id, error: "O Lume parou por hoje. \(error.localizedDescription)")
             } catch {
                 guard !Task.isCancelled else { return }
                 let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -136,7 +140,8 @@ extension RuntimeService {
                 break
             case .searchPlanetNames:
                 let query = PlanetNameQuery(idea: turn.idea ?? "", avoid: agents.map(\.planet))
-                switch await PlanetNameSearch(provider: provider, model: ModelCatalog.planetNames.model).run(query) {
+                let searcher = metered(base, account: .lume, budget: lumeBudget, purpose: .names)
+                switch await PlanetNameSearch(provider: searcher, model: ModelCatalog.planetNames.model).run(query) {
                 case .found(let found):
                     toolResult = .names(found)
                     for candidate in found where !current.candidates.contains(candidate) {

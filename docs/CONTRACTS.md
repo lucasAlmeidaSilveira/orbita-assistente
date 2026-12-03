@@ -96,8 +96,8 @@ enum Permission: String, Codable, Sendable {
 }
 
 struct Budget: Codable, Sendable, Hashable {
-    var maxTokensPerDay: Int            // padrão 200_000
-    var maxCallsPerMinute: Int          // padrão 20
+    var maxTokensPerDay: Int            // padrão 200_000; aceito de 1.000 a 50.000.000
+    var maxCallsPerMinute: Int          // padrão 20; aceito de 1 a 600
 }
 ```
 
@@ -117,6 +117,52 @@ O que o modelo raciocina é cobrado como saída, então toda chamada diz o esfor
 - O teto é freio para resposta descontrolada, não ajuste: resposta cortada vira decisão `failed`.
 - O JSON Schema da saída vai uma vez só, no pedido (`output_config.format`). Ele não é repetido no texto do prompt.
 - Cache de prompt: o trecho do SYSTEM que se repete (tudo menos a condição da trajetória) é marcado para o cache quando outro pedido igual vem em seguida. Vale para o agente que chamou o modelo há menos de 5 minutos, para os lotes da prévia e do teste (o primeiro pedido roda sozinho e grava; os outros leem) e para o Lume. Pedido isolado não marca: gravar custa 25% a mais que mandar.
+
+### Orçamento e consumo
+
+Toda chamada ao modelo passa pelo `BudgetMeter` do runtime (`MeteredProvider`, um `LLMProvider` que confere, chama e anota). Cada chamada sai de uma conta:
+
+| Chamada | Conta | Finalidade (`UsagePurpose`) |
+| --- | --- | --- |
+| Decisão do agente, inclusive ao refazer depois de uma correção | o agente | `decision` |
+| Prévia da tela de configuração | o agente | `preview` |
+| Regra proposta a partir de uma correção | o agente da decisão corrigida | `rule` |
+| Teste no histórico de um agente que já existe | o agente | `test` |
+| Teste no histórico de um rascunho | o Lume (`AgentID.lume`) | `test` |
+| Conversa com o Lume | o Lume | `lume` |
+| Busca de nomes de planeta | o Lume | `names` |
+
+- **Tokens por dia.** Conta tudo o que entrou (inclusive lido ou gravado no cache de prompt) e tudo o que saiu. O dia é o do fuso do Mac. A conferência é antes da chamada: a que estoura o limite termina, e a conta fecha a partir da seguinte.
+- **Conta fechada, no agente.** O estado vira `budgetExceeded`. O primeiro evento que chega vira decisão `failed` com `error` "Orçamento do dia esgotado: 200.000 tokens. Volta à meia-noite.", sem chamar o modelo; os seguintes são contados e não viram decisão (a mensagem continua guardada em `messages`). Na volta, à meia-noite ou quando o limite sobe, o log ganha "37 eventos ficaram sem decisão enquanto o orçamento estava esgotado." O que ficou de fora não é refeito.
+- **Conta fechada, no resto.** Prévia e teste respondem `.failure` com o mesmo texto. A proposta de regra cai para o motivo que o usuário escreveu. O Lume responde com `LumeMessage.error`.
+- **Chamadas por minuto.** Janela corrida de 60 segundos. No limite, a chamada espera a vez: nada é descartado e nada vira falha.
+- **Caixa de entrada cheia.** Cada agente guarda até 200 eventos esperando decisão. O que chega além disso é descartado e contado, e o agente registra "3 eventos ficaram sem decisão: chegaram mais rápido que o limite de 20 chamadas por minuto."
+- **Avisos no log.** As duas entradas "ficaram sem decisão" são decisões `ignored`, confiança `high`, zero tokens, sobre um tique de `source:system` com o rótulo "aviso do sistema" e o passo "Registrado pelo Órbita, sem chamar o modelo." Não contam como falha do agente.
+- **Lume.** Não tem manifesto: o orçamento dele fica em `settings` (chave `lumeBudget`), muda por `setLumeBudget` e começa em 300.000 tokens por dia e 10 chamadas por minuto.
+- **Onde fica.** Tabela `usage` (migração v7): uma linha por conta, dia, finalidade e modelo, com chamadas e tokens (entrada, lidos do cache, gravados no cache, saída). O consumo sobrevive a reiniciar o Helper; a contagem do que ficou sem decisão, não. Dias com mais de 30 são apagados junto com a retenção.
+
+```swift
+enum UsagePurpose: String, Codable, Sendable { case decision, preview, test, rule, lume, names }
+
+struct UsageTotals: Codable, Sendable, Hashable {
+    var calls: Int
+    var inputTokens: Int                // entrada pelo preço cheio
+    var cacheReadTokens: Int
+    var cacheWriteTokens: Int
+    var outputTokens: Int
+    var tokens: Int { get }             // a soma dos quatro: é o que o orçamento conta
+}
+
+/// Preço de tabela, em dólares por milhão de tokens. Fica em `ModelCatalog.Entry.price`.
+struct ModelPrice: Sendable, Hashable {
+    let input: Double
+    let output: Double
+    let cacheRead: Double               // fração do preço de entrada
+    let cacheWrite: Double              // fração do preço de entrada (1,25 no cache de 5 minutos)
+}
+```
+
+Preços do catálogo, lidos em 02/12/2026 (entrada / saída / leitura de cache): Haiku 5.5 US$ 0,10 / 0,50 / 10%; Sonnet 5.5 US$ 2 / 10 / 5%; Fable 5.2 US$ 8 / 40 / 2,5%. O custo que a tela mostra é estimativa por esses preços; modelo fora do catálogo deixa a conta sem custo.
 
 ### Regras de validação (`ManifestValidator`)
 
@@ -584,6 +630,8 @@ enum RuntimeRequest: Codable, Sendable {
     // Modelos
     case providerStatus                 // estado de cada provedor; a chave nunca volta para a interface
     case setProviderKey(ProviderID, key: String?)   // grava no Keychain do Helper; nil remove
+    case usage                          // consumo de hoje de cada agente e do Lume
+    case setLumeBudget(Budget)          // o orçamento do Lume; o dos agentes vai no manifesto
 }
 
 enum RuntimeResponse: Codable, Sendable {
@@ -604,6 +652,7 @@ enum RuntimeResponse: Codable, Sendable {
     case invalid([ManifestIssue])
     case flowActivity(FlowActivity)
     case trajectoryActivity([TrajectoryPassage])
+    case usage(UsageReport)
     case failure(message: String)
 }
 
@@ -633,6 +682,19 @@ struct SystemSnapshot: Codable, Sendable {
     let trajectories: [Trajectory]
     let agentStatus: [AgentID: AgentStatus]
     let pendingApprovals: [ApprovalRequest]
+    let budgetPauses: [AgentID: BudgetPause]    // só quem está em budgetExceeded
+}
+struct BudgetPause: Codable, Sendable, Hashable { let resumesAt: Date; let missed: Int }   // a próxima meia-noite no fuso do Mac; eventos sem decisão desde que o orçamento acabou
+struct UsageReport: Codable, Sendable, Hashable {
+    let lines: [Line]                   // o Lume primeiro (account == AgentID.lume), depois os agentes na ordem do snapshot
+    let resetsAt: Date                  // quando o consumo zera
+    struct Line: Codable, Sendable, Hashable {
+        let account: AgentID
+        let tokens: Int; let calls: Int
+        let costUSD: Double?            // estimativa pelo preço de tabela; nil se algum modelo usado não tem preço
+        let budget: Budget
+        let isExhausted: Bool
+    }
 }
 enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded }
 struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var maxConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
@@ -664,6 +726,8 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 ```
 
 **Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
+
+**Orçamento.** `usage` devolve o consumo de hoje; a tela Modelos pede ao abrir e de novo, com dois segundos de espera, a cada `decisionAppended`, `snapshot` ou `lumeMessage` enquanto está aberta. O limite de um agente muda por `upsertManifest` (limite fora da faixa volta como `.failure` com o motivo); o do Lume, por `setLumeBudget`. Subir o limite de quem está em `budgetExceeded` libera na hora. Estados do agente, em ordem: `eclipse`, `budgetExceeded`, `waitingForYou`, `failing`, `orbiting`. As regras estão em "Orçamento e consumo", na seção 2.
 
 **Quem pode conectar.** O Helper só aceita a conexão do executável `Contents/MacOS/Orbita` do mesmo pacote `.app` (checado pelo caminho do processo). Com assinatura ad hoc não há identidade de equipe para exigir; com Developer ID, trocar por `setCodeSigningRequirement`.
 

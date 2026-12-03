@@ -320,6 +320,19 @@ public enum Effort: String, Codable, Sendable, CaseIterable {
     case low, medium, high
 }
 
+extension AgentManifest {
+    /// O esforço das decisões quando ninguém escolheu um: decidir sobre um evento é classificar
+    /// (baixo); escrever um prompt de código pede mais (médio).
+    public var defaultEffort: Effort {
+        outputs.contains(.codePrompt) ? .medium : .low
+    }
+
+    /// O esforço que vale: o escolhido em Modelos ou o padrão.
+    public var effectiveEffort: Effort {
+        model.effort ?? defaultEffort
+    }
+}
+
 public enum ProviderID: String, Codable, Sendable, CaseIterable { case anthropic, openai, local, agentSDK }
 
 public enum Permission: String, Codable, Sendable, CaseIterable {

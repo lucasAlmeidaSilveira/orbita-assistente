@@ -48,19 +48,29 @@ public struct AnthropicProvider: LLMProvider {
         let message = try Self.decodeMessage(try await sendWithRetry(urlRequest))
         let elapsed = clock.now - started
 
-        switch message.stopReason {
-        case "refusal": throw ProviderError.refused(category: message.stopDetails?.category)
-        case "max_tokens": throw ProviderError.truncated
-        default: break
-        }
-        guard let text = message.content.first(where: { $0.type == "text" })?.text else {
-            throw ProviderError.invalidOutput("a resposta veio sem bloco de texto")
-        }
         let output: Output
         do {
-            output = try OrbitaJSON.decode(Output.self, from: text)
+            switch message.stopReason {
+            case "refusal": throw ProviderError.refused(category: message.stopDetails?.category)
+            case "max_tokens": throw ProviderError.truncated
+            default: break
+            }
+            guard let text = message.content.first(where: { $0.type == "text" })?.text else {
+                throw ProviderError.invalidOutput("a resposta veio sem bloco de texto")
+            }
+            do {
+                output = try OrbitaJSON.decode(Output.self, from: text)
+            } catch {
+                throw ProviderError.invalidOutput(Self.describe(error))
+            }
         } catch {
-            throw ProviderError.invalidOutput(Self.describe(error))
+            // A resposta chegou e foi cobrada, mesmo sem servir: quem mede o orçamento fica sabendo.
+            BilledUsage.current?.add(UsageTotals(
+                calls: 1, inputTokens: message.usage.inputTokens,
+                cacheReadTokens: message.usage.cacheReadTokens ?? 0,
+                cacheWriteTokens: message.usage.cacheWriteTokens ?? 0, outputTokens: message.usage.outputTokens
+            ))
+            throw error
         }
         return Completion(
             output: output,
@@ -145,6 +155,8 @@ public struct AnthropicProvider: LLMProvider {
         var citations: [WebSearchResult.Citation] = []
         var text = ""
         var errors: [String] = []
+        var inputTokens = 0
+        var outputTokens = 0
         for _ in 0...Self.maxContinuations {
             var body: [String: Any] = [
                 "model": request.model,
@@ -161,8 +173,16 @@ public struct AnthropicProvider: LLMProvider {
                 throw ProviderError.invalidOutput("resposta do provedor fora do formato esperado")
             }
             Self.collect(content, hits: &hits, citations: &citations, text: &text, errors: &errors)
+            if let usage = message["usage"] as? [String: Any] {
+                // Cada retomada é uma chamada cobrada. O prompt inteiro conta, venha do cache ou não.
+                inputTokens += ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+                    .reduce(0) { $0 + (usage[$1] as? Int ?? 0) }
+                outputTokens += usage["output_tokens"] as? Int ?? 0
+            }
             switch message["stop_reason"] as? String {
             case "refusal":
+                // As chamadas até aqui foram cobradas, inclusive a que recusou.
+                BilledUsage.current?.add(UsageTotals(calls: 1, inputTokens: inputTokens, outputTokens: outputTokens))
                 throw ProviderError.refused(category: (message["stop_details"] as? [String: Any])?["category"] as? String)
             case "pause_turn":
                 // O servidor continua de onde parou com a mensagem pausada devolvida sem mudança.
@@ -175,7 +195,8 @@ public struct AnthropicProvider: LLMProvider {
         }
         return WebSearchResult(
             hits: hits, citations: citations, text: text,
-            failure: hits.isEmpty ? errors.first : nil
+            failure: hits.isEmpty ? errors.first : nil,
+            inputTokens: inputTokens, outputTokens: outputTokens
         )
     }
 

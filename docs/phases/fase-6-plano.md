@@ -2,14 +2,25 @@
 
 Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que você pediu em 02/12/2026 ("usar a IA somente no que for necessário"). Cada etapa termina com `swift build`, os testes dela passando e um commit pequeno.
 
-## Situação (02/12/2026)
+## Situação (03/12/2026)
 
-Etapa 1 feita. As etapas 2 a 10 estão por fazer.
+Etapas 1 e 2 feitas. As etapas 3 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Prompt e pedido mais baratos | Feita: 508 testes passam (eram 493) |
-| 2 a 10 | Por fazer |
+| 2. Orçamento | Feita: 541 testes passam |
+| 3 a 10 | Por fazer |
+
+O que a etapa 2 entregou, e onde ela ficou diferente do que estava escrito aqui:
+
+- toda chamada ao modelo passa pelo medidor e sai de uma conta (agente ou Lume). O consumo fica na tabela `usage` e sobrevive a reiniciar o Helper;
+- o agente que gasta os tokens do dia entra em `budgetExceeded`, o log mostra o motivo e ele volta sozinho à meia-noite ou quando o limite sobe, com a entrada dos que ficaram sem decisão;
+- Modelos mostra, por agente e para o Lume, o consumo de hoje, o custo estimado e as chamadas, e edita os dois limites. O menu do modelo traz o preço e há um menu de esforço por agente. Para ver sem gastar: `Scripts/run.sh -- --demo=orcamento --screen=modelos`;
+- **diferença 1:** a proposta de regra, com o orçamento esgotado, não responde `.failure`: cai para o motivo que você escreveu na correção, como já fazia sem provedor. A correção não é perdida por causa do orçamento;
+- **diferença 2:** a tabela `usage` tem uma linha por conta, dia, finalidade **e modelo**. Sem o modelo não dá para estimar o custo de quem trocou de modelo no meio do dia;
+- **diferença 3:** a contagem do que ficou sem decisão fica só em memória. Se o Helper reiniciar com um agente esgotado, o agente continua parado (o consumo está no banco), mas a entrada da volta conta só o que chegou depois do reinício;
+- **acréscimo:** o cabeçalho tira da conta de "em órbita" quem parou pelo orçamento e diz "1 SEM ORÇAMENTO"; a coluna de Modelos foi de 640 para 760 pt para caber modelo, esforço e consumo na mesma linha.
 
 O que a etapa 1 mudou em cada chamada, pelo tamanho do texto (a medida real é o `usage` das respostas, que a etapa 2 passa a somar):
 
@@ -78,13 +89,13 @@ Li a sua resposta assim: o app não escolhe modelo por você. Se a intenção er
 
 - **O que conta**: toda chamada ao modelo, na conta de quem ela serve. Decisão, reprocessamento, prévia, teste no histórico e proposta de regra vão para a conta do agente. Lume, busca de nomes e o teste de um rascunho que ainda não é agente vão para a conta `lume`.
 - **Tokens**: entrada + saída, com o que foi lido ou escrito no cache contado como entrada. O limite é conferido antes da chamada, então pode passar por uma chamada.
-- **Onde fica**: tabela `usage` (migração v7), uma linha por conta, dia e finalidade, somada a cada chamada. As chamadas por minuto ficam só em memória.
+- **Onde fica**: tabela `usage` (migração v7), uma linha por conta, dia, finalidade e modelo, somada a cada chamada. As chamadas por minuto ficam só em memória.
 - **Tokens do dia esgotados**:
   - o agente passa a `budgetExceeded` e para de decidir até a meia-noite do fuso do Mac;
   - o log ganha uma entrada com o motivo, no evento que não pôde ser decidido: "Orçamento do dia esgotado: 200.000 tokens. Volta à meia-noite." (`failed`, com o texto em `error`);
   - o que chegar nesse tempo é descartado sem chamar o modelo e contado. As mensagens continuam gravadas, como contexto;
   - na volta (meia-noite, ou você subiu o limite em Modelos), outra entrada: "37 eventos ficaram sem decisão enquanto o orçamento estava esgotado." (`ignored`, sobre um tique do sistema);
-  - prévia, teste e proposta de regra respondem `.failure` com o mesmo motivo.
+  - prévia e teste respondem `.failure` com o mesmo motivo; a proposta de regra cai para o motivo escrito na correção; o Lume responde com o erro na conversa.
 - **Chamadas por minuto**: a chamada espera a janela de 60 s abrir. A fila do agente (200 eventos) segura o resto.
 - **Fila cheia** (herdado da fase 2): quando a caixa do agente descarta eventos numa rajada, o barramento conta. Na decisão seguinte o log ganha "12 eventos ficaram sem decisão: chegaram mais rápido que o limite de 20 chamadas por minuto." A fila da fonte WhatsApp (1.000) só registra no log do sistema: `receive` não chama o modelo e não deve encher.
 - **Lume**: orçamento próprio, gravado em `settings` e editável em Modelos. Padrão: 300.000 tokens por dia e 10 chamadas por minuto.
@@ -173,7 +184,7 @@ Testes que quebram se o prompt voltar a crescer: o SYSTEM de cada agente da carg
    - **Microfone** da barra do Lume, do Lançar e do painel: ditado no app (`AVAudioEngine` + Speech local), que escreve no campo. O `Info.plist` ganha os dois textos de permissão.
    - **Etapa 0**: antes de construir, provar no Helper de verdade que a permissão aparece para um LaunchAgent, que o pt-BR local está disponível e que o Ogg Opus abre. Se algo falhar, paro e pergunto.
 9. **`● NOVO` depois de reabrir.** O Helper diz quem é novo: agente não nativo sem nenhuma decisão no log. Vai no snapshot (`fresh`), sem tabela nova.
-10. **Histórico do prompt** (herdado da fase 3). Tabela `prompt_versions` (migração v7), com as 10 últimas versões por tarefa. Em Tarefas, o número da versão vira um menu com data e "Restaurar"; restaurar cria uma versão nova com o texto antigo. Sem modelo.
+10. **Histórico do prompt** (herdado da fase 3). Tabela `prompt_versions` (migração v8; a v7 ficou com a `usage`), com as 10 últimas versões por tarefa. Em Tarefas, o número da versão vira um menu com data e "Restaurar"; restaurar cria uma versão nova com o texto antigo. Sem modelo.
 11. **Correção do Kepler pelo log** (herdado da fase 3). Duas correções: "Projeto errado" (escolhe o projeto e a tarefa muda na hora) e "Não era duplicata" (a tarefa apagada volta). As duas viram exemplo no prompt dele e podem virar regra. Decisão do Galileo aceita só "Estava certo": refazer o prompt é o "Gerar de novo" da tarefa.
 12. **Duplicata com confiança baixa** (herdado da fase 3): não apaga. A tarefa fica e a decisão ganha o passo "Possível duplicata, mantida por confiança baixa."
 13. **"Lume sugere: escutar Fulano"** (herdado da fase 4). Calculado em código, sem modelo e sem ler conversa não escutada: pessoa de um projeto que o agente não escuta nem bloqueia e que falou com você nos últimos 7 dias (`lastMessageAt` da lista de conversas). "Lume sugere: Carlos está no projeto Loja e falou com você esta semana. Escutar também?" com Escutar e Agora não. O exemplo do design ("mandou 3 pedidos com prazo") pediria ler o que não é escutado, o que a privacidade proíbe.

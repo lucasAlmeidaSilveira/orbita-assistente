@@ -57,6 +57,10 @@ public enum RuntimeRequest: Codable, Sendable {
     case providerStatus
     /// Grava a chave no Keychain do Helper; `nil` remove.
     case setProviderKey(ProviderID, key: String?)
+    /// O consumo de hoje de cada agente e do Lume, com o limite e o custo estimado.
+    case usage
+    /// O orçamento do Lume, que não tem manifesto. O dos agentes vai no manifesto.
+    case setLumeBudget(Budget)
 }
 
 public enum RuntimeResponse: Codable, Sendable {
@@ -77,6 +81,7 @@ public enum RuntimeResponse: Codable, Sendable {
     case invalid([ManifestIssue])
     case flowActivity(FlowActivity)
     case trajectoryActivity([TrajectoryPassage])
+    case usage(UsageReport)
     case failure(message: String)
 }
 
@@ -97,15 +102,19 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public let trajectories: [Trajectory]
     public let agentStatus: [AgentID: AgentStatus]
     public let pendingApprovals: [ApprovalRequest]
+    /// Quem está em `budgetExceeded`: quando volta e quantos eventos ficaram sem decisão.
+    public let budgetPauses: [AgentID: BudgetPause]
 
     public init(
         agents: [AgentManifest], trajectories: [Trajectory],
-        agentStatus: [AgentID: AgentStatus], pendingApprovals: [ApprovalRequest]
+        agentStatus: [AgentID: AgentStatus], pendingApprovals: [ApprovalRequest],
+        budgetPauses: [AgentID: BudgetPause] = [:]
     ) {
         self.agents = agents
         self.trajectories = trajectories
         self.agentStatus = agentStatus
         self.pendingApprovals = pendingApprovals
+        self.budgetPauses = budgetPauses
     }
 
     public static let empty = SystemSnapshot(agents: [], trajectories: [], agentStatus: [:], pendingApprovals: [])

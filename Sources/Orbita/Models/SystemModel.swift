@@ -123,7 +123,8 @@ final class SystemModel {
         providers.first { $0.provider == provider }?.isAvailable ?? true
     }
 
-    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE".
+    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE"; com alguém parado
+    /// pelo orçamento do dia, "… · 1 SEM ORÇAMENTO".
     var statusLine: String {
         switch connection {
         case .connecting:
@@ -132,9 +133,12 @@ final class SystemModel {
             return "HELPER INDISPONÍVEL"
         case .connected:
             let paused = snapshot.agents.filter { !$0.isEnabled }.count
-            let active = snapshot.agents.count - paused
+            // Quem gastou os tokens do dia está ligado, mas parado até a meia-noite.
+            let stopped = snapshot.agentStatus.values.filter { $0 == .budgetExceeded }.count
+            let active = snapshot.agents.count - paused - stopped
             var parts = ["LUME ONLINE", "\(active) EM ÓRBITA"]
             if paused > 0 { parts.append("\(paused) EM ECLIPSE") }
+            if stopped > 0 { parts.append("\(stopped) SEM ORÇAMENTO") }
             return parts.joined(separator: " · ")
         }
     }
@@ -276,10 +280,33 @@ final class SystemModel {
     }
 
     /// Troca o modelo do agente (tela Modelos). Vale a partir do próximo evento, sem reiniciar nada.
+    /// O esforço escolhido continua valendo no modelo novo.
     func setModel(_ id: AgentID, _ model: ModelRef) async {
-        guard var manifest = snapshot.agents.first(where: { $0.id == id }), manifest.model != model else { return }
-        manifest.model = model
+        guard var manifest = snapshot.agents.first(where: { $0.id == id }), !manifest.model.isSameModel(as: model) else { return }
+        manifest.model = ModelRef(provider: model.provider, model: model.model, effort: manifest.model.effort)
         await perform(on: id, .upsertManifest(manifest))
+    }
+
+    /// Quanto o modelo raciocina nas decisões do agente. `nil` volta ao padrão.
+    func setEffort(_ id: AgentID, _ effort: Effort?) async {
+        guard var manifest = snapshot.agents.first(where: { $0.id == id }), manifest.model.effort != effort else { return }
+        manifest.model.effort = effort
+        await perform(on: id, .upsertManifest(manifest))
+    }
+
+    /// Os limites do agente: tokens por dia e chamadas por minuto. Devolve se o Helper aceitou.
+    @discardableResult
+    func setBudget(_ id: AgentID, _ budget: Budget) async -> Bool {
+        guard var manifest = snapshot.agents.first(where: { $0.id == id }) else { return false }
+        guard manifest.budget != budget else { return true }
+        manifest.budget = budget
+        await perform(on: id, .upsertManifest(manifest))
+        return snapshot.agents.first { $0.id == id }?.budget == budget
+    }
+
+    /// Quando volta e quantos eventos ficaram sem decisão, para quem parou pelo orçamento.
+    func budgetPause(of id: AgentID) -> BudgetPause? {
+        snapshot.budgetPauses[id]
     }
 
     func resolve(_ approval: ApprovalRequest, approve: Bool) async {

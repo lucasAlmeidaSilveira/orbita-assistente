@@ -19,6 +19,9 @@ actor DemoRuntimeClient: RuntimeClient {
     private var log: [DecisionDetail]
     private let proposal: String?
     private let flow: DemoSystem.FlowActivitySample
+    /// Consumo de hoje por conta, e quem parou pelo orçamento.
+    private let usage: [AgentID: DemoSystem.UsageSample]
+    private var lumeBudget = Budget.lume
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
     /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
     private var lumeTurns: [UUID: Int] = [:]
@@ -41,6 +44,7 @@ actor DemoRuntimeClient: RuntimeClient {
         log = sample.log
         proposal = sample.proposal
         flow = sample.flow
+        usage = sample.usage
     }
 
     func subscribe() -> AsyncStream<RuntimeUpdate> {
@@ -354,9 +358,28 @@ actor DemoRuntimeClient: RuntimeClient {
             }
             return .trajectoryActivity(flow.passages[DemoSystem.FlowActivitySample.key(trajectory)] ?? [])
 
+        case .usage:
+            return .usage(UsageReport(
+                lines: [usageLine(.lume, budget: lumeBudget)] + agents.map { usageLine($0.id, budget: $0.budget) },
+                resetsAt: DemoSystem.midnight
+            ))
+
+        case .setLumeBudget(let budget):
+            if let problem = budget.problem { return .failure(message: problem) }
+            lumeBudget = budget
+            return .ok
+
         default:
             return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
+    }
+
+    private func usageLine(_ account: AgentID, budget: Budget) -> UsageReport.Line {
+        let sample = usage[account] ?? DemoSystem.UsageSample()
+        return UsageReport.Line(
+            account: account, tokens: sample.tokens, calls: sample.calls, costUSD: sample.cost, budget: budget,
+            isExhausted: sample.tokens >= budget.maxTokensPerDay
+        )
     }
 
     /// O mesmo critério do `ListenFilter` do runtime, em miniatura: nunca > conversa > pessoas do grupo.
@@ -399,16 +422,23 @@ actor DemoRuntimeClient: RuntimeClient {
 
     private var snapshot: SystemSnapshot {
         var status: [AgentID: AgentStatus] = [:]
+        var pauses: [AgentID: BudgetPause] = [:]
         for agent in agents {
             if !agent.isEnabled {
                 status[agent.id] = .eclipse
+            } else if let spent = usage[agent.id], spent.tokens >= agent.budget.maxTokensPerDay {
+                status[agent.id] = .budgetExceeded
+                pauses[agent.id] = BudgetPause(resumesAt: DemoSystem.midnight, missed: spent.missed)
             } else if approvals.contains(where: { $0.agent == agent.id }) {
                 status[agent.id] = .waitingForYou
             } else {
                 status[agent.id] = .orbiting
             }
         }
-        return SystemSnapshot(agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: approvals)
+        return SystemSnapshot(
+            agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: approvals,
+            budgetPauses: pauses
+        )
     }
 
     private func broadcast() {
@@ -449,6 +479,23 @@ struct DemoSystem: Sendable {
     var proposal: String?
     /// Atividade do dia no Fluxo, por origem e destino.
     var flow = FlowActivitySample()
+    /// Consumo de hoje por conta (`AgentID.lume` para o Lume).
+    var usage: [AgentID: UsageSample] = [:]
+
+    struct UsageSample: Sendable {
+        var tokens = 0
+        var calls = 0
+        var cost: Double? = 0
+        /// Eventos sem decisão, para quem passou do limite.
+        var missed = 0
+    }
+
+    /// A meia-noite da demonstração: quando o consumo zera.
+    static let midnight: Date = {
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: Date())
+        return calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
+    }()
 
     struct FlowActivitySample: Sendable {
         /// Chave "source:whatsapp>proxima": a trajetória muda de id a cada carga, origem e destino não.
@@ -803,8 +850,24 @@ struct DemoSystem: Sendable {
                         TrajectoryPassage(at: day.addingTimeInterval(at(11, 20)), text: "Pedido 1043 atrasado → tarefa em Loja"),
                     ],
                 ]
-            )
+            ),
+            usage: [
+                .lume: UsageSample(tokens: 18_600, calls: 4, cost: 0.31),
+                proxima.id: UsageSample(tokens: 34_200, calls: 41, cost: 0.09),
+                hypatia.id: UsageSample(tokens: 8_400, calls: 6, cost: 0.02),
+                kepler.id: UsageSample(tokens: 12_900, calls: 9, cost: 0.04),
+                galileo.id: UsageSample(tokens: 21_000, calls: 3, cost: 0.16),
+            ]
         )
+    }()
+
+    /// O sistema do design num dia em que o Proxima gastou os tokens todos: ele para até a
+    /// meia-noite e 37 mensagens ficam sem decisão. O Galileo está perto do limite.
+    static let budgetExhausted: DemoSystem = {
+        var sample = DemoSystem.design
+        sample.usage[AgentID("proxima")] = UsageSample(tokens: 200_400, calls: 212, cost: 0.52, missed: 37)
+        sample.usage[AgentID("galileo")] = UsageSample(tokens: 171_000, calls: 14, cost: 1.36)
+        return sample
     }()
 
     /// O Fluxo de `Fluxo.dc.html`: a carga de demonstração (sem o Janssen) mais o Draugr, que

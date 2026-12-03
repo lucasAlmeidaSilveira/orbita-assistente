@@ -126,4 +126,51 @@ struct RequestCostTests {
         #expect((sent["output_config"] as? [String: Any])?["effort"] as? String == "low")
         #expect((sent["tools"] as? [[String: Any]])?.first?["max_uses"] as? Int == 2)
     }
+
+    @Test("Resposta cortada, recusada ou fora do schema avisa o que custou a quem mede; a que dá certo traz o consumo nela")
+    func billedFailures() async throws {
+        let request = CompletionRequest(model: "claude-haiku-5-5", system: "Você decide.", user: "<contexto/>", schema: schema)
+        func failed(_ text: String, stop: String, usage: String) -> FixtureTransport.Reply {
+            .init(body: """
+            {"id":"msg_01","type":"message","role":"assistant","model":"claude-haiku-5-5",
+             "content":[{"type":"text","text":"\(text)"}],"stop_reason":"\(stop)","usage":\(usage)}
+            """)
+        }
+
+        // Cortada no teto: é a resposta mais cara, e não pode sair de graça da conta.
+        let truncated = BilledUsage()
+        await #expect(throws: ProviderError.truncated) {
+            try await BilledUsage.$current.withValue(truncated) {
+                try await provider(FixtureTransport([failed(
+                    #"{\"ok\":"#, stop: "max_tokens",
+                    usage: #"{"input_tokens":300,"cache_read_input_tokens":2000,"cache_creation_input_tokens":10,"output_tokens":4000}"#
+                )])).complete(request, returning: Answer.self)
+            }
+        }
+        #expect(truncated.totals == UsageTotals(calls: 1, inputTokens: 300, cacheReadTokens: 2_000, cacheWriteTokens: 10, outputTokens: 4_000))
+
+        // Fora do schema: nunca é consertada, mas foi cobrada.
+        let invalid = BilledUsage()
+        await #expect(throws: ProviderError.self) {
+            try await BilledUsage.$current.withValue(invalid) {
+                try await provider(FixtureTransport([failed(
+                    #"{\"ok\":\"talvez\"}"#, stop: "end_turn", usage: #"{"input_tokens":321,"output_tokens":45}"#
+                )])).complete(request, returning: Answer.self)
+            }
+        }
+        #expect(invalid.totals == UsageTotals(calls: 1, inputTokens: 321, outputTokens: 45))
+
+        // A que dá certo não passa pelo coletor: o consumo vai na própria resposta, uma vez só.
+        let quiet = BilledUsage()
+        let completion = try await BilledUsage.$current.withValue(quiet) {
+            try await provider(FixtureTransport([reply()])).complete(request, returning: Answer.self)
+        }
+        #expect(completion.inputTokens == 321 && quiet.totals == UsageTotals())
+
+        // Sem ninguém medindo, o erro sai igual.
+        await #expect(throws: ProviderError.truncated) {
+            try await provider(FixtureTransport([failed(#"{"#, stop: "max_tokens", usage: #"{"input_tokens":1,"output_tokens":1}"#)]))
+                .complete(request, returning: Answer.self)
+        }
+    }
 }

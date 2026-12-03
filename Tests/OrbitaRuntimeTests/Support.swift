@@ -30,6 +30,8 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     enum Reply {
         case json(String)
         case failure(ProviderError)
+        /// A resposta chegou e foi cobrada (512 de entrada, 64 de saída), mas terminou em erro.
+        case billedFailure(ProviderError)
     }
 
     let id: ProviderID
@@ -66,6 +68,9 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         await latch?.wait()
         switch reply {
         case .failure(let error):
+            throw error
+        case .billedFailure(let error):
+            BilledUsage.current?.add(UsageTotals(calls: 1, inputTokens: 512, outputTokens: 64))
             throw error
         case .json(let text):
             do {

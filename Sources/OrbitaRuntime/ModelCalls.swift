@@ -23,7 +23,7 @@ enum ModelCalls {
     /// Decidir sobre um evento é classificar: esforço baixo. Escrever um prompt de código pede mais.
     /// O que o usuário escolheu em Modelos vence o padrão.
     static func effort(for manifest: AgentManifest) -> Effort {
-        manifest.model.effort ?? (manifest.outputs.contains(.codePrompt) ? .medium : .low)
+        manifest.effectiveEffort
     }
 
     static func maxTokens(for manifest: AgentManifest) -> Int {

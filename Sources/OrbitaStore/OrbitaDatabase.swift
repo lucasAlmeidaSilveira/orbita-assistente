@@ -20,6 +20,7 @@ public final class OrbitaDatabase: Sendable {
     public let projects: ProjectStore
     public let corrections: CorrectionStore
     public let deliveries: DeliveryStore
+    public let usage: UsageStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -60,6 +61,7 @@ public final class OrbitaDatabase: Sendable {
         self.projects = ProjectStore(queue: queue)
         self.corrections = CorrectionStore(queue: queue)
         self.deliveries = DeliveryStore(queue: queue)
+        self.usage = UsageStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -221,6 +223,24 @@ public final class OrbitaDatabase: Sendable {
                     SELECT json_extract(p.value, '$.id'), a.createdAt
                     FROM approvals a, json_each(a.json, '$.proposed') p
                     WHERE a.status = 'approved' AND json_extract(p.value, '$.id') IS NOT NULL;
+                """)
+        }
+        migrator.registerMigration("v7") { db in
+            try db.execute(sql: """
+                -- Consumo do modelo por dia (fase 6): uma linha por conta, dia, finalidade e modelo,
+                -- somada a cada chamada. A conta é o id do agente, ou "lume". O dia é o do fuso do Mac.
+                CREATE TABLE usage (
+                    account TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    calls INTEGER NOT NULL DEFAULT 0,
+                    inputTokens INTEGER NOT NULL DEFAULT 0,
+                    cacheReadTokens INTEGER NOT NULL DEFAULT 0,
+                    cacheWriteTokens INTEGER NOT NULL DEFAULT 0,
+                    outputTokens INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (account, day, purpose, model)
+                ) WITHOUT ROWID;
                 """)
         }
         return migrator
