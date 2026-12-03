@@ -36,9 +36,19 @@ public final class OrbitaDatabase: Sendable {
         try OrbitaDatabase(queue: DatabaseQueue())
     }
 
-    private init(queue: DatabaseQueue) throws {
+    /// Testes de migração: o banco em `url` migrado só até `version`, para gravar dados antigos
+    /// antes de abrir de novo com `init(url:)`.
+    convenience init(url: URL, upTo version: String) throws {
+        try self.init(queue: DatabaseQueue(path: url.path), upTo: version)
+    }
+
+    private init(queue: DatabaseQueue, upTo version: String? = nil) throws {
         self.queue = queue
-        try Self.migrator.migrate(queue)
+        if let version {
+            try Self.migrator.migrate(queue, upTo: version)
+        } else {
+            try Self.migrator.migrate(queue)
+        }
         self.manifests = ManifestStore(queue: queue)
         self.trajectories = TrajectoryStore(queue: queue)
         self.tasks = TaskStore(queue: queue)
@@ -189,6 +199,28 @@ public final class OrbitaDatabase: Sendable {
 
                 -- A contagem do dia do Fluxo olha os eventos de hoje.
                 CREATE INDEX events_created ON events(createdAt);
+                """)
+        }
+        migrator.registerMigration("v6") { db in
+            try db.execute(sql: """
+                -- Saídas de agente que chegaram ao barramento. `events` guarda também as que ficaram
+                -- num pedido (pendente ou recusado) ou com o agente em Observar.
+                CREATE TABLE published (
+                    eventID TEXT PRIMARY KEY NOT NULL,
+                    publishedAt REAL NOT NULL
+                );
+                CREATE TRIGGER published_no_update BEFORE UPDATE ON published
+                BEGIN SELECT RAISE(ABORT, 'published é só de inserção'); END;
+
+                -- Do que já estava gravado, o que se sabe que saiu: a tarefa tem o id do evento que a
+                -- criou, e o pedido aprovado publicou o que propunha.
+                INSERT OR IGNORE INTO published (eventID, publishedAt)
+                    SELECT e.id, e.createdAt FROM events e JOIN tasks t ON t.id = e.id
+                    WHERE e.emitter LIKE 'agent:%';
+                INSERT OR IGNORE INTO published (eventID, publishedAt)
+                    SELECT json_extract(p.value, '$.id'), a.createdAt
+                    FROM approvals a, json_each(a.json, '$.proposed') p
+                    WHERE a.status = 'approved' AND json_extract(p.value, '$.id') IS NOT NULL;
                 """)
         }
         return migrator

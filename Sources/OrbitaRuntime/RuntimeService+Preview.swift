@@ -77,11 +77,9 @@ extension RuntimeService {
             throw ProviderError.unavailable(draft.model.provider)
         }
         // Quem escreve prompt só trabalha em tarefa que exige código, como no runtime.
-        let published = try await database.events.published(.task, since: start, limit: Self.previewLimit * 3)
-        let events = Array(published.filter { event in
-            guard event.emitter != .agent(draft.id), case .task(let task) = event.payload else { return false }
-            return !Self.writesCode(draft) || task.needsCode
-        }.suffix(Self.previewLimit))
+        let events = try await database.events.published(
+            .task, since: start, limit: Self.previewLimit, excluding: .agent(draft.id), onlyCode: Self.writesCode(draft)
+        )
         guard !events.isEmpty else { return [] }
 
         let moment = now()

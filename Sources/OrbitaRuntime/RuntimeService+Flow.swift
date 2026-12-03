@@ -14,11 +14,27 @@ extension RuntimeService {
         return TrajectoryCondition(rule: rule, origin: TrajectoryRules(agents: agents).name(of: route.from))
     }
 
+    // MARK: Publicação
+
+    /// Toda publicação passa aqui (o `tap` do barramento). A saída de agente fica marcada como
+    /// publicada: a atividade do dia e o teste no histórico não contam o que ficou num pedido ou
+    /// com o agente em Observar. Depois, ela vira tarefa ou prompt.
+    func didPublish(_ event: OrbitEvent) async {
+        if case .agent = event.emitter {
+            do {
+                try await database.events.markPublished(event.id, at: now())
+            } catch {
+                Self.log.error("Publicação não marcada: \(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
+        await materialize(event)
+    }
+
     // MARK: Entrega agrupada
 
     /// A primeira marca do relógio depois de `date` (com 15 min: :00, :15, :30, :45), contada da
-    /// meia-noite. O intervalo mínimo é de 1 minuto.
-    static func deliveryTime(after date: Date, every seconds: Int, calendar: Calendar = .current) -> Date {
+    /// meia-noite no fuso do usuário (o mesmo do log). O intervalo mínimo é de 1 minuto.
+    static func deliveryTime(after date: Date, every seconds: Int, calendar: Calendar) -> Date {
         let period = Double(max(seconds, Self.minimumBatch))
         let day = calendar.startOfDay(for: date)
         let slots = (date.timeIntervalSince(day) / period).rounded(.down) + 1
@@ -30,10 +46,16 @@ extension RuntimeService {
     static let minimumBatch = 60
 
     /// Guarda o evento até a próxima entrega da trajetória. Se não der para gravar, entrega na hora:
-    /// atrasar sem garantia seria perder o evento.
+    /// atrasar sem garantia seria perder o evento. Trajetória removida não guarda nada: remover
+    /// descarta a fila, inclusive o que estava sendo gravado quando ela saiu.
     func hold(_ event: OrbitEvent, on route: Trajectory) async {
+        guard trajectories.contains(where: { $0.id == route.id }) else { return }
         do {
             try await database.deliveries.hold(event, trajectory: route.id, at: now())
+            if !trajectories.contains(where: { $0.id == route.id }) {
+                try await database.deliveries.discard(keeping: Set(trajectories.map(\.id)))
+                return
+            }
             await scheduleDeliveries()
         } catch {
             Self.log.error("Entrega agrupada não gravou: \(String(describing: type(of: error)), privacy: .public)")
@@ -50,17 +72,22 @@ extension RuntimeService {
             guard let route = trajectories.first(where: { $0.id == item.trajectory }), !route.isPaused,
                   deliveryDate(for: route, oldest: item.oldest) <= moment,
                   let events = try? await database.deliveries.take(route.id) else { continue }
-            for event in events { await bus.deliver(event, to: route.to) }
+            for event in events {
+                await markGenerating(delivering: event, to: route.to)
+                await bus.deliver(event, to: route.to)
+            }
         }
         await scheduleDeliveries()
     }
 
     private func deliveryDate(for route: Trajectory, oldest: Date) -> Date {
         guard case .batched(let seconds) = route.delivery else { return oldest }
-        return Self.deliveryTime(after: oldest, every: seconds)
+        return Self.deliveryTime(after: oldest, every: seconds, calendar: calendar)
     }
 
     /// Dorme até a próxima entrega, em trechos de no máximo 1 minuto (acompanha mudança de relógio).
+    /// Na hora, a entrega roda numa tarefa própria: ela reagenda, e reagendar cancela o timer; se
+    /// rodasse dentro dele, cancelaria a si mesma e a próxima fila ficaria sem horário.
     func scheduleDeliveries() async {
         deliveryTimer?.cancel()
         deliveryTimer = nil
@@ -76,15 +103,15 @@ extension RuntimeService {
                 guard wait > 0 else { break }
                 do { try await Task.sleep(for: .seconds(min(wait, 60)), tolerance: .seconds(1)) } catch { return }
             }
-            guard !Task.isCancelled else { return }
-            await self?.deliverDue()
+            guard !Task.isCancelled, let self else { return }
+            Task { await self.deliverDue() }
         }
     }
 
     // MARK: Atividade do dia
 
     func flowActivity() async throws -> FlowActivity {
-        let start = Calendar.current.startOfDay(for: now())
+        let start = today().start
         var counts: [Trajectory.ID: Int] = [:]
         for route in trajectories {
             counts[route.id] = try await database.decisions.arrivalCount(at: route.to, from: route.from, kinds: route.carries, since: start)
@@ -101,7 +128,7 @@ extension RuntimeService {
         guard let route = trajectories.first(where: { $0.id == id }) else {
             return .failure(message: "Essa trajetória não existe mais.")
         }
-        let start = Calendar.current.startOfDay(for: now())
+        let start = today().start
         let decisions = try await database.decisions.arrivals(at: route.to, from: route.from, kinds: route.carries, since: start)
         return .trajectoryActivity(decisions.map { TrajectoryPassage(at: $0.createdAt, text: $0.summary) })
     }

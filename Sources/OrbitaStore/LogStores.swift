@@ -60,17 +60,35 @@ public struct EventStore: Sendable {
         return ids.compactMap { byID[$0] }
     }
 
+    /// A saída de agente chegou ao barramento. Publicar de novo não muda nada.
+    public func markPublished(_ id: OrbitEvent.ID, at date: Date) async throws {
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO published (eventID, publishedAt) VALUES (?, ?)",
+                arguments: [id.uuidString, date.timeIntervalSince1970]
+            )
+        }
+    }
+
     /// Eventos de um tipo publicados por agentes desde `start`, os `limit` mais recentes, do mais
-    /// antigo para o mais novo. Serve ao teste no histórico de quem recebe tarefas.
-    public func published(_ kind: PayloadKind, since start: Date, limit: Int) async throws -> [OrbitEvent] {
+    /// antigo para o mais novo. Serve ao teste no histórico de quem recebe tarefas. Saída que ficou
+    /// num pedido ou com o agente em Observar não conta: não foi publicada.
+    /// - Parameters:
+    ///   - excluding: o que esse emissor publicou fica de fora (o próprio agente testado).
+    ///   - onlyCode: só tarefas com `needsCode`, para quem escreve prompt.
+    public func published(
+        _ kind: PayloadKind, since start: Date, limit: Int, excluding: EmitterID? = nil, onlyCode: Bool = false
+    ) async throws -> [OrbitEvent] {
         try await queue.read { db in
             try Row.fetchAll(
                 db, sql: """
                     SELECT json FROM events
-                    WHERE kind = ? AND emitter LIKE 'agent:%' AND createdAt >= ?
+                    WHERE kind = ? AND emitter LIKE 'agent:%' AND emitter != ? AND createdAt >= ?
+                      AND id IN (SELECT eventID FROM published)
+                      AND (? = 0 OR json_extract(json, '$.payload.task.needsCode') = 1)
                     ORDER BY createdAt DESC, rowid DESC LIMIT ?
                     """,
-                arguments: [kind.rawValue, start.timeIntervalSince1970, limit]
+                arguments: [kind.rawValue, excluding?.wireValue ?? "", start.timeIntervalSince1970, onlyCode, limit]
             ).map { try $0.decoded(OrbitEvent.self) }.reversed()
         }
     }
@@ -292,13 +310,16 @@ extension DecisionStore {
 
 extension EventStore {
     /// Eventos que cada agente publicou desde `start`, por tipo (o que chega às saídas fixas).
+    /// Só os que chegaram ao barramento (`markPublished`).
     public func produced(since start: Date) async throws -> [AgentID: [PayloadKind: Int]] {
         try await queue.read { db in
             var result: [AgentID: [PayloadKind: Int]] = [:]
             let rows = try Row.fetchAll(
                 db, sql: """
                     SELECT emitter, kind, COUNT(*) AS total FROM events
-                    WHERE createdAt >= ? AND emitter LIKE 'agent:%' GROUP BY emitter, kind
+                    WHERE createdAt >= ? AND emitter LIKE 'agent:%'
+                      AND id IN (SELECT eventID FROM published)
+                    GROUP BY emitter, kind
                     """,
                 arguments: [start.timeIntervalSince1970]
             )

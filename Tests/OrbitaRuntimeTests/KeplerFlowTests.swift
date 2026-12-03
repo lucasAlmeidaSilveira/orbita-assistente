@@ -143,6 +143,33 @@ struct KeplerFlowTests {
         await harness.service.stop()
     }
 
+    @Test("ignored de quem recebe por trajetória com condição não apaga a tarefa: pode ser só a condição")
+    func conditionIgnoredKeepsTask() async throws {
+        let harness = try FlowHarness([
+            .json(Outputs.task()),
+            .json(keplerReply(verdict: "ignored", summary: "Sem prazo: a condição não vale", project: nil, noOutput: true)),
+        ])
+        let proxima = makeManifest("proxima", autonomy: .act)
+        let rule = Rule(kind: .condition, text: "Só tarefas com prazo")
+        try await harness.service.start(seed: SeedData(
+            manifests: [proxima, kepler()],
+            trajectories: [
+                Trajectory(from: .source(.whatsapp), to: proxima.id, carries: [.message]),
+                Trajectory(from: .agent(proxima.id), to: AgentID("kepler"), carries: [.task], condition: rule),
+            ]
+        ))
+        await harness.service.publish(makeMessageEvent())
+        try await harness.waitForDecision(of: "kepler")
+        // Dá tempo ao runtime de, errado, apagar a tarefa depois da decisão.
+        try await Task.sleep(for: .milliseconds(100))
+
+        let decision = try #require(try await harness.decisions(of: "kepler").first)
+        #expect(decision.verdict == .ignored)
+        let titles = try await harness.allTasks().map(\.title)
+        #expect(titles.count == 1)
+        await harness.service.stop()
+    }
+
     @Test("Duplicata de Kepler em suggest não apaga nada sem você")
     func duplicateNeedsActToDelete() async throws {
         let harness = try FlowHarness([

@@ -203,7 +203,7 @@ A cada rodada o Lume devolve um JSON só (`LumeTurn.jsonSchema`):
 
 `connections` sugere ligar o agente novo a um que existe (`out`: o novo alimenta o existente; `in`: o contrário); só vale se o usuário aceitar. `tool` pede ao runtime uma ferramenta, que ele executa antes de chamar o Lume de novo com o resultado. Lançar não é ferramenta do modelo: só o pedido `launch` da interface lança.
 
-`testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Gatilho `event(task)` reproduz os eventos `task` publicados por agentes no período (até os 20 mais recentes; quem tem saída `codePrompt` só os com `needsCode`), com o mesmo contexto do runtime: a mensagem de origem só entra para quem tem `readMessages` e se o contato não está em "Nunca ler". Os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
+`testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Gatilho `event(task)` reproduz os eventos `task` que agentes publicaram no período (saída que ficou num pedido ou com o agente em Observar não foi publicada) (até os 20 mais recentes; quem tem saída `codePrompt` só os com `needsCode`), com o mesmo contexto do runtime: a mensagem de origem só entra para quem tem `readMessages` e se o contato não está em "Nunca ler". Os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
 
 `launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória `source:whatsapp → agente` (`message`) para a fonte WhatsApp e as conexões aceitas. "Desfazer" é `deleteAgent`.
 
@@ -300,7 +300,9 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 - **Condição**: o runtime acha a trajetória pelo emissor do evento (uma origem por destino) e passa a condição ao prompt do destino. O id dela vale em `rulesApplied` só para o evento que chegou por essa trajetória; citado em outro, é saída inválida (`failed`).
 - **`batched(everySeconds:)`**: o evento espera na tabela `deliveries` e sai na primeira marca do relógio depois do mais antigo da fila, contada da meia-noite local (com 900: :00, :15, :30, :45; a última do dia é a meia-noite; mínimo de 60 s). Na marca, a fila sai inteira, na ordem de chegada.
 - A fila sobrevive a reinício do Helper: ao subir, o que já passou da hora sai. Pausar guarda a fila (e o que chega pausado não entra, como em `accepts`); retomar ou voltar a `immediate` entrega o que esperava; remover a trajetória (ou o agente) descarta a fila.
-- Mensagem do WhatsApp à espera segue as regras de `messages`: sai pela retenção e ao desconectar.
+- Mensagem do WhatsApp à espera segue as regras de `messages`: sai pela retenção, ao desconectar e quando o telefone encerra a sessão.
+- Na entrega, o destino confere de novo o filtro e o "Nunca ler": contato bloqueado enquanto a mensagem esperava não chega.
+- Evento que chega para uma trajetória já removida não entra na fila.
 
 `TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
 
@@ -394,7 +396,7 @@ A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa
 
 - recebe no USER as tarefas abertas com id, título e projeto (`tarefas_existentes`), no lugar da lista só de títulos; `replaces` com um id fora dessa lista torna a saída inválida;
 - define o projeto em definitivo: `projectHint` nulo, ou que não casa com nenhum projeto, manda a tarefa para a Caixa geral, mesmo que outro agente tenha sugerido um projeto;
-- apaga duplicata: com autonomia `.act`, o veredito `ignored` apaga a tarefa que o evento de entrada criou, se ela está aberta e sem prompt. O motivo fica no resumo da decisão.
+- apaga duplicata: com autonomia `.act`, o veredito `ignored` apaga a tarefa que o evento de entrada criou, se ela está aberta e sem prompt. O motivo fica no resumo da decisão. Se o evento chegou por uma trajetória com condição ligada, nada é apagado: o `ignored` pode ser só a condição que não vale (seção 3).
 
 Um evento `task` só é entregue a um agente enquanto houver tarefa aberta da mesma correlação.
 
@@ -464,7 +466,7 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
 2. a tarefa de onde o evento descende: o evento é saída de uma decisão (`Decision.outputs`) cuja entrada (`Decision.input`) foi o evento que criou a tarefa, e a tarefa tem o id dele. É o mesmo elo que liga a saída do Kepler à tarefa do Proxima;
 3. sem esse elo, a única tarefa de código aberta da correlação. Com mais de uma, nenhuma: o evento não vai ao agente.
 
-- Quando um evento `task` publicado vai para um desses agentes (ativo e com provedor), a tarefa passa a `generatingPrompt`.
+- Quando um evento `task` publicado vai para um desses agentes (ativo e com provedor), a tarefa passa a `generatingPrompt`. Por trajetória agrupada, só quando a entrega sai: até lá ela fica como estava, e editável.
 - Prompt publicado: ele é anexado à tarefa (`CodePromptPayload.taskID`), `version` sobe 1 a partir da anterior, `startInPlanMode` continua o que estava (padrão `true`) e a tarefa vai a `promptReady`. Tarefa em `inProgress` ou `done` recebe o prompt sem mudar de estado.
 - Decisão sem prompt publicado (falhou, foi para "Aguardando você" ou o agente só observa) e Helper reiniciado no meio: a tarefa volta a `promptReady` se já tinha prompt, senão a `open`.
 
@@ -590,7 +592,7 @@ enum RuntimeResponse: Codable, Sendable {
 /// quando a entrada dela veio do emissor da trajetória com um dos tipos que ela leva.
 struct FlowActivity: Codable, Sendable, Hashable {
     var trajectories: [Trajectory.ID: Int]          // decisões que entraram por cada trajetória
-    var outputs: [AgentID: [PayloadKind: Int]]      // eventos que cada agente publicou (as saídas fixas)
+    var outputs: [AgentID: [PayloadKind: Int]]      // eventos que cada agente publicou (as saídas fixas); o que ficou num pedido ou em Observar não conta
     var pending: [Trajectory.ID: PendingDelivery]   // fila da entrega agrupada
 }
 struct PendingDelivery: Codable, Sendable, Hashable { let count: Int; let deliverAt: Date }
@@ -656,6 +658,8 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 - `updateTask`: a hora de conclusão é do runtime. Do prompt, a interface só muda o texto (`version` sobe quando ele muda) e `startInPlanMode`; lacunas e contexto continuam os do runtime, e uma tarefa sem prompt não ganha um. Durante `generatingPrompt`, editar o texto é recusado e o estado só sai de lá para `done`. Do andamento, a interface só conclui (`done`) e reabre (`open` numa tarefa `done`, que volta a `promptReady` se já tem prompt); `generatingPrompt`, `promptReady` e `inProgress` pedidos pela interface são ignorados.
 
 **Mensagens e retenção.** As mensagens do WhatsApp que passam no filtro ficam na tabela `messages`, separada de `events` (que é só de inserção): é a única parte do histórico que é apagada, pelo prazo de `PrivacySettings.retentionDays`, pelo teto de 20.000 mensagens e ao desconectar. A decisão continua no log depois disso, com `DecisionEntry.message == nil`. O texto é cortado em 4.000 caracteres.
+
+**Publicado.** `events` guarda as saídas de toda decisão, inclusive as que ficaram num pedido (pendente ou recusado) e as de agente em Observar. A tabela `published` (só de inserção, migração v6) guarda o id de cada saída de agente que chegou ao barramento; a atividade do dia e o teste no histórico de `event(task)` contam só essas. Na migração, o que já estava gravado entra se virou tarefa ou se o pedido foi aprovado.
 
 **Pedidos de fases futuras.** Enquanto um pedido não é implementado, o Helper responde `.failure(message:)` com um texto que a interface pode mostrar.
 

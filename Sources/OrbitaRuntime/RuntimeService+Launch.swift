@@ -39,7 +39,10 @@ extension RuntimeService {
         let behaviour = AgentManifestDraft(manifest)
         guard testedBehaviours.contains(behaviour) else { return .failure(message: Self.untested) }
         for trajectory in proposed where !isValid(trajectory, newAgent: manifest) {
-            return .failure(message: "A conexão de “\(trajectory.from.wireValue)” para “\(trajectory.to.rawValue)” não vale para este agente.")
+            // A explicação do Fluxo quando os tipos não casam; senão, o formato da conexão.
+            let rules = TrajectoryRules(agents: agents + [manifest])
+            let shape = "A conexão de “\(rules.name(of: trajectory.from))” para “\(rules.name(of: trajectory.to))” não vale: no Lançar, cada conexão liga o agente novo a um que já existe e leva um tipo só."
+            return .failure(message: rules.refusal(for: trajectory) ?? shape)
         }
 
         // Fonte → agente: o WhatsApp leva mensagens. As conexões aceitas vêm do Lançar.

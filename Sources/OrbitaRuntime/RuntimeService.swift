@@ -127,18 +127,19 @@ public actor RuntimeService {
         agents = try await database.manifests.all()
         trajectories = try await database.trajectories.all()
         await bus.setRoutes(trajectories)
-        await bus.setTap { [weak self] event in await self?.materialize(event) }
+        await bus.setTap { [weak self] event in await self?.didPublish(event) }
         await bus.setHold { [weak self] route, event in await self?.hold(event, on: route) }
         for manifest in agents {
             await apply(manifest)
         }
+        // Um prompt que estava sendo gerado quando o Helper parou não vai chegar. Antes da entrega
+        // pendente, que pode pôr uma tarefa a gerar de novo.
+        await settleGeneration()
         // O que esperava entrega agrupada quando o Helper parou: o que já passou da hora vai agora.
         // A fila de trajetória que saiu com uma revisão da carga vai junto.
         try? await database.deliveries.discard(keeping: Set(trajectories.map(\.id)))
         await deliverDue()
         await runRetention()
-        // Um prompt que estava sendo gerado quando o Helper parou não vai chegar.
-        await settleGeneration()
         maintenance = Task { [weak self] in
             // A retenção é conferida algumas vezes por dia; o Helper dorme no intervalo.
             while !Task.isCancelled {

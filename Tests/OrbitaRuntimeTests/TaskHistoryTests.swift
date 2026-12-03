@@ -33,7 +33,7 @@ struct TaskHistoryTests {
             proxima.filters = [.chat(anaChat), .never(carlos)]
             try await service.start(seed: SeedData(manifests: [proxima], trajectories: []))
             let ana = UUID(), fromCarlos = UUID()
-            try await database.events.append([
+            let events = [
                 message("M1", from: anaChat, "Ana", "Consegue me mandar o orçamento revisado?", ago: 7200, correlation: ana),
                 task("Enviar orçamento revisado", ago: 7140, correlation: ana),
                 message("M2", from: carlos, "Carlos", "segredo do Carlos", ago: 5400, correlation: fromCarlos),
@@ -41,7 +41,14 @@ struct TaskHistoryTests {
                 task("Tarefa de oito dias atrás", ago: 8 * 86_400),
                 task("Tarefa que você mesmo criou", ago: 3000, emitter: .user),
                 task("Corrigir filtro no mobile", needsCode: true, ago: 1800),
-            ])
+                // Ficou num pedido em "Aguardando você": gravada com a decisão, nunca publicada.
+                task("Tarefa que ficou num pedido", ago: 1200),
+            ]
+            try await database.events.append(events)
+            for event in events where event.kind == .task {
+                if case .task(let draft) = event.payload, draft.title == "Tarefa que ficou num pedido" { continue }
+                try await database.events.markPublished(event.id, at: event.createdAt)
+            }
         }
 
         func test(_ draft: AgentManifest) async throws -> [PreviewItem] {

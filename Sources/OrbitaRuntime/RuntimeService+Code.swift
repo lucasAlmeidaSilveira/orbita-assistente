@@ -14,11 +14,30 @@ extension RuntimeService {
 
     // MARK: Andamento
 
-    /// Algum agente ativo, com provedor, vai escrever o prompt desta tarefa agora.
+    /// Algum agente ativo, com provedor, vai escrever o prompt desta tarefa agora. Trajetória
+    /// agrupada não conta: a tarefa só passa a "gerando prompt…" quando a entrega sai.
     func willWriteCode(for event: OrbitEvent) -> Bool {
         trajectories.contains { route in
-            guard route.accepts(event), let agent = agents.first(where: { $0.id == route.to }) else { return false }
-            return agent.isEnabled && Self.writesCode(agent) && providers[agent.model.provider] != nil
+            route.accepts(event) && route.delivery == .immediate && writesCodeNow(route.to)
+        }
+    }
+
+    private func writesCodeNow(_ id: AgentID) -> Bool {
+        guard let agent = agents.first(where: { $0.id == id }) else { return false }
+        return agent.isEnabled && Self.writesCode(agent) && providers[agent.model.provider] != nil
+    }
+
+    /// A entrega agrupada saiu para quem escreve o prompt: agora a tarefa está sendo escrita.
+    func markGenerating(delivering event: OrbitEvent, to agent: AgentID) async {
+        guard case .task = event.payload, writesCodeNow(agent),
+              var task = await Self.codeTask(for: event, database: database),
+              task.needsCode, task.status == .open || task.status == .promptReady, task.prompt == nil else { return }
+        task.status = .generatingPrompt
+        do {
+            try await database.tasks.upsert(task)
+            broadcast(.taskChanged(task))
+        } catch {
+            Self.log.error("Andamento da tarefa não pôde ser gravado: \(String(describing: type(of: error)), privacy: .public)")
         }
     }
 

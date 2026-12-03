@@ -507,11 +507,35 @@ struct MessageStoreTests {
                 outputs: [], createdAt: date
             )
         }
-        try await db.decisions.record(made("draugr", input: input.id, summary: "Do WhatsApp"), outputs: [task, old])
+        // Uma terceira saída ficou num pedido: gravada com a decisão, nunca publicada.
+        let held = OrbitEvent(
+            emitter: .agent(AgentID("draugr")),
+            payload: .task(TaskDraft(title: "No pedido", projectHint: nil, due: nil, needsCode: false, sourceMessageIDs: [])),
+            correlationID: input.correlationID, createdAt: baseDate
+        )
+        try await db.decisions.record(made("draugr", input: input.id, summary: "Do WhatsApp"), outputs: [task, old, held])
         try await db.events.append([task])
+        for event in [task, old] { try await db.events.markPublished(event.id, at: event.createdAt) }
+        try await db.events.markPublished(task.id, at: baseDate)   // publicar de novo não muda nada
         try await db.decisions.append(made("kepler", input: task.id, summary: "Da tarefa", at: baseDate.addingTimeInterval(10)))
 
         #expect(try await db.events.produced(since: baseDate.addingTimeInterval(-1)) == [AgentID("draugr"): [.task: 1]])
+        #expect(try await db.events.published(.task, since: baseDate.addingTimeInterval(-1), limit: 20).map(\.id) == [task.id])
+        #expect(try await db.events.published(.task, since: baseDate.addingTimeInterval(-1), limit: 20, excluding: .agent(AgentID("draugr"))).isEmpty)
+
+        // O limite vale depois do filtro: a tarefa de código mais antiga aparece mesmo com outras mais novas.
+        func draft(_ title: String, code: Bool, at date: Date) -> OrbitEvent {
+            OrbitEvent(
+                emitter: .agent(AgentID("kepler")),
+                payload: .task(TaskDraft(title: title, projectHint: nil, due: nil, needsCode: code, sourceMessageIDs: [])),
+                createdAt: date
+            )
+        }
+        let code = draft("Código", code: true, at: baseDate.addingTimeInterval(1))
+        let newer = (2...4).map { draft("Sem código \($0)", code: false, at: baseDate.addingTimeInterval(Double($0))) }
+        try await db.events.append([code] + newer)
+        for event in [code] + newer { try await db.events.markPublished(event.id, at: event.createdAt) }
+        #expect(try await db.events.published(.task, since: baseDate, limit: 1, onlyCode: true).map(\.id) == [code.id])
         let fromWhatsApp = try await db.decisions.arrivals(at: AgentID("draugr"), from: .source(.whatsapp), kinds: [.message], since: baseDate)
         #expect(fromWhatsApp.map(\.summary) == ["Do WhatsApp"])
         #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("draugr")), kinds: [.task], since: baseDate) == 1)
@@ -519,5 +543,36 @@ struct MessageStoreTests {
         #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("proxima")), kinds: [.task], since: baseDate) == 0)
         #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("draugr")), kinds: [.alert], since: baseDate) == 0)
         #expect(try await db.decisions.arrivalCount(at: AgentID("kepler"), from: .agent(AgentID("draugr")), kinds: [.task], since: baseDate.addingTimeInterval(11)) == 0)
+    }
+}
+
+@Suite("Migrações")
+struct MigrationTests {
+    @Test("A v6 marca como publicado o que se sabe que saiu: tarefa que existe e pedido aprovado")
+    func publishedBackfill() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-v6-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: url) }
+        func task(_ title: String) -> OrbitEvent {
+            OrbitEvent(
+                emitter: .agent(AgentID("proxima")),
+                payload: .task(TaskDraft(title: title, projectHint: nil, due: nil, needsCode: false, sourceMessageIDs: [])),
+                createdAt: baseDate
+            )
+        }
+        let became = task("Virou tarefa"), approved = task("Pedido aprovado"), rejected = task("Pedido recusado"), observed = task("Em Observar")
+        do {
+            let old = try OrbitaDatabase(url: url, upTo: "v5")
+            try await old.events.append([became, approved, rejected, observed])
+            try await old.tasks.upsert(TaskItem(id: became.id, title: "Virou tarefa", createdAt: baseDate))
+            for (event, status) in [(approved, ApprovalRequest.Status.approved), (rejected, .rejected)] {
+                try await old.approvals.insert(ApprovalRequest(
+                    agent: AgentID("kepler"), decision: UUID(), title: "Pedido", proposed: [event], status: status, createdAt: baseDate
+                ))
+            }
+        }
+
+        let current = try OrbitaDatabase(url: url)
+        let published = try await current.events.published(.task, since: baseDate.addingTimeInterval(-1), limit: 20)
+        #expect(Set(published.map(\.id)) == [became.id, approved.id])
     }
 }

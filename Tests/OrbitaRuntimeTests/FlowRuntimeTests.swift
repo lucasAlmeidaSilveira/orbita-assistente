@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
@@ -130,6 +131,26 @@ struct FlowRuntimeTests {
         await harness.service.stop()
     }
 
+    @Test("A condição vai só com o evento da trajetória dela, não com o que chega ao mesmo destino por outra")
+    func conditionOnlyForItsRoute() async throws {
+        let rule = Rule(kind: .condition, text: "Só quando citar entrega")
+        let harness = try Harness()
+        let proxima = makeManifest("proxima", autonomy: .act)
+        try await harness.service.start(seed: SeedData(manifests: [draugr, kepler, proxima], trajectories: [
+            Trajectory(from: .source(.whatsapp), to: draugr.id, carries: [.message]),
+            Trajectory(from: .source(.whatsapp), to: proxima.id, carries: [.message]),
+            Trajectory(from: .agent(draugr.id), to: kepler.id, carries: [.task], condition: rule),
+            Trajectory(from: .agent(proxima.id), to: kepler.id, carries: [.task]),
+        ]))
+        await harness.service.publish(makeMessageEvent("A entrega vai atrasar"))
+        try await eventually { try await harness.decisions(of: "kepler").count == 2 }
+
+        let toKepler = harness.provider.requests.filter { $0.system.contains("Você é o Kepler") }
+        #expect(toKepler.count == 2)
+        #expect(toKepler.filter { $0.system.contains("Só quando citar entrega") }.count == 1)
+        await harness.service.stop()
+    }
+
     @Test("Citar a condição de outra trajetória é saída inválida")
     func conditionIDOnlyWhereItApplies() async throws {
         let rule = Rule(kind: .condition, text: "Só quando citar entrega")
@@ -195,6 +216,75 @@ struct FlowRuntimeTests {
         await harness.service.stop()
     }
 
+    @Test("O timer entrega a fila da vez e deixa outro agendado para a próxima, sem cancelar a si mesmo")
+    func timerReschedules() async throws {
+        let harness = try Harness()
+        let proxima = makeManifest("proxima", autonomy: .act)
+        let early = batched()   // marca às 12:15
+        let late = Trajectory(from: .source(.whatsapp), to: proxima.id, carries: [.message], delivery: .batched(everySeconds: 1800))   // 12:30
+        try await harness.service.start(seed: SeedData(manifests: [draugr, proxima], trajectories: [early, late]))
+        await harness.service.publish(makeMessageEvent("Primeira"))
+        #expect(try await harness.activity().pending.count == 2)
+
+        // Na marca da primeira, quem entrega é o timer, como no app.
+        harness.clock.set(Harness.mark)
+        await harness.service.scheduleDeliveries()
+        let firing = try #require(await harness.service.deliveryTimer)
+        try await eventually { try await harness.decisions(of: "draugr").count == 1 }
+        try await eventually {
+            guard let timer = await harness.service.deliveryTimer else { return false }
+            return timer != firing
+        }
+        let pending = try await harness.activity().pending
+        #expect(pending[early.id] == nil)
+        #expect(pending[late.id]?.deliverAt == testDate.addingTimeInterval(1800))
+        #expect(try await harness.decisions(of: "proxima").isEmpty)
+        await harness.service.stop()
+    }
+
+    @Test("Sessão encerrada pelo telefone leva junto o texto que esperava a entrega agrupada")
+    func sessionEndedDiscardsHeldMessages() async throws {
+        let harness = try Harness()
+        try await harness.start([batched()])
+        await harness.service.publish(makeMessageEvent("Segredo à espera"))
+        #expect(try await harness.database.deliveries.pending().count == 1)
+
+        await harness.service.receive(.sessionEnded)
+        #expect(try await harness.database.deliveries.pending().isEmpty)
+        #expect(try await harness.database.messages.count() == 0)
+        await harness.service.stop()
+    }
+
+    @Test("Evento que chega para uma trajetória já removida não fica na fila")
+    func holdAfterRemoval() async throws {
+        let harness = try Harness()
+        let route = batched()
+        try await harness.start([route])
+        await harness.set([])
+        // O barramento ainda tinha a rota antiga quando o evento saiu.
+        await harness.service.hold(makeMessageEvent("Atrasado"), on: route)
+        #expect(try await harness.database.deliveries.pending().isEmpty)
+        await harness.service.stop()
+    }
+
+    @Test("Na entrega agrupada, filtro e Nunca ler valem de novo: o contato bloqueado enquanto esperava não chega")
+    func batchedRechecksFilter() async throws {
+        let harness = try Harness()
+        try await harness.start([batched()])
+        await harness.service.publish(makeMessageEvent("Segredo à espera"))
+        #expect(try await harness.database.deliveries.pending().count == 1)
+
+        var blocking = draugr
+        blocking.filters.append(.never("5511900000001@s.whatsapp.net"))
+        #expect(isOK(await harness.service.handle(.upsertManifest(blocking))))
+        harness.clock.set(Harness.mark)
+        await harness.service.deliverDue()
+        try await harness.settle()
+        #expect(try await harness.decisions(of: "draugr").isEmpty)
+        #expect(!harness.provider.requests.contains { $0.user.contains("Segredo à espera") })
+        await harness.service.stop()
+    }
+
     @Test("A fila fica no banco: reiniciar depois da hora entrega o que esperava")
     func queueSurvivesRestart() async throws {
         let database = try OrbitaDatabase.inMemory()
@@ -257,6 +347,26 @@ struct FlowRuntimeTests {
     }
 
     // MARK: Atividade do dia
+
+    @Test("Saída de agente em Observar fica gravada com a decisão, mas não conta como publicada")
+    func observedOutputsDoNotCount() async throws {
+        let harness = try Harness()
+        var observer = draugr
+        observer.autonomy = .observe
+        try await harness.service.start(seed: SeedData(
+            manifests: [observer],
+            trajectories: [Trajectory(from: .source(.whatsapp), to: observer.id, carries: [.message])]
+        ))
+        await harness.service.publish(makeMessageEvent("O lote vai atrasar"))
+        try await eventually { try await harness.decisions(of: "draugr").count == 1 }
+        try await harness.settle()
+
+        let decision = try #require(try await harness.decisions(of: "draugr").first)
+        #expect(decision.verdict == .task)
+        #expect(try await harness.activity().outputs[observer.id] == nil)
+        #expect(try await harness.database.events.published(.task, since: Harness.start.addingTimeInterval(-3600), limit: 20).isEmpty)
+        await harness.service.stop()
+    }
 
     @Test("Contagem de hoje por trajetória e por saída; o que passou mostra o resumo do destino")
     func todayActivity() async throws {

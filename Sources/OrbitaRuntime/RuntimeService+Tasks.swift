@@ -99,11 +99,17 @@ extension RuntimeService {
 
     /// Um organizador em `act` devolveu `ignored`: a tarefa que o evento de entrada criou é
     /// duplicata e sai, se ninguém mexeu nela. O motivo fica na decisão, no log.
+    /// Se o evento chegou por uma trajetória com condição ligada, `ignored` pode ser só a condição
+    /// que não vale (fase 5, D3): aí nada é apagado.
     func removeDuplicate(after decision: Decision) async {
         guard decision.verdict == .ignored,
               let manifest = agents.first(where: { $0.id == decision.agent }),
               manifest.autonomy == .act, Self.organizes(manifest) else { return }
         do {
+            if let event = try await database.events.get(decision.input),
+               let condition = condition(for: event, at: decision.agent), condition.rule.isEnabled {
+                return
+            }
             // A tarefa tem o id do evento que a criou, e esse evento é a entrada da decisão.
             guard let task = try await database.tasks.get(decision.input),
                   task.correlationID == decision.correlationID,

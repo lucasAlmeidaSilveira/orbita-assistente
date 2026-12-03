@@ -50,10 +50,11 @@ extension RuntimeService {
         return (try? await database.messages.holds(event.id)) ?? false
     }
 
-    /// Sem sessão não há o que guardar: o que foi lido sai do banco e da prévia.
+    /// Sem sessão não há o que guardar: o que foi lido sai do banco, da fila agrupada e da prévia.
     func forgetMessages() async {
         do {
             try await database.messages.purgeAll()
+            try await database.deliveries.discardMessages()
         } catch {
             Self.log.error("Mensagens não puderam ser apagadas: \(String(describing: type(of: error)), privacy: .public)")
         }

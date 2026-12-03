@@ -110,9 +110,19 @@ struct LaunchTests {
         let draft = try #require(try OrbitaJSON.decode(AgentManifestDraft.self, from: draugrDraft())).manifest(now: testDate)
         _ = await harness.service.handle(.testOnHistory(draft, days: 7))
         let wrong = Trajectory(from: .agent(draft.id), to: AgentID("kepler"), carries: [.alert])
-        guard case .failure = await harness.service.handle(.launch(draft, trajectories: [wrong])) else {
+        guard case .failure(let reason) = await harness.service.handle(.launch(draft, trajectories: [wrong])) else {
             Issue.record("esperava recusa"); return
         }
+        // A mesma explicação do Fluxo, com nomes, nunca o id técnico.
+        #expect(reason == "Draugr produz tarefa e alerta; Kepler só recebe tarefa.")
+
+        // Conexão com mais de um tipo: o motivo também vem em texto, com os nomes.
+        let twoKinds = Trajectory(from: .agent(draft.id), to: AgentID("kepler"), carries: [.task, .alert])
+        guard case .failure(let shape) = await harness.service.handle(.launch(draft, trajectories: [twoKinds])) else {
+            Issue.record("esperava recusa"); return
+        }
+        #expect(!shape.contains("agent:"))
+        #expect(shape.contains("Draugr") && shape.contains("Kepler"))
     }
 
     @Test("Conexões que fecham um ciclo com o Kepler são recusadas no lançamento")
