@@ -4,7 +4,44 @@ Plano para `docs/phases/fase-5.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Planejada. Nenhuma etapa feita.
+Etapas 1 a 9 feitas, mais as correções da revisão com o `spec-reviewer`: `ad613c0`, `35bca5d`, `7816825`, `946bfe1`, `2d453e3`, `20139d8`, `e698be7`, `4019bc6`, `fa2a0e8`, `05b95df`, `ad643f5`, `dbdea67`, `1cd66c3`, `68f7c20`, `699f15d`, `5f85616`, `b699062` e o commit desta seção. `Scripts/test.sh` passa com 488 testes. O teste manual (roteiro abaixo) ainda não foi feito.
+
+Esperando você:
+- **Órbitas com 8 planetas numa órbita.** O texto inteiro (nome, função e estado) cabe sem cruzar até 7 numa órbita, com as outras como no design, e até 4 em cada órbita ao mesmo tempo. Com 8 na Comunicação ou em Projetos ainda sobram de 1 a 3 cruzamentos. Só com o estado na linha ("● EM ÓRBITA", sem a função) cabem 8, mas isso muda o texto do design.
+- **`ARCHITECTURE.md` e `fase-7.md`** ainda citam o Janssen, o OpenAI e o provedor local na fase 5 e "o padrão do Janssen" como molde da fonte `claude-code`. Os dois têm alterações suas sem commit (fase 8).
+- **Condição × duplicata do Kepler** (achado da revisão). O contrato manda apagar a tarefa quando o organizador em `act` devolve `ignored`, e a condição pede `ignored` quando não vale: com "Só tarefas com prazo", toda tarefa sem prazo da Proxima sumia. Escolhi o lado seguro: com condição ligada na trajetória de chegada, nada é apagado, e uma duplicata que chegue por ali fica na lista.
+
+Onde a implementação saiu diferente do plano:
+- Os ângulos acima de cinco por órbita (etapa 4) já se espalhavam por igual; o que faltava era o texto não cruzar. Entrou na etapa 9: `OrbitLayout.labelSides` mede o texto com as fontes do design (`PlanetLabelMetrics`) e procura o lado (o da regra de antes primeiro, depois o outro lado, embaixo e em cima, que é novo). Sem cruzamento, a composição do design fica igual.
+- Mudanças de contrato fora da tabela abaixo: `ApprovalRequest.notice` (o aviso de mesclar, posto a cada snapshot e nunca gravado); a tabela `published` (migração v6), para contar só o que chegou ao barramento; `ignored` com condição não apaga duplicata.
+- O `Shimmer` nasce na opacidade parada, sem depender de entrar na janela, e a regra de quando uma animação em ciclo roda ficou num lugar só (`MotionGate`).
+- A revisão achou e foram corrigidos, cada um com teste que falhava antes:
+  - o timer da entrega agrupada cancelava a si mesmo e a fila seguinte ficava sem horário;
+  - a atividade do dia e o teste no histórico contavam saída que ficou num pedido ou em Observar;
+  - a sessão encerrada pelo telefone deixava o texto das mensagens na fila agrupada;
+  - a tarefa que ia ao Galileo por trajetória agrupada ficava até 15 min em "gerando prompt…";
+  - o Desfazer reenviava a lista inteira e apagava o que mudou nos 30 s;
+  - a ligação até uma saída somava tipos que outra trajetória leva adiante;
+  - a faixa da Comunicação sem agente não encolhia;
+  - o Lançar recusava a conexão mostrando o id técnico;
+  - em Modelos, o estado do agente só aparecia pela cor.
+
+Diferenças das capturas para o design:
+- **Fluxo** (`fluxo.png`):
+  - o Galileo da demonstração abre uma terceira coluna de agentes, e na janela de 1440 a coluna Saídas pede rolagem para o lado;
+  - esferas e linhas na cor da órbita (o Draugr em ciano, não âmbar);
+  - "EM ÓRBITA" no lugar de "ATIVO";
+  - sem o Janssen, a fonte Sistema e a saída Widget · RAM;
+  - frase e chips de carga vindos dos campos da tarefa;
+  - sem a linha Kepler → Tarefas, porque Kepler → Galileo leva a tarefa;
+  - o rótulo "tarefa · 3" perto da divisa entre faixas;
+  - a barra do Lume com o texto do Órbitas e o pedido de aprovação visível;
+  - outro ícone em Auto-organizar;
+  - "Loja" sem violeta na lista do que passou;
+  - "Aguardando você" desligado na navegação.
+- **Lançar** (`lancar-2.png`): igual, menos "IGNORADA" no lugar de "IGNORADO" e "virou aviso" nos dados da demonstração.
+- **Órbitas** (`orbital.png`): igual à captura de antes da busca de lados; as diferenças são o Janssen, a fonte Sistema e "Nova órbita", que saíram.
+- **Modelos**: não há imagem no design.
 
 ## O que o código de hoje faz e o que isso muda no plano
 
