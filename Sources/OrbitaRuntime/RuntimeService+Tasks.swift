@@ -4,7 +4,8 @@ import OrbitaCore
 import OrbitaStore
 
 /// Tarefas e projetos: o consumidor interno que transforma cada evento `task` publicado em
-/// `TaskItem`, os pedidos de projeto e o contexto que vai para o prompt.
+/// `TaskItem` (e avisa o app de cada alerta publicado), os pedidos de projeto e o contexto que
+/// vai para o prompt.
 extension RuntimeService {
     /// Tamanho do trecho da mensagem guardado na tarefa. Ele sobrevive à retenção.
     static let quoteLimit = 280
@@ -14,6 +15,17 @@ extension RuntimeService {
     /// Chamado pelo barramento para todo evento publicado, isto é, que já passou pelo
     /// `PermissionGuard` e pelo `AutonomyGate` (ou foi aprovado em "Aguardando você").
     func materialize(_ event: OrbitEvent) async {
+        if case .alert(let alert) = event.payload {
+            // O alerta não vira nada no banco além do evento e da decisão: o app é avisado e
+            // decide se notifica (só o nível urgente).
+            var agent: AgentID?
+            if case .agent(let id) = event.emitter { agent = id }
+            broadcast(.alertRaised(AlertNotice(
+                id: event.id, agent: agent, title: alert.title, level: alert.level,
+                correlationID: event.correlationID, createdAt: event.createdAt
+            )))
+            return
+        }
         do {
             if case .codePrompt(let payload) = event.payload {
                 try await attach(payload, from: event)

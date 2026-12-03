@@ -9,6 +9,8 @@ enum AppDestination: Equatable, Sendable {
     case route(Route)
     /// O log de decisões; com um agente, já filtrado nele.
     case log(AgentID?)
+    /// O log aberto numa decisão (a do alerta que notificou).
+    case decision(agent: AgentID?, correlation: UUID?)
     case config(AgentID)
     /// Lançar agente, com as mensagens que já vão ao Lume.
     case launch([String])

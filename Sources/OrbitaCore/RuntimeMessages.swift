@@ -97,6 +97,31 @@ public enum RuntimeUpdate: Codable, Sendable {
     case projectsChanged([Project])
     case lumeMessage(conversationID: UUID, LumeMessage)
     case whatsapp(WhatsAppStatus)
+    /// Um agente publicou um alerta (fase 6). O app notifica só os urgentes.
+    case alertRaised(AlertNotice)
+}
+
+/// Um alerta publicado: já passou pelas permissões e pela autonomia (ou foi aprovado em
+/// "Aguardando você"). Leva o título e o nível, sem o corpo: é o que pode aparecer numa
+/// notificação com a tela bloqueada. O corpo fica no log, na decisão de mesmo `correlationID`.
+public struct AlertNotice: Codable, Sendable, Hashable, Identifiable {
+    /// O id do evento do alerta.
+    public let id: UUID
+    /// Quem publicou; `nil` se não foi um agente.
+    public let agent: AgentID?
+    public let title: String
+    public let level: Urgency
+    public let correlationID: UUID
+    public let createdAt: Date
+
+    public init(id: UUID, agent: AgentID?, title: String, level: Urgency, correlationID: UUID, createdAt: Date) {
+        self.id = id
+        self.agent = agent
+        self.title = title
+        self.level = level
+        self.correlationID = correlationID
+        self.createdAt = createdAt
+    }
 }
 
 public struct SystemSnapshot: Codable, Sendable, Hashable {

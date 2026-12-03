@@ -15,6 +15,8 @@ struct OrbitaApp: App {
     /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
     private let commandPanel: CommandPanelController
     private let hotKey: GlobalHotKey
+    /// As notificações. `nil` sem pacote `.app` e na demonstração.
+    private let notifier: Notifier?
 
     init() {
         FontRegistry.registerBundledFonts()
@@ -44,9 +46,25 @@ struct OrbitaApp: App {
         if options.snapshot == nil || options.forcesHotKey {
             Task { @MainActor in menuBar.shortcutUnavailable = !hotKey.register() }
         }
+        // Sem notificação na demonstração e na captura de tela; sem pacote `.app` não há central.
+        notifier = isDemo || options.snapshot != nil ? nil : Self.makeNotifier(system: system)
+        notifier?.start()
         // O app é residente: a conexão com o Helper nasce com o app, não com a janela. Com a
         // janela fechada, a barra de menus (e depois as notificações) continuam recebendo os avisos.
         system.start()
+    }
+
+    /// Liga as notificações do sistema ao app. A resposta (Aprovar, Recusar, clique) volta para o
+    /// mesmo `Notifier`, que só passa a existir depois da central: daí a caixa.
+    private static func makeNotifier(system: SystemModel) -> Notifier? {
+        final class Box { weak var notifier: Notifier? }
+        let box = Box()
+        guard let center = SystemNotificationCenter.make(onResponse: { [box] id, action, info in
+            await box.notifier?.respond(to: id, action: action, info: info)
+        }) else { return nil }
+        let notifier = Notifier(system: system, center: center) { AppRouter.shared.open($0) }
+        box.notifier = notifier
+        return notifier
     }
 
     var body: some Scene {

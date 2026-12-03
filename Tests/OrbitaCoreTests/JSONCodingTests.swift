@@ -140,6 +140,20 @@ struct JSONCodingTests {
         #expect(PreviewResult(items: [item], pending: 3).total == 4)
     }
 
+    @Test("O aviso de alerta publicado vai e volta pelo XPC, com o agente ou sem")
+    func alertNotice() throws {
+        for agent in [AgentID("draugr"), nil] {
+            let notice = AlertNotice(
+                id: UUID(), agent: agent, title: "Cliente cobrando", level: .urgent,
+                correlationID: UUID(), createdAt: Date(timeIntervalSince1970: 1_796_212_800)
+            )
+            guard case .alertRaised(let decoded) = try OrbitaJSON.decode(RuntimeUpdate.self, from: try json(RuntimeUpdate.alertRaised(notice))) else {
+                Issue.record("aviso decodificado para outro caso"); return
+            }
+            #expect(decoded == notice)
+        }
+    }
+
     @Test("A atividade do Fluxo vai e volta pelo XPC")
     func flowActivity() throws {
         let trajectory = UUID()

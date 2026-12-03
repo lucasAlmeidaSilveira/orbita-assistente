@@ -705,6 +705,16 @@ enum RuntimeUpdate: Codable, Sendable {
     case projectsChanged([Project])
     case lumeMessage(conversationID: UUID, LumeMessage)
     case whatsapp(WhatsAppStatus)
+    case alertRaised(AlertNotice)            // fase 6: um agente publicou um alerta
+}
+
+struct AlertNotice: Codable, Sendable, Hashable, Identifiable {
+    let id: UUID                 // o id do evento do alerta
+    let agent: AgentID?          // quem publicou; nil se não foi um agente
+    let title: String
+    let level: Urgency
+    let correlationID: UUID      // a mesma da decisão: é por ela que o log abre no alerta
+    let createdAt: Date
 }
 
 struct SystemSnapshot: Codable, Sendable {
@@ -775,6 +785,8 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 **Mensagens e retenção.** As mensagens do WhatsApp que passam no filtro ficam na tabela `messages`, separada de `events` (que é só de inserção): é a única parte do histórico que é apagada, pelo prazo de `PrivacySettings.retentionDays`, pelo teto de 20.000 mensagens e ao desconectar. A decisão continua no log depois disso, com `DecisionEntry.message == nil`. O texto é cortado em 4.000 caracteres.
 
 **Publicado.** `events` guarda as saídas de toda decisão, inclusive as que ficaram num pedido (pendente ou recusado) e as de agente em Observar. A tabela `published` (só de inserção, migração v6) guarda o id de cada saída de agente que chegou ao barramento; a atividade do dia e o teste no histórico de `event(task)` contam só essas. Na migração, o que já estava gravado entra se virou tarefa ou se o pedido foi aprovado.
+
+**Alerta publicado.** O Helper manda `alertRaised` para todo evento `alert` que chega ao barramento, isto é, que já passou pelo `PermissionGuard` e pelo `AutonomyGate`: com o agente em Agir, na hora; em Sugerir, só depois de aprovado em "Aguardando você"; em Observar ou com o pedido recusado, nunca. O aviso leva o título e o nível, sem o corpo: o corpo pode trazer o texto da mensagem e fica só no log. Quem decide notificar é o app: só `level: urgent` vira notificação do macOS; `attention` fica no log. O Helper não guarda esses avisos: com o app encerrado não há notificação.
 
 **Pedidos de fases futuras.** Enquanto um pedido não é implementado, o Helper responde `.failure(message:)` com um texto que a interface pode mostrar.
 

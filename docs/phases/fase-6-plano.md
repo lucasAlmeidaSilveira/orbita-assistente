@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 a 5 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus e tem o painel de comando. As etapas 6 a 10 estão por fazer.
+Etapas 1 a 6 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando e notifica pedidos e alertas urgentes. As etapas 7 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
@@ -13,7 +13,20 @@ Etapas 1 a 5 feitas: a passada de economia de tokens está completa, o app passo
 | 3. Chamadas evitadas em código | Feita: 571 testes passam |
 | 4. App residente e barra de menus | Feita: 579 testes passam |
 | 5. Painel ⌥Espaço e ⌘K | Feita: 596 testes passam |
-| 6 a 10 | Por fazer |
+| 6. Notificações | Feita: 609 testes passam |
+| 7 a 10 | Por fazer |
+
+O que a etapa 6 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- pedido novo em "Aguardando você" vira notificação com Aprovar e Recusar; as duas ações mandam o mesmo `resolveApproval` do botão do app (é o critério de aceite, e tem teste). Pedido resolvido na janela ou na barra de menus tira a notificação;
+- o Helper avisa cada alerta publicado (`alertRaised`), sem o corpo do alerta. O app notifica só o URGENTE, com o título e o som padrão; ATENÇÃO fica no log. Com o agente em Sugerir, o alerta só é avisado depois de aprovado;
+- clicar no corpo abre "Aguardando você" (pedido) ou o log na decisão (alerta);
+- sem pacote `.app`, com `--demo` e na captura de tela não há notificação;
+- **acréscimo:** o pedido que já esperava quando o app abriu não notifica (aparece na barra de menus e na janela). Sem isso, toda abertura do app repetiria as notificações antigas;
+- **acréscimo:** com o app na frente, a notificação de pedido vai só para a Central, sem faixa: o pedido já está na tela. O alerta urgente aparece sempre;
+- **acréscimo:** resposta que chega com o Helper fora do ar, ou que o Helper recusa, abre a janela em "Aguardando você" em vez de falhar calada.
+
+**O que não foi conferido:** a notificação de verdade do macOS (o pedido de permissão, a faixa, os botões Aprovar e Recusar na faixa). Ela só existe com o app empacotado e ligado ao Helper de verdade, e abrir isso mostraria o pedido de permissão na sua tela e reiniciaria o seu Helper. Os testes cobrem a decisão do que notificar e o que cada resposta faz, com uma central de mentira; o caminho até o sistema (`SystemNotificationCenter`) compila e fica no roteiro do teste manual.
 
 O que a etapa 5 entregou, e onde ficou diferente do que estava escrito aqui:
 

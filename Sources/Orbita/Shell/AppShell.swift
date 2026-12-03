@@ -148,6 +148,9 @@ struct AppShell: View {
         case .log(let agent):
             leaveDetail()
             openLog(agent: agent)
+        case .decision(let agent, let correlation):
+            leaveDetail()
+            openLog(agent: agent, correlation: correlation)
         case .config(let id):
             leaveDetail()
             openConfig(id)
