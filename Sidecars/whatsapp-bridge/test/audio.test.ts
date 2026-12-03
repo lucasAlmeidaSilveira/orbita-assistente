@@ -85,6 +85,26 @@ test('download que falha ou passa do teto não deixa arquivo, nem leva o motivo 
   }
 })
 
+test('download que não termina no prazo é interrompido e não deixa arquivo', async () => {
+  const root = folder()
+  try {
+    // Abre e nunca manda o fim: o Helper já teria desistido do pedido.
+    const stalled = async () => new Readable({ read() { this.push(Buffer.from('OggS')); this.pause() } })
+    await assert.rejects(saveAudio(ref(), root, stalled, 40), RpcError)
+    assert.deepEqual(readdirSync(root), [])
+    // Nem chega a abrir.
+    const never = () => new Promise<Readable>(() => {})
+    await assert.rejects(saveAudio(ref(), root, never, 40), (error: unknown) => {
+      assert.ok(error instanceof RpcError)
+      assert.equal(error.message, 'Não consegui baixar o áudio.')
+      return true
+    })
+    assert.deepEqual(readdirSync(root), [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('a prateleira guarda só os áudios mais recentes e esvazia junto com a sessão', () => {
   const shelf = new AudioShelf(2)
   shelf.put(ANA, 'A1', ref({ seconds: 1 }))

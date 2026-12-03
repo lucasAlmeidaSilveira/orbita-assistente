@@ -13,6 +13,11 @@ import { ErrorCode, RpcError } from './rpc.ts'
 /** Áudio maior que isto não é baixado (CONTRACTS.md, seção 9). */
 export const MAX_AUDIO_SECONDS = 10 * 60
 export const MAX_AUDIO_BYTES = 16 * 1024 * 1024
+/**
+ * Quanto um download pode levar. O Helper desiste do pedido em 60 s; o bridge desiste antes, para
+ * nunca terminar de gravar um arquivo que já não tem quem apague.
+ */
+export const AUDIO_DEADLINE_MS = 50_000
 
 /** Onde a mídia está e a chave que a decifra. Só existe na memória do bridge. */
 export type AudioMedia = {
@@ -68,7 +73,12 @@ export class AudioShelf {
  * Baixa o áudio para um arquivo novo em `dir` (pasta `0700`, arquivo `0600`) e devolve o caminho.
  * Quem pediu apaga o arquivo. Se o download falha no meio, o pedaço gravado sai daqui mesmo.
  */
-export async function saveAudio(ref: AudioRef, dir: string, download: AudioDownload): Promise<string> {
+export async function saveAudio(
+  ref: AudioRef,
+  dir: string,
+  download: AudioDownload,
+  deadlineMs = AUDIO_DEADLINE_MS,
+): Promise<string> {
   if (!isAbsolute(dir)) throw new RpcError(ErrorCode.invalidParams, '“dir” precisa ser um caminho absoluto')
   if (ref.seconds !== null && ref.seconds > MAX_AUDIO_SECONDS) {
     throw new RpcError(ErrorCode.application, 'Áudio com mais de 10 minutos.')
@@ -80,9 +90,10 @@ export async function saveAudio(ref: AudioRef, dir: string, download: AudioDownl
   await mkdir(dir, { recursive: true, mode: 0o700 })
   await chmod(dir, 0o700)
   const path = join(dir, `${randomUUID()}${extension(ref.mimeType)}`)
+  const signal = AbortSignal.timeout(deadlineMs)
   try {
-    const source = await download(ref.media)
-    await pipeline(source, capped(MAX_AUDIO_BYTES), createWriteStream(path, { mode: 0o600, flags: 'wx' }))
+    const source = await beforeDeadline(download(ref.media), signal)
+    await pipeline(source, capped(MAX_AUDIO_BYTES), createWriteStream(path, { mode: 0o600, flags: 'wx' }), { signal })
   } catch (error) {
     await rm(path, { force: true })
     if (error instanceof RpcError) throw error
@@ -90,6 +101,29 @@ export async function saveAudio(ref: AudioRef, dir: string, download: AudioDownl
     throw new RpcError(ErrorCode.application, 'Não consegui baixar o áudio.')
   }
   return path
+}
+
+/** O fluxo do download, ou erro se o prazo acabar antes de ele abrir. O que abrir depois é fechado. */
+function beforeDeadline(opening: Promise<Readable>, signal: AbortSignal): Promise<Readable> {
+  return new Promise((resolve, reject) => {
+    const expired = () => reject(new RpcError(ErrorCode.application, 'Não consegui baixar o áudio.'))
+    if (signal.aborted) {
+      expired()
+    } else {
+      signal.addEventListener('abort', expired, { once: true })
+    }
+    opening.then(
+      (source) => {
+        signal.removeEventListener('abort', expired)
+        if (signal.aborted) source.destroy()
+        else resolve(source)
+      },
+      (error) => {
+        signal.removeEventListener('abort', expired)
+        reject(error)
+      },
+    )
+  })
 }
 
 /** Interrompe o download que passa do teto, mesmo que a mensagem tenha declarado um tamanho menor. */
