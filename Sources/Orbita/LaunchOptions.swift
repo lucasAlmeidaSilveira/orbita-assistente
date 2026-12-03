@@ -19,6 +19,10 @@ import OrbitaCore
 ///     Orbita --screen=modelos            abre em outra tela (tarefas, modelos, log, config:<id do agente>)
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --screen=lancar             abre Lançar agente
+///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
+///                                        os cliques de --click caem no painel
+///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
+///                                        com --snapshot, reabre pela barra antes da captura
 ///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras)
@@ -50,6 +54,10 @@ struct LaunchOptions: Sendable {
     var scroll: String?
     /// Mensagens ao Lume, em ordem, quando a tela Lançar abre pela linha de comando.
     var lume: [String] = []
+    /// `--screen=barra`: a captura é do painel da barra de menus, aberto pelo item da barra.
+    var showsMenuBarPanel = false
+    /// `--window=fechada`: a janela fecha logo depois de abrir.
+    var startsClosed = false
 
     static let current = LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst()))
 
@@ -81,6 +89,8 @@ struct LaunchOptions: Sendable {
             case ("--screen", "log"?): detail = .log
             case ("--screen", "lancar"?): detail = .launch
             case ("--screen", "fluxo"?): mode = .fluxo
+            case ("--screen", "barra"?): showsMenuBarPanel = true
+            case ("--window", "fechada"?): startsClosed = true
             case ("--lume", let text?): lume.append(text)
             case ("--screen", let name?) where name.hasPrefix("config:"):
                 detail = .config(AgentID(String(name.dropFirst("config:".count))))
@@ -109,11 +119,32 @@ extension LaunchOptions {
 /// Roda as ações pedidas na linha de comando, captura a janela e encerra o app.
 @MainActor
 enum SnapshotRunner {
-    static func run(_ options: LaunchOptions, model: SystemModel, flow: FlowModel) async {
+    /// A janela já foi fechada por `--window=fechada` nesta execução.
+    private static var didClose = false
+
+    static func run(_ options: LaunchOptions, model: SystemModel, flow: FlowModel, router: AppRouter) async {
+        if options.startsClosed, !didClose {
+            didClose = true
+            // Fora da tarefa da janela: fechar a janela cancela a tarefa dela.
+            Task { @MainActor in
+                await wait(seconds: 15) { model.connection == .connected }
+                router.window?.close()
+                try? await Task.sleep(for: .milliseconds(600))
+                // Sem captura, o app fica só na barra de menus. Com captura, volta por onde a barra abre.
+                if options.snapshot != nil { router.open() }
+            }
+            return
+        }
         guard let destination = options.snapshot else { return }
         await wait(seconds: 15) { model.connection == .connected }
-        if let size = options.size, let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) {
+        if let size = options.size, let window = mainWindow(router) {
             window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
+        }
+        // A janela onde caem os cliques e de onde sai a captura.
+        var target = mainWindow(router)
+        if options.showsMenuBarPanel {
+            target = await openMenuBarPanel()
+            if target == nil { FileHandle.standardError.write(Data("o painel da barra de menus não abriu\n".utf8)) }
         }
 
         if let agent = options.select { model.selection = agent }
@@ -139,14 +170,16 @@ enum SnapshotRunner {
         }
         for point in options.clicks {
             let before = model.snapshot
-            click(at: point)
+            click(at: point, in: target)
             // Um clique que muda o sistema é esperado; os outros só mudam a tela.
             await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { model.snapshot != before }
         }
         // Deixa a janela assentar (fontes, decisões recentes, botões de janela).
         try? await Task.sleep(for: .milliseconds(900))
 
-        let saved = capture(to: destination)
+        // Um clique no painel pode ter levado à janela (que fecha o painel): a captura segue para ela.
+        if let panel = target, !panel.isVisible { target = mainWindow(router) }
+        let saved = capture(target, to: destination)
         FileHandle.standardError.write(Data((saved ? "captura gravada em \(destination.path)\n" : "não consegui capturar a janela\n").utf8))
         exit(saved ? EXIT_SUCCESS : EXIT_FAILURE)
     }
@@ -158,10 +191,29 @@ enum SnapshotRunner {
         }
     }
 
+    /// A janela do app. O item da barra de menus também é uma janela visível: não serve.
+    private static func mainWindow(_ router: AppRouter) -> NSWindow? {
+        if let window = router.window, window.isVisible { return window }
+        return NSApp.windows.first { $0.isVisible && $0.contentView != nil && $0.styleMask.contains(.titled) }
+    }
+
+    /// Clica no item da barra de menus e devolve a janela do painel que abriu.
+    private static func openMenuBarPanel() async -> NSWindow? {
+        guard MenuBarItem.button != nil else { return nil }
+        let known = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        MenuBarItem.toggle()
+        var panel: NSWindow?
+        await wait(seconds: 3) {
+            panel = NSApp.windows.first { $0.isVisible && $0.contentView != nil && !known.contains(ObjectIdentifier($0)) }
+            return panel != nil
+        }
+        return panel
+    }
+
     /// Entrega um clique de mouse à janela, como se viesse do sistema: passa pelo teste de
     /// acerto e pelo botão de verdade.
-    private static func click(at point: CGPoint) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }) else { return }
+    private static func click(at point: CGPoint, in window: NSWindow?) {
+        guard let window else { return }
         let location = NSPoint(x: point.x, y: window.frame.height - point.y)
         for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, Float(0))] {
             guard let event = NSEvent.mouseEvent(
@@ -172,8 +224,8 @@ enum SnapshotRunner {
         }
     }
 
-    private static func capture(to destination: URL) -> Bool {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+    private static func capture(_ window: NSWindow?, to destination: URL) -> Bool {
+        guard let window,
               let view = window.contentView?.superview ?? window.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return false }

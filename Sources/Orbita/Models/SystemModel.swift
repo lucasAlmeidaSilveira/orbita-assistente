@@ -132,15 +132,20 @@ final class SystemModel {
         case .unavailable:
             return "HELPER INDISPONÍVEL"
         case .connected:
-            let paused = snapshot.agents.filter { !$0.isEnabled }.count
-            // Quem gastou os tokens do dia está ligado, mas parado até a meia-noite.
-            let stopped = snapshot.agentStatus.values.filter { $0 == .budgetExceeded }.count
-            let active = snapshot.agents.count - paused - stopped
-            var parts = ["LUME ONLINE", "\(active) EM ÓRBITA"]
-            if paused > 0 { parts.append("\(paused) EM ECLIPSE") }
-            if stopped > 0 { parts.append("\(stopped) SEM ORÇAMENTO") }
+            let counts = orbitCounts
+            var parts = ["LUME ONLINE", "\(counts.active) EM ÓRBITA"]
+            if counts.paused > 0 { parts.append("\(counts.paused) EM ECLIPSE") }
+            if counts.stopped > 0 { parts.append("\(counts.stopped) SEM ORÇAMENTO") }
             return parts.joined(separator: " · ")
         }
+    }
+
+    /// Quantos agentes estão em órbita, em eclipse e parados pelo orçamento do dia.
+    var orbitCounts: (active: Int, paused: Int, stopped: Int) {
+        let paused = snapshot.agents.filter { !$0.isEnabled }.count
+        // Quem gastou os tokens do dia está ligado, mas parado até a meia-noite.
+        let stopped = snapshot.agentStatus.values.filter { $0 == .budgetExceeded }.count
+        return (snapshot.agents.count - paused - stopped, paused, stopped)
     }
 
     // MARK: Conexão

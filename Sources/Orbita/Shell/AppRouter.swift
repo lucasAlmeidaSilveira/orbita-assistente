@@ -1,0 +1,86 @@
+import AppKit
+import Observation
+import SwiftUI
+import OrbitaCore
+
+/// Para onde a janela vai quando algo de fora dela pede: a barra de menus hoje; as notificações
+/// e o painel de comando nas próximas etapas.
+enum AppDestination: Equatable, Sendable {
+    case route(Route)
+}
+
+/// O app residente (fase 6, decisão 1): fechar a janela não encerra o app. Ele sai do Dock e
+/// fica na barra de menus; abrir a janela volta ao Dock. Este objeto abre a janela e leva o
+/// pedido de navegação até a casca dela.
+///
+/// Um por processo: quem pede (barra de menus, notificação, atalho global) está fora da árvore
+/// de views da janela, que pode nem existir naquele momento.
+@Observable
+@MainActor
+final class AppRouter {
+    static let shared = AppRouter()
+    static let windowID = "main"
+
+    init() {}
+
+    /// O pedido mais recente. A casca da janela aplica e limpa (`take`).
+    private(set) var pending: AppDestination?
+
+    /// Reabre a janela pelo SwiftUI. Preenchido por uma view (`WindowOpenerLink`).
+    @ObservationIgnored var openWindow: (() -> Void)?
+    @ObservationIgnored private(set) weak var window: NSWindow?
+    @ObservationIgnored private var closeObserver: NSObjectProtocol?
+
+    var isWindowVisible: Bool { window?.isVisible ?? false }
+
+    /// A janela principal se apresenta ao ser montada (`WindowChrome`).
+    func attach(_ window: NSWindow) {
+        guard self.window !== window else { return }
+        self.window = window
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { _ in
+            // Fechou a janela: o app sai do Dock e continua na barra de menus.
+            MainActor.assumeIsolated { _ = NSApp.setActivationPolicy(.accessory) }
+        }
+    }
+
+    /// Guarda o pedido para a casca da janela aplicar. O mais novo vale.
+    func request(_ destination: AppDestination) {
+        pending = destination
+    }
+
+    /// Abre a janela (voltando ao Dock) e, se pedido, leva a uma tela.
+    func open(_ destination: AppDestination? = nil) {
+        if let destination { request(destination) }
+        NSApp.setActivationPolicy(.regular)
+        if let window, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+        } else if let openWindow {
+            openWindow()
+        } else {
+            window?.makeKeyAndOrderFront(nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// O pedido pendente, que deixa de estar pendente.
+    func take() -> AppDestination? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+/// Entrega ao `AppRouter` a ação de abrir a janela, que só existe dentro de uma view.
+struct WindowOpenerLink: View {
+    let router: AppRouter
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let action = openWindow
+        // Guardar não redesenha nada: a propriedade fica fora da observação.
+        let _ = router.openWindow = { action(id: AppRouter.windowID) }
+        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+}

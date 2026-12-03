@@ -4,14 +4,36 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1, 2 e 3 feitas: a passada de economia de tokens está completa. As etapas 4 a 10 estão por fazer.
+Etapas 1 a 4 feitas: a passada de economia de tokens está completa e o app passou a morar na barra de menus. As etapas 5 a 10 estão por fazer.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Prompt e pedido mais baratos | Feita: 508 testes passam (eram 493) |
 | 2. Orçamento | Feita: 544 testes passam |
 | 3. Chamadas evitadas em código | Feita: 571 testes passam |
-| 4 a 10 | Por fazer |
+| 4. App residente e barra de menus | Feita: 579 testes passam |
+| 5 a 10 | Por fazer |
+
+O que a etapa 4 entregou, e onde ficou diferente do que estava escrito aqui:
+
+- fechar a janela não encerra mais o app: ele sai do Dock e fica na barra de menus. "Abrir Órbita" no painel, ou abrir o app de novo, traz a janela e o Dock de volta. "Encerrar" (⌘Q) encerra; o Helper segue. A conexão com o Helper nasce com o app, não com a janela;
+- o item da barra de menus é a estrela do Lume, com o número de pedidos ao lado. O painel tem as seções Lume, Agentes e Aguardando você, e o rodapé. Aprovar e Recusar no painel mandam o mesmo `resolveApproval` do botão do app;
+- "Aguardando você" virou tela da navegação, com a lista dos pedidos;
+- **diferença 1:** o rodapé do painel tem Abrir Órbita e Encerrar. "Painel ⌥Espaço" entra na etapa 5, junto com o painel;
+- **diferença 2:** a tela "Aguardando você" não reusa o `ApprovalCard` (320 pt, título cortado em duas linhas): cada pedido é um cartão da largura da coluna, nas mesmas cores, com o título inteiro, a hora e "Ver no log". O `ApprovalCard` é o do painel da barra;
+- **acréscimo:** a lista de agentes do painel põe primeiro quem pede você, quem falha e quem parou pelo orçamento, mostra até 10 e resume o resto em "+ N agentes". Clicar num agente abre a janela com o planeta selecionado;
+- **acréscimo:** o painel é fechado pelo próprio item da barra (um clique no botão dele). Fechar a janela do painel direto deixava o `MenuBarExtra` achando que ele seguia aberto: o clique seguinte no ícone não abria nada. Conferi os dois jeitos pela linha de comando;
+- para ver sem Helper: `.build/debug/Orbita --demo --screen=barra --still --snapshot=<arquivo.png>` abre o painel pelo item de verdade e captura; `--click=<x>,<y>` clica dentro dele. `Scripts/run.sh -- --demo --window=fechada` abre o app só na barra de menus.
+
+Medida com a janela fechada (versão release, `--demo --window=fechada`, nesta máquina, 3 amostras de 5 s do `top` pelo PID):
+
+| | Janela aberta | Janela fechada |
+| --- | --- | --- |
+| Tipo do app (`lsappinfo`) | Foreground | UIElement (fora do Dock) |
+| CPU | 0,0 % | 0,0 % |
+| Memória (`footprint`) | 43 MB | 52 MB |
+
+A memória não cai ao fechar a janela: o que ela alocou não é devolvido, e a troca para fora do Dock soma um pouco. A medida é do app sozinho, com o runtime de demonstração: sem o Helper de verdade do outro lado.
 
 O que a etapa 3 entregou, e onde ficou diferente do que estava escrito aqui:
 

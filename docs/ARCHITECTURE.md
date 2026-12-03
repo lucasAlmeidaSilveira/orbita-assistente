@@ -234,6 +234,8 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 
 **Acesso rápido.** Painel de comando em `NSPanel` com atalho global (⌥Espaço), `MenuBarExtra` com status do Lume e fila "Aguardando você", notificações acionáveis com `UNNotificationCategory` (Aprovar / Recusar).
 
+**App residente (fase 6).** Fechar a janela não encerra o app: ele sai do Dock (`.accessory`) e fica na barra de menus; abrir a janela (pelo painel da barra, ou abrindo o app de novo) volta ao Dock. Só "Encerrar" ou ⌘Q encerram, e o Helper segue no ar. Por isso a conexão com o Helper nasce com o app (`SystemModel.start()` na subida), e não com a janela: há uma assinatura só, e a barra de menus lê o mesmo `SystemModel` da janela (`MenuBarModel` não pede nada ao Helper por conta própria). O que vem de fora da janela e quer levar a uma tela (barra de menus; depois notificação e painel de comando) passa pelo `AppRouter`: ele abre a janela e deixa o destino pendente para a casca da janela aplicar, porque a janela pode não existir naquele momento. O painel da barra é fechado pelo próprio item (um clique no botão dele): fechar a janela do painel direto deixa o `MenuBarExtra` achando que ele segue aberto, e o clique seguinte não abre nada.
+
 ## Persistência, segurança e testes
 
 | Dado | Onde | Por quê |

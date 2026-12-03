@@ -449,6 +449,8 @@ struct ApprovalCard: View {
     let approval: ApprovalRequest
     let planet: String
     let isBusy: Bool
+    /// `nil`: ocupa a largura que tiver (painel da barra de menus).
+    var width: CGFloat? = Tokens.Size.approvalCard
     let resolve: (Bool) -> Void
 
     var body: some View {
@@ -485,7 +487,8 @@ struct ApprovalCard: View {
         }
         .disabled(isBusy)
         .padding(.horizontal, Tokens.Space.s14)
-        .frame(width: Tokens.Size.approvalCard, height: Tokens.Size.commandBar)
+        .frame(width: width, height: Tokens.Size.commandBar)
+        .frame(maxWidth: width == nil ? .infinity : nil)
         .background(Tokens.Colors.attentionBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))
     }

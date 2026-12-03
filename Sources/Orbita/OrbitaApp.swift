@@ -9,6 +9,8 @@ struct OrbitaApp: App {
     @State private var model: SystemModel
     @State private var flow: FlowModel
     @State private var providers: ProvidersModel
+    @State private var menuBar: MenuBarModel
+    private let router = AppRouter.shared
     private let options = LaunchOptions.current
 
     init() {
@@ -27,16 +29,20 @@ struct OrbitaApp: App {
         // A demonstração não mexe nas posições que você arrumou no Fluxo de verdade.
         _flow = State(initialValue: FlowModel(system: system, defaults: isDemo ? Self.demoDefaults() : .standard))
         _providers = State(initialValue: ProvidersModel(client: client))
+        _menuBar = State(initialValue: MenuBarModel(system: system))
+        // O app é residente: a conexão com o Helper nasce com o app, não com a janela. Com a
+        // janela fechada, a barra de menus (e depois as notificações) continuam recebendo os avisos.
+        system.start()
     }
 
     var body: some Scene {
-        Window("Órbita", id: "main") {
-            AppShell(model: model, flow: flow, providers: providers, route: options.route, detail: options.detail, lumeScript: options.lume)
-                .environment(\.orbitaMotionDisabled, options.still)
-                .task {
-                    model.start()
-                    await SnapshotRunner.run(options, model: model, flow: flow)
-                }
+        Window("Órbita", id: AppRouter.windowID) {
+            AppShell(
+                model: model, flow: flow, providers: providers, router: router,
+                route: options.route, detail: options.detail, lumeScript: options.lume
+            )
+            .environment(\.orbitaMotionDisabled, options.still)
+            .task { await SnapshotRunner.run(options, model: model, flow: flow, router: router) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
@@ -45,6 +51,29 @@ struct OrbitaApp: App {
             // Uma janela só: sem "Nova janela".
             CommandGroup(replacing: .newItem) {}
         }
+
+        MenuBarExtra {
+            MenuBarContent(model: menuBar, router: router)
+        } label: {
+            MenuBarLabel(model: menuBar)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// O painel dentro do `MenuBarExtra`: fecha o painel quando a ação leva à janela.
+private struct MenuBarContent: View {
+    let model: MenuBarModel
+    let router: AppRouter
+    @State private var dismisser = MenuBarDismisser.Holder()
+
+    var body: some View {
+        MenuBarPanel(model: model) { destination in
+            dismisser.dismiss()
+            router.open(destination)
+        }
+        .background(MenuBarDismisser(holder: dismisser))
+        .background(WindowOpenerLink(router: router))
     }
 }
 
@@ -67,8 +96,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Sem item na barra de menus nesta fase: fechar a janela encerra o app. O Helper continua no ar.
+    /// O app é residente (fase 6): fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e
+    /// fica na barra de menus; ⌘Q ou "Encerrar" no painel é que encerram. O Helper segue no ar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        false
+    }
+
+    /// Clicar no ícone do Dock (ou abrir o app de novo) com a janela fechada traz a janela de volta.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { AppRouter.shared.open() }
+        return true
     }
 }

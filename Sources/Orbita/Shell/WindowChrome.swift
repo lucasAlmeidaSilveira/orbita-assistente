@@ -5,17 +5,27 @@ import OrbitaDesign
 /// Ajusta a janela ao desenho: conteúdo até o topo, sem título, fundo do app e os botões
 /// de janela centralizados na altura do cabeçalho de 52 pt.
 struct WindowChrome: NSViewRepresentable {
-    func makeNSView(context: Context) -> ChromeView { ChromeView() }
+    /// Recebe a janela quando ela é montada: é como o `AppRouter` fica sabendo dela.
+    var onWindow: (@MainActor (NSWindow) -> Void)?
+
+    func makeNSView(context: Context) -> ChromeView {
+        let view = ChromeView()
+        view.onWindow = onWindow
+        return view
+    }
+
     func updateNSView(_ view: ChromeView, context: Context) {}
 
     final class ChromeView: NSView {
         private var observers: [NSObjectProtocol] = []
+        var onWindow: (@MainActor (NSWindow) -> Void)?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
             guard let window else { return }
+            onWindow?(window)
 
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true

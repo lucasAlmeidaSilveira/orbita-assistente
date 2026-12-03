@@ -259,6 +259,13 @@ public enum Tokens {
         public static let modelsColumn: CGFloat = 760
         public static let commandBar: CGFloat = 52
         public static let approvalCard: CGFloat = 320
+        /// Painel da barra de menus (fase 6): largura fixa, altura pelo conteúdo.
+        public static let menuBarPanel: CGFloat = 320
+        public static let menuBarRow: CGFloat = 28
+        public static let menuBarSphere: CGFloat = 12
+        public static let menuBarIcon: CGFloat = 18
+        /// Coluna da tela "Aguardando você".
+        public static let approvalsColumn: CGFloat = 760
 
         // Configuração do agente, tarefas e log
         public static let planetConfig: CGFloat = 52

@@ -36,6 +36,8 @@ final class StagedClient: RuntimeClient {
     private(set) var activityLoads = 0
     /// Cada manifesto mandado com `upsertManifest`, na ordem.
     private(set) var sentManifests: [AgentManifest] = []
+    /// Cada `resolveApproval` mandado, na ordem: o pedido e se foi para aprovar.
+    private(set) var resolved: [(id: ApprovalRequest.ID, approve: Bool)] = []
     private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ base: DemoRuntimeClient) {
@@ -66,6 +68,8 @@ final class StagedClient: RuntimeClient {
             if refusesTrajectories { return .failure(message: "Trajetórias recusadas no teste.") }
         case .flowActivity:
             activityLoads += 1
+        case .resolveApproval(let id, let approve):
+            resolved.append((id, approve))
         case .deleteProject:
             writes.append("apagar projeto")
         case .upsertProject:

@@ -30,7 +30,7 @@ enum Route: String, CaseIterable, Identifiable {
 
     /// Telas que já existem nesta fase. As outras aparecem na navegação, desabilitadas.
     var isAvailable: Bool {
-        self == .sistema || self == .tarefas || self == .modelos
+        self != .fontes
     }
 }
 
@@ -48,6 +48,8 @@ struct AppShell: View {
     let model: SystemModel
     let flow: FlowModel
     let providers: ProvidersModel
+    /// Pedidos de navegação que vêm de fora da janela (barra de menus, notificação).
+    let router: AppRouter?
     @State private var route: Route
     @State private var detail: ShellDetail?
     @State private var tasks: TasksModel
@@ -57,10 +59,11 @@ struct AppShell: View {
     private let lumeScript: [String]
 
     init(
-        model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, route: Route = .sistema, detail: ShellDetail? = nil,
-        lumeScript: [String] = []
+        model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, router: AppRouter? = nil,
+        route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = []
     ) {
         self.lumeScript = lumeScript
+        self.router = router
         self.model = model
         self.flow = flow ?? FlowModel(system: model)
         self.providers = providers
@@ -111,6 +114,22 @@ struct AppShell: View {
         detail = nil
     }
 
+    /// A janela se apresenta ao roteador, que cuida de sair do Dock quando ela fecha.
+    private var attachWindow: (@MainActor (NSWindow) -> Void)? {
+        guard let router else { return nil }
+        return { window in router.attach(window) }
+    }
+
+    /// Aplica o pedido de navegação que veio de fora da janela.
+    private func follow() {
+        guard let destination = router?.take() else { return }
+        switch destination {
+        case .route(let target):
+            leaveDetail()
+            route = target
+        }
+    }
+
     private func launched(_ agent: AgentManifest) {
         let detail = launch?.presentation.launchedDetail(agent) ?? "entrou em órbita"
         // Marca como novo antes de voltar ao Sistema: o planeta já aparece em âmbar, entrando.
@@ -148,6 +167,8 @@ struct AppShell: View {
             TasksScreen(model: tasks, agentName: planet) { task in
                 openLog(agent: task.origin.agents.first, correlation: task.correlationID)
             }
+        case (nil, .aguardando):
+            ApprovalsScreen(model: model) { openLog(agent: $0) }
         case (nil, _):
             system
         }
@@ -175,9 +196,12 @@ struct AppShell: View {
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
             if new == .connected, old != .connected { launch?.helperRestarted() }
         }
+        // O pedido pode chegar com a janela aberta (muda) ou antes de ela existir (já está lá ao montar).
+        .onChange(of: router?.pending, initial: true) { follow() }
         .frame(minWidth: Tokens.Size.windowMin.width, minHeight: Tokens.Size.windowMin.height)
         .background(Tokens.Colors.bg)
-        .background(WindowChrome())
+        .background(WindowChrome(onWindow: attachWindow))
+        .background { if let router { WindowOpenerLink(router: router) } }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .foregroundStyle(Tokens.Colors.textPrimary)
