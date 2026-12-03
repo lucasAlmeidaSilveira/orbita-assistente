@@ -126,7 +126,9 @@ public struct BudgetPause: Codable, Sendable, Hashable {
 
 extension Budget {
     /// O orçamento do Lume, que não tem manifesto (`settings`, chave `lumeBudget`).
-    public static let lume = Budget(maxTokensPerDay: 300_000, maxCallsPerMinute: 10)
+    /// 30 chamadas por minuto: o teste no histórico de um rascunho é pago por esta conta e faz até
+    /// 20 chamadas, mais as rodadas do próprio Lume em volta. Com 10, o teste esperava a janela.
+    public static let lume = Budget(maxTokensPerDay: 300_000, maxCallsPerMinute: 30)
 
     public static let tokensRange = 1_000...50_000_000
     public static let callsRange = 1...600
