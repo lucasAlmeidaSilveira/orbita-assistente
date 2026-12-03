@@ -196,6 +196,20 @@ public actor AgentRunner {
         }
     }
 
+    /// O passo que a decisão ganha quando a duplicata fica (fase 6, decisão 12).
+    static let doubtfulDuplicate = "Possível duplicata, mantida por confiança baixa."
+
+    /// Quem organiza tarefas, em `act`, disse "duplicata" com confiança baixa: a tarefa não é
+    /// apagada, e a decisão diz isso. Com condição ligada na trajetória de chegada, `ignored` pode
+    /// ser só a condição que não vale, e aí nada seria apagado de qualquer jeito.
+    static func keepsDoubtfulDuplicate(
+        _ output: AgentOutput, manifest: AgentManifest, condition: TrajectoryCondition? = nil
+    ) -> Bool {
+        guard output.verdict == .ignored, output.confidence == .low,
+              manifest.autonomy == .act, RuntimeService.organizes(manifest) else { return false }
+        return !(condition?.rule.isEnabled ?? false)
+    }
+
     private func decide(
         on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?, context: PromptContext
     ) async throws -> (Decision, [OrbitEvent]) {
@@ -241,11 +255,13 @@ public actor AgentRunner {
         }
         let checked = guardian.check(proposed, manifest: manifest)
         let blockedSteps = checked.blocked.map { ReasoningStep(kind: .warning, text: $0.reason) }
+        let keptStep = Self.keepsDoubtfulDuplicate(output, manifest: manifest, condition: context.condition)
+            ? [ReasoningStep(kind: .warning, text: Self.doubtfulDuplicate)] : []
 
         let decision = Decision(
             agent: manifest.id, input: event.id, correlationID: event.correlationID,
             verdict: output.verdict, confidence: output.confidence, summary: output.summary,
-            steps: output.steps + blockedSteps, rulesApplied: output.rulesApplied,
+            steps: output.steps + blockedSteps + keptStep, rulesApplied: output.rulesApplied,
             usage: Usage(
                 model: manifest.model, inputTokens: completion.promptTokens,
                 outputTokens: completion.outputTokens, latencyMs: completion.latencyMs

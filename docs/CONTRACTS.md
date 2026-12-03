@@ -484,7 +484,7 @@ A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa
 
 - recebe no USER as tarefas abertas com id, título e projeto (`tarefas_existentes`), no lugar da lista só de títulos; `replaces` com um id fora dessa lista torna a saída inválida;
 - define o projeto em definitivo: `projectHint` nulo, ou que não casa com nenhum projeto, manda a tarefa para a Caixa geral, mesmo que outro agente tenha sugerido um projeto;
-- apaga duplicata: com autonomia `.act`, o veredito `ignored` apaga a tarefa que o evento de entrada criou, se ela está aberta e sem prompt. O motivo fica no resumo da decisão. Se o evento chegou por uma trajetória com condição ligada, nada é apagado: o `ignored` pode ser só a condição que não vale (seção 3).
+- apaga duplicata: com autonomia `.act`, o veredito `ignored` apaga a tarefa que o evento de entrada criou, se ela está aberta e sem prompt. O motivo fica no resumo da decisão. Se o evento chegou por uma trajetória com condição ligada, nada é apagado: o `ignored` pode ser só a condição que não vale (seção 3). Com `confidence: low` também não (fase 6): a tarefa fica, e o runtime acrescenta à decisão o passo `warning` "Possível duplicata, mantida por confiança baixa." antes de gravá-la. Uma duplicata apagada por engano volta pela correção "Não era duplicata" (seção 7).
 
 Um evento `task` só é entregue a um agente enquanto houver tarefa aberta da mesma correlação.
 

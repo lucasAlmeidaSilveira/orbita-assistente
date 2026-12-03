@@ -113,8 +113,9 @@ extension RuntimeService {
     /// duplicata e sai, se ninguém mexeu nela. O motivo fica na decisão, no log.
     /// Se o evento chegou por uma trajetória com condição ligada, `ignored` pode ser só a condição
     /// que não vale (fase 5, D3): aí nada é apagado.
+    /// Com confiança baixa também não: a tarefa fica, e a decisão leva o passo que diz isso (fase 6).
     func removeDuplicate(after decision: Decision) async {
-        guard decision.verdict == .ignored,
+        guard decision.verdict == .ignored, decision.confidence != .low,
               let manifest = agents.first(where: { $0.id == decision.agent }),
               manifest.autonomy == .act, Self.organizes(manifest) else { return }
         do {

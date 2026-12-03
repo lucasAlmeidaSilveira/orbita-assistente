@@ -170,6 +170,48 @@ struct KeplerFlowTests {
         await harness.service.stop()
     }
 
+    @Test("Duplicata com confiança baixa não é apagada, e a decisão diz que a tarefa ficou")
+    func doubtfulDuplicateIsKept() async throws {
+        let harness = try FlowHarness([
+            .json(Outputs.task()),
+            .json(keplerReply(verdict: "ignored", confidence: "low", summary: "Parece a “Enviar orçamento” (Loja)", project: nil, noOutput: true)),
+        ])
+        try await harness.startProximaKepler()
+        await harness.service.publish(makeMessageEvent())
+        try await harness.waitForDecision(of: "kepler")
+        // Dá tempo ao runtime de, errado, apagar a tarefa depois da decisão.
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(try await harness.allTasks().map(\.title) == ["Enviar orçamento revisado"])
+        let decision = try #require(try await harness.decisions(of: "kepler").first)
+        #expect(decision.verdict == .ignored)
+        #expect(decision.confidence == .low)
+        #expect(decision.steps.last == ReasoningStep(kind: .warning, text: "Possível duplicata, mantida por confiança baixa."))
+        #expect(decision.steps.count == 2)
+        await harness.service.stop()
+    }
+
+    @Test("O passo da duplicata mantida só entra para quem apagaria: organizador em act, ignored, confiança baixa, sem condição")
+    func doubtfulDuplicateStep() throws {
+        func output(_ verdict: String, _ confidence: String) throws -> AgentOutput {
+            try OrbitaJSON.decode(AgentOutput.self, from: keplerReply(verdict: verdict, confidence: confidence, project: nil, noOutput: true))
+        }
+        let low = try output("ignored", "low")
+        #expect(AgentRunner.keepsDoubtfulDuplicate(low, manifest: kepler()))
+        #expect(!AgentRunner.keepsDoubtfulDuplicate(try output("ignored", "medium"), manifest: kepler()))
+        #expect(!AgentRunner.keepsDoubtfulDuplicate(try output("ignored", "high"), manifest: kepler()))
+        // Em suggest nada é apagado sem você, e o Proxima não organiza tarefas.
+        #expect(!AgentRunner.keepsDoubtfulDuplicate(low, manifest: kepler(autonomy: .suggest)))
+        #expect(!AgentRunner.keepsDoubtfulDuplicate(low, manifest: makeManifest("proxima", autonomy: .act)))
+        // Com condição ligada na trajetória, ignored pode ser só a condição.
+        let rule = Rule(kind: .condition, text: "Só tarefas com prazo")
+        let condition = TrajectoryCondition(rule: rule, origin: "Proxima")
+        #expect(!AgentRunner.keepsDoubtfulDuplicate(low, manifest: kepler(), condition: condition))
+        var off = rule
+        off.isEnabled = false
+        #expect(AgentRunner.keepsDoubtfulDuplicate(low, manifest: kepler(), condition: TrajectoryCondition(rule: off, origin: "Proxima")))
+    }
+
     @Test("Duplicata de Kepler em suggest não apaga nada sem você")
     func duplicateNeedsActToDelete() async throws {
         let harness = try FlowHarness([
