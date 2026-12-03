@@ -725,6 +725,7 @@ struct SystemSnapshot: Codable, Sendable {
     let agentStatus: [AgentID: AgentStatus]
     let pendingApprovals: [ApprovalRequest]
     let budgetPauses: [AgentID: BudgetPause]    // só quem está em budgetExceeded
+    let fresh: Set<AgentID>                     // quem é ● NOVO: agente não nativo sem nenhuma decisão no log (fase 6)
 }
 struct BudgetPause: Codable, Sendable, Hashable { let resumesAt: Date; let missed: Int }   // a próxima meia-noite no fuso do Mac; eventos sem decisão desde que o orçamento acabou
 struct UsageReport: Codable, Sendable, Hashable {
@@ -772,6 +773,8 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 ```
 
 **Transcrição de áudio (fase 6).** Roda no Helper, pelo framework Speech, só com reconhecimento local (`requiresOnDeviceRecognition`): o áudio não sai do Mac. `transcription` devolve o estado sem perguntar nada: `ready` (pt-BR local disponível e permissão dada), `needsPermission` (o macOS ainda não perguntou), `denied` (negada ou restrita) ou `unavailable` (sem pt-BR local, ou cópia sem o conector). `setPrivacy` com `transcribeAudio: true` pede a permissão de fala se ela ainda não foi perguntada e espera a resposta (até 60 s); se o estado não chegar a `ready`, responde `.failure` com o motivo e não grava nada do pedido, nem a retenção. Ao subir, o Helper só religa a transcrição gravada se o estado for `ready`, sem perguntar. Com ela ligada, o áudio sem texto de uma mensagem que passou no `ListenFilter` é pedido ao bridge (`audio`, seção 9), transcrito e apagado, um por vez; o texto entra em `IncomingMessage.text` como `[áudio] …` e o anexo de áudio continua na mensagem. Áudio com mais de 10 minutos, sem fala, que o bridge não tem mais ou cuja transcrição passa de 5 minutos fica sem texto e segue como "Áudio sem transcrição" (seção 4). Enquanto um áudio é transcrito, as mensagens seguintes da mesma conversa esperam, para a conversa sair em ordem; o filtro é conferido de novo no fim. O arquivo fica em `~/Library/Application Support/Orbita/audio/` só durante a transcrição; o que sobrar ali sai quando o Helper sobe.
+
+**Planeta novo (fase 6).** `SystemSnapshot.fresh` traz quem leva o `● NOVO`: agente não nativo que ainda não tem nenhuma decisão no log, de qualquer tipo. Sai do log a cada snapshot (uma busca pelo índice por agente ainda sem decisão; quem já decidiu não é consultado de novo), então vale depois de fechar e reabrir o app e depois de o Helper reiniciar. O teste no histórico do Lançar não grava decisão e não tira o selo. O app soma a isso o que foi lançado na sessão e tira o selo ao receber o primeiro `decisionAppended` do agente. Um nome reaproveitado de um agente apagado que já tinha decidido só fica novo na sessão do lançamento: as decisões do antigo continuam no log, com o mesmo id.
 
 **Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
 

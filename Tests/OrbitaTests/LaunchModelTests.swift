@@ -323,6 +323,54 @@ struct LaunchedTests {
         #expect(!system.isNew(draugr.id))
         system.stop()
     }
+
+    private func decision(of agent: AgentManifest) -> Decision {
+        Decision(
+            agent: agent.id, input: UUID(), correlationID: UUID(), verdict: .ignored, confidence: .high,
+            summary: "Conversa casual", steps: [], rulesApplied: [],
+            usage: Usage(model: agent.model, inputTokens: 0, outputTokens: 0, latencyMs: 0), outputs: []
+        )
+    }
+
+    @Test("Ao reabrir o app, quem diz que o planeta é novo é o Helper")
+    func freshSurvivesReopening() async throws {
+        // Um app que acabou de abrir: nada foi lançado nesta sessão.
+        let system = SystemModel(client: DeadRuntimeClient(), retryDelay: .seconds(60))
+        var draugr = DemoLume.draugr(answered: true)
+        draugr.isEnabled = true
+        let snapshot = SystemSnapshot(
+            agents: [draugr], trajectories: [], agentStatus: [draugr.id: .orbiting], pendingApprovals: [],
+            fresh: [draugr.id]
+        )
+        #expect(!system.isNew(draugr.id))
+        system.apply(.snapshot(snapshot))
+        #expect(system.isNew(draugr.id))
+
+        // Decidiu: deixa de ser novo, e um estado antigo que chegue atrasado não o traz de volta.
+        system.apply(.decisionAppended(decision(of: draugr)))
+        #expect(!system.isNew(draugr.id))
+        system.apply(.snapshot(snapshot))
+        #expect(!system.isNew(draugr.id))
+
+        // Sem o Helper dizer, ninguém é novo.
+        let other = SystemModel(client: DeadRuntimeClient(), retryDelay: .seconds(60))
+        other.apply(.snapshot(SystemSnapshot(
+            agents: [draugr], trajectories: [], agentStatus: [draugr.id: .orbiting], pendingApprovals: []
+        )))
+        #expect(!other.isNew(draugr.id))
+    }
+
+    @Test("O snapshot leva quem é novo no JSON que cruza o XPC")
+    func freshTravels() throws {
+        let draugr = DemoLume.draugr(answered: true)
+        let snapshot = SystemSnapshot(
+            agents: [draugr], trajectories: [], agentStatus: [draugr.id: .orbiting], pendingApprovals: [],
+            fresh: [draugr.id]
+        )
+        let decoded = try OrbitaJSON.decode(SystemSnapshot.self, from: try OrbitaJSON.encode(snapshot))
+        #expect(decoded.fresh == [draugr.id])
+        #expect(decoded.agents.map(\.id) == [draugr.id])
+    }
 }
 
 private struct RuntimeFailureForTests: Error {

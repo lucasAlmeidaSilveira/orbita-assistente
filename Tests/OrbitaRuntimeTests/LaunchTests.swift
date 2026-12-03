@@ -82,6 +82,52 @@ struct LaunchTests {
         #expect(try await harness.database.decisions.query(DecisionQuery(agents: [draft.id])).count == 1)
     }
 
+    @Test("● NOVO sai do log: o agente lançado é novo até decidir, também depois de o Helper subir de novo")
+    func freshComesFromTheLog() async throws {
+        let harness = try await LumeHarness([], route: byAgent)
+        let draft = try #require(try OrbitaJSON.decode(AgentManifestDraft.self, from: draugrDraft())).manifest(now: testDate)
+        @Sendable func fresh(_ service: RuntimeService) async -> Set<AgentID>? {
+            guard case .snapshot(let snapshot) = await service.handle(.snapshot) else { return nil }
+            return snapshot.fresh
+        }
+        // Os nativos nunca são novos, mesmo sem ter decidido nada.
+        #expect(await fresh(harness.service) == [])
+
+        _ = await harness.service.handle(.testOnHistory(draft, days: 7))
+        #expect(isOK(await harness.service.handle(.launch(draft, trajectories: []))))
+        #expect(await fresh(harness.service) == [draft.id])
+
+        // O Helper reiniciado: outro serviço sobre o mesmo banco, sem memória do lançamento.
+        func restarted() async throws -> RuntimeService {
+            let keyring = ProviderKeyring(store: InMemorySecretStore())
+            try keyring.setKey("sk-ant-test", for: .anthropic)
+            let service = RuntimeService(
+                database: harness.database, providers: [harness.provider], keyring: keyring, assembler: testAssembler,
+                now: { testDate.addingTimeInterval(3600) }
+            )
+            try await service.start()
+            return service
+        }
+        let second = try await restarted()
+        #expect(await fresh(second) == [draft.id])
+        await second.stop()
+
+        // A primeira decisão tira o selo, para quem viu a decisão e para quem só lê o log.
+        await harness.service.publish(messageFromProduction("A entrega de amanhã vai atrasar"))
+        try await eventually {
+            try await !harness.database.decisions.query(DecisionQuery(agents: [draft.id])).isEmpty
+        }
+        try await eventually { await fresh(harness.service) == [] }
+        let third = try await restarted()
+        #expect(await fresh(third) == [])
+        await third.stop()
+
+        // A consulta do log: só quem tem decisão, e só entre os perguntados.
+        let known = try await harness.database.decisions.agentsWithDecisions(among: [draft.id, AgentID("ninguem")])
+        #expect(known == [draft.id])
+        #expect(try await harness.database.decisions.agentsWithDecisions(among: []).isEmpty)
+    }
+
     @Test("Lançar sem testar, ou depois de mudar o rascunho testado, é recusado")
     func launchNeedsTest() async throws {
         let harness = try await LumeHarness([], route: byAgent)

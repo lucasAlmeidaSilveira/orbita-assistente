@@ -241,6 +241,21 @@ public struct DecisionStore: Sendable {
         }
     }
 
+    /// Destes agentes, quais já têm alguma decisão no log. Uma busca curta por agente, pelo índice.
+    public func agentsWithDecisions(among agents: [AgentID]) async throws -> Set<AgentID> {
+        guard !agents.isEmpty else { return [] }
+        return try await queue.read { db in
+            var found: Set<AgentID> = []
+            for agent in agents {
+                let has = try Bool.fetchOne(
+                    db, sql: "SELECT EXISTS(SELECT 1 FROM decisions WHERE agent = ?)", arguments: [agent.rawValue]
+                ) ?? false
+                if has { found.insert(agent) }
+            }
+            return found
+        }
+    }
+
     /// Decisões de um agente num intervalo, mais recentes primeiro (base do "reprocessar parecidas").
     public func decisions(of agent: AgentID, from start: Date, to end: Date) async throws -> [Decision] {
         try await queue.read { db in

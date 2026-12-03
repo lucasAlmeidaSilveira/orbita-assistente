@@ -136,17 +136,20 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public let pendingApprovals: [ApprovalRequest]
     /// Quem está em `budgetExceeded`: quando volta e quantos eventos ficaram sem decisão.
     public let budgetPauses: [AgentID: BudgetPause]
+    /// Quem é `● NOVO`: agente lançado (não nativo) que ainda não tem nenhuma decisão no log.
+    public let fresh: Set<AgentID>
 
     public init(
         agents: [AgentManifest], trajectories: [Trajectory],
         agentStatus: [AgentID: AgentStatus], pendingApprovals: [ApprovalRequest],
-        budgetPauses: [AgentID: BudgetPause] = [:]
+        budgetPauses: [AgentID: BudgetPause] = [:], fresh: Set<AgentID> = []
     ) {
         self.agents = agents
         self.trajectories = trajectories
         self.agentStatus = agentStatus
         self.pendingApprovals = pendingApprovals
         self.budgetPauses = budgetPauses
+        self.fresh = fresh
     }
 
     public static let empty = SystemSnapshot(agents: [], trajectories: [], agentStatus: [:], pendingApprovals: [])

@@ -58,8 +58,11 @@ final class SystemModel {
         let detail: String
     }
 
-    /// Lançados nesta sessão que ainda não decidiram nada: `● NOVO` e esfera âmbar.
+    /// Lançados nesta sessão que ainda não decidiram nada. Soma-se ao que o Helper diz pelo log
+    /// (`SystemSnapshot.fresh`), que é o que mantém o `● NOVO` depois de reabrir o app.
     private(set) var newAgents: Set<AgentID> = []
+    /// Quem já decidiu nesta sessão: um estado pedido antes da decisão e chegado depois não o faz novo de novo.
+    private var decided: Set<AgentID> = []
     private(set) var undo: UndoOffer?
     @ObservationIgnored private var undoExpiry: Task<Void, Never>?
     static let undoWindow: Duration = .seconds(30)
@@ -229,6 +232,7 @@ final class SystemModel {
         case .snapshot(let fresh):
             adopt(fresh)
         case .decisionAppended(let decision):
+            decided.insert(decision.agent)
             newAgents.remove(decision.agent)
             guard decision.agent == selection else { return }
             recentDecisions = Array(([decision] + recentDecisions).prefix(Self.recentLimit))
@@ -241,10 +245,15 @@ final class SystemModel {
 
     // MARK: Ações
 
-    func isNew(_ id: AgentID) -> Bool { newAgents.contains(id) }
+    /// `● NOVO`: lançado e ainda sem nenhuma decisão.
+    func isNew(_ id: AgentID) -> Bool {
+        !decided.contains(id) && (newAgents.contains(id) || snapshot.fresh.contains(id))
+    }
 
     /// O Lançar terminou: o planeta novo fica selecionado e o Desfazer vale por 30 s.
     func didLaunch(_ agent: AgentManifest, detail: String, window: Duration = SystemModel.undoWindow) async {
+        // Um nome reaproveitado é um agente novo: o que o antigo decidiu nesta sessão não conta.
+        decided.remove(agent.id)
         newAgents.insert(agent.id)
         // O aviso do Helper costuma chegar antes; sem ele, a seleção cairia no primeiro planeta.
         if !snapshot.agents.contains(where: { $0.id == agent.id }) { try? await refresh() }

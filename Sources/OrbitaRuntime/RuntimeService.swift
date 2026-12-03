@@ -74,6 +74,8 @@ public actor RuntimeService {
     private var isChanging = false
     private var waitingToChange: [CheckedContinuation<Void, Never>] = []
     private var lastFailure: [AgentID: String] = [:]
+    /// Quem já decidiu alguma coisa, pelo que este processo viu ou leu do log: nunca mais é "novo".
+    private var decided: Set<AgentID> = []
     /// Acorda na próxima entrega agrupada (fase 5, decisão 10). `nil` sem nada à espera.
     var deliveryTimer: Task<Void, Never>?
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
@@ -218,6 +220,7 @@ public actor RuntimeService {
     }
 
     func broadcast(_ update: RuntimeUpdate) {
+        if case .decisionAppended(let decision) = update { decided.insert(decision.agent) }
         for continuation in subscribers.values { continuation.yield(update) }
     }
 
@@ -365,10 +368,23 @@ public actor RuntimeService {
                 status[manifest.id] = .orbiting
             }
         }
+        // Por último, e sem `await` depois da conta: uma decisão gravada no meio do caminho já entra.
+        let fresh = await freshAgents()
         return SystemSnapshot(
             agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: pending,
-            budgetPauses: pauses
+            budgetPauses: pauses, fresh: fresh
         )
+    }
+
+    /// Quem é `● NOVO`: agente lançado que ainda não tem decisão no log. Sai do log, não da
+    /// memória do app, para o selo continuar depois de reabrir. Quem já decidiu não é consultado de novo.
+    private func freshAgents() async -> Set<AgentID> {
+        let candidates = agents.filter { !$0.isNative && !decided.contains($0.id) }.map(\.id)
+        guard !candidates.isEmpty else { return [] }
+        // Sem conseguir ler o log, ninguém é novo: melhor que marcar quem já trabalha.
+        guard let known = try? await database.decisions.agentsWithDecisions(among: candidates) else { return [] }
+        decided.formUnion(known)
+        return Set(candidates).subtracting(decided)
     }
 
     func broadcastSnapshot() async {

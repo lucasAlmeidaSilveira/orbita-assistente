@@ -9,6 +9,8 @@ actor DemoRuntimeClient: RuntimeClient {
     private var trajectories: [Trajectory]
     private var approvals: [ApprovalRequest]
     private var decisions: [Decision]
+    /// Lançados nesta demonstração: seguem `● NOVO`, porque aqui ninguém decide nada.
+    private var launched: Set<AgentID> = []
     private var keys: Set<ProviderID>
     private var whatsapp: WhatsAppStatus
     private let chats: [ChatSummary]
@@ -353,6 +355,7 @@ actor DemoRuntimeClient: RuntimeClient {
             guard issues.isEmpty else { return .invalid(issues) }
             manifest.isEnabled = true
             agents.append(manifest)
+            launched.insert(manifest.id)
             if manifest.sources.contains(where: { $0.source == .whatsapp }) {
                 trajectories.append(Trajectory(from: .source(.whatsapp), to: manifest.id, carries: [.message]))
             }
@@ -362,6 +365,7 @@ actor DemoRuntimeClient: RuntimeClient {
 
         case .deleteAgent(let id):
             agents.removeAll { $0.id == id }
+            launched.remove(id)
             trajectories.removeAll { $0.to == id || $0.from == .agent(id) }
             broadcast()
             return .ok
@@ -467,7 +471,7 @@ actor DemoRuntimeClient: RuntimeClient {
         }
         return SystemSnapshot(
             agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: approvals,
-            budgetPauses: pauses
+            budgetPauses: pauses, fresh: launched
         )
     }
 
