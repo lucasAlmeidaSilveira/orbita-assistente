@@ -136,6 +136,8 @@ public actor RuntimeService {
         }
         if let seed { try await reviseSeed(seed) }
         await loadLumeBudget()
+        // A chamada que gasta o último token do dia muda o estado do agente: o app sabe na hora.
+        await meter.setOnClosed { [weak self] _ in await self?.broadcastSnapshot() }
         agents = try await database.manifests.all()
         trajectories = try await database.trajectories.all()
         await bus.setRoutes(trajectories)
@@ -283,6 +285,9 @@ public actor RuntimeService {
                 },
                 onNotice: { [weak self] decision in
                     await self?.didNotice(decision)
+                },
+                onSkip: { [weak self] event in
+                    await self?.didSkip(event, by: manifest.id)
                 }
             )
             // Assina antes de criar a tarefa: evento publicado logo em seguida já encontra a caixa aberta.

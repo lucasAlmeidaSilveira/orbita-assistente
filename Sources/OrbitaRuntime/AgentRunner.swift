@@ -16,6 +16,9 @@ public actor AgentRunner {
     /// Chamado depois de cada registro que o próprio Órbita põe no log do agente, sem modelo:
     /// orçamento esgotado, a volta dele e eventos que a caixa de entrada descartou.
     public typealias NoticeHandler = @Sendable (Decision) async -> Void
+    /// Chamado para cada evento que saiu sem decisão nenhuma: chegou com o orçamento já esgotado,
+    /// ou a caixa de entrada cheia o descartou (neste caso, só os de tarefa).
+    public typealias SkipHandler = @Sendable (OrbitEvent) async -> Void
 
     public private(set) var manifest: AgentManifest
     private var provider: (any LLMProvider)?
@@ -32,6 +35,7 @@ public actor AgentRunner {
     private let now: @Sendable () -> Date
     private let onDecision: DecisionHandler
     private let onNotice: NoticeHandler
+    private let onSkip: SkipHandler
     private let context: ContextProvider
     private let admits: Admission
     /// `nil` só em teste que não olha orçamento: no runtime toda chamada passa pelo medidor.
@@ -52,7 +56,8 @@ public actor AgentRunner {
         context: @escaping ContextProvider = { _, _ in .empty },
         admits: @escaping Admission = { _, _ in true },
         onDecision: @escaping DecisionHandler = { _, _ in },
-        onNotice: @escaping NoticeHandler = { _ in }
+        onNotice: @escaping NoticeHandler = { _ in },
+        onSkip: @escaping SkipHandler = { _ in }
     ) {
         self.manifest = manifest
         self.provider = provider
@@ -64,6 +69,7 @@ public actor AgentRunner {
         self.now = now
         self.onDecision = onDecision
         self.onNotice = onNotice
+        self.onSkip = onSkip
         self.context = context
         self.admits = admits
         self.meter = meter
@@ -88,6 +94,7 @@ public actor AgentRunner {
     /// o log diz quantos, em vez de eles sumirem calados.
     private func reportDropped() async {
         let dropped = await bus.takeDropped(manifest.id)
+        for event in await bus.takeDroppedTasks(manifest.id) { await onSkip(event) }
         guard dropped > 0 else { return }
         let limit = manifest.budget.maxCallsPerMinute
         await recordNotice(
@@ -152,7 +159,10 @@ public actor AgentRunner {
                 case .closed(let isFirst):
                     // Só o evento que bateu no limite vai ao log, com o motivo. Os seguintes são
                     // contados e saem sem gravar nem chamar o modelo, até o orçamento voltar.
-                    guard isFirst else { return nil }
+                    guard isFirst else {
+                        await onSkip(event)
+                        return nil
+                    }
                     try await events.append([event])
                     return await recordFailure(
                         BudgetError(limit: manifest.budget.maxTokensPerDay), event: event, manifest: manifest, isNotice: true

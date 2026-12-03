@@ -14,12 +14,16 @@ struct FlowHarness {
     let terminal = FakeTerminal()
     let handoff: TemporaryRepository
 
-    init(_ replies: [FixtureProvider.Reply] = [], route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil) throws {
+    /// - Parameter others: provedores a mais, de outro `ProviderID`, para um agente responder em separado.
+    init(
+        _ replies: [FixtureProvider.Reply] = [], route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil,
+        others: [FixtureProvider] = []
+    ) throws {
         database = try OrbitaDatabase.inMemory()
         provider = FixtureProvider(replies, route: route)
         handoff = try TemporaryRepository()
         service = RuntimeService(
-            database: database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),
+            database: database, providers: [provider] + others, keyring: ProviderKeyring(store: InMemorySecretStore()),
             assembler: testAssembler, handoff: ClaudeCodeHandoff(folder: handoff.root.appendingPathComponent("handoff")),
             terminal: terminal, now: { testDate }
         )

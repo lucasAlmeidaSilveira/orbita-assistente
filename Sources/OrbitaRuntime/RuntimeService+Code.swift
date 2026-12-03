@@ -16,20 +16,27 @@ extension RuntimeService {
 
     /// Algum agente ativo, com provedor, vai escrever o prompt desta tarefa agora. Trajetória
     /// agrupada não conta: a tarefa só passa a "gerando prompt…" quando a entrega sai.
-    func willWriteCode(for event: OrbitEvent) -> Bool {
-        trajectories.contains { route in
-            route.accepts(event) && route.delivery == .immediate && writesCodeNow(route.to)
+    func willWriteCode(for event: OrbitEvent) async -> Bool {
+        for route in trajectories where route.accepts(event) && route.delivery == .immediate {
+            if await writesCodeNow(route.to) { return true }
         }
+        return false
     }
 
-    private func writesCodeNow(_ id: AgentID) -> Bool {
-        guard let agent = agents.first(where: { $0.id == id }) else { return false }
-        return agent.isEnabled && Self.writesCode(agent) && providers[agent.model.provider] != nil
+    /// Ativo, com provedor e com orçamento. Sem orçamento o evento sai sem decisão, e a tarefa não
+    /// pode ficar em "gerando prompt…" à espera de um prompt que não vem.
+    private func writesCodeNow(_ id: AgentID) async -> Bool {
+        guard let agent = agents.first(where: { $0.id == id }), canWriteCode(agent) else { return false }
+        return !(await meter.isExhausted(agent.id, budget: agent.budget))
+    }
+
+    private func canWriteCode(_ agent: AgentManifest) -> Bool {
+        agent.isEnabled && Self.writesCode(agent) && providers[agent.model.provider] != nil
     }
 
     /// A entrega agrupada saiu para quem escreve o prompt: agora a tarefa está sendo escrita.
     func markGenerating(delivering event: OrbitEvent, to agent: AgentID) async {
-        guard case .task = event.payload, writesCodeNow(agent),
+        guard case .task = event.payload, await writesCodeNow(agent),
               var task = await Self.codeTask(for: event, database: database),
               task.needsCode, task.status == .open || task.status == .promptReady, task.prompt == nil else { return }
         task.status = .generatingPrompt
@@ -44,7 +51,7 @@ extension RuntimeService {
     /// A tarefa de código passa a "gerando prompt…" quando o evento vai para quem escreve o prompt.
     func markGenerating(_ task: TaskItem, for event: OrbitEvent) async throws -> TaskItem {
         guard task.needsCode, task.status == .open || task.status == .promptReady,
-              task.prompt == nil, willWriteCode(for: event) else { return task }
+              task.prompt == nil, await willWriteCode(for: event) else { return task }
         var changed = task
         changed.status = .generatingPrompt
         try await database.tasks.upsert(changed)
@@ -65,6 +72,14 @@ extension RuntimeService {
         } else {
             await settleGeneration(correlationID: decision.correlationID)
         }
+    }
+
+    /// O evento saiu sem decisão (orçamento esgotado ou caixa de entrada cheia). Se era a tarefa
+    /// que quem escreve prompt ia receber, ela volta ao estado de antes.
+    func didSkip(_ event: OrbitEvent, by agent: AgentID) async {
+        guard let manifest = agents.first(where: { $0.id == agent }), Self.writesCode(manifest),
+              let task = await Self.codeTask(for: event, database: database) else { return }
+        await settle([task])
     }
 
     func settleGeneration(correlationID: UUID? = nil) async {
@@ -220,6 +235,10 @@ extension RuntimeService {
         return .ok
     }
 
+    static func writerOutOfBudget(_ planet: String) -> String {
+        "\(planet) gastou o orçamento de hoje. O prompt sai depois da meia-noite, ou suba o limite dele em Modelos."
+    }
+
     /// Entrega a tarefa de novo, direto, a quem escreve prompts. O evento é do usuário e aponta a
     /// tarefa em `replaces`; não passa pelo consumidor de tarefas, então não cria nem muda tarefa.
     private func regeneratePrompt(_ taskID: UUID) async throws -> RuntimeResponse {
@@ -230,9 +249,17 @@ extension RuntimeService {
             return .failure(message: "Só tarefa de código aberta tem prompt.")
         }
         guard task.status != .generatingPrompt else { return .ok }
-        let writers = agents.filter { $0.isEnabled && Self.writesCode($0) && providers[$0.model.provider] != nil }
-        guard !writers.isEmpty else {
+        let active = agents.filter { canWriteCode($0) }
+        guard !active.isEmpty else {
             return .failure(message: "Nenhum agente ativo escreve prompts. Ligue o Galileo.")
+        }
+        // Sem orçamento o pedido sairia sem decisão e a tarefa ficaria esperando: recusa com o motivo.
+        var writers: [AgentManifest] = []
+        for writer in active {
+            if !(await meter.isExhausted(writer.id, budget: writer.budget)) { writers.append(writer) }
+        }
+        guard !writers.isEmpty else {
+            return .failure(message: Self.writerOutOfBudget(active[0].planet))
         }
         let projectName = try await project(of: task)?.name
         let event = OrbitEvent(

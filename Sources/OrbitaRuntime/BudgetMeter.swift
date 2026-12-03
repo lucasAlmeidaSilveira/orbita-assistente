@@ -49,6 +49,9 @@ public actor BudgetMeter {
     private var recent: [AgentID: [Date]] = [:]
     /// Contas fechadas pelo orçamento e quantos eventos cada uma deixou sem decisão.
     private var missed: [AgentID: Int] = [:]
+    /// Avisado quando uma conta acaba de gastar os tokens do dia: é como o app fica sabendo na hora,
+    /// e não só no evento seguinte.
+    private var onClosed: (@Sendable (AgentID) async -> Void)?
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "orçamento")
     static let window: TimeInterval = 60
@@ -98,6 +101,10 @@ public actor BudgetMeter {
         }
     }
 
+    public func setOnClosed(_ handler: (@Sendable (AgentID) async -> Void)?) {
+        onClosed = handler
+    }
+
     // MARK: Antes e depois da chamada
 
     /// Lança `BudgetError` se a conta já gastou os tokens do dia. Não conta chamada.
@@ -128,16 +135,23 @@ public actor BudgetMeter {
     }
 
     /// Chamada depois de cada resposta do modelo: soma o que ela gastou.
-    public func record(_ totals: UsageTotals, account: AgentID, purpose: UsagePurpose, model: String) async {
+    /// - Parameter budget: o limite da conta. Com ele, a chamada que fecha o dia avisa `onClosed`.
+    public func record(
+        _ totals: UsageTotals, account: AgentID, purpose: UsagePurpose, model: String, budget: Budget? = nil
+    ) async {
         await loadDay()
         guard let day else { return }
         let key = Key(account: account, purpose: purpose, model: model)
         rows[key] = (rows[key] ?? UsageTotals()) + totals
-        spent[account, default: 0] += totals.tokens
+        let before = spent[account, default: 0]
+        spent[account] = before + totals.tokens
         do {
             try await store.add(totals, account: account, day: day, purpose: purpose, model: model)
         } catch {
             Self.log.error("Consumo não pôde ser gravado: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        if let budget, before < budget.maxTokensPerDay, before + totals.tokens >= budget.maxTokensPerDay {
+            await onClosed?(account)
         }
     }
 
@@ -224,7 +238,7 @@ struct MeteredProvider: LLMProvider {
                     calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
                     cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
                 ),
-                account: account, purpose: purpose, model: request.model
+                account: account, purpose: purpose, model: request.model, budget: budget
             )
             return completion
         } catch {
@@ -238,7 +252,7 @@ struct MeteredProvider: LLMProvider {
     private func recordFailed(_ billed: BilledUsage, model: String) async {
         let spent = billed.totals
         guard spent.tokens > 0 else { return }
-        await meter.record(spent, account: account, purpose: purpose, model: model)
+        await meter.record(spent, account: account, purpose: purpose, model: model, budget: budget)
     }
 
     func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
@@ -252,7 +266,7 @@ struct MeteredProvider: LLMProvider {
             let result = try await BilledUsage.$current.withValue(billed) { try await base.searchWeb(request) }
             await meter.record(
                 UsageTotals(calls: 1, inputTokens: result.inputTokens, outputTokens: result.outputTokens),
-                account: account, purpose: purpose, model: request.model
+                account: account, purpose: purpose, model: request.model, budget: budget
             )
             return result
         } catch {

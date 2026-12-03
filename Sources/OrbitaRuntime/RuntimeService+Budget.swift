@@ -51,6 +51,8 @@ extension RuntimeService {
     /// Um registro do próprio Órbita no log de um agente (orçamento, fila cheia). Não mexe no
     /// estado "falhando": quem diz que o agente está parado é o medidor, no snapshot.
     func didNotice(_ decision: Decision) async {
+        // A falha por orçamento de quem escreve prompt não publica prompt: a tarefa sai de "gerando prompt…".
+        if decision.verdict == .failed { await settleGeneration(after: decision, approval: nil) }
         broadcast(.decisionAppended(decision))
         await broadcastSnapshot()
     }

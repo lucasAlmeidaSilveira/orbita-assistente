@@ -131,6 +131,70 @@ struct GalileoFlowTests {
         await harness.service.stop()
     }
 
+    @Test("Galileo sem orçamento não deixa tarefa em “gerando prompt…”: a que bateu no limite e as seguintes voltam a aberta, e Gerar de novo diz o motivo")
+    func writerOutOfBudget() async throws {
+        // O Galileo responde por outro provedor, que o teste segura: as três tarefas entram na fila
+        // dele com o orçamento ainda aberto.
+        let latch = Latch()
+        let writer = FixtureProvider(id: .local, [.json(galileoReply())], latch: latch)
+        let harness = try FlowHarness(route: { _ in .json(codeTaskReply()) }, others: [writer])
+        let (_, repo) = try await harness.addRepositoryProject()
+        let proxima = makeManifest("proxima", autonomy: .act)
+        var writing = galileoManifest()
+        writing.model = ModelRef(provider: .local, model: "modelo-de-teste")
+        writing.budget = Budget(maxTokensPerDay: 500, maxCallsPerMinute: 20)
+        let galileo = writing
+        try await harness.service.start(seed: SeedData(
+            manifests: [proxima, galileo],
+            trajectories: [
+                Trajectory(from: .source(.whatsapp), to: proxima.id, carries: [.message]),
+                Trajectory(from: .agent(proxima.id), to: galileo.id, carries: [.task]),
+            ]
+        ))
+        let updates = await harness.service.updates()
+        for text in ["Troca o banner da home?", "Arruma o rodapé?", "Sobe o checkout novo?"] {
+            await harness.service.publish(makeMessageEvent(text))
+        }
+        try await eventually { try await harness.allTasks().filter { $0.status == .generatingPrompt }.count == 3 }
+
+        // A primeira resposta gasta 576 tokens de um limite de 500: a conta fecha. A segunda tarefa é
+        // o evento que bate no limite (vai ao log) e a terceira sai sem decisão. Nenhuma fica esperando.
+        await latch.open()
+        try await eventually {
+            let tasks = try await harness.allTasks()
+            return tasks.filter { $0.status == .promptReady }.count == 1 && tasks.filter { $0.status == .open }.count == 2
+        }
+        let log = try await harness.decisions(of: "galileo")
+        #expect(log.map(\.verdict).sorted { $0.rawValue < $1.rawValue } == [.failed, .promptGenerated])
+        #expect(log.first { $0.verdict == .failed }?.error == "Orçamento do dia esgotado: 500 tokens. Volta à meia-noite.")
+        #expect(writer.requests.count == 1)
+        let snapshot = await harness.service.snapshot()
+        #expect(snapshot.agentStatus[galileo.id] == .budgetExceeded)
+        #expect(snapshot.budgetPauses[galileo.id]?.missed == 2)
+        // O app soube que a conta fechou pela própria chamada que a fechou, sem esperar outro evento.
+        let pushed = await firstUpdate(in: updates) { update -> Bool? in
+            if case .snapshot(let snapshot) = update, snapshot.agentStatus[galileo.id] == .budgetExceeded { return true }
+            return nil
+        }
+        #expect(pushed == true)
+
+        // Gerar de novo com a conta fechada: recusa com o motivo, e a tarefa continua aberta.
+        let waiting = try #require(try await harness.allTasks().first { $0.status == .open })
+        let refusal = failureMessage(await harness.service.handle(.regeneratePrompt(task: waiting.id)))
+        #expect(refusal == "Galileo gastou o orçamento de hoje. O prompt sai depois da meia-noite, ou suba o limite dele em Modelos.")
+        #expect(try await harness.database.tasks.get(waiting.id)?.status == .open)
+
+        // Tarefa de código que nasce com a conta fechada nem passa por "gerando prompt…".
+        await harness.service.publish(makeMessageEvent("E o favicon?"))
+        try await eventually { await harness.service.snapshot().budgetPauses[galileo.id]?.missed == 3 }
+        let all = try await harness.allTasks()
+        #expect(all.count == 4)
+        #expect(all.filter { $0.status == .open }.count == 3)
+        #expect(writer.requests.count == 1)
+        withExtendedLifetime(repo) {}
+        await harness.service.stop()
+    }
+
     @Test("Trajetória agrupada até o Galileo: a tarefa fica aberta enquanto espera e só passa a gerando prompt na entrega")
     func batchedToGalileo() async throws {
         let harness = try FlowHarness([.json(codeTaskReply()), .json(codeTaskReply()), .json(galileoReply())])

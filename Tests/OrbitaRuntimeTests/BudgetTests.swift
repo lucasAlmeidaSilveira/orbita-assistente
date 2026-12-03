@@ -222,8 +222,15 @@ struct BudgetRuntimeTests {
         let harness = try BudgetHarness()
         try await harness.start(small)
         try await harness.send("bom dia", expecting: 1)
+        let updates = await harness.service.updates()
         try await harness.send("tudo bem?", expecting: 2)
         // 1.152 tokens gastos, limite de 1.000: a conta fechou, mas ninguém bateu nela ainda.
+        // O app é avisado na hora: a decisão que fechou a conta terminou bem e não avisaria sozinha.
+        let pushed = await firstUpdate(in: updates) { update -> Bool? in
+            if case .snapshot(let snapshot) = update, snapshot.agentStatus[proxima] == .budgetExceeded { return true }
+            return nil
+        }
+        #expect(pushed == true)
         #expect(await harness.status().0 == .budgetExceeded)
         #expect(await harness.status().1?.missed == 0)
 
