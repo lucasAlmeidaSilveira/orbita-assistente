@@ -1146,7 +1146,9 @@ struct AgentConfigScreen_Previews: PreviewProvider {
     private static func screen(_ change: (inout DemoSystem) -> Void = { _ in }) -> some View {
         var sample = DemoSystem.design
         change(&sample)
-        let model = AgentConfigModel(agent: sample.agents[0], client: DemoRuntimeClient(sample: sample))
+        let model = AgentConfigModel(
+            agent: sample.agents[0], client: DemoRuntimeClient(sample: sample), dismissals: .inMemory()
+        )
         return AgentConfigScreen(model: model)
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height)
             .foregroundStyle(Tokens.Colors.textPrimary)

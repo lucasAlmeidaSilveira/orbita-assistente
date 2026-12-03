@@ -50,22 +50,42 @@ struct SuggestionDismissals {
     static let key = "lume.sugestoes.dispensadas"
     static let rest: TimeInterval = 7 * 86_400
 
-    let defaults: UserDefaults
+    private let load: () -> [String: Double]
+    private let save: ([String: Double]) -> Void
+
+    init(defaults: UserDefaults) {
+        load = { defaults.dictionary(forKey: Self.key) as? [String: Double] ?? [:] }
+        save = { defaults.set($0, forKey: Self.key) }
+    }
+
+    /// Só na memória: testes e prévias não gravam preferência nenhuma.
+    static func inMemory() -> SuggestionDismissals {
+        let box = Box()
+        return SuggestionDismissals(load: { box.value }, save: { box.value = $0 })
+    }
+
+    private init(load: @escaping () -> [String: Double], save: @escaping ([String: Double]) -> Void) {
+        self.load = load
+        self.save = save
+    }
+
+    private final class Box {
+        var value: [String: Double] = [:]
+    }
+
+    /// O que fica guardado: uma chave por agente e pessoa, nunca o número.
+    var storedKeys: [String] { Array(load().keys) }
 
     func isDismissed(_ contact: ContactID, for agent: AgentID, now: Date) -> Bool {
-        guard let since = stored[Self.token(contact, agent)] else { return false }
+        guard let since = load()[Self.token(contact, agent)] else { return false }
         return now.timeIntervalSince1970 - since < Self.rest
     }
 
     func dismiss(_ contact: ContactID, for agent: AgentID, now: Date) {
         // Aproveita para tirar o que já venceu: a lista não cresce para sempre.
-        var all = stored.filter { now.timeIntervalSince1970 - $0.value < Self.rest }
+        var all = load().filter { now.timeIntervalSince1970 - $0.value < Self.rest }
         all[Self.token(contact, agent)] = now.timeIntervalSince1970
-        defaults.set(all, forKey: Self.key)
-    }
-
-    private var stored: [String: Double] {
-        defaults.dictionary(forKey: Self.key) as? [String: Double] ?? [:]
+        save(all)
     }
 
     static func token(_ contact: ContactID, _ agent: AgentID) -> String {

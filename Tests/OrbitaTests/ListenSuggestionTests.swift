@@ -22,14 +22,6 @@ private func pick(
     )
 }
 
-/// Preferências só deste teste.
-private func scratchDefaults() -> UserDefaults {
-    let name = "orbita.testes.sugestao.\(UUID().uuidString)"
-    let defaults = UserDefaults(suiteName: name)!
-    defaults.removePersistentDomain(forName: name)
-    return defaults
-}
-
 @Suite("Lume sugere: escutar Fulano")
 struct ListenSuggestionTests {
     private let loja = Project(name: "Loja", people: [carlos, grupo])
@@ -68,8 +60,7 @@ struct ListenSuggestionTests {
 
     @Test("“Agora não” guarda a sugestão por 7 dias, por agente, sem gravar o número da pessoa")
     func dismissalRests() {
-        let defaults = scratchDefaults()
-        let memory = SuggestionDismissals(defaults: defaults)
+        let memory = SuggestionDismissals.inMemory()
         let proxima = AgentID("proxima"), draugr = AgentID("draugr")
         #expect(!memory.isDismissed(carlos, for: proxima, now: moment))
 
@@ -79,13 +70,12 @@ struct ListenSuggestionTests {
         #expect(!memory.isDismissed(carlos, for: draugr, now: moment))
         #expect(!memory.isDismissed(marina, for: proxima, now: moment))
 
-        let stored = defaults.dictionary(forKey: SuggestionDismissals.key) ?? [:]
-        #expect(stored.count == 1)
-        #expect(stored.keys.allSatisfy { !$0.contains("5511900000004") && $0.count == 64 })
+        #expect(memory.storedKeys.count == 1)
+        #expect(memory.storedKeys.allSatisfy { !$0.contains("5511900000004") && $0.count == 64 })
 
         // O que venceu sai da lista quando outra sugestão é dispensada.
         memory.dismiss(marina, for: proxima, now: moment.addingTimeInterval(8 * 86_400))
-        #expect((defaults.dictionary(forKey: SuggestionDismissals.key) ?? [:]).count == 1)
+        #expect(memory.storedKeys.count == 1)
     }
 }
 
@@ -93,11 +83,11 @@ struct ListenSuggestionTests {
 @Suite("Lume sugere na configuração do agente")
 struct ListenSuggestionModelTests {
     private func loaded(
-        _ sample: DemoSystem = .design, defaults: UserDefaults = scratchDefaults(), now: @escaping () -> Date = { Date() }
+        _ sample: DemoSystem = .design, memory: SuggestionDismissals = .inMemory(), now: @escaping () -> Date = { Date() }
     ) async -> (AgentConfigModel, CountingClient) {
         let client = CountingClient(DemoRuntimeClient(sample: sample))
         let model = AgentConfigModel(
-            agent: sample.agents[0], client: client, previewDelay: .milliseconds(10), defaults: defaults, now: now
+            agent: sample.agents[0], client: client, previewDelay: .milliseconds(10), dismissals: memory, now: now
         )
         await model.load()
         return (model, client)
@@ -140,16 +130,16 @@ struct ListenSuggestionModelTests {
 
     @Test("Agora não: o cartão some, continua sumido ao reabrir a tela e volta depois de 7 dias")
     func dismissRests() async throws {
-        let defaults = scratchDefaults()
+        let memory = SuggestionDismissals.inMemory()
         let today = Date()
-        let (model, _) = await loaded(defaults: defaults, now: { today })
+        let (model, _) = await loaded(memory: memory, now: { today })
         let contact = try #require(model.suggestion?.contact)
         model.dismissSuggestion()
         #expect(model.suggestion == nil)
         #expect(!model.isListening(contact))
         #expect(!model.hasChanges)
 
-        let (reopened, _) = await loaded(defaults: defaults, now: { today.addingTimeInterval(3600) })
+        let (reopened, _) = await loaded(memory: memory, now: { today.addingTimeInterval(3600) })
         #expect(reopened.suggestion == nil)
 
         // Sete dias depois a pessoa precisa ter falado de novo para a sugestão voltar.
@@ -157,9 +147,9 @@ struct ListenSuggestionModelTests {
         later.chats = later.chats.map {
             $0.id == contact ? ChatSummary(id: $0.id, name: $0.name, isGroup: false, lastMessageAt: today.addingTimeInterval(7.5 * 86_400)) : $0
         }
-        let (stale, _) = await loaded(defaults: defaults, now: { today.addingTimeInterval(8 * 86_400) })
+        let (stale, _) = await loaded(memory: memory, now: { today.addingTimeInterval(8 * 86_400) })
         #expect(stale.suggestion == nil)
-        let (again, _) = await loaded(later, defaults: defaults, now: { today.addingTimeInterval(8 * 86_400) })
+        let (again, _) = await loaded(later, memory: memory, now: { today.addingTimeInterval(8 * 86_400) })
         #expect(again.suggestion?.contact == contact)
     }
 
@@ -176,6 +166,31 @@ struct ListenSuggestionModelTests {
         offline.whatsapp = WhatsAppStatus(state: .disconnected)
         let (other, _) = await loaded(offline)
         #expect(other.suggestion == nil)
+    }
+
+    @Test("Desligar a escuta de alguém do projeto vale como Agora não: a pessoa não vira sugestão em seguida")
+    func turningOffIsADismissal() async throws {
+        let memory = SuggestionDismissals.inMemory()
+        let today = Date()
+        // A Ana é escutada, está na Loja e falou hoje: desligada, seria a sugestão seguinte.
+        var sample = DemoSystem.design
+        sample.chats = sample.chats.map {
+            $0.name == "Ana" ? ChatSummary(id: $0.id, name: $0.name, isGroup: false, lastMessageAt: today) : $0
+        }
+        let (model, _) = await loaded(sample, memory: memory, now: { today })
+        let ana = try #require(sample.chats.first { $0.name == "Ana" }?.id)
+        #expect(model.isListening(ana))
+        #expect(model.suggestion?.name == "Carlos (fornecedor)")
+
+        model.setListening(ana, false)
+        #expect(!model.isListening(ana))
+        #expect(model.suggestion?.name == "Carlos (fornecedor)")
+        model.dismissSuggestion()
+        #expect(model.suggestion == nil)
+
+        // Continua valendo ao reabrir a tela, e deixa de valer depois de 7 dias.
+        #expect(memory.isDismissed(ana, for: sample.agents[0].id, now: today.addingTimeInterval(86_400)))
+        #expect(!memory.isDismissed(ana, for: sample.agents[0].id, now: today.addingTimeInterval(8 * 86_400)))
     }
 
     @Test("Quem está bloqueado ou saiu do projeto não é sugerido")

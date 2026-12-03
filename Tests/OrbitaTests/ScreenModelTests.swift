@@ -21,7 +21,7 @@ private func manifest(_ id: AgentID, in client: DemoRuntimeClient) async -> Agen
 struct AgentConfigModelTests {
     private func loaded(_ sample: DemoSystem = .design, hub: UpdateHub? = nil) async -> (AgentConfigModel, DemoRuntimeClient) {
         let client = DemoRuntimeClient(sample: sample)
-        let model = AgentConfigModel(agent: sample.agents[0], client: client, hub: hub, previewDelay: .milliseconds(10))
+        let model = AgentConfigModel(agent: sample.agents[0], client: client, hub: hub, previewDelay: .milliseconds(10), dismissals: .inMemory())
         await model.load()
         return (model, client)
     }
@@ -303,7 +303,7 @@ struct AgentConfigModelTests {
     func previewSurvivesOutsideChange() async throws {
         let hub = UpdateHub()
         let client = StagedClient(DemoRuntimeClient(sample: .design))
-        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, hub: hub, previewDelay: .milliseconds(10))
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, hub: hub, previewDelay: .milliseconds(10), dismissals: .inMemory())
         await model.load()
         model.start()
         defer { model.stop() }
@@ -336,7 +336,7 @@ struct AgentConfigModelTests {
     @Test("Só o botão “Atualizar prévia” pede a prévia com o modelo: abrir a tela e editar não pedem")
     func onlyTheButtonCallsTheModel() async throws {
         let client = StagedClient(DemoRuntimeClient(sample: .design))
-        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10))
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10), dismissals: .inMemory())
         await model.load()
         #expect(client.previewRefreshes == [false])
 
@@ -370,7 +370,7 @@ struct AgentConfigModelTests {
     func saveWritesTheManifestFirst() async throws {
         let demo = DemoRuntimeClient(sample: .design)
         let client = StagedClient(demo)
-        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10))
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10), dismissals: .inMemory())
         await model.load()
         let project = try #require(model.projects.first)
 
@@ -396,7 +396,7 @@ struct AgentConfigModelTests {
 
     @Test("Sem Helper a tela diz o motivo ao conectar e ao salvar")
     func dead() async {
-        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: DeadRuntimeClient(), previewDelay: .milliseconds(10))
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: DeadRuntimeClient(), previewDelay: .milliseconds(10), dismissals: .inMemory())
         await model.load()
         #expect(model.previewState == .failed("O Helper do Órbita não respondeu."))
         await model.connect()

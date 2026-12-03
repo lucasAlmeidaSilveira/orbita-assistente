@@ -77,7 +77,7 @@ final class AgentConfigModel {
 
     init(
         agent: AgentManifest, client: any RuntimeClient, hub: UpdateHub? = nil, previewDelay: Duration = .milliseconds(800),
-        defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() }
+        dismissals: SuggestionDismissals = SuggestionDismissals(defaults: .standard), now: @escaping () -> Date = { Date() }
     ) {
         self.saved = agent
         self.draft = agent
@@ -85,7 +85,7 @@ final class AgentConfigModel {
         self.client = client
         self.hub = hub
         self.previewDelay = previewDelay
-        self.dismissals = SuggestionDismissals(defaults: defaults)
+        self.dismissals = dismissals
         self.now = now
     }
 
@@ -328,6 +328,11 @@ final class AgentConfigModel {
     }
 
     func setListening(_ id: ContactID, _ value: Bool) {
+        // Quem você acabou de desligar não volta como sugestão do Lume: desligar vale como "Agora não".
+        if !value, isListening(id) {
+            dismissals.dismiss(id, for: saved.id, now: now())
+            dismissedNow.insert(id)
+        }
         draft.filters.removeAll { filter in
             switch filter {
             case .chat(let chat): chat == id

@@ -88,7 +88,7 @@ struct AppShell: View {
         guard let agent = model.agents.first(where: { $0.id == id }) else { return }
         if config?.saved.id != id {
             config?.stop()
-            config = AgentConfigModel(agent: agent, client: model.client, hub: model.hub, defaults: flow.defaults)
+            config = AgentConfigModel(agent: agent, client: model.client, hub: model.hub, dismissals: SuggestionDismissals(defaults: flow.defaults))
         }
         route = .sistema
         detail = .config(id)
