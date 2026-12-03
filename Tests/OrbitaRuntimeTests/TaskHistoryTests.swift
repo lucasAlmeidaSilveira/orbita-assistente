@@ -20,7 +20,11 @@ struct TaskHistoryTests {
 
         init() throws {
             database = try OrbitaDatabase.inMemory()
-            provider = FixtureProvider([], route: { _ in .json(Outputs.task(title: "Enviar orçamento revisado")) })
+            // Quem escreve prompt (o Copernico dos testes) devolve um prompt; os outros, uma tarefa.
+            provider = FixtureProvider([], route: { request in
+                request.system.contains("Copernico")
+                    ? .json(galileoReply(context: [])) : .json(Outputs.task(title: "Enviar orçamento revisado"))
+            })
             service = RuntimeService(
                 database: database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),
                 assembler: testAssembler, now: { now }
@@ -28,10 +32,11 @@ struct TaskHistoryTests {
         }
 
         /// A Proxima escuta a Ana e põe o Carlos em "Nunca ler". As tarefas dela vêm de mensagens.
-        func start() async throws {
+        /// - Parameter others: agentes que já existem além da Proxima, com as trajetórias até eles.
+        func start(others: [AgentManifest] = [], trajectories: [Trajectory] = []) async throws {
             var proxima = makeManifest("proxima")
             proxima.filters = [.chat(anaChat), .never(carlos)]
-            try await service.start(seed: SeedData(manifests: [proxima], trajectories: []))
+            try await service.start(seed: SeedData(manifests: [proxima] + others, trajectories: trajectories))
             let ana = UUID(), fromCarlos = UUID()
             let events = [
                 message("M1", from: anaChat, "Ana", "Consegue me mandar o orçamento revisado?", ago: 7200, correlation: ana),
@@ -129,8 +134,40 @@ struct TaskHistoryTests {
         )
         writer.sources = []
         writer.filters = []
+        // A tarefa publicada está na lista, como toda tarefa de agente: é ela que receberia o prompt.
+        let published = try #require(try await harness.database.events.published(
+            .task, since: .distantPast, limit: 20, excluding: .agent(writer.id), onlyCode: true
+        ).first)
+        try await harness.database.tasks.upsert(TaskItem(
+            id: published.id, title: "Corrigir filtro no mobile", needsCode: true,
+            correlationID: published.correlationID, createdAt: published.createdAt
+        ))
+
         let items = try await harness.test(writer)
         #expect(items.map(\.task?.title) == ["Corrigir filtro no mobile"])
+        // O prompt que o modelo devolve vale no teste, como valeria no runtime: sem isso o rascunho
+        // nunca passaria no teste e não poderia ser lançado.
+        #expect(harness.provider.requests.last?.system.contains("Copernico") == true)
+        #expect(items.map(\.verdict) == [.promptGenerated])
+        #expect(try await harness.database.tasks.get(published.id)?.prompt == nil)
+    }
+
+    @Test("Agente que já existe: a condição pronta da trajetória é conferida em código no teste, sem chamada")
+    func presetConditionInTheTest() async throws {
+        let harness = try Harness()
+        let vesta = organizer(readsMessages: false)
+        try await harness.start(others: [vesta], trajectories: [Trajectory(
+            from: .agent(AgentID("proxima")), to: vesta.id, carries: [.task],
+            condition: Rule(kind: .condition, text: "Só tarefas que exigem código")
+        )])
+        let items = try await harness.test(vesta)
+        #expect(items.map(\.task?.title) == ["Enviar orçamento revisado", "Ligar para o Carlos", "Corrigir filtro no mobile"])
+        #expect(items.map(\.verdict) == [.ignored, .ignored, .task])
+        #expect(items[0].detail == "A condição da trajetória não vale: tarefa que não exige código.")
+        // Só a tarefa de código foi ao modelo, e sem a condição no prompt: o código já conferiu.
+        #expect(harness.provider.requests.count == 1)
+        #expect(harness.provider.requests[0].system.contains("condicao_da_trajetoria") == false)
+        await harness.service.stop()
     }
 
     @Test("Sem tarefas no período, o teste conta como feito e não chama o modelo")

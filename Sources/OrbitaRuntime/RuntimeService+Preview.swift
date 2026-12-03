@@ -48,9 +48,11 @@ extension RuntimeService {
         let moment = now()
         let day = today().start
         let projects = try await database.projects.all()
+        // Os exemplos de correção passam pelo "Nunca ler" de agora, como no runtime.
+        let blocked = ListenFilter.blocked(in: agents.filter { $0.id != draft.id } + [draft])
         var shared = await Self.promptContext(
             for: draft, event: OrbitEvent(emitter: .user, payload: .tick(ScheduledTick(firedAt: moment, label: "previa"))),
-            database: database, previous: []
+            database: database, previous: [], blocked: blocked
         )
 
         // Cada mensagem é vista como se chegasse agora: a tarefa que ela mesma já criou hoje não
@@ -66,25 +68,29 @@ extension RuntimeService {
             }.suffix(PromptContext.maxPrevious))
             shared.openTasks = Self.openTitles(open) { !$0.origin.messageIDs.contains(message.id) }
             let event = OrbitEvent(emitter: .source(.whatsapp), payload: .message(message), createdAt: message.sentAt)
-            // O que o runtime decidiria em código (figurinha, áudio sem transcrição) sai igual aqui, sem modelo.
+            // A condição da trajetória por onde a mensagem chegaria (rascunho de agente novo não tem nenhuma).
+            shared.condition = condition(for: event, at: draft.id)
+            // O que o runtime decidiria em código (figurinha, áudio sem transcrição, condição pronta
+            // que não vale) sai igual aqui, sem modelo.
             if let quick = CodeDecision.make(for: event, context: shared) {
                 items[index] = PreviewItem(message: message, task: nil, verdict: .ignored, detail: quick.summary)
                 continue
             }
-            let prompt = assembler.assemble(manifest: draft, event: event, context: shared, now: moment)
+            let context = CodeDecision.settled(shared, for: event)
+            let prompt = assembler.assemble(manifest: draft, event: event, context: context, now: moment)
 
             // A hora atual muda a cada pedido e não entra na chave; o dia entra, porque "amanhã" depende dele.
             var hasher = Hasher()
             hasher.combine(prompt.fullSystem)
             hasher.combine(draft.model)
             hasher.combine(message)
-            hasher.combine(shared)
+            hasher.combine(context)
             hasher.combine(day)
             let key = hasher.finalize()
             if let cached = previewCache[key] {
                 items[index] = cached
             } else {
-                jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, prompt: prompt))
+                jobs.append(PreviewJob(index: index, key: key, message: message, task: nil, prompt: prompt, condition: context.condition))
             }
         }
         guard refresh, !jobs.isEmpty else {
@@ -116,10 +122,17 @@ extension RuntimeService {
         var jobs: [PreviewJob] = []
         for (index, event) in events.enumerated() {
             guard case .task(let task) = event.payload else { continue }
-            let context = await Self.promptContext(
+            var context = await Self.promptContext(
                 for: draft, event: event, database: database,
                 filter: ListenFilter(draft.filters, blocked: blocked), blocked: blocked
             )
+            context.condition = condition(for: event, at: draft.id)
+            // A condição pronta que não vale é decidida em código, como no runtime.
+            if let quick = CodeDecision.make(for: event, context: context) {
+                items[index] = PreviewItem(message: context.origin, task: task, verdict: .ignored, detail: quick.summary)
+                continue
+            }
+            context = CodeDecision.settled(context, for: event)
             let prompt = assembler.assemble(manifest: draft, event: event, context: context, now: moment)
             var hasher = Hasher()
             hasher.combine(prompt.fullSystem)
@@ -131,7 +144,10 @@ extension RuntimeService {
             if let cached = previewCache[key] {
                 items[index] = cached
             } else {
-                jobs.append(PreviewJob(index: index, key: key, message: context.origin, task: task, prompt: prompt))
+                jobs.append(PreviewJob(
+                    index: index, key: key, message: context.origin, task: task, prompt: prompt,
+                    codeTask: context.codeTask, condition: context.condition
+                ))
             }
         }
         if !jobs.isEmpty { try await meter.ensureOpen(account, budget: budget) }
@@ -146,6 +162,10 @@ extension RuntimeService {
         let message: IncomingMessage?
         let task: TaskDraft?
         let prompt: PromptAssembler.Prompt
+        /// A tarefa que receberia o prompt de código: sem ela, toda saída `codePrompt` seria recusada.
+        var codeTask: CodePromptTarget?
+        /// A condição da trajetória de chegada: o modelo pode citá-la em `rulesApplied`.
+        var condition: TrajectoryCondition?
     }
 
     /// Roda os pedidos que não estavam no cache e guarda no cache o que não falhou.
@@ -162,7 +182,7 @@ extension RuntimeService {
         let cachesSystem = jobs.count > 1
         let decide: @Sendable (PreviewJob) async -> (PreviewJob, PreviewItem) = { job in
             (job, await Self.previewItem(
-                message: job.message, task: job.task,
+                message: job.message, task: job.task, codeTask: job.codeTask, condition: job.condition,
                 request: ModelCalls.decision(draft, prompt: job.prompt, cachesSystem: cachesSystem),
                 draft: draft, provider: provider, projects: projects, guardian: guardian, now: moment, calendar: calendar
             ))
@@ -228,7 +248,8 @@ extension RuntimeService {
     }
 
     private static func previewItem(
-        message: IncomingMessage?, task: TaskDraft?, request: CompletionRequest, draft: AgentManifest,
+        message: IncomingMessage?, task: TaskDraft?, codeTask: CodePromptTarget?, condition: TrajectoryCondition?,
+        request: CompletionRequest, draft: AgentManifest,
         provider: any LLMProvider, projects: [Project], guardian: PermissionGuard,
         now: Date, calendar: Calendar
     ) async -> PreviewItem {
@@ -240,10 +261,10 @@ extension RuntimeService {
             guard output.verdict != .ignored || output.outputs.isEmpty else {
                 throw ProviderError.invalidOutput("o veredito “ignored” veio com saídas")
             }
-            try AgentRunner.checkRulesApplied(output, manifest: draft)
+            try AgentRunner.checkRulesApplied(output, manifest: draft, condition: condition)
             // As mesmas permissões valem na prévia: saída que o manifesto não permite aparece como bloqueada.
             let proposed = try output.outputs.map {
-                OrbitEvent(emitter: .agent(draft.id), payload: try $0.payload(), createdAt: now)
+                OrbitEvent(emitter: .agent(draft.id), payload: try $0.payload(codeTask: codeTask), createdAt: now)
             }
             let checked = guardian.check(proposed, manifest: draft)
             let levels = checked.allowed.compactMap(RuntimeService.urgency(of:))

@@ -412,6 +412,43 @@ struct CodeDecisionRuntimeTests {
         await harness.service.stop()
     }
 
+    @Test("A prévia confere a condição pronta da trajetória em código, como o agente: quem não me menciona sai ignorada sem chamada")
+    func previewChecksTheTrajectoryCondition() async throws {
+        let harness = try CodeHarness(route: { _ in .json(Outputs.task()) })
+        let proxima = makeManifest("proxima", autonomy: .act)
+        try await harness.service.start(seed: SeedData(
+            manifests: [proxima],
+            trajectories: [Trajectory(
+                from: .source(.whatsapp), to: proxima.id, carries: [.message],
+                condition: Rule(kind: .condition, text: "Só mensagens que me mencionam")
+            )]
+        ))
+        await harness.service.publish(event(message("Alguém consegue ver o orçamento?", id: "M1")))
+        await harness.service.publish(event(message("Lucas, consegue ver o orçamento?", id: "M2", mentionsMe: true, at: testDate.addingTimeInterval(60))))
+        try await eventually { try await harness.decisions(of: "proxima").count == 2 }
+        let calls = harness.provider.requests.count
+        #expect(calls == 1)
+
+        // Sem o botão, a que o código decide já aparece: é o mesmo veredito do log.
+        guard case .preview(let opened) = await harness.service.handle(.previewRules(proxima, refresh: false)) else {
+            Issue.record("sem prévia"); return
+        }
+        #expect(opened.items.map(\.message?.id) == ["M1"] && opened.total == 2 && opened.pending == 1)
+        #expect(opened.items.first?.verdict == .ignored)
+        #expect(opened.items.first?.detail == "A condição da trajetória não vale: mensagem que não me menciona.")
+        #expect(harness.provider.requests.count == calls)
+
+        // Com o botão, só a que menciona vai ao modelo, e sem a condição no prompt: o código já conferiu.
+        guard case .preview(let preview) = await harness.service.handle(.previewRules(proxima, refresh: true)) else {
+            Issue.record("sem prévia"); return
+        }
+        #expect(preview.items.count == 2)
+        #expect(preview.items.first { $0.message?.id == "M2" }?.verdict == .task)
+        #expect(harness.provider.requests.count == calls + 1)
+        #expect(harness.provider.requests.last?.system.contains("condicao_da_trajetoria") == false)
+        await harness.service.stop()
+    }
+
     @Test("A prévia decide a figurinha em código também, sem gastar chamada")
     func previewSkipsEmptyMessages() async throws {
         let harness = try CodeHarness()
