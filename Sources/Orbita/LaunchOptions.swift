@@ -5,6 +5,7 @@ import OrbitaCore
 /// Opções de linha de comando, para conferir a interface sem clicar:
 ///
 ///     Orbita --demo                      sistema fictício do design, sem Helper
+///     Orbita --demo=cheio                o mesmo, com 10 planetas em Projetos
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
 ///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
@@ -24,6 +25,8 @@ import OrbitaCore
 /// para abrir, e o app não criaria a janela.
 struct LaunchOptions: Sendable {
     var demo = false
+    /// `--demo=cheio`: 10 planetas em Projetos, para ver a linha de estado curta.
+    var crowded = false
     var still = false
     var snapshot: URL?
     var select: AgentID?
@@ -49,6 +52,9 @@ struct LaunchOptions: Sendable {
             let value = parts.count == 2 ? parts[1] : nil
             switch (parts.first, value) {
             case ("--demo", nil): demo = true
+            case ("--demo", "cheio"?):
+                demo = true
+                crowded = true
             case ("--still", nil): still = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
             case ("--select", let pair?) where pair.contains(">"):

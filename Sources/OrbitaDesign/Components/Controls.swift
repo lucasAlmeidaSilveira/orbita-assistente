@@ -27,9 +27,11 @@ public struct StateLabel: View {
     private let text: String
     private let color: Color
 
-    /// - Parameter isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
-    public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false) {
-        self.text = Self.text(manifest: manifest, status: status, isNew: isNew)
+    /// - Parameters:
+    ///   - isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
+    ///   - isCompact: órbita cheia no Órbitas: só o estado, sem a função ("● EM ÓRBITA", "● NOVO").
+    public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false, isCompact: Bool = false) {
+        self.text = Self.text(manifest: manifest, status: status, isNew: isNew, isCompact: isCompact)
         self.color = isNew && status == .orbiting ? Tokens.Colors.accent : status.color(in: manifest.orbit)
     }
 
@@ -39,8 +41,10 @@ public struct StateLabel: View {
         self.color = status.color(in: orbit)
     }
 
-    static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool) -> String {
-        isNew && status == .orbiting ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
+    static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool, isCompact: Bool = false) -> String {
+        let isFresh = isNew && status == .orbiting
+        if isCompact { return "\(status.symbol) \(isFresh ? "NOVO" : status.label)" }
+        return isFresh ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
     }
 
     public var body: some View {

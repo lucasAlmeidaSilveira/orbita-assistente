@@ -12,10 +12,11 @@ struct OrbitsView: View {
         GeometryReader { proxy in
             let layout = OrbitLayout(size: proxy.size)
             let positions = layout.positions(for: model.agents)
-            let sides = layout.labelSides(
+            let labels = layout.planetLabels(
                 for: positions,
+                orbits: Dictionary(uniqueKeysWithValues: model.agents.map { ($0.id, $0.orbit) }),
                 sizes: Dictionary(uniqueKeysWithValues: model.agents.map { agent in
-                    (agent.id, PlanetLabelMetrics.size(
+                    (agent.id, PlanetLabelMetrics.sizes(
                         of: agent, status: model.status(of: agent.id),
                         isSelected: model.selection == agent.id, isNew: model.isNew(agent.id)
                     ))
@@ -48,8 +49,11 @@ struct OrbitsView: View {
                         }
                         .arrival(isNew)
                         .position(point)
-                        PlanetLabel(manifest: agent, status: status, isSelected: isSelected, isNew: isNew)
-                            .placed(sides[agent.id] ?? .trailing, at: point)
+                        PlanetLabel(
+                            manifest: agent, status: status, isSelected: isSelected, isNew: isNew,
+                            isCompact: labels.compactOrbits.contains(agent.orbit)
+                        )
+                        .placed(labels.sides[agent.id] ?? .trailing, at: point)
                     }
                 }
 
@@ -243,6 +247,8 @@ private struct PlanetLabel: View {
     let status: AgentStatus
     let isSelected: Bool
     var isNew = false
+    /// Órbita cheia: a linha mostra só o estado. A função continua no rótulo falado do planeta.
+    var isCompact = false
 
     var body: some View {
         aligned(.leading)
@@ -253,7 +259,7 @@ private struct PlanetLabel: View {
             Text(manifest.planet)
                 .font(Tokens.Fonts.planetName(isProminent: isSelected || status == .waitingForYou))
                 .foregroundStyle(status == .eclipse ? Tokens.Colors.textTertiary : Tokens.Colors.textPrimary)
-            StateLabel(manifest: manifest, status: status, isNew: isNew)
+            StateLabel(manifest: manifest, status: status, isNew: isNew, isCompact: isCompact)
         }
         .fixedSize()
         // O botão do planeta já fala nome, função e estado.
@@ -502,6 +508,9 @@ struct OrbitsView_Previews: PreviewProvider {
         OrbitsView(model: model(select: "hypatia"))
             .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
             .previewDisplayName("Órbitas · eclipse selecionado")
+        OrbitsView(model: model(.crowded))
+            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
+            .previewDisplayName("Órbitas · Projetos cheio, linha de estado curta")
         OrbitsView(model: model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])))
             .frame(width: 700, height: 748)
             .previewDisplayName("Órbitas · sem agentes, janela mínima")

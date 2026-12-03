@@ -4,12 +4,15 @@ Plano para `docs/phases/fase-5.md`. Cada etapa termina com `swift build`, os tes
 
 ## Situação (02/12/2026)
 
-Etapas 1 a 9 feitas, mais as correções da revisão com o `spec-reviewer`: `ad613c0`, `35bca5d`, `7816825`, `946bfe1`, `2d453e3`, `20139d8`, `e698be7`, `4019bc6`, `fa2a0e8`, `05b95df`, `ad643f5`, `dbdea67`, `1cd66c3`, `68f7c20`, `699f15d`, `5f85616`, `b699062` e o commit desta seção. `Scripts/test.sh` passa com 488 testes. O teste manual (roteiro abaixo) ainda não foi feito.
+Etapas 1 a 9 feitas, mais as correções da revisão com o `spec-reviewer`: `ad613c0`, `35bca5d`, `7816825`, `946bfe1`, `2d453e3`, `20139d8`, `e698be7`, `4019bc6`, `fa2a0e8`, `05b95df`, `ad643f5`, `dbdea67`, `1cd66c3`, `68f7c20`, `699f15d`, `5f85616`, `b699062`, `46ce6d7`, `f82bb61` e o commit da linha curta. `Scripts/test.sh` passa com 492 testes. O teste manual (roteiro abaixo) ainda não foi feito.
+
+Decidido com você depois da revisão:
+- **Órbita cheia no Órbitas.** O texto inteiro (nome, função e estado) cabe sem cruzar até 7 numa órbita, com as outras como no design. Quando ele cruzaria, a linha de estado fica curta, só o estado ("● EM ÓRBITA"), uma órbita por vez, da mais cheia para a menos cheia, até nada cruzar (`OrbitLayout.planetLabels`). Cabem 8 ou mais numa órbita (até 9 na Comunicação, o anel menor) e 8 em cada uma ao mesmo tempo. A escolha não olha a seleção, para o texto não mudar a cada clique. O nome dos anéis entrou no que o texto de um planeta não cobre.
+- **`ARCHITECTURE.md` e `fase-7.md`**: o Janssen, o OpenAI e o provedor local saíram da fase 5, e a fonte `claude-code` (fase 7) é a primeira de métricas. Só as minhas linhas foram para o commit; as suas da fase 8 seguem sem commit.
+- **Condição × duplicata do Kepler.** O contrato manda apagar a tarefa quando o organizador em `act` devolve `ignored`, e a condição pede `ignored` quando não vale: com "Só tarefas com prazo", toda tarefa sem prazo da Proxima sumia. Com condição ligada na trajetória de chegada, nada é apagado, e uma duplicata que chegue por ali fica na lista.
 
 Esperando você:
-- **Órbitas com 8 planetas numa órbita.** O texto inteiro (nome, função e estado) cabe sem cruzar até 7 numa órbita, com as outras como no design, e até 4 em cada órbita ao mesmo tempo. Com 8 na Comunicação ou em Projetos ainda sobram de 1 a 3 cruzamentos. Só com o estado na linha ("● EM ÓRBITA", sem a função) cabem 8, mas isso muda o texto do design.
-- **`ARCHITECTURE.md` e `fase-7.md`** ainda citam o Janssen, o OpenAI e o provedor local na fase 5 e "o padrão do Janssen" como molde da fonte `claude-code`. Os dois têm alterações suas sem commit (fase 8).
-- **Condição × duplicata do Kepler** (achado da revisão). O contrato manda apagar a tarefa quando o organizador em `act` devolve `ignored`, e a condição pede `ignored` quando não vale: com "Só tarefas com prazo", toda tarefa sem prazo da Proxima sumia. Escolhi o lado seguro: com condição ligada na trajetória de chegada, nada é apagado, e uma duplicata que chegue por ali fica na lista.
+- **Texto do planeta selecionado numa órbita cheia.** Ele fica sempre embaixo da mira, como no design, e a partir de 5 planetas numa órbita pode cobrir a esfera do vizinho ou o Lume (`Scripts/run.sh -- --demo=cheio --size=1180x800`: o Proxima cai sobre o Halley). Deixar ir para cima da mira quando embaixo cruza resolve, mas muda a regra do design.
 
 Onde a implementação saiu diferente do plano:
 - Os ângulos acima de cinco por órbita (etapa 4) já se espalhavam por igual; o que faltava era o texto não cruzar. Entrou na etapa 9: `OrbitLayout.labelSides` mede o texto com as fontes do design (`PlanetLabelMetrics`) e procura o lado (o da regra de antes primeiro, depois o outro lado, embaixo e em cima, que é novo). Sem cruzamento, a composição do design fica igual.
@@ -215,7 +218,7 @@ Sem `OpenAIProvider` nem `LocalProvider`. Os dois continuam no contrato (`Provid
   - sem sobreposição com 8 agentes numa faixa;
   - ligação a uma saída só quando nenhuma trajetória leva o tipo;
   - o mesmo resultado para a mesma entrada;
-  - rótulos do Órbitas sem cruzar com 8 por órbita.
+  - rótulos do Órbitas sem cruzar com 8 por órbita (com a linha de estado curta quando o texto inteiro cruzaria).
 
 ### 5. Componentes do Fluxo
 - Em `OrbitaDesign`:
@@ -287,6 +290,7 @@ Com o Helper de verdade (`Scripts/run.sh`) e a chave da Anthropic.
 12. Em Tarefas, abra uma tarefa de código com prompt: "Loja" depois de "Projeto " fica violeta, e estreitando a janela uma lacuna ⟨…⟩ desce inteira para a linha de baixo.
 13. Com duas tarefas parecidas, uma delas já com prompt, mande uma mensagem que leve o Kepler a pedir para mesclar: se a que sai tem prompt, o cartão do pedido mostra "O prompt de “…” sai junto." embaixo do título.
 14. Com Reduzir movimento ligado (Ajustes › Acessibilidade › Tela), gere um prompt: "◌ gerando prompt…" fica parado.
+15. `Scripts/run.sh -- --demo=cheio`: 10 planetas em Projetos, todos com a linha inteira e sem texto cruzando. Com `--size=1180x800`, as linhas ficam curtas ("● EM ÓRBITA") e o VoiceOver ainda fala a função de cada planeta.
 
 ## Riscos
 - **Condição chamando o modelo à toa.** Um evento que não passa na condição ainda custa uma decisão do destino (D3). Se pesar, a fase 6 pode conferir em código as frases prontas.

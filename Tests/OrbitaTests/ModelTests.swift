@@ -165,6 +165,9 @@ struct LaunchOptionsTests {
         #expect(options.toggle == proxima)
         #expect(options.click == CGPoint(x: 1397.5, y: 108))
         #expect(options.route == .modelos)
+        #expect(!options.crowded)
+        let crowded = LaunchOptions(arguments: ["--demo=cheio"])
+        #expect(crowded.demo && crowded.crowded)
     }
 
     @Test("Sem argumentos o app abre normal")

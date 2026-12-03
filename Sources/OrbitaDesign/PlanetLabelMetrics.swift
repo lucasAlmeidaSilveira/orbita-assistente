@@ -4,13 +4,35 @@ import OrbitaCore
 /// Tamanho do texto de um planeta no Órbitas (nome e linha de estado), medido com as fontes do
 /// design, para o `OrbitLayout` escolher o lado do texto sem a View existir ainda.
 public enum PlanetLabelMetrics {
-    public static func size(of manifest: AgentManifest, status: AgentStatus, isSelected: Bool, isNew: Bool = false) -> CGSize {
+    public static func size(
+        of manifest: AgentManifest, status: AgentStatus, isSelected: Bool, isNew: Bool = false, isCompact: Bool = false
+    ) -> CGSize {
         let isProminent = isSelected || status == .waitingForYou
         return size(
-            name: manifest.planet, state: StateLabel.text(manifest: manifest, status: status, isNew: isNew),
+            name: manifest.planet,
+            state: StateLabel.text(manifest: manifest, status: status, isNew: isNew, isCompact: isCompact),
             isProminent: isProminent
         )
     }
+
+    /// Os dois tamanhos que o `OrbitLayout.planetLabels` compara: linha inteira e curta.
+    public static func sizes(of manifest: AgentManifest, status: AgentStatus, isSelected: Bool, isNew: Bool = false) -> OrbitLayout.LabelSizes {
+        OrbitLayout.LabelSizes(
+            full: size(of: manifest, status: status, isSelected: isSelected, isNew: isNew),
+            compact: size(of: manifest, status: status, isSelected: isSelected, isNew: isNew, isCompact: true)
+        )
+    }
+
+    /// O nome de cada anel ("PROJETOS"), medido uma vez: o texto de um planeta não o cobre.
+    static let ringLabelSizes: [Orbit: CGSize] = {
+        FontRegistry.registerBundledFonts()
+        let ringFont = font(Tokens.Fonts.mono, size: 9, weight: .regular)
+        return Orbit.allCases.reduce(into: [:]) { sizes, orbit in
+            let text = orbit.displayName.uppercased() as NSString
+            let size = text.size(withAttributes: [.font: ringFont, .kern: Tokens.Tracking.ring])
+            sizes[orbit] = CGSize(width: size.width.rounded(.up), height: lineHeight(ringFont).rounded(.up))
+        }
+    }()
 
     static func size(name: String, state: String, isProminent: Bool) -> CGSize {
         FontRegistry.registerBundledFonts()

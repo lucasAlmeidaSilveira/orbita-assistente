@@ -809,6 +809,28 @@ struct DemoSystem: Sendable {
 
     /// O Fluxo de `Fluxo.dc.html`: a carga de demonstração (sem o Janssen) mais o Draugr, que
     /// escuta o WhatsApp e leva as urgências ao Kepler. É o que abre com `--screen=fluxo`.
+    /// O sistema do design com Projetos cheio (10 planetas): no Órbitas, a linha de estado fica
+    /// curta onde o texto inteiro cruzaria.
+    static let crowded: DemoSystem = {
+        var sample = DemoSystem.design
+        guard let kepler = sample.agents.first(where: { $0.id == AgentID("kepler") }) else { return sample }
+        let extra: [(String, String)] = [
+            ("Vesta", "Revisor de pull requests"), ("Ceres", "Agenda de entregas da loja"),
+            ("Tycho", "Orçamentos de clientes"), ("Halley", "Leitor de issues do GitHub"),
+            ("Kuiper", "Notas de reunião"), ("Hubble", "Deploys de produção"),
+            ("Lowell", "Contas a pagar"), ("Herschel", "Backups do servidor"),
+        ]
+        for (index, (planet, role)) in extra.enumerated() {
+            let created = kepler.createdAt.addingTimeInterval(Double(index + 1) * 3600)
+            sample.agents.append(AgentManifest(
+                id: AgentID(planet: planet), planet: planet, planetMeaning: "", role: role, summary: role,
+                orbit: .projetos, trigger: .event(.task), model: kepler.model, isEnabled: true,
+                createdAt: created, updatedAt: created
+            ))
+        }
+        return sample
+    }()
+
     static let flow: DemoSystem = {
         var sample = DemoSystem.design
         let day = Calendar.current.startOfDay(for: Date())

@@ -30,7 +30,7 @@ Acesso rápido, notificações, limites de gasto e acessibilidade revisada.
   - duplicata com confiança baixa ainda espera a sua decisão: não apagar, ou abrir um pedido em "Aguardando você".
 - Um evento que não passa na condição de uma trajetória ainda custa uma decisão do destino (a condição é texto no prompt dele). Com o orçamento do item 4, decidir se as frases prontas ("Só tarefas com prazo", "Só tarefas que exigem código") são conferidas em código antes de chamar o modelo.
 - No Fluxo, ligar dois agentes só se faz arrastando a porta de saída. A navegação por teclado do item 5 precisa de um caminho para ligar sem o mouse, e o VoiceOver hoje só seleciona a trajetória.
-- A busca do lado do texto dos planetas no Órbitas (`OrbitLayout.labelSides`) roda a cada redesenho: 0,8 ms com 12 planetas e 4 ms no pior caso (24) em release. Se pesar com o painel ⌥Espaço aberto ao lado, guardar o resultado por posição e tamanho.
+- A busca do lado do texto dos planetas no Órbitas (`OrbitLayout.planetLabels`) roda a cada redesenho: 0,8 ms com 12 planetas e 4 ms no pior caso (24) em release, e com órbita cheia até quatro buscas (uma a mais por órbita com a linha curta). Se pesar com o painel ⌥Espaço aberto ao lado, guardar o resultado por posição e tamanho.
 
 ## Convivência com o Orbita antigo
 Até a fase 7 o app `../orbita` continua instalado e rodando ao lado deste, com o próprio item na barra de menus. Ver "Até lá: os dois apps convivem" em `fase-7.md`.

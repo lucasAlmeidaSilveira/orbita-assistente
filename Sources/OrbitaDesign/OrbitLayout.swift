@@ -139,14 +139,73 @@ public struct OrbitLayout: Sendable, Equatable {
         return CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height)
     }
 
+    /// Área do nome de cada anel, desenhado com a base em `ringLabelAnchor`.
+    var ringLabelBoxes: [CGRect] {
+        Orbit.allCases.compactMap { orbit in
+            guard let size = PlanetLabelMetrics.ringLabelSizes[orbit] else { return nil }
+            let anchor = ringLabelAnchor(for: orbit)
+            return CGRect(x: anchor.x - size.width / 2, y: anchor.y - size.height, width: size.width, height: size.height)
+        }
+    }
+
     /// Área do Lume que nenhum texto cruza: a coroa e, embaixo dela, o nome.
     var lumeBox: CGRect {
         let radius = Tokens.Size.coronaOuter / 2
         return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2 + Tokens.Size.planetNameLine)
     }
 
-    /// Lado do texto de cada planeta sem um texto cruzar outro, uma esfera ou o Lume, nem sair da
-    /// área. A primeira escolha é a de `labelSide` (a composição do design); se ela cruza, tenta o
+    /// Tamanho do texto de um planeta com a linha de estado inteira ("● ESCUTA WHATSAPP · CLAUDE")
+    /// e com ela curta ("● EM ÓRBITA").
+    public struct LabelSizes: Sendable, Equatable {
+        public let full: CGSize
+        public let compact: CGSize
+
+        public init(full: CGSize, compact: CGSize) {
+            self.full = full
+            self.compact = compact
+        }
+    }
+
+    /// O texto de cada planeta: o lado e as órbitas em que a linha de estado vai curta.
+    public struct PlanetLabels: Sendable, Equatable {
+        public let sides: [AgentID: LabelSide]
+        /// Órbitas cheias demais para o texto inteiro: a linha mostra só o estado, sem a função.
+        public let compactOrbits: Set<Orbit>
+    }
+
+    /// Lado e tamanho do texto de cada planeta. Se o texto inteiro cruza, a linha de estado fica
+    /// curta numa órbita de cada vez, da mais cheia para a menos cheia (no empate, a de dentro),
+    /// até nada cruzar. A escolha das órbitas não olha a seleção: clicar num planeta não muda o
+    /// texto dos outros. Sem cruzamento com o texto inteiro, nada muda (a composição do design).
+    public func planetLabels(
+        for positions: [AgentID: CGPoint], orbits: [AgentID: Orbit], sizes: [AgentID: LabelSizes],
+        selected: AgentID? = nil, waiting: Set<AgentID> = []
+    ) -> PlanetLabels {
+        let crowded = Orbit.allCases
+            .map { orbit in (orbit, orbits.values.filter { $0 == orbit }.count) }
+            .filter { $0.1 > 0 }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : (Orbit.allCases.firstIndex(of: $0.0) ?? 0) < (Orbit.allCases.firstIndex(of: $1.0) ?? 0) }
+            .map(\.0)
+        func measured(_ compact: Set<Orbit>) -> [AgentID: CGSize] {
+            sizes.reduce(into: [:]) { result, entry in
+                let isCompact = orbits[entry.key].map(compact.contains) ?? false
+                result[entry.key] = isCompact ? entry.value.compact : entry.value.full
+            }
+        }
+        var chosen: (compact: Set<Orbit>, crossings: Int)?
+        for count in 0...crowded.count {
+            let compact = Set(crowded.prefix(count))
+            let crossings = search(positions, sizes: measured(compact), selected: nil, waiting: waiting).crossings
+            if chosen == nil || crossings < chosen!.crossings { chosen = (compact, crossings) }
+            if crossings == 0 { break }
+        }
+        let compact = chosen?.compact ?? []
+        let sides = search(positions, sizes: measured(compact), selected: selected, waiting: waiting).sides
+        return PlanetLabels(sides: sides, compactOrbits: compact)
+    }
+
+    /// Lado do texto de cada planeta sem um texto cruzar outro, uma esfera, o Lume ou o nome de um
+    /// anel, nem sair da área. A primeira escolha é a de `labelSide` (a composição do design); se ela cruza, tenta o
     /// outro lado e depois embaixo e em cima, voltando atrás quando preciso. O selecionado fica
     /// sempre embaixo da mira, de um lado ou do outro. Com planetas demais para caber, fica a
     /// escolha com menos cruzamentos.
@@ -155,6 +214,12 @@ public struct OrbitLayout: Sendable, Equatable {
         for positions: [AgentID: CGPoint], sizes: [AgentID: CGSize] = [:],
         selected: AgentID? = nil, waiting: Set<AgentID> = []
     ) -> [AgentID: LabelSide] {
+        search(positions, sizes: sizes, selected: selected, waiting: waiting).sides
+    }
+
+    private func search(
+        _ positions: [AgentID: CGPoint], sizes: [AgentID: CGSize], selected: AgentID?, waiting: Set<AgentID>
+    ) -> (sides: [AgentID: LabelSide], crossings: Int) {
         let boxes = positions.map { id, point in
             (id, planetBox(at: point, isSelected: id == selected, isWaiting: waiting.contains(id)))
         }
@@ -166,6 +231,7 @@ public struct OrbitLayout: Sendable, Equatable {
         }
         let area = CGRect(origin: .zero, size: size)
         let lume = lumeBox
+        let rings = ringLabelBoxes
         // Cada opção já com o que cruza sozinha (sair da área, o Lume, as esferas): isso não muda
         // com a escolha dos outros, então é contado uma vez. Na busca só falta comparar os textos.
         let options: [[Option]] = order.map { id in
@@ -183,6 +249,7 @@ public struct OrbitLayout: Sendable, Equatable {
                 )
                 var cost = area.contains(rect) ? 0 : 1
                 if lume.overlaps(rect) { cost += 1 }
+                cost += rings.filter { $0.overlaps(rect) }.count
                 for (other, box) in boxes where other != id && box.overlaps(rect) { cost += 1 }
                 return Option(side: side, rect: rect, cost: cost)
             }
@@ -215,7 +282,7 @@ public struct OrbitLayout: Sendable, Equatable {
         for (index, id) in order.enumerated() {
             result[id] = options[index][best?.choice[index] ?? 0].side
         }
-        return result
+        return (result, best?.crossings ?? 0)
     }
 
     private struct Option {
