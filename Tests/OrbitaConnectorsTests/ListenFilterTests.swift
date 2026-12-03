@@ -151,6 +151,26 @@ struct WhatsAppSourceTests {
         await source.stop()
     }
 
+    @Test("fila da fonte cheia: o que não coube é contado, sem conteúdo")
+    func fullQueueIsCounted() async throws {
+        let bridge = FakeBridge()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-fonte-\(UUID().uuidString)")
+        let source = WhatsAppSource(supervisor: SidecarSupervisor(launcher: bridge.launcher, sleep: { _ in }), sessionDirectory: folder)
+        await source.configure(listeners: [.init(agent: AgentID("proxima"), filters: [.chat(ana)])], blocked: [])
+        // Ninguém lê a fila da fonte: é o runtime parado numa rajada.
+        await source.start()
+        try await source.connect()
+        bridge.notify("status", ["state": "connected", "me": me, "lastSyncAt": NSNull()])
+        #expect(await eventually { await source.status.state == .connected })
+        #expect(await source.overflowed == 0)
+
+        for index in 0..<1_010 { bridge.emit(wireMessage("M\(index)", chat: ana, text: "mensagem \(index)")) }
+        // As 1.000 primeiras cabem (com os avisos de estado que já estavam lá); o resto é contado.
+        #expect(await eventually { await source.overflowed >= 10 })
+        #expect(await source.overflowed <= 20)
+        await source.stop()
+    }
+
     @Test("mensagem de conversa não escutada é descartada em memória")
     func dropsUnlistened() async throws {
         let (source, bridge, events, _) = try await makeSource(listeners: [.init(agent: AgentID("proxima"), filters: [.chat(ana)])])

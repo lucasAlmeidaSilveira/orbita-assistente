@@ -123,7 +123,11 @@ extension RuntimeService {
             guard PrivacySettings.retentionChoices.contains(incoming.retentionDays) else {
                 return .failure(message: "Prazo de retenção inválido: \(incoming.retentionDays) dias.")
             }
-            if incoming.transcribeAudio {
+            if incoming.transcribeAudio, await privacy().transcribeAudio {
+                // Já estava ligada: gravar o resto (a retenção) não depende de o reconhecimento estar
+                // pronto agora. Se a permissão foi tirada, ela fica ligada e parada, e ninguém é perguntado.
+                await whatsapp?.setTranscription(true)
+            } else if incoming.transcribeAudio {
                 // Só liga com o reconhecimento local pronto. Aqui o macOS pode pedir a permissão de fala;
                 // sem ela nada é gravado e o motivo volta para a tela.
                 let status = await whatsapp?.setTranscription(true, asking: true) ?? .missing

@@ -55,6 +55,8 @@ public actor WhatsAppSource {
     private var session = 0
     /// Quantas mensagens o filtro descartou desde que o Helper subiu. Só a contagem.
     public private(set) var discarded = 0
+    /// Quantos eventos não couberam na fila da fonte (1.000) desde que o Helper subiu. Só a contagem.
+    public private(set) var overflowed = 0
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "whatsapp")
 
@@ -156,7 +158,7 @@ public actor WhatsAppSource {
         forgetPendingAudio()
         qrCode = nil
         bridge = .disconnected
-        sink.yield(.status(status))
+        emit(.status(status))
     }
 
     public func listChats(query: String?, limit: Int = 50) async throws -> [ChatSummary] {
@@ -198,20 +200,30 @@ public actor WhatsAppSource {
         case .qr(let code):
             qrCode = code
             bridge = BridgeStatus(state: .waitingForQR, me: bridge.me, lastSyncAt: bridge.lastSyncAt)
-            sink.yield(.status(status))
+            emit(.status(status))
         case .status(let fresh):
             bridge = fresh
             if fresh.state != .waitingForQR { qrCode = nil }
-            sink.yield(.status(status))
+            emit(.status(status))
             // Desconectado sem eu ter pedido e sem sessão em disco: o bridge a apagou porque o
             // telefone removeu o dispositivo. O que foi lido sai junto, como no "Desconectar".
             if fresh.state == .disconnected, wantsConnection, !hasStoredSession {
                 wantsConnection = false
                 forgetPendingAudio()
-                sink.yield(.sessionEnded)
+                emit(.sessionEnded)
             }
         case .message(let wire):
             accept(wire.incoming)
+        }
+    }
+
+    /// Põe o evento na fila que o runtime consome. Com a fila cheia o mais antigo sai sem ser
+    /// gravado nem decidido: fica contado e vai ao log do sistema, sem conteúdo nem conversa.
+    private func emit(_ event: Event) {
+        guard case .dropped = sink.yield(event) else { return }
+        overflowed += 1
+        if overflowed == 1 || overflowed.isMultiple(of: 100) {
+            Self.log.error("Fila da fonte WhatsApp cheia: \(self.overflowed, privacy: .public) eventos saíram sem decisão.")
         }
     }
 
@@ -232,7 +244,7 @@ public actor WhatsAppSource {
         }
         // Só aqui, com o filtro já passado e a transcrição ligada, o áudio é pedido ao bridge.
         guard transcribes, let audio, message.isBareAudio else {
-            sink.yield(.message(delivery))
+            emit(.message(delivery))
             return
         }
         waiting[message.chat] = []
@@ -266,7 +278,7 @@ public actor WhatsAppSource {
         let heard = (transcribes ? text : nil).map { message.replacingText(AudioInbox.prefix + $0) } ?? message
         // O filtro pode ter mudado no meio do caminho: vale o de agora.
         if let delivery = delivery(of: heard) {
-            sink.yield(.message(delivery))
+            emit(.message(delivery))
         } else {
             discarded += 1
         }

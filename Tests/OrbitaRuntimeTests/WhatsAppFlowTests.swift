@@ -489,6 +489,17 @@ struct WhatsAppFlowTests {
         }
         #expect(on == PrivacySettings(retentionDays: 3, transcribeAudio: true))
 
+        // Já ligada, e a permissão foi tirada depois: mudar só a retenção grava, sem perguntar de novo.
+        transcriber.set(denied)
+        let asked = transcriber.requests
+        guard case .privacy(let changed) = await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 30, transcribeAudio: true))) else {
+            Issue.record("a retenção não foi gravada com a transcrição parada")
+            return
+        }
+        #expect(changed == PrivacySettings(retentionDays: 30, transcribeAudio: true))
+        #expect(transcriber.requests == asked)
+        transcriber.set(.ready)
+
         // Desligou: o áudio seguinte não é baixado.
         guard case .privacy(let off) = await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 3))) else { return }
         #expect(!off.transcribeAudio)
