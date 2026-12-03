@@ -310,6 +310,10 @@ private struct ListenSection: View {
                     ContactRow(model: model, contact: contact)
                 }
             }
+
+            if let suggestion = model.suggestion {
+                ListenSuggestionCard(suggestion: suggestion, accept: model.acceptSuggestion, dismiss: model.dismissSuggestion)
+            }
         }
     }
 
@@ -324,6 +328,68 @@ private struct ListenSection: View {
         case .groups: return "Nenhum grupo."
         case .blocked: return "Ninguém bloqueado."
         }
+    }
+}
+
+/// "Lume sugere: escutar Fulano", no fim de "Quem escutar". Quem decide é você: "Escutar" liga
+/// a conversa como o toggle da lista, e "Agora não" guarda a sugestão por 7 dias.
+struct ListenSuggestionCard: View {
+    let suggestion: ListenSuggestion
+    let accept: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: Tokens.Space.s12) {
+            LumeStar(size: Tokens.Size.suggestionStar).accessibilityHidden(true)
+            (Text("Lume sugere: ").font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.lumeTitle)
+                + Text(suggestion.text).font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textPrimary))
+                .lineSpacing(Tokens.Space.s2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Escutar \(suggestion.shortName)", action: accept)
+                .buttonStyle(OrbitaButtonStyle(.attention, height: Tokens.Size.suggestionButton, isCompact: true))
+                .accessibilityLabel("Escutar \(suggestion.name)")
+            Button(action: dismiss) {
+                Text("Agora não")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textTertiary)
+                    .padding(.horizontal, Tokens.Space.s10)
+                    .frame(height: Tokens.Size.suggestionButton)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Guarda a sugestão por 7 dias")
+        }
+        .padding(.horizontal, Tokens.Space.s14)
+        .padding(.vertical, Tokens.Space.s12)
+        .background(Tokens.Colors.attentionCard, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(
+            RoundedRectangle(cornerRadius: Tokens.Radius.panel)
+                .strokeBorder(Tokens.Colors.attentionBorder, style: StrokeStyle(lineWidth: Tokens.Stroke.hairline, dash: Tokens.Stroke.cardDash))
+        )
+    }
+}
+
+struct ListenSuggestionCard_Previews: PreviewProvider {
+    static var previews: some View {
+        VStack(spacing: Tokens.Space.s12) {
+            ListenSuggestionCard(
+                suggestion: ListenSuggestion(contact: "5511900000004@s.whatsapp.net", name: "Carlos (fornecedor)", project: "Loja"),
+                accept: {}, dismiss: {}
+            )
+            ListenSuggestionCard(
+                suggestion: ListenSuggestion(
+                    contact: "5511900000009@s.whatsapp.net", name: "Maria Clara de Albuquerque Souza",
+                    project: "Reforma do escritório da Avenida Paulista"
+                ),
+                accept: {}, dismiss: {}
+            )
+        }
+        .padding(Tokens.Space.s24)
+        .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar - Tokens.Size.fieldEditor)
+        .background(Tokens.Colors.bg)
+        .preferredColorScheme(.dark)
+        .previewDisplayName("Lume sugere · nome curto e nome longo")
     }
 }
 

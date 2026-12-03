@@ -692,7 +692,8 @@ struct DemoSystem: Sendable {
         }
 
         let loja = Project(
-            name: "Loja", people: [ana, vip], signals: ["pedido", "orçamento", "arte", "entrega"],
+            // O Carlos está no projeto e não é escutado: é dele o cartão "Lume sugere".
+            name: "Loja", people: [ana, vip, carlos], signals: ["pedido", "orçamento", "arte", "entrega"],
             repositoryPath: "~/dev/loja", stack: "Next.js + Tailwind"
         )
         let site = Project(name: "Site novo", people: [thiago], signals: ["deploy", "layout", "staging", "bug"])
@@ -829,7 +830,7 @@ struct DemoSystem: Sendable {
                 ChatSummary(id: thiago, name: "Thiago", isGroup: false, lastMessageAt: layout.sentAt),
                 ChatSummary(id: familia, name: "Família", isGroup: true, participantCount: 9),
                 ChatSummary(id: marina, name: "Marina", isGroup: false, lastMessageAt: pedido.sentAt),
-                ChatSummary(id: carlos, name: "Carlos (fornecedor)", isGroup: false),
+                ChatSummary(id: carlos, name: "Carlos (fornecedor)", isGroup: false, lastMessageAt: day.addingTimeInterval(at(16, 20) - 2 * 86_400)),
             ],
             preview: [
                 Preview(item: PreviewItem(message: orcamento, verdict: .task, detail: "Loja · “Enviar orçamento revisado” · amanhã")),

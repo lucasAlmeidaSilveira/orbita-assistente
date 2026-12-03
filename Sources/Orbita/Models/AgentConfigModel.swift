@@ -34,6 +34,10 @@ final class AgentConfigModel {
     private(set) var isConnecting = false
     private(set) var connectionMessage: String?
     private(set) var chats: [ChatSummary] = []
+    /// A lista inteira, da última carga sem busca: é dela que sai a sugestão do Lume.
+    private var allChats: [ChatSummary] = []
+    /// Sugestões dispensadas nesta tela, para o cartão sumir na hora.
+    private var dismissedNow: Set<ContactID> = []
 
     private(set) var savedProjects: [Project] = []
     private(set) var projects: [Project] = []
@@ -68,14 +72,21 @@ final class AgentConfigModel {
     @ObservationIgnored private var previewRound = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var names: [ContactID: String] = [:]
+    @ObservationIgnored private let dismissals: SuggestionDismissals
+    @ObservationIgnored private let now: () -> Date
 
-    init(agent: AgentManifest, client: any RuntimeClient, hub: UpdateHub? = nil, previewDelay: Duration = .milliseconds(800)) {
+    init(
+        agent: AgentManifest, client: any RuntimeClient, hub: UpdateHub? = nil, previewDelay: Duration = .milliseconds(800),
+        defaults: UserDefaults = .standard, now: @escaping () -> Date = { Date() }
+    ) {
         self.saved = agent
         self.draft = agent
         self.isEnabled = agent.isEnabled
         self.client = client
         self.hub = hub
         self.previewDelay = previewDelay
+        self.dismissals = SuggestionDismissals(defaults: defaults)
+        self.now = now
     }
 
     // MARK: Carga e avisos
@@ -195,7 +206,37 @@ final class AgentConfigModel {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         guard case .chats(let list)? = try? await client.send(.listChats(query: query.isEmpty ? nil : query)) else { return }
         chats = list
+        if query.isEmpty { allChats = list }
         for chat in list { names[chat.id] = chat.name }
+    }
+
+    // MARK: Lume sugere
+
+    /// "Lume sugere: escutar Fulano": alguém de um projeto que este agente não escuta nem
+    /// bloqueia e que falou com você nos últimos 7 dias. Sai da lista de conversas, sem modelo
+    /// e sem ler mensagem alguma.
+    var suggestion: ListenSuggestion? {
+        guard status.state == .connected else { return nil }
+        let agent = saved.id
+        let moment = now()
+        return ListenSuggestion.pick(
+            chats: allChats, projects: projects, isListening: isListening, isBlocked: isBlocked,
+            isDismissed: { [dismissedNow, dismissals] in dismissedNow.contains($0) || dismissals.isDismissed($0, for: agent, now: moment) },
+            now: moment
+        )
+    }
+
+    /// "Escutar Fulano": liga a conversa no rascunho, como o toggle da lista. Vale ao salvar.
+    func acceptSuggestion() {
+        guard let suggestion else { return }
+        setListening(suggestion.contact, true)
+    }
+
+    /// "Agora não": a sugestão dessa pessoa descansa 7 dias para este agente.
+    func dismissSuggestion() {
+        guard let suggestion else { return }
+        dismissals.dismiss(suggestion.contact, for: saved.id, now: now())
+        dismissedNow.insert(suggestion.contact)
     }
 
     private func scheduleChatSearch() {

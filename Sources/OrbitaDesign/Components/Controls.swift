@@ -299,30 +299,34 @@ public struct OrbitaButtonStyle: ButtonStyle {
     private let kind: Kind
     private let height: CGFloat
     private let fillsWidth: Bool
+    private let isCompact: Bool
 
-    public init(_ kind: Kind, height: CGFloat = Tokens.Size.button, fillsWidth: Bool = false) {
+    /// - Parameter isCompact: texto de 12 pt e 12 pt de margem, para botão dentro de cartão.
+    public init(_ kind: Kind, height: CGFloat = Tokens.Size.button, fillsWidth: Bool = false, isCompact: Bool = false) {
         self.kind = kind
         self.height = height
         self.fillsWidth = fillsWidth
+        self.isCompact = isCompact
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        Face(kind: kind, height: height, fillsWidth: fillsWidth, configuration: configuration)
+        Face(kind: kind, height: height, fillsWidth: fillsWidth, isCompact: isCompact, configuration: configuration)
     }
 
     private struct Face: View {
         let kind: Kind
         let height: CGFloat
         let fillsWidth: Bool
+        let isCompact: Bool
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control)
             configuration.label
-                .font(kind == .secondary || kind == .danger ? Tokens.Fonts.bodyMedium : Tokens.Fonts.button)
+                .font(isCompact ? Tokens.Fonts.captionSemibold : kind == .secondary || kind == .danger ? Tokens.Fonts.bodyMedium : Tokens.Fonts.button)
                 .foregroundStyle(foreground)
-                .padding(.horizontal, Tokens.Space.s14)
+                .padding(.horizontal, isCompact ? Tokens.Space.s12 : Tokens.Space.s14)
                 .frame(maxWidth: fillsWidth ? .infinity : nil)
                 .frame(height: height)
                 .background(background, in: shape)

@@ -64,7 +64,8 @@ final class FlowModel {
     }
 
     @ObservationIgnored let system: SystemModel
-    @ObservationIgnored private let defaults: UserDefaults
+    /// As preferências desta sessão (as de verdade, ou as descartáveis da demonstração).
+    @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let activityInterval: Duration
     @ObservationIgnored private var lastActivity: ContinuousClock.Instant?
     @ObservationIgnored private var pendingActivity: Task<Void, Never>?

@@ -311,6 +311,9 @@ public enum Tokens {
         public static let codeTag: CGFloat = 18
         public static let pill: CGFloat = 24
         public static let choiceChip: CGFloat = 30
+        /// Cartão "Lume sugere": a estrela e os botões.
+        public static let suggestionStar: CGFloat = 22
+        public static let suggestionButton: CGFloat = 30
         public static let logRow: CGFloat = 54
         public static let logTime: CGFloat = 44
         public static let logAgent: CGFloat = 104
