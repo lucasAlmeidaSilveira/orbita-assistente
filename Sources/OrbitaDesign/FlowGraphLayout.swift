@@ -228,20 +228,22 @@ public struct FlowGraphLayout: Sendable, Equatable {
         let outputs = FlowOutput.allCases.filter { output in outputLinks.contains { $0.output == output } }
 
         // Faixa de cada nó: agente pela órbita; fonte pela do primeiro que ela alimenta; saída pela
-        // do primeiro que a alimenta.
+        // do primeiro que a alimenta. Sem ninguém, a primeira faixa com agente: uma faixa sem
+        // agente encolhe (decisão 6), mesmo com o WhatsApp sem ligação.
         let laneOrder = Orbit.allCases
         func rank(_ orbit: Orbit) -> Int { laneOrder.firstIndex(of: orbit) ?? 0 }
         func firstOrbit(_ ids: [AgentID]) -> Orbit? {
             ids.compactMap { byID[$0]?.orbit }.min { rank($0) < rank($1) }
         }
+        let fallbackLane = laneOrder.first { orbit in agents.contains { $0.orbit == orbit } } ?? .comunicacao
         var sourceLane: [SourceID: Orbit] = [:]
         for source in sources {
             let consumers = routes.filter { $0.from == .source(source) }.map(\.to)
-            sourceLane[source] = firstOrbit(consumers) ?? .comunicacao
+            sourceLane[source] = firstOrbit(consumers) ?? fallbackLane
         }
         var outputLane: [FlowOutput: Orbit] = [:]
         for output in outputs {
-            outputLane[output] = firstOrbit(outputLinks.filter { $0.output == output }.map(\.agent)) ?? .comunicacao
+            outputLane[output] = firstOrbit(outputLinks.filter { $0.output == output }.map(\.agent)) ?? fallbackLane
         }
 
         // Altura das faixas: a maior pilha da faixa, centrada, com respiro; vazia encolhe.

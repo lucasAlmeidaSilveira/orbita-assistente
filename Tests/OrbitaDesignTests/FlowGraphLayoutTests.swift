@@ -168,6 +168,13 @@ struct FlowGraphLayoutTests {
         #expect(layout.lanes[0].isCollapsed)
     }
 
+    @Test("Sem agente na Comunicação e o WhatsApp sem ligação, a faixa encolhe e a fonte vai para a primeira com agente")
+    func unlinkedSourceLane() {
+        let layout = FlowGraphLayout(.init(agents: [Seed.kepler], trajectories: []))
+        #expect(layout.lanes[0].isCollapsed)
+        #expect(layout.node(.source(.whatsapp))?.orbit == .projetos)
+    }
+
     @Test("Na faixa, o cartão segue a média de quem o alimenta")
     func barycenter() throws {
         // O Vesta é mais antigo, mas é alimentado pelo Draugr, que fica embaixo do Proxima.

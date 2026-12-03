@@ -24,9 +24,10 @@ final class FlowModel {
         let point: CGPoint
     }
 
-    /// Trajetória removida há pouco: a lista de antes, para o Desfazer.
+    /// Trajetória removida há pouco e onde ela estava na lista, para o Desfazer.
     struct Removal: Equatable {
-        let previous: [Trajectory]
+        let trajectory: Trajectory
+        let index: Int
     }
 
     private(set) var layout: FlowGraphLayout?
@@ -98,14 +99,16 @@ final class FlowModel {
         return FlowGraphLayout.Input(agents: agents, trajectories: trajectories, counts: counts, pinned: pinned, width: width)
     }
 
-    /// Contagem do dia por linha (decisão 4).
+    /// Contagem do dia por linha (decisão 4). A ligação até uma saída conta só os tipos dela: o
+    /// que uma trajetória leva adiante tem a própria linha.
     var counts: [FlowEdgeID: Int] {
         var result: [FlowEdgeID: Int] = [:]
         for trajectory in trajectories {
             result[.trajectory(trajectory.id)] = activity.trajectories[trajectory.id] ?? 0
         }
         for (agent, kinds) in activity.outputs {
-            for (kind, count) in kinds {
+            let carried = trajectories.filter { $0.from == .agent(agent) }.reduce(into: Set<PayloadKind>()) { $0.formUnion($1.carries) }
+            for (kind, count) in kinds where !carried.contains(kind) {
                 guard let output = FlowOutput(kind: kind) else { continue }
                 result[.output(agent, output), default: 0] += count
             }
@@ -250,7 +253,10 @@ final class FlowModel {
         await update(id) { $0.delivery = isBatched ? .batched(everySeconds: Self.batchSeconds) : .immediate }
     }
 
+    /// Uma mudança por vez: a lista vem do snapshot, e a segunda, montada antes de a primeira
+    /// voltar, a desfaria.
     private func update(_ id: Trajectory.ID, _ change: (inout Trajectory) -> Void) async {
+        guard !isSending else { return }
         var list = trajectories
         guard let index = list.firstIndex(where: { $0.id == id }) else { return }
         change(&list[index])
@@ -259,16 +265,16 @@ final class FlowModel {
         await loadActivity()
     }
 
-    /// Apaga na hora; o Desfazer manda a lista de antes de volta por 30 s.
+    /// Apaga na hora; por 30 s, o Desfazer põe a mesma trajetória de volta no lugar dela.
     func remove(_ id: Trajectory.ID) async {
         let previous = trajectories
-        guard previous.contains(where: { $0.id == id }) else { return }
+        guard !isSending, let index = previous.firstIndex(where: { $0.id == id }) else { return }
         if let reason = await send(previous.filter { $0.id != id }) {
             notice = reason
             return
         }
         selectedTrajectory = nil
-        removal = Removal(previous: previous)
+        removal = Removal(trajectory: previous[index], index: index)
         removalExpiry?.cancel()
         removalExpiry = Task { [weak self, window = Self.undoWindow] in
             try? await Task.sleep(for: window)
@@ -277,9 +283,14 @@ final class FlowModel {
         }
     }
 
+    /// Recoloca só a removida, na lista de agora: o que mudou nesses 30 s fica.
     func undoRemoval() async {
-        guard let removal else { return }
-        if let reason = await send(removal.previous) {
+        guard let removal, !isSending else { return }
+        var list = trajectories
+        if !list.contains(where: { $0.id == removal.trajectory.id }) {
+            list.insert(removal.trajectory, at: min(removal.index, list.count))
+        }
+        if let reason = await send(list) {
             system.notice = reason
             return
         }

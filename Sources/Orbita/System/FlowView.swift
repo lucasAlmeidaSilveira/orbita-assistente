@@ -402,14 +402,18 @@ struct TrajectoryInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             PayloadSection(kinds: trajectory.carries)
-            ConditionPicker(presets: presets, condition: trajectory.condition?.text) { text in
-                Task { await model.setCondition(trajectory.id, text) }
+            Group {
+                ConditionPicker(presets: presets, condition: trajectory.condition?.text) { text in
+                    Task { await model.setCondition(trajectory.id, text) }
+                }
+                .id(trajectory.id)
+                DeliveryPicker(isBatched: Binding(
+                    get: { isBatched },
+                    set: { value in Task { await model.setBatched(trajectory.id, value) } }
+                ))
             }
-            .id(trajectory.id)
-            DeliveryPicker(isBatched: Binding(
-                get: { isBatched },
-                set: { value in Task { await model.setBatched(trajectory.id, value) } }
-            ))
+            // A tela muda depois do ok: até lá, outra mudança sairia da lista velha.
+            .disabled(model.isSending || model.system.connection != .connected)
             ScrollView {
                 PassageList(passages: model.passages, pending: model.pendingLine(for: trajectory.id))
                     .frame(maxWidth: .infinity, alignment: .leading)

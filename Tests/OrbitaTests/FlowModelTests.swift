@@ -107,8 +107,13 @@ struct FlowModelTests {
         #expect(flow.selectedTrajectory == nil)
         #expect(flow.removal != nil)
 
+        // Uma ligação feita nesses 30 s continua depois do Desfazer.
+        await flow.connect(.agent(draugr), to: galileo)
+        let added = try link(flow, draugr, galileo)
+
         await flow.undoRemoval()
         #expect(flow.trajectories.first { $0.id == removed.id } == removed)
+        #expect(flow.trajectories.contains { $0.id == added.id })
         #expect(flow.removal == nil)
     }
 
@@ -153,6 +158,8 @@ struct FlowModelTests {
         let route = try link(flow, draugr, kepler)
         #expect(flow.counts[.trajectory(route.id)] == 2)
         #expect(flow.counts[.output(draugr, .notifications)] == 2)
+        // As tarefas do Draugr vão ao Kepler pela trajetória: não contam numa ligação até Tarefas.
+        #expect(flow.counts[.output(draugr, .tasks)] == nil)
         #expect(flow.counts[.output(AgentID("galileo"), .tasks)] == 1)
 
         flow.select(trajectory: route.id)

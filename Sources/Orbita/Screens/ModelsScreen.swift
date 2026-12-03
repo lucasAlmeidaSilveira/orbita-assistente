@@ -171,7 +171,8 @@ private struct AgentModelRow: View {
             PlanetSphere(orbit: agent.orbit, status: system.status(of: agent.id).withoutFlare, size: Tokens.Size.flowSphere)
             VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                 Text(agent.planet).font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.textPrimary)
-                Text(agent.role).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary).lineLimit(1)
+                // Função e estado em texto: a esfera sozinha só diria o estado pela cor.
+                StateLabel(manifest: agent, status: system.status(of: agent.id))
             }
             Spacer(minLength: Tokens.Space.s12)
             Menu {
