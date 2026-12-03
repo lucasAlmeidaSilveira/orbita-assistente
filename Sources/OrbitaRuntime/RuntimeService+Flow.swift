@@ -21,8 +21,9 @@ extension RuntimeService {
     static let periodDays = 7.0
     static let periodLimit = 60
 
-    /// O que um agente agendado lê num tique: as mensagens das conversas que ele escuta desde a
-    /// última vez que decidiu (no máximo 7 dias atrás), as 60 mais recentes. Sem isso o tique chegava
+    /// O que um agente agendado lê num tique: as mensagens das conversas que ele escuta que chegaram
+    /// ao Mac desde a última vez que decidiu (no máximo 7 dias atrás), as 60 mais recentes. Conta a
+    /// chegada, não o envio: o que foi entregue com atraso entra no resumo seguinte, e não some. Sem isso o tique chegava
     /// vazio e o modelo não tinha o que resumir. `nil` para quem não é agendado ou não lê mensagens.
     func period(for manifest: AgentManifest, tick event: OrbitEvent) async -> PromptContext.Period? {
         guard case .tick = event.payload, manifest.permissions.contains(.readMessages),
@@ -38,7 +39,7 @@ extension RuntimeService {
         }
         let floor = event.createdAt.addingTimeInterval(-Self.periodDays * 86_400)
         let since = max(await lastRun(of: manifest.id, before: event) ?? floor, floor)
-        let stored = (try? await database.messages.messages(in: chats, since: since, limit: Self.periodLimit * 4)) ?? []
+        let stored = (try? await database.messages.messages(in: chats, arrivedSince: since, limit: Self.periodLimit * 4)) ?? []
         // O filtro de agora vale para o período todo: quem deixou de ser escutado não entra.
         let kept = stored
             .filter { $0.isMine ? filter.listens(to: $0.message.chat) : filter.allows($0.message) }

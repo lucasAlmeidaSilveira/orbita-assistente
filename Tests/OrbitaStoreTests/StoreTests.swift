@@ -326,6 +326,59 @@ struct MessageStoreTests {
         #expect(try await db.messages.messages(in: [], since: baseDate).isEmpty)
     }
 
+    /// Uma mensagem enviada numa hora e entregue ao Mac em outra (bridge fora do ar, celular sem rede).
+    private func late(_ id: String, sentAt: Date, arrivedAt: Date) -> OrbitEvent {
+        OrbitEvent(
+            emitter: .source(.whatsapp),
+            payload: .message(IncomingMessage(
+                id: id, chat: "a@s.whatsapp.net", chatName: "Ana", isGroup: false, sender: "a@s.whatsapp.net", senderName: "Ana",
+                text: "oi", sentAt: sentAt
+            )),
+            createdAt: arrivedAt
+        )
+    }
+
+    @Test("A busca por chegada acha a mensagem entregue com atraso, que a busca por envio deixa de fora")
+    func arrival() async throws {
+        let db = try OrbitaDatabase.inMemory()
+        // M1 foi enviada no instante 0 e só chegou aos 120 s; M2 foi enviada e chegou aos 60 s.
+        try await db.messages.insert(late("M1", sentAt: baseDate, arrivedAt: baseDate.addingTimeInterval(120)))
+        try await db.messages.insert(message("M2", at: baseDate.addingTimeInterval(60)))
+        let chats: [ContactID] = ["a@s.whatsapp.net"]
+
+        let after = baseDate.addingTimeInterval(90)
+        #expect(try await db.messages.messages(in: chats, since: after).isEmpty)
+        #expect(try await db.messages.messages(in: chats, arrivedSince: after).map(\.message.id) == ["M1"])
+        // A ordem continua a de envio, que é a da conversa.
+        #expect(try await db.messages.messages(in: chats, arrivedSince: baseDate).map(\.message.id) == ["M1", "M2"])
+        #expect(try await db.messages.messages(in: chats, arrivedSince: baseDate.addingTimeInterval(121)).isEmpty)
+        #expect(try await db.messages.messages(in: [], arrivedSince: baseDate).isEmpty)
+        // A retenção segue pela hora de envio.
+        #expect(try await db.messages.purge(olderThan: baseDate.addingTimeInterval(30)) == 1)
+        #expect(try await db.messages.messages(in: chats, arrivedSince: baseDate).map(\.message.id) == ["M2"])
+    }
+
+    @Test("A migração v9 dá às mensagens já guardadas a hora de envio como hora de chegada")
+    func backfillsArrival() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-v9-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("orbita.sqlite")
+        do {
+            let old = try OrbitaDatabase(url: url, upTo: "v8")
+            // Gravada antes da v9: o evento diz que chegou aos 500 s, mas a coluna não existia.
+            try await old.messages.insertRowBeforeArrival(late("M1", sentAt: baseDate.addingTimeInterval(10), arrivedAt: baseDate.addingTimeInterval(500)))
+        }
+
+        let current = try OrbitaDatabase(url: url)
+        let chats: [ContactID] = ["a@s.whatsapp.net"]
+        #expect(try await current.messages.messages(in: chats, arrivedSince: baseDate.addingTimeInterval(5)).map(\.message.id) == ["M1"])
+        #expect(try await current.messages.messages(in: chats, arrivedSince: baseDate.addingTimeInterval(11)).isEmpty)
+        // As novas entram com a hora em que chegaram.
+        try await current.messages.insert(late("M2", sentAt: baseDate, arrivedAt: baseDate.addingTimeInterval(600)))
+        #expect(try await current.messages.messages(in: chats, arrivedSince: baseDate.addingTimeInterval(11)).map(\.message.id) == ["M2"])
+    }
+
     @Test("Retenção, teto e desconexão apagam mensagens; decisões e demais eventos ficam")
     func retention() async throws {
         let db = try OrbitaDatabase.inMemory()

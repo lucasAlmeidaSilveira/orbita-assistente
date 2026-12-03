@@ -261,6 +261,17 @@ public final class OrbitaDatabase: Sendable {
                     FROM tasks WHERE json_extract(json, '$.prompt.version') IS NOT NULL;
                 """)
         }
+        migrator.registerMigration("v9") { db in
+            try db.execute(sql: """
+                -- Quando a mensagem chegou ao Mac (fase 6). `sentAt` é a hora do WhatsApp: mensagem
+                -- entregue com atraso tem hora de envio antiga, e o período do resumo agendado, que
+                -- olhava a de envio, a deixava fora de dois resumos seguidos. As mensagens que já
+                -- estavam guardadas ficam com a hora de envio, que é o que se sabe delas.
+                ALTER TABLE messages ADD COLUMN receivedAt REAL NOT NULL DEFAULT 0;
+                UPDATE messages SET receivedAt = sentAt;
+                CREATE INDEX messages_chat_received ON messages(chat, receivedAt);
+                """)
+        }
         return migrator
     }
 }

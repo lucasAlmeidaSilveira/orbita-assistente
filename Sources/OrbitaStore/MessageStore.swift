@@ -32,14 +32,32 @@ public struct MessageStore: Sendable {
     static func insert(_ event: OrbitEvent, message: IncomingMessage, json: String, isMine: Bool = false, in db: Database) throws {
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO messages (eventID, messageID, chat, sender, correlationID, sentAt, json, mine)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT OR IGNORE INTO messages (eventID, messageID, chat, sender, correlationID, sentAt, json, mine, receivedAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
             arguments: [
                 event.id.uuidString, message.id, message.chat, message.sender,
                 event.correlationID.uuidString, message.sentAt.timeIntervalSince1970, json, isMine,
+                // O evento nasce quando a mensagem chega ao Helper: é a hora de chegada.
+                event.createdAt.timeIntervalSince1970,
             ]
         )
+    }
+
+    /// Só as colunas que existiam até a migração v8, sem a hora de chegada: é como o teste da v9
+    /// grava num banco antigo.
+    func insertRowBeforeArrival(_ event: OrbitEvent) async throws {
+        guard case .message(let message) = event.payload else { return }
+        let json = try OrbitaJSON.encodeString(event)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO messages (eventID, messageID, chat, sender, correlationID, sentAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    event.id.uuidString, message.id, message.chat, message.sender,
+                    event.correlationID.uuidString, message.sentAt.timeIntervalSince1970, json,
+                ]
+            )
+        }
     }
 
     /// A mensagem deste evento ainda está guardada (não saiu pela retenção nem ao desconectar).
@@ -109,8 +127,21 @@ public struct MessageStore: Sendable {
         return found.reversed().compactMap { $0 }
     }
 
-    /// Mensagens das conversas dadas a partir de uma data, em ordem.
+    /// Mensagens das conversas dadas que chegaram ao Mac a partir de uma data, na ordem de envio.
+    /// É o período de um agente agendado. Vale a hora de chegada, e não a de envio: a mensagem
+    /// entregue com atraso (bridge fora do ar, celular sem rede) tem hora de envio anterior ao
+    /// último resumo e ficaria fora dele e do seguinte.
+    public func messages(in chats: [ContactID], arrivedSince date: Date, limit: Int = 200) async throws -> [Stored] {
+        try await messages(in: chats, where: "receivedAt", from: date, limit: limit)
+    }
+
+    /// Mensagens das conversas dadas enviadas a partir de uma data, em ordem.
     public func messages(in chats: [ContactID], since date: Date, limit: Int = 200) async throws -> [Stored] {
+        try await messages(in: chats, where: "sentAt", from: date, limit: limit)
+    }
+
+    /// - Parameter column: `sentAt` ou `receivedAt`. Nunca texto de fora: entra direto no SQL.
+    private func messages(in chats: [ContactID], where column: String, from date: Date, limit: Int) async throws -> [Stored] {
         guard !chats.isEmpty, limit > 0 else { return [] }
         var arguments: [(any DatabaseValueConvertible)?] = chats
         arguments.append(date.timeIntervalSince1970)
@@ -119,7 +150,7 @@ public struct MessageStore: Sendable {
         let found = try await queue.read { db in
             try Row.fetchAll(
                 db, sql: """
-                    SELECT json, mine FROM messages WHERE chat IN (\(placeholders(chats.count))) AND sentAt >= ?
+                    SELECT json, mine FROM messages WHERE chat IN (\(placeholders(chats.count))) AND \(column) >= ?
                     ORDER BY sentAt DESC, rowid DESC LIMIT ?
                     """,
                 arguments: statementArguments

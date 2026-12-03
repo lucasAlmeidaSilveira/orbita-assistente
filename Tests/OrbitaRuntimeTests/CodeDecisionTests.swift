@@ -390,6 +390,37 @@ struct CodeDecisionRuntimeTests {
         await harness.service.stop()
     }
 
+    @Test("Mensagem enviada antes de um resumo e entregue depois dele entra no resumo seguinte")
+    func lateMessageIsNotLost() async throws {
+        let harness = try CodeHarness()
+        try await harness.service.start(seed: SeedData(manifests: [Self.hypatia], trajectories: []))
+        let hypatia = Self.hypatia.id
+
+        // O resumo das 9h roda sem nada para ler: o bridge estava fora do ar.
+        await harness.service.bus.deliver(tick(at: testDate), to: hypatia)
+        try await eventually { try await harness.decisions(of: "hypatia").count == 1 }
+        #expect(harness.provider.requests.isEmpty)
+
+        // Cinco minutos depois o WhatsApp entrega o que a Ana mandou dez minutos antes do resumo.
+        let sent = message("Fecha o pedido 1043 até sexta", id: "A1", at: testDate.addingTimeInterval(-600))
+        let arrived = OrbitEvent(emitter: .source(.whatsapp), payload: .message(sent), createdAt: testDate.addingTimeInterval(300))
+        _ = try await harness.database.messages.insert(arrived)
+
+        // Pela hora de envio ela ficaria fora deste resumo também (é anterior ao último), e de todos.
+        await harness.service.bus.deliver(tick(at: testDate.addingTimeInterval(3600)), to: hypatia)
+        try await eventually { try await harness.decisions(of: "hypatia").count == 2 }
+        let request = try #require(harness.provider.requests.first)
+        #expect(request.user.contains("Fecha o pedido 1043 até sexta"))
+        #expect(request.user.contains(#""desde":"2026-12-02T09:00:00-03:00""#))
+
+        // E só uma vez: o resumo seguinte não a repete.
+        await harness.service.bus.deliver(tick(at: testDate.addingTimeInterval(7200)), to: hypatia)
+        try await eventually { try await harness.decisions(of: "hypatia").count == 3 }
+        #expect(try await harness.decisions(of: "hypatia").last?.summary == "Nada novo desde o último resumo.")
+        #expect(harness.provider.requests.count == 1)
+        await harness.service.stop()
+    }
+
     @Test("Depois de um tique que falhou, o seguinte ainda leva as mensagens que o primeiro não resumiu")
     func failedTickDoesNotLoseThePeriod() async throws {
         let harness = try CodeHarness(route: { request in
