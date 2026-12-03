@@ -123,11 +123,23 @@ extension RuntimeService {
             guard PrivacySettings.retentionChoices.contains(incoming.retentionDays) else {
                 return .failure(message: "Prazo de retenção inválido: \(incoming.retentionDays) dias.")
             }
-            // A transcrição ainda não existe: o valor fica falso, venha o que vier.
-            let settings = PrivacySettings(retentionDays: incoming.retentionDays, transcribeAudio: false)
+            if incoming.transcribeAudio {
+                // Só liga com o reconhecimento local pronto. Aqui o macOS pode pedir a permissão de fala;
+                // sem ela nada é gravado e o motivo volta para a tela.
+                let status = await whatsapp?.setTranscription(true, asking: true) ?? .missing
+                guard status.state == .ready else {
+                    return .failure(message: status.reason ?? "A transcrição não pôde ser ligada.")
+                }
+            } else {
+                await whatsapp?.setTranscription(false)
+            }
+            let settings = PrivacySettings(retentionDays: incoming.retentionDays, transcribeAudio: incoming.transcribeAudio)
             try await database.settings.set(try OrbitaJSON.encodeString(settings), for: Self.privacyKey)
             await runRetention()
             return .privacy(settings)
+
+        case .transcription:
+            return .transcription(await whatsapp?.transcriptionStatus() ?? .missing)
 
         default:
             return .failure(message: "Pedido fora do WhatsApp.")

@@ -6,7 +6,9 @@ import OrbitaProviders
 @testable import OrbitaStore
 // Só o bridge de mentira e os contatos: `eventually` e `Collector` deste alvo são outros.
 import class OrbitaTestSupport.FakeBridge
+import class OrbitaTestSupport.FakeTranscriber
 import func OrbitaTestSupport.wireMessage
+import func OrbitaTestSupport.wireAudio
 import let OrbitaTestSupport.ana
 import let OrbitaTestSupport.thiago
 import let OrbitaTestSupport.grupo
@@ -28,12 +30,16 @@ struct WhatsAppHarness {
     let service: RuntimeService
     let folder: URL
 
-    init(_ replies: [FixtureProvider.Reply] = [], latch: Latch? = nil) throws {
+    /// - Parameter transcriber: o reconhecedor de fala de mentira; `nil` é a cópia sem transcrição.
+    init(_ replies: [FixtureProvider.Reply] = [], latch: Latch? = nil, transcriber: FakeTranscriber? = nil) throws {
         database = try OrbitaDatabase.inMemory()
         provider = FixtureProvider(replies, latch: latch)
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-runtime-\(UUID().uuidString)")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-runtime-\(UUID().uuidString)")
+        folder = root
         source = WhatsAppSource(
-            supervisor: SidecarSupervisor(launcher: bridge.launcher, sleep: { _ in }), sessionDirectory: folder
+            supervisor: SidecarSupervisor(launcher: bridge.launcher, sleep: { _ in }),
+            sessionDirectory: root.appendingPathComponent("sessao", isDirectory: true),
+            audio: transcriber.map { AudioInbox(transcriber: $0, directory: root.appendingPathComponent("audio", isDirectory: true)) }
         )
         service = RuntimeService(
             database: database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),
@@ -390,8 +396,11 @@ struct WhatsAppFlowTests {
         }
         #expect(initial == PrivacySettings(retentionDays: 7, transcribeAudio: false))
 
-        // Transcrição não existe nesta fase: o runtime não aceita ligar.
-        guard case .privacy(let saved) = await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 1, transcribeAudio: true))) else {
+        // Esta cópia não transcreve: ligar a transcrição é recusado com o motivo, e nada do pedido é gravado.
+        let refused = failureMessage(await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 1, transcribeAudio: true))))
+        #expect(refused == TranscriptionStatus.missing.reason)
+        #expect(try await harness.database.messages.count() == 3)
+        guard case .privacy(let saved) = await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 1))) else {
             Issue.record("não gravou")
             return
         }
@@ -401,6 +410,122 @@ struct WhatsAppFlowTests {
         guard case .privacy(let stored) = await harness.service.handle(.privacy) else { return }
         #expect(stored.retentionDays == 1)
         await harness.stop()
+    }
+
+    @Test("Transcrição ligada: o áudio de quem é escutado chega ao modelo como texto e vira tarefa")
+    func audioBecomesTask() async throws {
+        let harness = try WhatsAppHarness([.json(Outputs.task())], transcriber: FakeTranscriber())
+        try await harness.start()
+        guard case .transcription(let status) = await harness.service.handle(.transcription) else {
+            Issue.record("sem estado da transcrição")
+            return
+        }
+        #expect(status == .ready)
+        guard case .privacy(let saved) = await harness.service.handle(.setPrivacy(PrivacySettings(transcribeAudio: true))) else {
+            Issue.record("não ligou")
+            return
+        }
+        #expect(saved.transcribeAudio)
+
+        harness.bridge.setAudio("A1", Data("Consegue me mandar o orçamento até amanhã?".utf8))
+        harness.bridge.emit(wireAudio("A1"))
+        // Áudio de conversa não escutada, com a transcrição ligada: nem é pedido ao bridge.
+        harness.bridge.setAudio("F1", Data("segredo de família".utf8))
+        harness.bridge.emit(wireAudio("F1", chat: familia, chatName: "Família", isGroup: true, sender: ana))
+
+        let decisions = try await harness.waitForDecisions(1)
+        #expect(decisions.map(\.verdict) == [.task])
+        let prompt = harness.provider.requests.map(\.user).joined()
+        #expect(prompt.contains("[áudio] Consegue me mandar o orçamento até amanhã?"))
+        #expect(harness.bridge.requests.filter { $0 == "audio" }.count == 1)
+        #expect(harness.bridge.params(of: "audio")?["id"] as? String == "A1")
+        #expect(try await harness.dump().contains("segredo de família") == false)
+        // O arquivo do áudio não fica em disco.
+        let audioFolder = harness.folder.appendingPathComponent("audio")
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: audioFolder.path)) ?? []).isEmpty)
+        await harness.stop()
+    }
+
+    @Test("Transcrição desligada: o áudio é ignorado em código, sem baixar nada e sem chamar o modelo")
+    func audioWithoutTranscription() async throws {
+        let harness = try WhatsAppHarness([.json(Outputs.task())], transcriber: FakeTranscriber())
+        try await harness.start()
+        harness.bridge.setAudio("A1", Data("ninguém pediu para transcrever".utf8))
+        harness.bridge.emit(wireAudio("A1"))
+
+        let decisions = try await harness.waitForDecisions(1)
+        #expect(decisions.map(\.verdict) == [.ignored])
+        #expect(decisions[0].summary == "Áudio sem transcrição: sem texto para analisar.")
+        #expect(harness.provider.requests.isEmpty)
+        #expect(!harness.bridge.requests.contains("audio"))
+        await harness.stop()
+    }
+
+    @Test("Transcrição: sem permissão o toggle não liga e o motivo volta; com ela, liga e desliga")
+    func transcriptionToggle() async throws {
+        let denied = TranscriptionStatus(state: .denied, reason: "Permita o reconhecimento de fala para o Órbita.")
+        let waiting = TranscriptionStatus(state: .needsPermission, reason: "O macOS ainda não perguntou.")
+        let transcriber = FakeTranscriber(waiting, afterAsking: denied)
+        let harness = try WhatsAppHarness(transcriber: transcriber)
+        try await harness.start()
+
+        // Só ler o estado não pergunta nada.
+        guard case .transcription(let before) = await harness.service.handle(.transcription) else { return }
+        #expect(before == waiting)
+        #expect(transcriber.requests == 0)
+
+        // Ligar pergunta. A pessoa negou: nada é gravado, nem o prazo que veio junto.
+        let refused = failureMessage(await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 3, transcribeAudio: true))))
+        #expect(refused == denied.reason)
+        #expect(transcriber.requests == 1)
+        guard case .privacy(let kept) = await harness.service.handle(.privacy) else { return }
+        #expect(kept == PrivacySettings(retentionDays: 7, transcribeAudio: false))
+
+        // Permissão dada nos Ajustes do Sistema: liga.
+        transcriber.set(.ready)
+        guard case .privacy(let on) = await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 3, transcribeAudio: true))) else {
+            Issue.record("não ligou")
+            return
+        }
+        #expect(on == PrivacySettings(retentionDays: 3, transcribeAudio: true))
+
+        // Desligou: o áudio seguinte não é baixado.
+        guard case .privacy(let off) = await harness.service.handle(.setPrivacy(PrivacySettings(retentionDays: 3))) else { return }
+        #expect(!off.transcribeAudio)
+        harness.bridge.setAudio("A1", Data("depois de desligar".utf8))
+        harness.bridge.emit(wireAudio("A1"))
+        try await harness.waitForDecisions(1)
+        #expect(!harness.bridge.requests.contains("audio"))
+        await harness.stop()
+    }
+
+    @Test("Transcrição ligada no banco, mas sem permissão ao subir: nenhum áudio vai a disco")
+    func transcriptionNeedsPermissionAtBoot() async throws {
+        let transcriber = FakeTranscriber(TranscriptionStatus(state: .denied, reason: "Permissão retirada."))
+        let harness = try WhatsAppHarness(transcriber: transcriber)
+        let stored = try OrbitaJSON.encodeString(PrivacySettings(retentionDays: 7, transcribeAudio: true))
+        try await harness.database.settings.set(stored, for: RuntimeService.privacyKey)
+        try await harness.start()
+
+        harness.bridge.setAudio("A1", Data("sem permissão".utf8))
+        harness.bridge.emit(wireAudio("A1"))
+        let decisions = try await harness.waitForDecisions(1)
+        #expect(decisions.map(\.verdict) == [.ignored])
+        #expect(!harness.bridge.requests.contains("audio"))
+        #expect(transcriber.requests == 0)
+        #expect(transcriber.files.isEmpty)
+
+        // A mesma configuração, com a permissão de volta, transcreve desde a subida.
+        await harness.stop()
+        let ready = FakeTranscriber()
+        let second = try WhatsAppHarness([.json(Outputs.ignored)], transcriber: ready)
+        try await second.database.settings.set(stored, for: RuntimeService.privacyKey)
+        try await second.start()
+        second.bridge.setAudio("A1", Data("com permissão".utf8))
+        second.bridge.emit(wireAudio("A1"))
+        try await second.waitForDecisions(1)
+        #expect(second.provider.requests.map(\.user).joined().contains("[áudio] com permissão"))
+        await second.stop()
     }
 
     @Test("Projetos: nome obrigatório e único; apagar devolve as tarefas à Caixa geral")

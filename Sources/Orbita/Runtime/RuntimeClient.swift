@@ -69,6 +69,8 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
         case .testOnHistory: .seconds(120)
         case .proposeRule: .seconds(45)
         case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
+        // Ligar a transcrição pode esperar a pessoa responder ao pedido de permissão do macOS.
+        case .setPrivacy(let settings) where settings.transcribeAudio: .seconds(90)
         default: nil
         }
     }

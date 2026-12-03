@@ -19,6 +19,10 @@ public final class FakeBridge: @unchecked Sendable {
     private var status: [String: Any] = ["state": "disconnected", "me": NSNull(), "lastSyncAt": NSNull()]
     private var chats: [[String: Any]] = []
     private var history: [String: [[String: Any]]] = [:]
+    /// O que o método `audio` "baixa", por id de mensagem.
+    private var audios: [String: Data] = [:]
+    /// Caminho que o método `audio` devolve no lugar do arquivo gravado (para testar resposta errada).
+    public var audioPathOverride: String?
     /// Métodos que não respondem (para testar tempo limite).
     public var silent: Set<String> = []
     /// Erro devolvido por método.
@@ -40,6 +44,25 @@ public final class FakeBridge: @unchecked Sendable {
 
     public func setHistory(_ chat: String, _ messages: [[String: Any]]) {
         lock.withLock { history[chat] = messages }
+    }
+
+    /// O áudio de uma mensagem. Sem isto, `audio` responde erro, como o bridge que não tem mais o áudio.
+    public func setAudio(_ id: String, _ bytes: Data) {
+        lock.withLock { audios[id] = bytes }
+    }
+
+    /// Como o bridge de verdade: grava um arquivo novo `0600` em `dir` (`0700`) e devolve o caminho.
+    private func saveAudio(_ params: [String: Any]) -> String? {
+        guard let id = params["id"] as? String, let dir = params["dir"] as? String else { return nil }
+        let stored: (bytes: Data?, override: String?) = lock.withLock { (audios[id], audioPathOverride) }
+        guard let bytes = stored.bytes else { return nil }
+        let folder = URL(fileURLWithPath: dir, isDirectory: true)
+        let folderMode: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        let fileMode: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: folderMode)
+        let file = folder.appendingPathComponent(UUID().uuidString + ".ogg")
+        FileManager.default.createFile(atPath: file.path, contents: bytes, attributes: fileMode)
+        return stored.override ?? file.path
     }
 
     /// Abre um canal novo, como se o processo tivesse acabado de subir.
@@ -85,7 +108,7 @@ public final class FakeBridge: @unchecked Sendable {
         guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let method = request["method"] as? String, let id = request["id"] else { return }
         let params = request["params"] as? [String: Any] ?? [:]
-        let (isSilent, error, result): (Bool, (code: Int, message: String)?, Any) = lock.withLock {
+        let (isSilent, planned, generic): (Bool, (code: Int, message: String)?, Any) = lock.withLock {
             received.append((method, params))
             let result: Any = switch method {
             case "status": status
@@ -96,6 +119,17 @@ public final class FakeBridge: @unchecked Sendable {
             return (silent.contains(method), errors[method], result)
         }
         guard !isSilent else { return }
+        var error = planned
+        var result = generic
+        if method == "audio", planned == nil {
+            if let path = saveAudio(params) {
+                let saved: [String: Any] = ["path": path]
+                result = saved
+            } else {
+                let missing: (code: Int, message: String) = (-32000, "Áudio não encontrado.")
+                error = missing
+            }
+        }
         if let error {
             sink.yield(Self.line(["jsonrpc": "2.0", "id": id, "error": ["code": error.code, "message": error.message]]))
         } else {
@@ -112,13 +146,111 @@ public final class FakeBridge: @unchecked Sendable {
 public func wireMessage(
     _ id: String, chat: ContactID = ana, chatName: String = "Ana", isGroup: Bool = false,
     sender: ContactID? = nil, senderName: String = "Ana", text: String, mentionsMe: Bool = false,
-    sentAt: String = "2026-12-02T12:00:00.000Z"
+    attachments: [[String: Any]] = [], sentAt: String = "2026-12-02T12:00:00.000Z"
 ) -> [String: Any] {
     [
         "id": id, "chat": chat, "chatName": chatName, "isGroup": isGroup, "sender": sender ?? chat,
         "senderName": senderName, "text": text, "mentionsMe": mentionsMe, "quoted": NSNull(),
-        "attachments": [[String: Any]](), "audioPath": NSNull(), "sentAt": sentAt,
+        "attachments": attachments, "audioPath": NSNull(), "sentAt": sentAt,
     ]
+}
+
+/// Uma nota de voz como o bridge manda: sem texto, com o anexo de áudio.
+public func wireAudio(
+    _ id: String, chat: ContactID = ana, chatName: String = "Ana", isGroup: Bool = false,
+    sender: ContactID? = nil, senderName: String = "Ana", sentAt: String = "2026-12-02T12:00:00.000Z"
+) -> [String: Any] {
+    let voice: [String: Any] = ["type": "audio", "mimeType": "audio/ogg; codecs=opus", "fileName": NSNull(), "size": 4096]
+    return wireMessage(
+        id, chat: chat, chatName: chatName, isGroup: isGroup, sender: sender, senderName: senderName, text: "",
+        attachments: [voice], sentAt: sentAt
+    )
+}
+
+/// Transcritor de mentira: o "áudio" é um arquivo de texto e a transcrição é o que está escrito nele.
+/// Assim o teste confere que o arquivo existia na hora de transcrever, sem microfone nem Speech.
+public final class FakeTranscriber: AudioTranscribing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: TranscriptionStatus
+    private var afterAsking: TranscriptionStatus?
+    private var asked = 0
+    private var seen: [URL] = []
+    private var running = 0
+    private var peak = 0
+    private var gate: AsyncStream<Void>?
+    private var release: AsyncStream<Void>.Continuation?
+
+    /// - Parameter afterAsking: o estado depois de `requestAccess` (a pessoa respondeu ao pedido).
+    public init(_ status: TranscriptionStatus = .ready, afterAsking: TranscriptionStatus? = nil) {
+        current = status
+        self.afterAsking = afterAsking
+    }
+
+    /// Quantas vezes a permissão foi pedida.
+    public var requests: Int { lock.withLock { asked } }
+    /// Os arquivos que chegaram para transcrever, em ordem.
+    public var files: [URL] { lock.withLock { seen } }
+    /// O máximo de transcrições que rodaram ao mesmo tempo.
+    public var maxConcurrent: Int { lock.withLock { peak } }
+
+    public func set(_ status: TranscriptionStatus) { lock.withLock { current = status } }
+
+    /// As próximas transcrições param antes de responder, até `open()`.
+    public func hold() {
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        lock.withLock {
+            gate = stream
+            release = continuation
+        }
+    }
+
+    public func open() {
+        lock.withLock {
+            release?.finish()
+            release = nil
+            gate = nil
+        }
+    }
+
+    private func enter(_ file: URL) -> AsyncStream<Void>? {
+        lock.lock()
+        defer { lock.unlock() }
+        seen.append(file)
+        running += 1
+        peak = max(peak, running)
+        return gate
+    }
+
+    private func leave() {
+        lock.lock()
+        running -= 1
+        lock.unlock()
+    }
+
+    public func status() async -> TranscriptionStatus { lock.withLock { current } }
+
+    /// Como o de verdade: só pergunta enquanto a permissão não foi respondida.
+    public func requestAccess() async -> TranscriptionStatus {
+        lock.withLock {
+            guard current.state == .needsPermission else { return current }
+            asked += 1
+            if let afterAsking { current = afterAsking }
+            return current
+        }
+    }
+
+    public func transcribe(_ file: URL) async throws -> String {
+        let pause: AsyncStream<Void>? = enter(file)
+        defer { leave() }
+        if let pause {
+            for await _ in pause {}
+        }
+        try Task.checkCancellation()
+        guard let text = try? String(contentsOf: file, encoding: .utf8), !text.isEmpty else {
+            throw TranscriptionError.failed
+        }
+        return text
+    }
 }
 
 /// Espera uma condição ficar verdadeira, sem dormir mais que o necessário.

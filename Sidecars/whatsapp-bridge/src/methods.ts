@@ -32,6 +32,11 @@ export function createMethods(backend: Backend): Record<MethodName, Handler> {
       if (Number.isNaN(since.getTime())) throw new RpcError(ErrorCode.invalidParams, '“since” não é uma data ISO 8601')
       return backend.history(chat, since, limit(params, 200, MAX_HISTORY))
     },
+
+    audio: async (params) => {
+      const path = await backend.audio(text(params, 'chat'), text(params, 'id'), text(params, 'dir'))
+      return { path }
+    },
   }
 }
 

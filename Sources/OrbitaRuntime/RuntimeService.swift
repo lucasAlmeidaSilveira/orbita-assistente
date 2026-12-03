@@ -161,6 +161,8 @@ public actor RuntimeService {
         }
         if let whatsapp {
             await refreshListeners()
+            // Ligada no banco só vale com o reconhecimento pronto agora (a permissão pode ter sido tirada).
+            if await privacy().transcribeAudio { await whatsapp.setTranscription(true) }
             let events = whatsapp.events
             intake = Task { [weak self] in
                 for await event in events { await self?.receive(event) }
@@ -510,7 +512,7 @@ public actor RuntimeService {
             }
             return .ok
 
-        case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .privacy, .setPrivacy:
+        case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .privacy, .setPrivacy, .transcription:
             return try await respondToWhatsApp(request)
 
         case .projects, .upsertProject, .deleteProject:

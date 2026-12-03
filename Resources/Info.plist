@@ -28,5 +28,7 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>O Órbita transforma em texto, no próprio Mac, os áudios das conversas que você escolheu escutar e o que você dita. O áudio não é enviado a nenhum servidor.</string>
 </dict>
 </plist>

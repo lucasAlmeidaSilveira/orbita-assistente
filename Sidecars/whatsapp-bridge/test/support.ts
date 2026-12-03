@@ -31,6 +31,11 @@ export class FakeBackend implements Backend {
     this.calls.push(`history:${chat}:${since.toISOString()}:${limit}`)
     return this.messages
   }
+
+  async audio(chat: string, id: string, dir: string): Promise<string> {
+    this.calls.push(`audio:${chat}:${id}:${dir}`)
+    return `${dir}/audio.ogg`
+  }
 }
 
 export type Reply = {

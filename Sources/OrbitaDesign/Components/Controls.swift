@@ -46,7 +46,7 @@ public struct StateLabel: View {
         self.color = status.color(in: orbit)
     }
 
-    static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool, isCompact: Bool = false) -> String {
+    nonisolated static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool, isCompact: Bool = false) -> String {
         let isFresh = isNew && status == .orbiting
         if isCompact { return "\(status.symbol) \(isFresh ? "NOVO" : status.label)" }
         return isFresh ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)

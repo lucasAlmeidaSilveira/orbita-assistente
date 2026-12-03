@@ -112,6 +112,76 @@ struct AgentConfigModelTests {
         #expect(!privacy.transcribeAudio)
     }
 
+    @Test("Transcrever áudios: liga e grava quando o Mac transcreve")
+    func turnsTranscriptionOn() async throws {
+        let (model, client) = await loaded()
+        #expect(model.transcription == .ready)
+        #expect(!model.transcribeAudio)
+        #expect(model.canToggleTranscription)
+        #expect(model.transcriptionDetail == "Áudios das pessoas escutadas viram texto antes da análise")
+
+        model.transcribeAudio = true
+        #expect(model.changeCount == 1)
+        await model.save()
+        #expect(model.notice == nil)
+        #expect(!model.hasChanges)
+        guard case .privacy(let privacy) = await client.send(.privacy) else { Issue.record("sem privacidade"); return }
+        #expect(privacy.transcribeAudio)
+    }
+
+    @Test("Transcrever áudios: sem permissão o toggle volta, o motivo aparece e o resto continua por salvar")
+    func transcriptionRefused() async throws {
+        var sample = DemoSystem.design
+        sample.transcription = TranscriptionStatus(state: .needsPermission, reason: "O macOS ainda não perguntou.")
+        let (model, client) = await loaded(sample)
+        #expect(model.canToggleTranscription)
+        #expect(model.transcriptionDetail.hasSuffix("· ao salvar, o macOS pede a permissão de fala"))
+
+        model.transcribeAudio = true
+        model.retentionDays = 3
+        await model.save()
+        #expect(model.notice == "O macOS ainda não perguntou.")
+        #expect(!model.transcribeAudio)
+        // O prazo de retenção não se perde: fica no rascunho para o próximo Salvar.
+        #expect(model.retentionDays == 3)
+        #expect(model.hasChanges)
+        guard case .privacy(let kept) = await client.send(.privacy) else { Issue.record("sem privacidade"); return }
+        #expect(kept == PrivacySettings())
+
+        await model.save()
+        #expect(model.notice == nil)
+        guard case .privacy(let saved) = await client.send(.privacy) else { Issue.record("sem privacidade"); return }
+        #expect(saved == PrivacySettings(retentionDays: 3, transcribeAudio: false))
+    }
+
+    @Test("Transcrever áudios: a linha diz por que não liga, e ligada sem permissão avisa que está parada")
+    func transcriptionDetail() async throws {
+        let denied = TranscriptionStatus(state: .denied, reason: "Permita o reconhecimento de fala.")
+        let unavailable = TranscriptionStatus(state: .unavailable, reason: "Este Mac não tem reconhecimento local em português.")
+        #expect(AgentConfigModel.transcriptionDetail(denied, isOn: false) == "Permita o reconhecimento de fala.")
+        #expect(AgentConfigModel.transcriptionDetail(unavailable, isOn: false) == "Este Mac não tem reconhecimento local em português.")
+        #expect(AgentConfigModel.transcriptionDetail(denied, isOn: true) == "Ligada, mas parada. Permita o reconhecimento de fala.")
+        #expect(AgentConfigModel.transcriptionDetail(nil, isOn: false).hasPrefix("Áudios das pessoas escutadas"))
+        #expect(AgentConfigModel.transcriptionDetail(.ready, isOn: true).hasPrefix("Áudios das pessoas escutadas"))
+        #expect(!AgentConfigModel.canTurnOn(denied))
+        #expect(!AgentConfigModel.canTurnOn(unavailable))
+        #expect(AgentConfigModel.canTurnOn(nil))
+        #expect(AgentConfigModel.canTurnOn(.ready))
+
+        // Ligada e sem permissão: o toggle continua aceitando desligar.
+        var sample = DemoSystem.design
+        sample.privacy.transcribeAudio = true
+        sample.transcription = denied
+        let (model, _) = await loaded(sample)
+        #expect(model.transcribeAudio)
+        #expect(model.canToggleTranscription)
+        model.transcribeAudio = false
+        #expect(!model.canToggleTranscription)
+        await model.save()
+        #expect(model.notice == nil)
+        #expect(!model.transcribeAudio)
+    }
+
     @Test("Editar regra: texto vazio remove, texto igual não conta como alteração")
     func editsRules() async throws {
         let (model, _) = await loaded()

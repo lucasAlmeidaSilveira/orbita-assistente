@@ -9,7 +9,7 @@ import { METHODS, NOTIFICATIONS } from '../src/protocol.ts'
 import { ErrorCode } from '../src/rpc.ts'
 import { FakeBackend, makeServer } from './support.ts'
 
-const CONTRACT_METHODS = ['connect', 'disconnect', 'history', 'listChats', 'status']
+const CONTRACT_METHODS = ['audio', 'connect', 'disconnect', 'history', 'listChats', 'status']
 const CONTRACT_NOTIFICATIONS = ['message', 'qr', 'status']
 
 const root = join(import.meta.dirname, '..')

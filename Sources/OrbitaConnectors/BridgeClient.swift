@@ -28,7 +28,7 @@ public struct BridgeMessage: Codable, Sendable, Hashable {
     public let mentionsMe: Bool
     public let quoted: QuotedMessage?
     public let attachments: [AttachmentInfo]
-    /// Áudio baixado para transcrever. Sempre `nil` enquanto a transcrição não existe.
+    /// Sempre `nil`: o bridge não baixa áudio sozinho. O Helper pede pelo método `audio`.
     public let audioPath: String?
     public let sentAt: Date
 
@@ -66,7 +66,7 @@ public enum BridgeNotification: Sendable, Hashable {
     case message(BridgeMessage)
 }
 
-/// Os cinco métodos do `whatsapp-bridge`, tipados. Não existe método de envio: o bridge é somente leitura.
+/// Os seis métodos do `whatsapp-bridge`, tipados. Não existe método de envio: o bridge é somente leitura.
 public struct BridgeClient: Sendable {
     private let rpc: JSONRPCClient
 
@@ -99,6 +99,15 @@ public struct BridgeClient: Sendable {
     public func history(chat: ContactID, since: Date, limit: Int = 200) async throws -> [BridgeMessage] {
         struct Params: Encodable, Sendable { let chat: String; let since: Date; let limit: Int }
         return try decode([BridgeMessage].self, from: await rpc.call("history", params: Params(chat: chat, since: since, limit: limit)))
+    }
+
+    /// Baixa o áudio de uma mensagem recente para um arquivo novo em `directory` e devolve o caminho.
+    /// É leitura: nada vai ao WhatsApp. Quem chama apaga o arquivo.
+    public func audio(chat: ContactID, id: String, directory: String) async throws -> String {
+        struct Params: Encodable, Sendable { let chat: String; let id: String; let dir: String }
+        struct Saved: Decodable { let path: String }
+        let reply = try await rpc.call("audio", params: Params(chat: chat, id: id, dir: directory), timeout: .seconds(60))
+        return try decode(Saved.self, from: reply).path
     }
 
     /// Notificações do bridge. O que não é do contrato é ignorado.

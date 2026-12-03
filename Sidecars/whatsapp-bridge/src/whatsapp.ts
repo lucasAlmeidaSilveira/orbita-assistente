@@ -10,10 +10,14 @@ import {
   jidDecode,
   jidNormalizedUser,
   makeWASocket,
+  normalizeMessageContent,
+  toNumber,
+  downloadContentFromMessage,
   type GroupMetadata,
   type WAMessage,
   type WASocket,
 } from 'baileys'
+import { AudioShelf, saveAudio, type AudioRef } from './audio.ts'
 import { convertMessage, preferPhone, type Directory } from './convert.ts'
 import { log, quietLogger } from './log.ts'
 import { Memory } from './memory.ts'
@@ -30,6 +34,7 @@ export class WhatsAppBackend implements Backend {
   private readonly key: Buffer | null
   private readonly notify: Notify
   private readonly memory = new Memory()
+  private readonly audios = new AudioShelf()
   private readonly names = new Map<string, string>()
   private readonly lidToPhone = new Map<string, string>()
 
@@ -82,6 +87,7 @@ export class WhatsAppBackend implements Backend {
     if (wipeSession) {
       await this.vault?.wipe()
       this.memory.clear()
+      this.audios.clear()
       this.names.clear()
       this.lidToPhone.clear()
       this.lastSyncAt = null
@@ -96,6 +102,13 @@ export class WhatsAppBackend implements Backend {
 
   history(chat: string, since: Date, limit: number): Message[] {
     return this.memory.history(chat, since, limit)
+  }
+
+  audio(chat: string, id: string, dir: string): Promise<string> {
+    const ref = this.audios.get(chat, id)
+    if (!ref) throw new RpcError(ErrorCode.application, 'Áudio não encontrado: só os recentes podem ser baixados.')
+    // Um GET na rede de mídia do WhatsApp, decifrado aqui. Nada passa pelo socket.
+    return saveAudio(ref, dir, (media) => downloadContentFromMessage(media, 'audio'))
   }
 
   // MARK: Socket
@@ -198,6 +211,7 @@ export class WhatsAppBackend implements Backend {
       this.wanted = false
       await this.vault?.wipe()
       this.memory.clear()
+      this.audios.clear()
       this.me = { pn: null, lid: null }
       this.setState('disconnected')
       return
@@ -287,7 +301,11 @@ export class WhatsAppBackend implements Backend {
       this.names.set(message.sender, raw.pushName)
     }
     const isNew = this.memory.add(message)
-    if (live && isNew) this.notify('message', message)
+    if (!live || !isNew) return
+    // Só mensagem nova pode ser transcrita: o histórico não guarda como baixar.
+    const audio = audioRef(raw)
+    if (audio) this.audios.put(message.chat, message.id, audio)
+    this.notify('message', message)
   }
 
   private adoptMe(socket: WASocket): void {
@@ -343,6 +361,18 @@ export class WhatsAppBackend implements Backend {
     if (this.state === state) return
     this.state = state
     this.notify('status', this.status())
+  }
+}
+
+/** O que é preciso para baixar o áudio depois, se a mensagem for um. */
+function audioRef(raw: WAMessage): AudioRef | null {
+  const audio = normalizeMessageContent(raw.message)?.audioMessage
+  if (!audio?.mediaKey || (!audio.url && !audio.directPath)) return null
+  return {
+    media: { url: audio.url, directPath: audio.directPath, mediaKey: audio.mediaKey },
+    mimeType: audio.mimetype ?? null,
+    seconds: audio.seconds ?? null,
+    size: audio.fileLength == null ? null : toNumber(audio.fileLength),
   }
 }
 

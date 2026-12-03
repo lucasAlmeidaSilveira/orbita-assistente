@@ -649,7 +649,8 @@ enum RuntimeRequest: Codable, Sendable {
     case previewRules(AgentManifest, refresh: Bool)   // prévia: decisões sobre as mensagens de hoje, sem gravar; só refresh: true chama o modelo
     // Privacidade
     case privacy
-    case setPrivacy(PrivacySettings)
+    case setPrivacy(PrivacySettings)    // ligar a transcrição pode pedir a permissão de fala; se não ligar, .failure com o motivo e nada é gravado
+    case transcription                  // se a transcrição local pode ser ligada neste Mac; só lê, não pede permissão
     // Modelos
     case providerStatus                 // estado de cada provedor; a chave nunca volta para a interface
     case setProviderKey(ProviderID, key: String?)   // grava no Keychain do Helper; nil remove
@@ -676,6 +677,7 @@ enum RuntimeResponse: Codable, Sendable {
     case flowActivity(FlowActivity)
     case trajectoryActivity([TrajectoryPassage])
     case usage(UsageReport)
+    case transcription(TranscriptionStatus)
     case failure(message: String)
 }
 
@@ -741,7 +743,11 @@ struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: 
 struct DecisionEntry: Codable, Sendable { let decision: Decision; let message: IncomingMessage?; let correction: Correction?; let urgency: Urgency? }   // message é nil quando a retenção já apagou o texto; urgency vem do alerta ou da tarefa da decisão
 struct DecisionDetail: Codable, Sendable { let entry: DecisionEntry; let context: [IncomingMessage]; let outputs: [OrbitEvent]; let rules: [Rule] }
 struct RuleProposal: Codable, Sendable { let rule: Rule; let similar: [Decision.ID] }
-struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio fica false até a transcrição existir
+struct PrivacySettings: Codable, Sendable { var retentionDays: Int; var transcribeAudio: Bool }   // transcribeAudio só fica true com o reconhecimento local pronto
+struct TranscriptionStatus: Codable, Sendable {
+    let state: State                    // ready | needsPermission | denied | unavailable
+    let reason: String?                 // uma frase, quando não está pronta
+}
 struct TaskQuery: Codable, Sendable { var status: [TaskStatus]?; var needsCode: Bool?; var project: Project.ID? }
 struct ChatSummary: Codable, Sendable { let id: ContactID; let name: String; let isGroup: Bool; let participantCount: Int?; let lastMessageAt: Date? }
 struct PreviewItem: Codable, Sendable {
@@ -764,6 +770,8 @@ struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let questi
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
 struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; let isAvailable: Bool; let hasKey: Bool }   // isAvailable: há adaptador nesta versão
 ```
+
+**Transcrição de áudio (fase 6).** Roda no Helper, pelo framework Speech, só com reconhecimento local (`requiresOnDeviceRecognition`): o áudio não sai do Mac. `transcription` devolve o estado sem perguntar nada: `ready` (pt-BR local disponível e permissão dada), `needsPermission` (o macOS ainda não perguntou), `denied` (negada ou restrita) ou `unavailable` (sem pt-BR local, ou cópia sem o conector). `setPrivacy` com `transcribeAudio: true` pede a permissão de fala se ela ainda não foi perguntada e espera a resposta (até 60 s); se o estado não chegar a `ready`, responde `.failure` com o motivo e não grava nada do pedido, nem a retenção. Ao subir, o Helper só religa a transcrição gravada se o estado for `ready`, sem perguntar. Com ela ligada, o áudio sem texto de uma mensagem que passou no `ListenFilter` é pedido ao bridge (`audio`, seção 9), transcrito e apagado, um por vez; o texto entra em `IncomingMessage.text` como `[áudio] …` e o anexo de áudio continua na mensagem. Áudio com mais de 10 minutos, sem fala, que o bridge não tem mais ou cuja transcrição passa de 5 minutos fica sem texto e segue como "Áudio sem transcrição" (seção 4). Enquanto um áudio é transcrito, as mensagens seguintes da mesma conversa esperam, para a conversa sair em ordem; o filtro é conferido de novo no fim. O arquivo fica em `~/Library/Application Support/Orbita/audio/` só durante a transcrição; o que sobrar ali sai quando o Helper sobe.
 
 **Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
 
@@ -843,6 +851,9 @@ Métodos (Helper → bridge). **Esta é a lista completa; um teste falha se o br
 | `disconnect` | `{ "wipeSession": true }` | `{ "ok": true }` |
 | `listChats` | `{ "query": "texto|null", "limit": 50 }` | `[{ "id", "name", "isGroup", "participantCount", "lastMessageAt" }]` |
 | `history` | `{ "chat": "jid", "since": "iso", "limit": 200 }` | `[Message]` |
+| `audio` | `{ "chat": "jid", "id": "id da mensagem", "dir": "path" }` | `{ "path": "arquivo do áudio" }` |
+
+`audio` baixa o áudio de uma mensagem que chegou nesta sessão do bridge (ele guarda como baixar os 200 áudios mais recentes, só em memória) para um arquivo novo em `dir`: pasta `0700`, arquivo `0600`, nome aleatório. É leitura: um download da rede de mídia, sem nada passar pelo socket, e a mensagem não fica marcada como ouvida. Responde erro se a mensagem não é um áudio recente, se tem mais de 10 minutos ou 16 MB, ou se o download falha (nesse caso não sobra arquivo). Quem apaga o arquivo é o Helper, ao fim da transcrição. O Helper só chama `audio` depois de a mensagem passar no `ListenFilter` e com a transcrição ligada: áudio de conversa não escutada nunca vai a disco.
 
 Notificações (bridge → Helper):
 
@@ -852,7 +863,7 @@ Notificações (bridge → Helper):
 | `status` | mesmo formato do resultado de `status` |
 | `message` | `Message` |
 
-`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": "path|null", "sentAt": "iso" }`. O Swift converte em `IncomingMessage` (transcrevendo `audioPath` se ligado). `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
+`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": null, "sentAt": "iso" }`. `audioPath` é sempre `null`: o bridge não baixa áudio sozinho (ver `audio`). O Swift converte em `IncomingMessage`; com a transcrição ligada, o áudio de uma mensagem que passou no filtro vira o texto `[áudio] …`. `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
 
 A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge.
 

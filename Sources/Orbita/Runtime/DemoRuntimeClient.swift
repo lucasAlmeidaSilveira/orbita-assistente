@@ -15,6 +15,7 @@ actor DemoRuntimeClient: RuntimeClient {
     private let messages: [DemoSystem.Preview]
     private var projects: [Project]
     private var privacy: PrivacySettings
+    private let transcription: TranscriptionStatus
     private var tasks: [TaskItem]
     private var log: [DecisionDetail]
     private let proposal: String?
@@ -58,6 +59,7 @@ actor DemoRuntimeClient: RuntimeClient {
         previewed = sample.previewCached ? Set(sample.agents.map(PreviewKey.init)) : []
         projects = sample.projects
         privacy = sample.privacy
+        transcription = sample.transcription
         tasks = sample.tasks
         log = sample.log
         proposal = sample.proposal
@@ -167,8 +169,14 @@ actor DemoRuntimeClient: RuntimeClient {
             return .privacy(privacy)
 
         case .setPrivacy(let settings):
-            privacy = PrivacySettings(retentionDays: settings.retentionDays, transcribeAudio: false)
+            if settings.transcribeAudio, transcription.state != .ready {
+                return .failure(message: transcription.reason ?? "A transcrição não pôde ser ligada.")
+            }
+            privacy = settings
             return .privacy(privacy)
+
+        case .transcription:
+            return .transcription(transcription)
 
         case .previewRules(let draft, let refresh):
             guard whatsapp.state == .connected else { return .preview(PreviewResult(items: [])) }
@@ -393,9 +401,6 @@ actor DemoRuntimeClient: RuntimeClient {
             if let problem = budget.problem { return .failure(message: problem) }
             lumeBudget = budget
             return .ok
-
-        default:
-            return .failure(message: "Isso ainda não está disponível: chega numa próxima fase.")
         }
     }
 
@@ -500,6 +505,8 @@ struct DemoSystem: Sendable {
     var previewCached = true
     var projects: [Project] = []
     var privacy = PrivacySettings()
+    /// O que o "Helper" responde sobre a transcrição local.
+    var transcription = TranscriptionStatus.ready
     var tasks: [TaskItem] = []
     var log: [DecisionDetail] = []
     /// A regra que a demonstração "propõe" quando a correção vem sem motivo.

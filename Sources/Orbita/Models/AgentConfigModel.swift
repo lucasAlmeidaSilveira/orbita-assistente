@@ -39,6 +39,8 @@ final class AgentConfigModel {
     private(set) var projects: [Project] = []
     private(set) var savedPrivacy = PrivacySettings()
     private(set) var privacy = PrivacySettings()
+    /// Se a transcrição local pode ser ligada neste Mac. `nil` até o Helper responder.
+    private(set) var transcription: TranscriptionStatus?
 
     private(set) var preview: [PreviewItem] = []
     private(set) var previewState = PreviewState.idle
@@ -109,6 +111,7 @@ final class AgentConfigModel {
             savedPrivacy = settings
             privacy = settings
         }
+        await loadTranscription()
         await loadChats()
         await runPreview()
     }
@@ -410,6 +413,40 @@ final class AgentConfigModel {
         set { privacy.retentionDays = newValue }
     }
 
+    // MARK: Transcrição
+
+    var transcribeAudio: Bool {
+        get { privacy.transcribeAudio }
+        set { privacy.transcribeAudio = newValue }
+    }
+
+    /// Desligar sempre pode. Ligar, só se o Mac transcreve e a permissão não foi negada.
+    var canToggleTranscription: Bool {
+        privacy.transcribeAudio || Self.canTurnOn(transcription)
+    }
+
+    var transcriptionDetail: String {
+        Self.transcriptionDetail(transcription, isOn: privacy.transcribeAudio)
+    }
+
+    static func canTurnOn(_ status: TranscriptionStatus?) -> Bool {
+        status?.state != .denied && status?.state != .unavailable
+    }
+
+    /// A linha abaixo de "Transcrever áudios": o que ela faz e, se não pode ligar, por quê.
+    static func transcriptionDetail(_ status: TranscriptionStatus?, isOn: Bool) -> String {
+        let base = "Áudios das pessoas escutadas viram texto antes da análise"
+        guard let status, status.state != .ready else { return base }
+        let reason = status.reason ?? "A transcrição não está disponível."
+        if isOn { return "Ligada, mas parada. \(reason)" }
+        if status.state == .needsPermission { return "\(base) · ao salvar, o macOS pede a permissão de fala" }
+        return reason
+    }
+
+    private func loadTranscription() async {
+        if case .transcription(let status)? = try? await client.send(.transcription) { transcription = status }
+    }
+
     // MARK: Salvar e descartar
 
     /// Quantas coisas mudaram desde o que está gravado.
@@ -466,11 +503,20 @@ final class AgentConfigModel {
             savedProjects = projects
 
             if privacy != savedPrivacy {
-                guard case .privacy(let stored) = try await client.send(.setPrivacy(privacy)) else {
+                switch try await client.send(.setPrivacy(privacy)) {
+                case .privacy(let stored):
+                    savedPrivacy = stored
+                    privacy = stored
+                    await loadTranscription()
+                case .failure(let message):
+                    // A transcrição não ligou (sem permissão, sem reconhecimento local): o toggle volta
+                    // e o motivo aparece. O resto da privacidade continua por salvar.
+                    if privacy.transcribeAudio, !savedPrivacy.transcribeAudio { privacy.transcribeAudio = false }
+                    await loadTranscription()
+                    throw SaveError.message(message)
+                default:
                     throw SaveError.message("A privacidade não foi gravada.")
                 }
-                savedPrivacy = stored
-                privacy = stored
             }
             schedulePreview(immediately: true)
         } catch let error as SaveError {

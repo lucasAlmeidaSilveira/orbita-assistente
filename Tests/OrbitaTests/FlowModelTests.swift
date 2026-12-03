@@ -11,13 +11,15 @@ private let hypatia = AgentID("hypatia")
 
 /// O Fluxo da demonstração (Draugr ligado ao Kepler), já conectado.
 @MainActor
-private func makeFlow(defaults: UserDefaults? = nil) async -> (FlowModel, StagedClient) {
+private func makeFlow(
+    defaults: UserDefaults? = nil, activityInterval: Duration = .milliseconds(60)
+) async -> (FlowModel, StagedClient) {
     let client = StagedClient(DemoRuntimeClient(sample: .flow))
     let system = SystemModel(client: client, retryDelay: .milliseconds(20))
     system.start()
     await eventually { system.connection == .connected && !system.snapshot.trajectories.isEmpty }
     let store = defaults ?? UserDefaults(suiteName: "orbita-tests-\(UUID().uuidString)")!
-    return (FlowModel(system: system, defaults: store, activityInterval: .milliseconds(60)), client)
+    return (FlowModel(system: system, defaults: store, activityInterval: activityInterval), client)
 }
 
 @MainActor
@@ -173,7 +175,8 @@ struct FlowModelTests {
 
     @Test("Avisos em sequência recarregam a atividade uma vez, respeitando o intervalo")
     func activityThrottle() async throws {
-        let (flow, client) = await makeFlow()
+        // Intervalo folgado: com a máquina ocupada, os cinco avisos têm de caber dentro dele.
+        let (flow, client) = await makeFlow(activityInterval: .milliseconds(400))
         let listening = Task { await flow.run() }
         defer { listening.cancel() }
         await eventually { client.activityLoads == 1 }

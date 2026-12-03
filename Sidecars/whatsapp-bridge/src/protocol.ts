@@ -1,7 +1,7 @@
 // Contrato do bridge: docs/CONTRACTS.md, seção 9. Mudou aqui? Mude lá no mesmo commit.
 
 /** Lista completa dos métodos. Um teste falha se o bridge expuser qualquer outro. */
-export const METHODS = ['status', 'connect', 'disconnect', 'listChats', 'history'] as const
+export const METHODS = ['status', 'connect', 'disconnect', 'listChats', 'history', 'audio'] as const
 export type MethodName = (typeof METHODS)[number]
 
 /** Lista completa das notificações (bridge → Helper). */
@@ -42,6 +42,7 @@ export type Message = {
   mentionsMe: boolean
   quoted: { id: string; senderName: string; text: string } | null
   attachments: Attachment[]
+  /** Sempre `null`: o bridge não baixa áudio sozinho. O Helper pede pelo método `audio`. */
   audioPath: string | null
   sentAt: string
 }
@@ -61,4 +62,6 @@ export interface Backend {
   disconnect(wipeSession: boolean): Promise<void>
   listChats(query: string | null, limit: number): ChatSummary[]
   history(chat: string, since: Date, limit: number): Message[]
+  /** Baixa o áudio de uma mensagem recente para um arquivo em `dir` e devolve o caminho. */
+  audio(chat: string, id: string, dir: string): Promise<string>
 }

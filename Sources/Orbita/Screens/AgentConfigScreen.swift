@@ -853,10 +853,10 @@ private struct PrivacySection: View {
                     .fixedSize()
                     .accessibilityLabel("Guardar mensagens lidas por \(Self.label(model.retentionDays))")
                 }
-                SettingRow(title: "Transcrever áudios", detail: "Áudios das pessoas escutadas viram texto antes da análise · chega numa próxima fase") {
-                    OrbitaToggle(isOn: .constant(false), label: "Transcrever áudios (indisponível nesta fase)")
-                        .disabled(true)
-                        .help("A transcrição de áudios chega numa próxima fase")
+                SettingRow(title: "Transcrever áudios", detail: model.transcriptionDetail) {
+                    OrbitaToggle(isOn: $model.transcribeAudio, label: "Transcrever áudios")
+                        .disabled(!model.canToggleTranscription)
+                        .help("A transcrição roda no próprio Mac: o áudio não é enviado a nenhum servidor")
                 }
             }
         }
@@ -1060,6 +1060,21 @@ struct PreviewCard: View {
 }
 
 #if DEBUG
+/// Os estados da transcrição que o Helper pode responder, para as prévias.
+private enum LocalTranscriberSample {
+    static let needsPermission = TranscriptionStatus(
+        state: .needsPermission, reason: "O macOS ainda não perguntou se o Órbita pode usar o reconhecimento de fala."
+    )
+    static let denied = TranscriptionStatus(
+        state: .denied,
+        reason: "Permita o reconhecimento de fala para o Órbita em Ajustes do Sistema › Privacidade e Segurança › Reconhecimento de Fala."
+    )
+    static let unavailable = TranscriptionStatus(
+        state: .unavailable,
+        reason: "Este Mac não tem reconhecimento de fala local em português. Baixe o idioma em Ajustes do Sistema › Teclado › Ditado."
+    )
+}
+
 struct AgentConfigScreen_Previews: PreviewProvider {
     @MainActor
     private static func screen(_ change: (inout DemoSystem) -> Void = { _ in }) -> some View {
@@ -1087,6 +1102,17 @@ struct AgentConfigScreen_Previews: PreviewProvider {
         .previewDisplayName("Proxima · desconectado e vazio")
         screen { $0.previewCached = false }
             .previewDisplayName("Proxima · regra mudou, prévia por atualizar")
+        screen { $0.privacy.transcribeAudio = true }
+            .previewDisplayName("Proxima · transcrição ligada")
+        screen { $0.transcription = LocalTranscriberSample.needsPermission }
+            .previewDisplayName("Proxima · transcrição ainda sem permissão")
+        screen { $0.transcription = LocalTranscriberSample.denied }
+            .previewDisplayName("Proxima · permissão de fala negada")
+        screen {
+            $0.privacy.transcribeAudio = true
+            $0.transcription = LocalTranscriberSample.unavailable
+        }
+        .previewDisplayName("Proxima · transcrição ligada, mas parada")
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
             PreviewRefreshRow(text: "12 de 20 mensagens sem prévia", isLoading: false) {}
             PreviewRefreshRow(text: "12 de 20 mensagens sem prévia", isLoading: true) {}

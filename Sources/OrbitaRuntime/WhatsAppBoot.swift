@@ -50,7 +50,8 @@ public enum WhatsAppBoot {
     /// A fonte WhatsApp pronta para o runtime: processo supervisionado, sessão cifrada.
     public static func source(
         _ installation: Installation, secrets: any SecretStore,
-        sessionDirectory: URL = WhatsAppSource.defaultSessionDirectory
+        sessionDirectory: URL = WhatsAppSource.defaultSessionDirectory,
+        audio: AudioInbox? = AudioInbox(transcriber: LocalTranscriber())
     ) -> WhatsAppSource {
         let launcher = SidecarProcess.launcher(
             executable: installation.node,
@@ -59,6 +60,8 @@ public enum WhatsAppBoot {
             environment: { [sessionVariable: try sessionKey(in: secrets)] },
             workingDirectory: installation.script.deletingLastPathComponent().deletingLastPathComponent()
         )
-        return WhatsAppSource(supervisor: SidecarSupervisor(launcher: launcher), sessionDirectory: sessionDirectory)
+        return WhatsAppSource(
+            supervisor: SidecarSupervisor(launcher: launcher), sessionDirectory: sessionDirectory, audio: audio
+        )
     }
 }

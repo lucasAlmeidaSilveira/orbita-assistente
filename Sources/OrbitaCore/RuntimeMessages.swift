@@ -53,7 +53,11 @@ public enum RuntimeRequest: Codable, Sendable {
     case previewRules(AgentManifest, refresh: Bool)
     // Privacidade
     case privacy
+    /// Ligar a transcrição pode pedir a permissão de fala ao macOS; se ela não puder ser ligada,
+    /// responde `.failure` com o motivo e nada é gravado.
     case setPrivacy(PrivacySettings)
+    /// Se a transcrição local de áudio pode ser ligada neste Mac. Só lê: não pede permissão.
+    case transcription
     // Modelos
     /// Estado de cada provedor. A chave nunca volta para a interface.
     case providerStatus
@@ -84,6 +88,7 @@ public enum RuntimeResponse: Codable, Sendable {
     case flowActivity(FlowActivity)
     case trajectoryActivity([TrajectoryPassage])
     case usage(UsageReport)
+    case transcription(TranscriptionStatus)
     case failure(message: String)
 }
 
@@ -318,7 +323,8 @@ public struct RuleProposal: Codable, Sendable, Hashable {
 public struct PrivacySettings: Codable, Sendable, Hashable {
     /// Por quantos dias as mensagens lidas ficam no Mac.
     public var retentionDays: Int
-    /// Sempre `false` enquanto a transcrição não existe.
+    /// Áudios das conversas escutadas viram texto no próprio Mac antes da análise. Só fica `true`
+    /// com o reconhecimento local em pt-BR disponível e a permissão de fala dada.
     public var transcribeAudio: Bool
 
     public init(retentionDays: Int = 7, transcribeAudio: Bool = false) {
@@ -327,6 +333,34 @@ public struct PrivacySettings: Codable, Sendable, Hashable {
     }
 
     public static let retentionChoices = [1, 3, 7, 14, 30]
+}
+
+/// Se a transcrição local de áudio pode ser usada neste Mac, e por que não.
+public struct TranscriptionStatus: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// Reconhecimento local em pt-BR disponível e permissão dada.
+        case ready
+        /// A permissão ainda não foi perguntada: ela é pedida ao ligar "Transcrever áudios".
+        case needsPermission
+        /// A permissão foi negada, ou o Mac não deixa pedi-la.
+        case denied
+        /// Este Mac não tem reconhecimento local em português, ou esta cópia não transcreve.
+        case unavailable
+    }
+
+    public let state: State
+    /// O motivo, em uma frase, quando não está pronta.
+    public let reason: String?
+
+    public init(state: State, reason: String? = nil) {
+        self.state = state
+        self.reason = reason
+    }
+
+    public static let ready = TranscriptionStatus(state: .ready)
+
+    /// O texto sem motor nenhum por trás: cópia sem o conector, modo demonstração.
+    public static let missing = TranscriptionStatus(state: .unavailable, reason: "Esta cópia do Órbita não tem a transcrição de áudio.")
 }
 
 public struct TaskQuery: Codable, Sendable, Hashable {
