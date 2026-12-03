@@ -563,7 +563,7 @@ struct MigrationTests {
         do {
             let old = try OrbitaDatabase(url: url, upTo: "v5")
             try await old.events.append([became, approved, rejected, observed])
-            try await old.tasks.upsert(TaskItem(id: became.id, title: "Virou tarefa", createdAt: baseDate))
+            try await old.tasks.upsertRow(TaskItem(id: became.id, title: "Virou tarefa", createdAt: baseDate))
             for (event, status) in [(approved, ApprovalRequest.Status.approved), (rejected, .rejected)] {
                 try await old.approvals.insert(ApprovalRequest(
                     agent: AgentID("kepler"), decision: UUID(), title: "Pedido", proposed: [event], status: status, createdAt: baseDate
@@ -574,5 +574,66 @@ struct MigrationTests {
         let current = try OrbitaDatabase(url: url)
         let published = try await current.events.published(.task, since: baseDate.addingTimeInterval(-1), limit: 20)
         #expect(Set(published.map(\.id)) == [became.id, approved.id])
+    }
+
+    @Test("A migração v8 leva ao histórico, sem data, o prompt que cada tarefa já tinha")
+    func backfillsPromptVersions() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-v8-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("orbita.sqlite")
+
+        let gap = Gap(question: "Onde está a arte?", options: ["public/", "Drive"], placeholder: "⟨local da arte: aguardando você⟩")
+        let prompt = CodePrompt(version: 3, markdown: "# Contexto\nTrocar o banner.", gaps: [gap], context: [.stack("Next.js")], startInPlanMode: false)
+        let withPrompt = TaskItem(title: "Trocar banner", needsCode: true, prompt: prompt, status: .promptReady, createdAt: baseDate)
+        let plain = TaskItem(title: "Ligar para a Ana", createdAt: baseDate)
+        do {
+            let old = try OrbitaDatabase(url: url, upTo: "v7")
+            try await old.tasks.upsertRow(withPrompt)
+            try await old.tasks.upsertRow(plain)
+        }
+
+        let current = try OrbitaDatabase(url: url)
+        #expect(try await current.tasks.promptVersions(of: withPrompt.id) == [PromptVersion(version: 3, savedAt: nil)])
+        #expect(try await current.tasks.prompt(of: withPrompt.id, version: 3) == prompt)
+        #expect(try await current.tasks.promptVersions(of: plain.id).isEmpty)
+    }
+
+    @Test("O histórico do prompt guarda uma linha por versão, as 10 últimas, e sai com a tarefa")
+    func promptHistory() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        var task = TaskItem(
+            title: "Trocar banner", needsCode: true, prompt: CodePrompt(version: 1, markdown: "primeiro"),
+            status: .promptReady, createdAt: baseDate
+        )
+        try await database.tasks.upsert(task, at: baseDate)
+        // A mesma versão de novo, com outro modo plano e outro andamento: nada muda no histórico.
+        task.prompt?.startInPlanMode = false
+        task.status = .inProgress
+        try await database.tasks.upsert(task, at: baseDate.addingTimeInterval(60))
+        #expect(try await database.tasks.promptVersions(of: task.id) == [PromptVersion(version: 1, savedAt: baseDate)])
+        #expect(try await database.tasks.prompt(of: task.id, version: 1)?.startInPlanMode == true)
+
+        for version in 2...12 {
+            task.prompt = CodePrompt(version: version, markdown: "texto \(version)")
+            try await database.tasks.upsert(task, at: baseDate.addingTimeInterval(Double(version) * 60))
+        }
+        let kept = try await database.tasks.promptVersions(of: task.id)
+        #expect(kept.map(\.version) == Array((3...12).reversed()))
+        #expect(kept.first?.savedAt == baseDate.addingTimeInterval(720))
+        #expect(try await database.tasks.prompt(of: task.id, version: 2) == nil)
+        #expect(try await database.tasks.prompt(of: task.id, version: 7)?.markdown == "texto 7")
+
+        // O número de versão repetido com outro texto (a tarefa voltou depois de apagada) vale o texto novo.
+        task.prompt = CodePrompt(version: 12, markdown: "outro texto")
+        try await database.tasks.upsert(task)
+        #expect(try await database.tasks.prompt(of: task.id, version: 12)?.markdown == "outro texto")
+        #expect(try await database.tasks.promptVersions(of: task.id).first == PromptVersion(version: 12, savedAt: nil))
+
+        let other = TaskItem(title: "Outra", needsCode: true, prompt: CodePrompt(version: 1, markdown: "x"), createdAt: baseDate)
+        try await database.tasks.upsert(other, at: baseDate)
+        #expect(try await database.tasks.delete(task.id))
+        #expect(try await database.tasks.promptVersions(of: task.id).isEmpty)
+        #expect(try await database.tasks.promptVersions(of: other.id).count == 1)
     }
 }

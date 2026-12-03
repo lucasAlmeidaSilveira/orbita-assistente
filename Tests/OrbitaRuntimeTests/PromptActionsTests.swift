@@ -318,5 +318,140 @@ struct PromptActionsTests {
         task.prompt = CodePrompt(markdown: "# Contexto")
         #expect(isOK(await harness.service.handle(.updateTask(task))))
         #expect(try await harness.task(task.id).prompt == nil)
+        #expect(await versions(harness, task.id).isEmpty)
+        #expect(failureMessage(await harness.service.handle(.restorePrompt(task: task.id, version: 1)))?.contains("não tem prompt") == true)
+    }
+
+    // MARK: Histórico
+
+    private func versions(_ harness: FlowHarness, _ task: UUID) async -> [PromptVersion] {
+        guard case .promptVersions(let list) = await harness.service.handle(.promptVersions(task: task)) else {
+            Issue.record("sem a lista de versões")
+            return []
+        }
+        return list
+    }
+
+    /// Muda o texto do prompt, como o editor da tela: a versão sobe.
+    private func edit(_ harness: FlowHarness, _ id: UUID, adding line: String) async throws {
+        var edited = try await harness.task(id)
+        edited.prompt?.markdown += "\n\(line)"
+        #expect(isOK(await harness.service.handle(.updateTask(edited))))
+    }
+
+    @Test("Cada mudança do prompt fica guardada com a data; restaurar cria uma versão nova com o texto antigo, sem chamar o modelo")
+    func restoresAnOlderVersion() async throws {
+        let harness = try FlowHarness()
+        let task = taskWithPrompt()
+        try await harness.store(task)
+        let gap = try #require(task.prompt?.gaps.first)
+        #expect(isOK(await harness.service.handle(.answerGap(task: task.id, gap: gap.id, answer: "public/"))))
+        try await edit(harness, task.id, adding: "Rode também os testes.")
+
+        var list = await versions(harness, task.id)
+        #expect(list.map(\.version) == [3, 2, 1])
+        // A v1 foi gravada sem dizer quando (como as de antes de o histórico existir).
+        #expect(list.map(\.savedAt) == [testDate, testDate, nil])
+
+        // O modo plano desligado não é versão nova, e continua desligado depois de restaurar.
+        var unplanned = try await harness.task(task.id)
+        unplanned.prompt?.startInPlanMode = false
+        #expect(isOK(await harness.service.handle(.updateTask(unplanned))))
+        #expect(await versions(harness, task.id).count == 3)
+
+        // De volta à v1: o texto com o marcador e a lacuna sem resposta, como versão 4.
+        let updates = await harness.service.updates()
+        #expect(isOK(await harness.service.handle(.restorePrompt(task: task.id, version: 1))))
+        let restored = try #require(try await harness.task(task.id).prompt)
+        #expect(restored.version == 4)
+        #expect(restored.markdown == validPrompt)
+        #expect(restored.gaps == task.prompt?.gaps)
+        #expect(!restored.startInPlanMode)
+        let told = await firstUpdate(in: updates) { update -> TaskItem? in
+            if case .taskChanged(let changed) = update { return changed }
+            return nil
+        }
+        #expect(told?.prompt?.version == 4)
+        list = await versions(harness, task.id)
+        #expect(list.map(\.version) == [4, 3, 2, 1])
+        #expect(list.first?.savedAt == testDate)
+
+        // Nada foi apagado: a v3 continua lá, e voltar a ela é a versão 5.
+        #expect(isOK(await harness.service.handle(.restorePrompt(task: task.id, version: 3))))
+        let again = try #require(try await harness.task(task.id).prompt)
+        #expect(again.version == 5)
+        #expect(again.markdown.hasSuffix("Rode também os testes."))
+        #expect(again.gaps.first?.answer == "public/")
+        #expect(try await harness.task(task.id).status == .promptReady)
+        #expect(harness.provider.requests.isEmpty)
+    }
+
+    @Test("Ficam as 10 últimas versões; a que saiu do histórico não dá para restaurar")
+    func keepsTheLastTen() async throws {
+        let harness = try FlowHarness()
+        let task = taskWithPrompt()
+        try await harness.store(task)
+        for index in 2...13 { try await edit(harness, task.id, adding: "Linha \(index).") }
+
+        let list = await versions(harness, task.id)
+        #expect(list.map(\.version) == Array((4...13).reversed()))
+        #expect(list.count == PromptVersion.kept)
+        let gone = failureMessage(await harness.service.handle(.restorePrompt(task: task.id, version: 1)))
+        #expect(gone == "A versão 1 não está mais guardada: ficam as 10 últimas.")
+
+        // Mudar só o andamento não cria versão.
+        var started = try await harness.task(task.id)
+        started.status = .inProgress
+        #expect(isOK(await harness.service.handle(.updateTask(started))))
+        #expect(await versions(harness, task.id) == list)
+
+        // A tarefa de outra pessoa não entra na conta, e tarefa que não existe não tem versões.
+        let other = taskWithPrompt()
+        try await harness.store(other)
+        #expect(await versions(harness, other.id).map(\.version) == [1])
+        #expect(await versions(harness, UUID()).isEmpty)
+    }
+
+    @Test("Restaurar a versão atual, com o prompt sendo gerado ou com a tarefa concluída é recusado")
+    func restoreRefusals() async throws {
+        let harness = try FlowHarness()
+        let task = taskWithPrompt()
+        try await harness.store(task)
+        try await edit(harness, task.id, adding: "Rode também os testes.")
+        #expect(failureMessage(await harness.service.handle(.restorePrompt(task: task.id, version: 2))) == "A versão 2 já é a atual.")
+        #expect(failureMessage(await harness.service.handle(.restorePrompt(task: UUID(), version: 1)))?.contains("não tem prompt") == true)
+
+        var generating = try await harness.task(task.id)
+        generating.status = .generatingPrompt
+        try await harness.store(generating)
+        #expect(failureMessage(await harness.service.handle(.restorePrompt(task: task.id, version: 1)))?.contains("gerado") == true)
+
+        var done = generating
+        done.status = .done
+        try await harness.store(done)
+        #expect(failureMessage(await harness.service.handle(.restorePrompt(task: task.id, version: 1)))?.contains("concluída") == true)
+        #expect(try await harness.task(task.id).prompt?.version == 2)
+    }
+
+    @Test("O prompt que o Galileo escreve entra no histórico com a data")
+    func generatedPromptIsKept() async throws {
+        let fresh = validPrompt.replacingOccurrences(of: marker, with: "public/banners/home.png")
+        let harness = try FlowHarness([.json(galileoReply(markdown: fresh, context: []))])
+        let task = taskWithPrompt(answered: "public/banners")
+        try await harness.store(task)
+        try await harness.startGalileoOnly()
+
+        #expect(isOK(await harness.service.handle(.regeneratePrompt(task: task.id))))
+        try await eventually { try await harness.task(task.id).status == .promptReady }
+        let list = await versions(harness, task.id)
+        #expect(list == [PromptVersion(version: 2, savedAt: testDate), PromptVersion(version: 1, savedAt: nil)])
+
+        // O texto de antes de gerar de novo volta, com a lacuna respondida como estava.
+        #expect(isOK(await harness.service.handle(.restorePrompt(task: task.id, version: 1))))
+        let restored = try #require(try await harness.task(task.id).prompt)
+        #expect(restored.version == 3)
+        #expect(restored.markdown == task.prompt?.markdown)
+        #expect(restored.gaps.first?.answer == "public/banners")
+        await harness.service.stop()
     }
 }

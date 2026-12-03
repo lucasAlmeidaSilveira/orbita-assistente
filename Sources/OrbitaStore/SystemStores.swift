@@ -97,29 +97,88 @@ public struct TaskStore: Sendable {
         }
     }
 
-    public func upsert(_ task: TaskItem) async throws {
+    /// Grava a tarefa. Se o prompt dela é uma versão que o histórico ainda não tem, a versão
+    /// entra no histórico na mesma transação, e a mais antiga sai quando passam de 10.
+    /// - Parameter date: quando o prompt mudou. Quem muda o prompt passa; sem ela a versão fica sem data.
+    public func upsert(_ task: TaskItem, at date: Date? = nil) async throws {
         let json = try OrbitaJSON.encodeString(task)
+        let prompt = try task.prompt.map { (version: $0.version, json: try OrbitaJSON.encodeString($0)) }
         try await queue.write { db in
+            try Self.writeRow(task, json: json, in: db)
+            guard let prompt else { return }
+            // A mesma versão com o mesmo texto não é regravada (mudar o modo plano não é versão nova).
             try db.execute(
                 sql: """
-                    INSERT INTO tasks (id, status, needsCode, project, createdAt, json) VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        status = excluded.status, needsCode = excluded.needsCode,
-                        project = excluded.project, json = excluded.json
+                    INSERT INTO prompt_versions (task, version, savedAt, json) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(task, version) DO UPDATE SET savedAt = excluded.savedAt, json = excluded.json
+                    WHERE json_extract(prompt_versions.json, '$.markdown') <> json_extract(excluded.json, '$.markdown')
                     """,
-                arguments: [
-                    task.id.uuidString, task.status.rawValue, task.needsCode,
-                    task.project?.uuidString, task.createdAt.timeIntervalSince1970, json,
-                ]
+                arguments: [task.id.uuidString, prompt.version, date?.timeIntervalSince1970, prompt.json]
+            )
+            guard db.changesCount > 0 else { return }
+            try db.execute(
+                sql: """
+                    DELETE FROM prompt_versions WHERE task = ? AND version NOT IN (
+                        SELECT version FROM prompt_versions WHERE task = ? ORDER BY version DESC LIMIT ?
+                    )
+                    """,
+                arguments: [task.id.uuidString, task.id.uuidString, PromptVersion.kept]
             )
         }
+    }
+
+    /// Só a linha da tarefa, sem o histórico do prompt: é o que existia até a migração v7,
+    /// e é como o teste da v8 grava num banco antigo.
+    func upsertRow(_ task: TaskItem) async throws {
+        let json = try OrbitaJSON.encodeString(task)
+        try await queue.write { db in try Self.writeRow(task, json: json, in: db) }
+    }
+
+    private static func writeRow(_ task: TaskItem, json: String, in db: Database) throws {
+        try db.execute(
+            sql: """
+                INSERT INTO tasks (id, status, needsCode, project, createdAt, json) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status = excluded.status, needsCode = excluded.needsCode,
+                    project = excluded.project, json = excluded.json
+                """,
+            arguments: [
+                task.id.uuidString, task.status.rawValue, task.needsCode,
+                task.project?.uuidString, task.createdAt.timeIntervalSince1970, json,
+            ]
+        )
     }
 
     @discardableResult
     public func delete(_ id: TaskItem.ID) async throws -> Bool {
         try await queue.write { db in
             try db.execute(sql: "DELETE FROM tasks WHERE id = ?", arguments: [id.uuidString])
-            return db.changesCount > 0
+            let deleted = db.changesCount > 0
+            try db.execute(sql: "DELETE FROM prompt_versions WHERE task = ?", arguments: [id.uuidString])
+            return deleted
+        }
+    }
+
+    /// As versões guardadas do prompt de uma tarefa, da mais nova para a mais antiga.
+    public func promptVersions(of task: TaskItem.ID) async throws -> [PromptVersion] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT version, savedAt FROM prompt_versions WHERE task = ? ORDER BY version DESC",
+                arguments: [task.uuidString]
+            ).map { row in
+                let savedAt: Double? = row["savedAt"]
+                return PromptVersion(version: row["version"], savedAt: savedAt.map(Date.init(timeIntervalSince1970:)))
+            }
+        }
+    }
+
+    /// O prompt como estava numa versão guardada, ou `nil` se ela já saiu do histórico.
+    public func prompt(of task: TaskItem.ID, version: Int) async throws -> CodePrompt? {
+        try await queue.read { db in
+            try Row.fetchOne(
+                db, sql: "SELECT json FROM prompt_versions WHERE task = ? AND version = ?",
+                arguments: [task.uuidString, version]
+            )?.decoded(CodePrompt.self)
         }
     }
 

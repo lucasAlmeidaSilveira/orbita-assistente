@@ -28,6 +28,8 @@ final class TasksModel {
     private(set) var confirmation: String?
     /// Pedido em andamento por tarefa (gerar de novo, abrir), para não repetir o clique.
     private(set) var busy: Set<TaskItem.ID> = []
+    /// As versões guardadas do prompt das tarefas que a tela já abriu, da mais nova para a mais antiga.
+    private(set) var promptVersions: [TaskItem.ID: [PromptVersion]] = [:]
 
     @ObservationIgnored private let client: any RuntimeClient
     @ObservationIgnored private let hub: UpdateHub?
@@ -87,6 +89,7 @@ final class TasksModel {
             }
         case .taskRemoved(let id):
             tasks.removeAll { $0.id == id }
+            promptVersions[id] = nil
             if selection == id { selection = nil }
         case .projectsChanged(let list):
             projects = list
@@ -156,6 +159,32 @@ final class TasksModel {
     /// Lacunas ainda sem resposta.
     func openGaps(of task: TaskItem) -> Int {
         task.prompt?.gaps.filter { $0.answer == nil }.count ?? 0
+    }
+
+    /// Lê do Helper as versões guardadas do prompt. É uma consulta ao banco: não chama o modelo.
+    func loadVersions(of task: TaskItem) async {
+        guard task.prompt != nil else { return }
+        if case .promptVersions(let list)? = try? await client.send(.promptVersions(task: task.id)) {
+            promptVersions[task.id] = list
+        }
+    }
+
+    /// As versões a que dá para voltar: as guardadas, menos a atual.
+    func olderVersions(of task: TaskItem) -> [PromptVersion] {
+        guard let current = task.prompt?.version else { return [] }
+        return (promptVersions[task.id] ?? []).filter { $0.version != current }
+    }
+
+    /// Volta ao texto de uma versão guardada, como versão nova.
+    func restore(_ task: TaskItem, version: Int) async {
+        guard !busy.contains(task.id) else { return }
+        busy.insert(task.id)
+        defer { busy.remove(task.id) }
+        // O que está no editor é gravado antes, como versão: restaurar não joga fora o que você escreveu.
+        guard await commitDraft(task) else { return }
+        if await send(.restorePrompt(task: task.id, version: version)) {
+            confirmation = "Prompt de volta ao texto da v\(version)"
+        }
     }
 
     /// Grava o texto editado (a versão sobe no runtime).

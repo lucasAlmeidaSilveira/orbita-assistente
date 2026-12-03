@@ -529,6 +529,11 @@ struct Gap: Codable, Sendable, Identifiable, Hashable {
     var placeholder: String             // marcador no markdown: "⟨local da arte: aguardando você⟩"
     var answer: String?
 }
+/// Uma versão guardada do prompt de uma tarefa (fase 6). O texto fica no Helper.
+struct PromptVersion: Codable, Sendable, Identifiable, Hashable {
+    let version: Int
+    let savedAt: Date?                  // nil nas que já existiam antes de o histórico existir
+}
 enum ContextRef: Codable, Sendable, Hashable {
     case repository(path: String)
     case claudeMD(path: String)
@@ -557,6 +562,8 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
 - Quando um evento `task` publicado vai para um desses agentes (ativo e com provedor), a tarefa passa a `generatingPrompt`. Por trajetória agrupada, só quando a entrega sai: até lá ela fica como estava, e editável.
 - Prompt publicado: ele é anexado à tarefa (`CodePromptPayload.taskID`), `version` sobe 1 a partir da anterior, `startInPlanMode` continua o que estava (padrão `true`) e a tarefa vai a `promptReady`. Tarefa em `inProgress` ou `done` recebe o prompt sem mudar de estado.
 - Decisão sem prompt publicado (falhou, foi para "Aguardando você" ou o agente só observa) e Helper reiniciado no meio: a tarefa volta a `promptReady` se já tinha prompt, senão a `open`.
+
+**Histórico do prompt (fase 6).** A tabela `prompt_versions` (migração v8) guarda o `CodePrompt` inteiro de cada versão, com a hora em que foi gravada, e fica com as 10 últimas por tarefa (`PromptVersion.kept`); a mais antiga sai quando chega a 11ª, e tudo sai junto com a tarefa. A versão entra no histórico na mesma transação que grava a tarefa, seja qual for o caminho: prompt publicado por um agente, lacuna respondida, texto editado ou versão restaurada. Mudar só `startInPlanMode` ou o andamento não é versão nova. A migração leva para lá, sem data, o prompt que cada tarefa já tinha. Não é log: nenhuma decisão depende dela.
 
 **Validação do prompt.** O schema não diz tudo; o runtime confere o resto e a saída que falha vira decisão `failed`, sem conserto:
 
@@ -637,6 +644,8 @@ enum RuntimeRequest: Codable, Sendable {
     case answerGap(task: UUID, gap: UUID, answer: String)
     case regeneratePrompt(task: UUID)
     case openInClaudeCode(task: UUID)
+    case promptVersions(task: UUID)                  // as versões guardadas do prompt, da mais nova para a mais antiga
+    case restorePrompt(task: UUID, version: Int)     // volta ao texto de uma versão guardada, como versão nova; sem modelo
     // Projetos
     case projects
     case upsertProject(Project)
@@ -666,6 +675,7 @@ enum RuntimeResponse: Codable, Sendable {
     case decisionDetail(DecisionDetail)
     case ruleProposal(RuleProposal)
     case tasks([TaskItem])
+    case promptVersions([PromptVersion])
     case projects([Project])
     case privacy(PrivacySettings)
     case chats([ChatSummary])
@@ -786,11 +796,13 @@ struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; l
 
 **Log e correção.** `decisions` devolve só as decisões; `decisionLog` devolve cada uma com a mensagem de origem e a correção mais recente. A busca olha o resumo da decisão e o texto, o remetente e a conversa da mensagem. `onlyCorrected` conta só correções que contrariam o veredito: "Estava certo" grava uma `Correction` com `expected` igual ao veredito e serve de exemplo positivo. `correct` nunca altera a decisão: grava a `Correction`, aplica o efeito (cria a tarefa, apaga a tarefa ainda aberta ou abre um pedido em "Aguardando você") e, com `reprocessSimilar`, gera decisões novas para as parecidas de hoje.
 
-**Prompt da tarefa.** Os três pedidos respondem `.ok` (ou `.failure` com o motivo) e o resultado chega por `taskChanged`.
+**Prompt da tarefa.** `answerGap`, `regeneratePrompt`, `openInClaudeCode` e `restorePrompt` respondem `.ok` (ou `.failure` com o motivo) e o resultado chega por `taskChanged`.
 
 - `answerGap`: troca direta, sem chamar o modelo. O marcador da lacuna é substituído pela resposta em todo o texto, a resposta (em uma linha) fica em `Gap.answer` e `version` sobe. Recusado com resposta vazia, lacuna já respondida ou prompt sendo gerado.
 - `regeneratePrompt`: a tarefa vai a `generatingPrompt` e um evento `task` do usuário (`emitter: .user`, `replaces: [id da tarefa]`, mesma correlação) é entregue direto aos agentes ativos que escrevem prompt, sem passar pelo consumidor de tarefas. O agente recebe as respostas já dadas (`respostas_das_lacunas`); a decisão passa pelos mesmos portões e fica no log.
 - `openInClaudeCode`: exige projeto com repositório que existe. O Helper grava o prompt (`0600`) e um script `.command` (`0700`) em `~/Library/Application Support/Orbita/handoff/` e o abre no Terminal. O script entra na pasta, lê o prompt do arquivo, apaga os dois e roda `claude "$prompt"`, com `--permission-mode plan` se `startInPlanMode`. O texto do prompt nunca entra no script. A tarefa vai a `inProgress`. Arquivos com mais de um dia saem na próxima abertura.
+- `promptVersions`: só lê. Devolve o número e a data de cada versão guardada, a atual inclusive; tarefa sem prompt devolve a lista vazia.
+- `restorePrompt`: o prompt da versão pedida (texto, lacunas com as respostas que tinham e contexto, como estavam) vira o prompt da tarefa com `version` igual à atual mais 1; `startInPlanMode` e o andamento continuam os de agora. A versão que era a atual segue no histórico, então dá para voltar a ela. Não chama o modelo. Recusado para a versão atual, para uma versão que já saiu do histórico, com o prompt sendo gerado e com a tarefa concluída.
 - `updateTask`: a hora de conclusão é do runtime. Do prompt, a interface só muda o texto (`version` sobe quando ele muda) e `startInPlanMode`; lacunas e contexto continuam os do runtime, e uma tarefa sem prompt não ganha um. Durante `generatingPrompt`, editar o texto é recusado e o estado só sai de lá para `done`. Do andamento, a interface só conclui (`done`) e reabre (`open` numa tarefa `done`, que volta a `promptReady` se já tem prompt); `generatingPrompt`, `promptReady` e `inProgress` pedidos pela interface são ignorados.
 
 **Mensagens e retenção.** As mensagens do WhatsApp que passam no filtro ficam na tabela `messages`, separada de `events` (que é só de inserção): é a única parte do histórico que é apagada, pelo prazo de `PrivacySettings.retentionDays`, pelo teto de 20.000 mensagens e ao desconectar. A decisão continua no log depois disso, com `DecisionEntry.message == nil`. O texto é cortado em 4.000 caracteres.

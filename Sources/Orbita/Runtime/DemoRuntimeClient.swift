@@ -246,6 +246,25 @@ actor DemoRuntimeClient: RuntimeClient {
             send(.taskChanged(tasks[index]))
             return .ok
 
+        case .promptVersions(let taskID):
+            guard let current = tasks.first(where: { $0.id == taskID })?.prompt?.version else { return .promptVersions([]) }
+            // A demonstração não guarda os textos antigos: mostra as versões com datas de exemplo.
+            let oldest = max(1, current - PromptVersion.kept + 1)
+            return .promptVersions((oldest...current).reversed().map { version in
+                PromptVersion(version: version, savedAt: Date().addingTimeInterval(Double(version - current) * 5_400))
+            })
+
+        case .restorePrompt(let taskID, let version):
+            guard let index = tasks.firstIndex(where: { $0.id == taskID }), var prompt = tasks[index].prompt else {
+                return .failure(message: "Essa tarefa não tem prompt.")
+            }
+            guard version != prompt.version else { return .failure(message: "A versão \(version) já é a atual.") }
+            // Sem os textos antigos, restaurar aqui só cria a versão nova, com o texto de agora.
+            prompt.version += 1
+            tasks[index].prompt = prompt
+            send(.taskChanged(tasks[index]))
+            return .ok
+
         case .openInClaudeCode(let taskID):
             guard let index = tasks.firstIndex(where: { $0.id == taskID }), tasks[index].prompt != nil else {
                 return .failure(message: "Essa tarefa ainda não tem prompt.")

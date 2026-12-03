@@ -38,6 +38,10 @@ public enum RuntimeRequest: Codable, Sendable {
     case answerGap(task: UUID, gap: UUID, answer: String)
     case regeneratePrompt(task: UUID)
     case openInClaudeCode(task: UUID)
+    /// As versões guardadas do prompt da tarefa, da mais nova para a mais antiga.
+    case promptVersions(task: UUID)
+    /// Volta ao texto de uma versão guardada, como versão nova. Não chama o modelo.
+    case restorePrompt(task: UUID, version: Int)
     // Projetos
     case projects
     case upsertProject(Project)
@@ -77,6 +81,7 @@ public enum RuntimeResponse: Codable, Sendable {
     case decisionDetail(DecisionDetail)
     case ruleProposal(RuleProposal)
     case tasks([TaskItem])
+    case promptVersions([PromptVersion])
     case projects([Project])
     case privacy(PrivacySettings)
     case chats([ChatSummary])

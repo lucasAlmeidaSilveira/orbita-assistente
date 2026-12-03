@@ -105,7 +105,7 @@ extension RuntimeService {
         if case .agent(let agent) = event.emitter, !task.origin.agents.contains(agent) {
             task.origin.agents.append(agent)
         }
-        try await database.tasks.upsert(task)
+        try await database.tasks.upsert(task, at: now())
         broadcast(.taskChanged(task))
     }
 
@@ -158,6 +158,10 @@ extension RuntimeService {
             return try await regeneratePrompt(taskID)
         case .openInClaudeCode(let taskID):
             return try await openInClaudeCode(taskID)
+        case .promptVersions(let taskID):
+            return .promptVersions(try await database.tasks.promptVersions(of: taskID))
+        case .restorePrompt(let taskID, let version):
+            return try await restorePrompt(taskID, version: version)
         default:
             return .failure(message: "Pedido fora do prompt.")
         }
@@ -186,7 +190,32 @@ extension RuntimeService {
         prompt.gaps[index].answer = answer
         prompt.version += 1
         task.prompt = prompt
-        try await database.tasks.upsert(task)
+        try await database.tasks.upsert(task, at: now())
+        broadcast(.taskChanged(task))
+        return .ok
+    }
+
+    /// Volta ao texto de uma versão guardada: o prompt daquela versão (texto, lacunas e contexto,
+    /// como estavam) vira uma versão nova. A atual continua no histórico; nada é apagado, e o
+    /// modelo não é chamado.
+    private func restorePrompt(_ taskID: UUID, version: Int) async throws -> RuntimeResponse {
+        guard var task = try await database.tasks.get(taskID), let current = task.prompt else {
+            return .failure(message: "Essa tarefa não tem prompt.")
+        }
+        guard task.status != .generatingPrompt else {
+            return .failure(message: "O prompt está sendo gerado de novo. Restaure quando ele chegar.")
+        }
+        guard task.status != .done else {
+            return .failure(message: "Tarefa concluída não muda de prompt. Reabra a tarefa para restaurar.")
+        }
+        guard version != current.version else { return .failure(message: "A versão \(version) já é a atual.") }
+        guard var restored = try await database.tasks.prompt(of: taskID, version: version) else {
+            return .failure(message: "A versão \(version) não está mais guardada: ficam as \(PromptVersion.kept) últimas.")
+        }
+        restored.version = current.version + 1
+        restored.startInPlanMode = current.startInPlanMode
+        task.prompt = restored
+        try await database.tasks.upsert(task, at: now())
         broadcast(.taskChanged(task))
         return .ok
     }
@@ -289,7 +318,7 @@ extension RuntimeService {
             task.status = Self.status(requested: task.status, stored: stored)
         }
         task.completedAt = task.status == .done ? (task.completedAt ?? now()) : nil
-        try await database.tasks.upsert(task)
+        try await database.tasks.upsert(task, at: now())
         broadcast(.taskChanged(task))
         return .ok
     }

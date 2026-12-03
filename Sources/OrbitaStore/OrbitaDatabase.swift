@@ -243,6 +243,24 @@ public final class OrbitaDatabase: Sendable {
                 ) WITHOUT ROWID;
                 """)
         }
+        migrator.registerMigration("v8") { db in
+            try db.execute(sql: """
+                -- Histórico do prompt de cada tarefa (fase 6): as últimas versões, para voltar a uma.
+                -- Não é log: a versão mais antiga sai quando passa do limite, e tudo sai com a tarefa.
+                CREATE TABLE prompt_versions (
+                    task TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    savedAt REAL,
+                    json TEXT NOT NULL,
+                    PRIMARY KEY (task, version)
+                ) WITHOUT ROWID;
+
+                -- O prompt que cada tarefa já tinha entra sem data: não se sabe quando foi escrito.
+                INSERT INTO prompt_versions (task, version, savedAt, json)
+                    SELECT id, json_extract(json, '$.prompt.version'), NULL, json_extract(json, '$.prompt')
+                    FROM tasks WHERE json_extract(json, '$.prompt.version') IS NOT NULL;
+                """)
+        }
         return migrator
     }
 }

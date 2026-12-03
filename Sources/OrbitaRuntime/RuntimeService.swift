@@ -540,7 +540,7 @@ public actor RuntimeService {
         case .previewRules(let draft, let refresh):
             return try await preview(draft, refresh: refresh)
 
-        case .answerGap, .regeneratePrompt, .openInClaudeCode:
+        case .answerGap, .regeneratePrompt, .openInClaudeCode, .promptVersions, .restorePrompt:
             return try await respondToPrompt(request)
 
         case .lumeSend, .lumeUpdateDraft, .lumeCancel:

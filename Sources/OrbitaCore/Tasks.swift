@@ -73,6 +73,24 @@ public struct CodePrompt: Codable, Sendable, Hashable {
     }
 }
 
+/// Uma versão guardada do prompt de uma tarefa. Ficam as 10 últimas; o texto fica no Helper e
+/// só volta à tarefa com `restorePrompt`.
+public struct PromptVersion: Codable, Sendable, Identifiable, Hashable {
+    /// Quantas versões o histórico guarda por tarefa.
+    public static let kept = 10
+
+    public let version: Int
+    /// Quando foi gravada. `nil` nas que já existiam antes de o histórico existir.
+    public let savedAt: Date?
+
+    public var id: Int { version }
+
+    public init(version: Int, savedAt: Date?) {
+        self.version = version
+        self.savedAt = savedAt
+    }
+}
+
 public struct Gap: Codable, Sendable, Identifiable, Hashable {
     public let id: UUID
     public var question: String
