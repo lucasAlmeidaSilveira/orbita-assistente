@@ -34,6 +34,20 @@ Incorporar o Orbita que já existe (`../orbita`, o monitor de limites do Claude 
 - Limites de outros provedores (OpenAI, local).
 - Mudar o comportamento do repositório público `../orbita` (ver decisões em aberto).
 
+## Herdado da fase 6
+- A barra de menus já tem o item do Órbita (a estrela do Lume) com o painel em seções: Lume, Agentes e Aguardando você. A seção de limites e o anel entram nele. Até esta fase são dois itens na barra: a estrela e o anel do app antigo.
+- Peso com a janela fechada (decisão em aberto 6): na fase 6, com a carga de demonstração e sem o Helper de verdade, o app ficou em 0,0 % de CPU em repouso e 52 MB com a janela fechada (43 MB com ela aberta: fechar não devolve memória). Com o painel de comando aberto, 0,0 % também.
+- A permissão de fala do Helper não foi provada: falta ver se o macOS mostra o pedido para um LaunchAgent. Sem ela, "Transcrever áudios" não liga e a tela diz por quê. A alternativa (transcrever no app, só com ele aberto) espera a sua decisão, depois do item 17 do roteiro manual de `fase-6-plano.md`.
+- O que só roda no sistema de verdade ainda não rodou: transcrição e ditado com o reconhecedor do macOS, as notificações com Aprovar e Recusar, o VoiceOver, as telas com "Navegação por teclado" ligada e o Reduzir Movimento ligado. Está tudo no roteiro do teste manual de `fase-6-plano.md`.
+- Orçamento: a contagem do que ficou sem decisão enquanto um agente estava sem orçamento fica só em memória; reiniciar o Helper no meio zera a contagem (o agente continua parado).
+- Teclado: no Fluxo as setas não chegam à fonte (ligar o WhatsApp a um agente sem mouse é pelo ⌘K) e arrastar um cartão é só com o mouse; "Aguardando você" não tem parada de Tab sem a "Navegação por teclado" do macOS.
+- Correção do Kepler: a tarefa que volta por "Não era duplicata" não vai sozinha ao Galileo (o prompt se pede na tarefa), e pedido de mover ou mesclar só aceita "Estava certo" no log.
+- "Lume sugere" usa a hora da última mensagem da conversa, que pode ser sua: o cartão diz "falou com você esta semana" mesmo assim.
+- `● NOVO`: um agente lançado com o nome de outro que foi apagado depois de decidir só aparece como novo na sessão em que foi lançado.
+- Embutir o Node no app ficou sem fase marcada.
+- Teste no histórico de um agente que ainda não existe é pago pela conta do Lume, que começa em 10 chamadas por minuto: um teste de 20 mensagens espera a janela (cerca de um minuto a mais, sem falhar). Subir o padrão do Lume é decisão sua.
+- O resumo agendado junta as mensagens do período pela hora de envio. Mensagem enviada antes do tique e entregue depois (celular sem rede) pode ficar fora dos dois resumos. É suspeita da revisão, não foi vista acontecer; consertar pede a hora de chegada no banco (migração).
+
 ## Decisões em aberto (responder antes de implementar)
 1. **Identidade do app final.** Manter `dev.orbita.assistente` ou adotar `io.github.lucasalmeidasilveira.orbita`. Adotar o antigo herda o item de login e as preferências, mas quem instalou o app público receberia o assistente inteiro como atualização.
 2. **Destino do repositório público.** O `orbita` continua existindo como app leve à parte (e este só importa o código), ou é encerrado em favor deste.

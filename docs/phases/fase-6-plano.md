@@ -4,7 +4,7 @@ Plano para `docs/phases/fase-6.md`, mais a passada de economia de tokens que voc
 
 ## Situação (03/12/2026)
 
-Etapas 1 a 9 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, o grafo passou a ser usado pelo teclado, os áudios das conversas escutadas viram texto no Mac, o microfone dita nos campos, e a herança das fases 3 e 4 foi paga (selo NOVO, histórico do prompt, correção do Kepler, duplicata em dúvida, "Lume sugere"). A etapa 10 fecha a fase: documentos, revisão contra a spec e o roteiro do teste manual, que está no fim deste arquivo. **A transcrição e o ditado ainda não rodaram com o reconhecedor de verdade** (ver "O que não foi conferido na etapa 8").
+Etapas 1 a 9 feitas: a passada de economia de tokens está completa, o app passou a morar na barra de menus, tem o painel de comando, notifica pedidos e alertas urgentes, o grafo passou a ser usado pelo teclado, os áudios das conversas escutadas viram texto no Mac, o microfone dita nos campos, e a herança das fases 3 e 4 foi paga (selo NOVO, histórico do prompt, correção do Kepler, duplicata em dúvida, "Lume sugere"). A etapa 10 fechou a fase: documentos, revisão do app inteiro contra a spec das fases 1 a 6 (com as correções do que ela achou, abaixo) e o roteiro do teste manual, que está no fim deste arquivo e fica para o fim de todas as fases. **A transcrição e o ditado ainda não rodaram com o reconhecedor de verdade** (ver "O que não foi conferido na etapa 8").
 
 | Etapa | Estado |
 | --- | --- |
@@ -17,7 +17,32 @@ Etapas 1 a 9 feitas: a passada de economia de tokens está completa, o app passo
 | 7. Acessibilidade | Feita: 648 testes passam |
 | 8. Transcrição e microfone | Feita: 682 testes passam, mais 40 do bridge (eram 35). Falta a conferência com o reconhecedor de verdade |
 | 9. Herança | Feita: 717 testes passam |
-| 10. Fechar | Em andamento |
+| 10. Fechar | Feita: 737 testes passam, mais 41 do bridge |
+
+O que a etapa 10 entregou:
+
+A revisão (`spec-reviewer`, em três frentes: Helper e bridge, app, documentos e contratos) não achou item de escopo faltando, nem regressão das fases 1 a 5, nem método de envio no bridge, nem módulo dependendo do lado errado. Achou defeitos, que conferi no código antes de mexer. Corrigidos, cada um com teste:
+
+- **tarefa presa em "gerando prompt…"**: com o Galileo sem orçamento, o evento dele não vira decisão e a tarefa ficava esperando até o Helper reiniciar. Agora ela volta ao que era, "Gerar de novo" é recusado com o motivo ("Galileo gastou o orçamento de hoje…") e o app recebe o estado novo na hora em que a conta fecha, sem esperar o evento seguinte;
+- **áudio que esperou na fila**: antes de baixar, o Helper confere de novo se a conversa ainda é escutada e se a transcrição continua ligada. O bridge interrompe o download que passa de 50 s, antes de o Helper desistir do pedido, para não sobrar arquivo sem dono;
+- **prévia e teste no histórico** passaram a aplicar a condição da trajetória e a escolher a tarefa de código como o runtime: o que a prévia mostra é o que o agente faria;
+- **mensagem de origem nos exemplos e na regra proposta** só vai ao modelo para quem tem a permissão de ler mensagens e fora do "Nunca ler". Aviso do sistema ("ficaram sem decisão") só aceita "Estava certo" e não vira exemplo. A regra de quem organiza é sempre condição, e a proposta recusa, antes de gastar uma chamada, o que a correção recusaria;
+- **fila da fonte WhatsApp**: o que não coube é contado e vai ao log do sistema (só o número). A retenção é gravada mesmo com a transcrição ligada e parada;
+- **widget de métrica** grava `limit: null` quando não há limite, como no contrato;
+- **restaurar versão com texto no editor e o histórico cheio** apagava justamente a versão pedida (gravar o rascunho tirava a mais antiga das 10). O rascunho agora vai no mesmo pedido: o Helper lê a versão pedida, guarda o rascunho como versão e só então restaura;
+- **regra proposta na correção do log**: era pedida ao modelo de novo a cada pausa de 1 s na digitação do motivo, contra a D4. Agora é pedida quando você escolhe a correção (a opção, ou o projeto certo) e pelo botão "Propor regra com o motivo", que aparece quando o motivo mudou. Trocar o projeto certo tira da tela a regra proposta para o projeto anterior, e o menu "Projeto certo" não lista o lugar em que a tarefa já está;
+- **painel de comando**: comando para um agente que ainda terminava outro (pausar, aprovar) fechava o painel sem fazer nada. Agora o painel fica aberto e diz por quê. O rodapé mostrava a falha de ditado de qualquer campo do app; mostra só a do microfone dele;
+- **ditado**: a captura de tela sem `--demo` usava o microfone de verdade; não usa mais. O microfone desliga quando a janela fecha (o app continua aberto na barra) e no Enter da barra do Lume com o campo vazio;
+- **L no Fluxo** com o cartão selecionado fora da tela ("Mostrar em eclipse" desligado) ligava sem mostrar a lista; não faz mais nada;
+- **demonstração** (`--demo`): guarda o texto de cada versão do prompt e recusa restauração e correção com as mesmas mensagens do Helper, e "Não era duplicata" traz a tarefa de volta;
+- **valores soltos** no ícone da barra de menus, na posição do painel ⌥Espaço e em três prévias viraram tokens;
+- **documentos**: `CONTRACTS.md` descreve o schema plano que o Lume recebe de fato (gatilho e filtro num objeto só, texto vazio no lugar de `null`), `AGENTS.md` lista `permissions` e `outputs` no bloco do manifesto, e o contrato acompanha as correções acima.
+
+O que a revisão apontou e ficou como está, para você decidir (também em "Herdado da fase 6", em `fase-7.md`):
+
+- **teste no histórico de um rascunho e as 10 chamadas por minuto do Lume.** O teste de um agente que ainda não existe é pago pela conta do Lume, que começa em 10 chamadas por minuto. Um teste de 20 mensagens passa do limite e espera a janela: demora cerca de um minuto a mais, sem falhar. Subir o padrão do Lume resolve; não mexi porque o limite é seu;
+- **período do resumo agendado.** O tique junta as mensagens pela hora de envio (`sentAt`). Uma mensagem enviada antes do tique e entregue depois (celular sem rede) pode ficar fora dos dois resumos. É suspeita, não vi acontecer; consertar pede uma coluna com a hora de chegada (migração);
+- **teclado** continua com os limites que a etapa 7 já registrou (fonte do Fluxo, arrastar cartão, "Aguardando você" sem a navegação por teclado do macOS).
 
 O que a etapa 9 entregou, e onde ficou diferente do que estava escrito aqui:
 
@@ -500,8 +525,8 @@ Com o app empacotado (`Scripts/build-app.sh`, que encerra o app e o Helper deste
 **Herança**
 
 21. Lance um agente pelo Lançar: ele aparece com "● NOVO". Encerre o app (⌘Q) e abra de novo: o selo continua. Depois da primeira decisão dele, some.
-22. Em Tarefas, abra uma tarefa de código com prompt e edite o prompt duas vezes. Clique em "editável · v3": o menu lista "Restaurar v2 · hoje HH:MM" e "Restaurar v1 · …". Restaure a v1: o texto volta, a versão vira v4 e o consumo em Modelos não muda.
-23. No log, abra uma decisão em que o Kepler pôs uma tarefa num projeto: só há "Projeto errado" e "Estava certo". Escolha "Projeto errado", o projeto no menu "Projeto certo" e escreva o motivo: aparece "Lume propõe uma regra nova" (esta é a única chamada ao modelo). Aplique: em Tarefas a tarefa já está no projeto certo, e a regra aparece no manifesto do Kepler.
+22. Em Tarefas, abra uma tarefa de código com prompt e edite o prompt duas vezes. Clique em "editável · v3": o menu lista "Restaurar v2 · hoje HH:MM" e "Restaurar v1 · …". Restaure a v1: o texto volta, a versão vira v4 e o consumo em Modelos não muda. Depois escreva algo no editor e, sem sair do campo, restaure a v2: o que você escreveu fica guardado como v5 e o texto da v2 volta como v6.
+23. No log, abra uma decisão em que o Kepler pôs uma tarefa num projeto: só há "Projeto errado" e "Estava certo". Escolha "Projeto errado" e escreva o motivo; o menu "Projeto certo" não lista o projeto em que a tarefa está. Escolha o projeto: aparece "Lume propõe uma regra nova" (esta é a única chamada ao modelo: o consumo do Kepler em Modelos sobe uma chamada). Mude o motivo: nada é pedido, e aparece o botão "Propor regra com o motivo", que pede outra. Aplique: em Tarefas a tarefa já está no projeto certo, e a regra aparece no manifesto do Kepler.
 24. Mande dois pedidos iguais em seguida, para o Kepler descartar o segundo como duplicata: a tarefa some. No log, nessa decisão, "Não era duplicata" e aplicar: a tarefa volta, com o trecho da mensagem e quem pediu. Se o Kepler tiver marcado confiança baixa, a tarefa nem chega a sumir e a decisão traz "Possível duplicata, mantida por confiança baixa."
 25. Abra uma decisão do Galileo: só "Estava certo", com a linha que manda ao "Gerar de novo" da tarefa.
 26. "Lume sugere" aparece na configuração de um agente que não escuta alguém que está num projeto e falou com você nos últimos 7 dias. Com dois agentes no WhatsApp isso acontece sozinho (a pessoa entrou no projeto pela configuração de um e o outro não a escuta); com um só, quem você desliga descansa 7 dias, então veja pela demonstração: `Scripts/run.sh -- --demo --screen=config:proxima`. "Agora não" tira o cartão, e ele continua fora ao reabrir a tela. "Escutar …" liga o toggle da pessoa e o rodapé pede para salvar.

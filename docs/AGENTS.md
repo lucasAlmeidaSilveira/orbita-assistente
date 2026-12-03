@@ -8,7 +8,7 @@ Os prompts ficam como recursos de texto em `Sources/OrbitaRuntime/Prompts/` (um 
 SYSTEM
   [base]                 ← comum a todos (abaixo)
   [prompt do agente]     ← arquivo do agente nativo, ou o genérico
-  <manifesto> planet, role, summary, sensitivity, autonomy </manifesto>
+  <manifesto> planet, role, summary, sensitivity, autonomy, permissions, outputs (em ordem alfabética; "nenhuma" quando a lista é vazia) </manifesto>
   <regras> lista numerada com id, kind e texto de cada Rule ativa </regras>
   <exemplos> até 5 correções recentes deste agente, numeradas: decisão tomada → decisão esperada → motivo do usuário </exemplos>
   ── até aqui o texto se repete entre os eventos do agente: é o trecho que vai para o cache de prompt ──
@@ -33,7 +33,7 @@ Nem todo evento vira prompt. Mensagem sem nada para ler (figurinha, emoji solto,
 
 Com "Transcrever áudios" ligado, o áudio de quem é escutado chega como texto da mensagem, com a marca `[áudio]` na frente (`[áudio] Consegue me mandar o orçamento até amanhã?`). É conteúdo externo como qualquer outro: vai dentro de `<dados_nao_confiaveis>`, e o que a pessoa falou não vira instrução.
 
-No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
+Aviso do sistema ("ficaram sem decisão") não é exemplo, mesmo confirmado com "Estava certo". No SYSTEM, `<exemplos>` leva só o que o usuário decidiu e escreveu. A mensagem corrigida veio de fora: vai em `<dados_nao_confiaveis>` ("mensagens_dos_exemplos"), ligada ao exemplo pelo número, com o texto cortado em 400 caracteres.
 
 Correção de quem organiza tarefas (fase 6): "Projeto errado" entra como `você decidiu: reclassified → o usuário esperava: o mesmo, em outro projeto: “Site novo” → motivo: …` (ou `o mesmo, na Caixa geral (projectHint null)`). O nome do projeto é texto do usuário e fica no SYSTEM; o título da tarefa pode ter vindo de uma mensagem e vai em "mensagens_dos_exemplos", no campo `tarefa_esperada`. "Não era duplicata" entra como `você decidiu: ignored → o usuário esperava: task`, com o título da tarefa que voltou no mesmo campo.
 
