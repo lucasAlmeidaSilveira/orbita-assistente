@@ -700,6 +700,11 @@ enum RuntimeRequest: Codable, Sendable {
     case planUsageDisconnect            // cancela a leitura agendada e esquece a última
     case planUsageRefresh(maxAge: TimeInterval)   // lê se a última passou de maxAge s ou falhou; a agendada seguinte conta dela
     case setPlanUsagePreferences(PlanUsagePreferences)   // intervalo fora da lista volta ao padrão; reagenda
+    // Acesso pelo Claude Code (fase 8)
+    case setAnthropicAccess(AnthropicAccess)   // grava e vale na próxima chamada; trocar para claudeCode lê o estado dentro do pedido; responde .providers
+    case refreshClaudeCode              // acha o claude e lê versão e login de novo; responde .providers
+    case confirmClaudeCodeAuth          // "Usar assim mesmo": aceita o método de login de agora, que não é o do plano; responde .providers
+    case claudeCodeLogin                // abre o Terminal com `claude auth login`; responde .ok
 }
 
 enum RuntimeResponse: Codable, Sendable {
@@ -755,6 +760,7 @@ enum RuntimeUpdate: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     case alertRaised(AlertNotice)            // fase 6: um agente publicou um alerta
     case planUsage(PlanUsageState)           // fase 7: uma leitura terminou, ou a fonte foi ligada, desligada ou ajustada
+    case providers([ProviderStatus])         // fase 8: uma chamada pelo Claude Code falhou por acesso (login, plano, modelo) ou voltou a dar certo
 }
 
 struct AlertNotice: Codable, Sendable, Hashable, Identifiable {
@@ -816,7 +822,14 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
     enum Role: String, Codable, Sendable { case user, lume } }
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
-struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; let isAvailable: Bool; let hasKey: Bool }   // isAvailable: há adaptador nesta versão
+struct ProviderStatus: Codable, Sendable, Hashable {
+    let provider: ProviderID
+    let isAvailable: Bool               // há adaptador nesta versão
+    let hasKey: Bool                    // há chave no Keychain, usada ou não: trocar para o Claude Code não a apaga
+    let access: AnthropicAccess?        // fase 8: por onde as chamadas saem; só a Anthropic escolhe, e os outros (nil) vão pela chave
+    let claudeCode: ClaudeCodeStatus?   // fase 8: só na Anthropic; nil enquanto o Helper não leu o estado
+    var isReady: Bool                   // calculado: com a chave, hasKey; com o Claude Code, claudeCode.isReady; false sem adaptador
+}
 
 // Limites do plano do Claude Code (fase 7). Nenhum destes tipos leva o token.
 struct PlanLimit: Codable, Sendable, Hashable, Identifiable {
@@ -845,6 +858,19 @@ struct PlanUsageState: Codable, Sendable, Hashable {
     var isRefreshing: Bool
     var nextReadAt: Date?               // a próxima leitura agendada; nil desconectado
 }
+
+// Acesso pelo Claude Code (fase 8). Nenhum destes tipos leva credencial, e-mail ou organização.
+enum AnthropicAccess: String, Codable, Sendable { case apiKey, claudeCode }   // padrão apiKey
+struct ClaudeCodeStatus: Codable, Sendable, Hashable {
+    var state: State                    // notInstalled | signedOut | loginExpired | otherCredential | connected
+    var version: String?                // como `claude --version` diz: "2.1.336"
+    var authMethod: String?             // do `auth status`: "claude.ai" é o plano; "api_key", "api_key_helper", "oauth_token", "third_party" pedem confirmação
+    var plan: String?                   // subscriptionType: "max", "pro"
+    var loginExpiresAt: Date?
+    var isOtherCredentialAccepted: Bool // em otherCredential: o "Usar assim mesmo" já foi dado para este método
+    var lastError: String?              // o erro de acesso da última chamada (plano esgotado, modelo fora do plano), em uma frase; nil depois de uma que deu certo
+    var isReady: Bool                   // calculado: connected, ou otherCredential aceito
+}
 ```
 
 **Limites do Claude Code (fase 7).** O Helper lê os limites do plano com o login que o Claude Code salvou no Mac: o item `Claude Code-credentials` do Keychain, só pelo `/usr/bin/security find-generic-password` (a ferramenta com que o Claude Code grava o item), com `~/.claude/.credentials.json` de reserva. O `security` tem 30 s: passado o prazo, ele é encerrado e a leitura falha com `credentialsUnreadable`, em vez de ficar presa. Do JSON saem o token, a validade e o plano; o token fica em memória só durante o pedido e nunca vai para disco, log ou XPC. Nada grava no Keychain do Claude Code nem renova o token. O pedido é um `GET https://api.anthropic.com/api/oauth/usage` (não documentado) com `Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20` e `User-Agent: Orbita/<versão> (macOS)`, até 20 s do começo ao fim e sem seguir redirecionamento (a resposta 3xx vira `server`, e o token não vai a outro endereço); token vencido não gera pedido. A resposta aceita a lista `limits` e a forma antiga (`five_hour`, `seven_day`…), pula o item que não entende e mostra o tipo desconhecido pelo nome cru. 401 vira `sessionExpired`, 403 `unauthorized`, 429 `rateLimited` com o `Retry-After`, outro código `server`, falha de rede `network` e corpo ilegível `invalidResponse`. Desconectada, a fonte não agenda nem lê nada. Conectada, lê ao subir o Helper, ao conectar e a cada `refreshSeconds`. Depois da primeira falha, a espera continua o intervalo; a partir da segunda falha seguida, dobra a cada uma (com 2 min: 2, 4, 8 e 15 min), até 15 minutos (ou o intervalo, se maior), nunca abaixo do `Retry-After`. `planUsageRefresh` lê dentro do próprio pedido, e o app espera a resposta por 60 s (os 30 s do login e os 20 s da rede, com folga); conectar responde na hora, e a primeira leitura chega pelo aviso. Com erro, `usage` continua a última leitura boa. Ficam em `settings` a conexão (`planUsage.connected`), as preferências (`planUsage.preferences`), a marca da migração (`planUsage.migrated`) e o último valor de cada limite com a janela dele (`planUsage.lastSamples`), para reiniciar não repetir nem perder um cruzamento de limiar. A leitura mostrada, com o plano e as horas, fica só em memória.
@@ -853,7 +879,22 @@ struct PlanUsageState: Codable, Sendable, Hashable {
 
 **Planeta novo (fase 6).** `SystemSnapshot.fresh` traz quem leva o `● NOVO`: agente não nativo que ainda não tem nenhuma decisão no log, de qualquer tipo. Sai do log a cada snapshot (uma busca pelo índice por agente ainda sem decisão; quem já decidiu não é consultado de novo), então vale depois de fechar e reabrir o app e depois de o Helper reiniciar. O teste no histórico do Lançar não grava decisão e não tira o selo. O app soma a isso o que foi lançado na sessão e tira o selo ao receber o primeiro `decisionAppended` do agente. Um nome reaproveitado de um agente apagado que já tinha decidido só fica novo na sessão do lançamento: as decisões do antigo continuam no log, com o mesmo id.
 
-**Chaves de API.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave.
+**Chaves e acesso.** Só o Helper toca no Keychain (serviço `dev.orbita.assistente`, conta `provider.<id>`). A tela Modelos manda a chave com `setProviderKey` e depois só sabe, por `providerStatus`, se ela existe. Não há pedido que devolva a chave. As chamadas da Anthropic saem pela chave ou pelo Claude Code (fase 8), uma escolha só para o app, gravada em `settings` (`anthropic.access`; sem ela, `apiKey`). O runtime entrega a todo mundo o mesmo provedor `.anthropic`, que a cada chamada vai por um dos dois: nenhum outro código sabe qual respondeu, e os manifestos não mudam. `setAnthropicAccess` grava e vale na próxima chamada; a que está em andamento termina no acesso em que começou, a chave salva fica e a falha guardada dos agentes da Anthropic é limpa. Os modelos oferecidos ao Lume, o aviso do menu de modelo e a limpeza da falha perguntam `isReady`, não `hasKey`.
+
+**Acesso pelo Claude Code (fase 8).** O Helper roda o `claude` instalado no Mac, um processo por chamada de modelo, e quem fala com a Anthropic é o próprio Claude Code, com o login dele. O Órbita nunca lê, copia, guarda ou repassa a credencial do Claude Code: o item do Keychain e o `.credentials.json` só são lidos pelo leitor dos limites (fase 7), nunca para chamar modelo.
+
+- **Achar o `claude`.** O caminho gravado em `settings` (`claudeCode.path`), conferido antes de cada uso; sem ele, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` e `~/.claude/local`, nessa ordem; por último, `$SHELL -lc 'command -v claude'`, com 5 s. O caminho achado é gravado. O executável roda sempre pelo caminho, nunca por um shell.
+- **Estado.** `claude --version` e `claude auth status --json`, com 10 s cada e o mesmo ambiente e a mesma pasta das chamadas. Ficam só em memória: instalado, versão, método (`authMethod`), plano (`subscriptionType`) e validade do login (`loginExpiresAt`); e-mail e organização não são guardados nem vão ao app. O Helper lê o estado ao subir (só com `claudeCode` escolhido), ao trocar para ele, em `refreshClaudeCode` (o app pede ao abrir Modelos com o Claude Code escolhido e em "Verificar de novo") e depois de uma chamada que falhou por login. Não há leitura periódica. Esses dois pedidos leem dentro do próprio pedido, e o app espera a resposta por `ClaudeCodeTimeouts.read` mais 10 s.
+- **Outro método de login.** Com `authMethod` diferente de `claude.ai`, o estado é `otherCredential`: as chamadas seriam cobradas nessa credencial, não no plano. O acesso só fica pronto depois de `confirmClaudeCodeAuth`, que grava o método aceito em `settings` (`claudeCode.acceptedAuthMethod`); outro método pede de novo. Antes disso, nenhuma chamada sai, e o erro é `claudeCodeOtherCredential`.
+- **A chamada.** Argumentos fixos: `-p`, `--output-format json`, `--json-schema <schema>`, `--model <ModelRef.model>`, `--effort` com o esforço do pedido (quando ele tem um), `--system-prompt-file <arquivo>`, `--tools ""`, `--strict-mcp-config`, `--disallowedTools "mcp__*"`, `--disable-slash-commands`, `--safe-mode`, `--no-session-persistence`, `--permission-mode dontAsk` e `--max-turns 1`. Nunca `--bare`, `--mcp-config` nem as que pulam permissão. O pedido (`user`) vai só pela entrada padrão, que fecha em seguida; nenhum texto vindo de mensagem entra nos argumentos. O SYSTEM inteiro (`fullSystem`) vai num arquivo `<uuid>.md` `0600` em `~/Library/Application Support/Orbita/claude-code/` (`0700`), apagado quando o processo termina, dê certo ou não; essa pasta é também a de trabalho, sem `CLAUDE.md` nem `.claude/`. Sobras com mais de um dia saem quando o Helper sobe.
+- **Ambiente**, montado do zero: `HOME`, `USER` (sem ele o `claude` não acha o próprio login), `PATH` mínimo, `LANG`, `TMPDIR`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_AUTOUPDATER=1` e `CLAUDE_CODE_MAX_OUTPUT_TOKENS` com o `maxTokens` do pedido. Nunca `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_PROFILE` nem `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY`, mesmo que o Helper os tenha.
+- **Resultado.** Vem do JSON da saída padrão (até 10 MB), não do código de saída. `structured_output` passa pelo `OrbitaJSON.decode`, sem conserto; sem ele, é erro. Os tokens de `usage` vão para `Completion` (e, numa resposta que terminou em erro, para o orçamento); `total_cost_usd` não entra em nada. A saída de erro é lida e descartada, nunca vai ao log.
+- **Erros.** Vale o `api_error` do resultado; sem ele, o código HTTP e o texto. `no_credential` vira `claudeCodeSignedOut`; `token_revoked`, `stored_login_refused`, 401 e "OAuth session expired" viram `claudeCodeLoginExpired`; `usage_limit_reached` vira `planExhausted` com a hora de `api_error_params.rate_limit_info.resetsAt`, e um 429 sem ele, `planExhausted` sem hora; `model_requires_usage_credits` e o 404 do modelo viram `modelNotInPlan`; `claude_code_version_too_old` vira `claudeCodeOutdated`; `max_output_tokens` vira `truncated`; `safety_monitor_blocked` vira `refused`; as falhas de conexão viram `network` e o 5xx vira `http`, os únicos transitórios; o executável que não existe ou não roda vira `claudeCodeMissing`; passar do prazo vira `claudeCodeTimeout`; outro código vira `http`, e uma saída que não é o JSON do resultado, `invalidOutput`. O adaptador não repete a chamada: o Claude Code já repete sozinho os erros da API.
+- **Fila e prazos.** No máximo 2 processos `claude` ao mesmo tempo no Helper, por ordem de chegada; quem é cancelado enquanto espera sai sem rodar. A prévia e o teste no histórico passam por essa fila. Cada chamada tem 120 s, e a do Lume, 180 s (`ClaudeCodeTimeouts`). Cancelar a chamada ou passar do prazo manda SIGTERM pelo PID e, 3 s depois, SIGKILL; nunca pelo nome. Quando o Helper para, encerra pelo PID os que ainda rodam.
+- **Plano esgotado.** Depois de um `planExhausted`, nenhuma chamada pelo Claude Code sai antes da hora de volta (15 minutos, se o Claude Code não disse a hora): agentes, Lume, prévia e teste recebem o mesmo erro sem subir processo. No agente, o primeiro evento vira falha com o texto ("Limite do plano do Claude Code até 15:00") e deixa o agente `failing`; os seguintes são contados sem gravar decisão. Na hora da volta, o log ganha "N eventos ficaram sem decisão enquanto o plano do Claude Code estava esgotado." e o agente sai de `failing`. Trocar para a chave libera as chamadas na hora.
+- **Busca de nomes.** Pelo Claude Code não há busca na web: `searchWeb` responde `unavailable`, e o Lume usa a lista de partida e avisa (seção 8).
+- **Entrar.** `claudeCodeLogin` grava em `claude-code/` um `.command` de texto fixo, `exec '<caminho do claude>' auth login`, e o abre no Terminal. O login acontece no Claude Code; o Órbita só lê o estado depois.
+- **Aviso.** O Helper manda `RuntimeUpdate.providers` quando o estado muda sem a tela pedir: uma chamada falhou por acesso (login, que também faz ler o estado de novo; plano esgotado; modelo fora do plano) ou deu certo depois de um erro de acesso.
 
 **Prévia por botão.** `previewRules` com `refresh: false` nunca chama o modelo: devolve em `items` o que o cache em memória já tem para aquele rascunho e o que o código decide sozinho (seção 4), e em `pending` quantas mensagens ficaram sem prévia. É o que a tela pede ao abrir e depois de cada mudança no rascunho. Com `refresh: true` (o botão "Atualizar prévia") o Helper chama o modelo para as que faltam, da conta do agente; com o orçamento do dia esgotado, responde `failure` com o motivo. A chave do cache é (prompt, modelo, mensagem, dia): mudar só o filtro aproveita o que já foi decidido, e mudar uma regra deixa todas as mensagens sem prévia até o botão. Falha do modelo não fica no cache. O teste no histórico (`testOnHistory`) sempre chama o modelo para o que falta. Prévia e teste seguem o caminho do runtime: a condição da trajetória por onde o evento chegaria ao agente vale (a pronta é conferida em código, e o item sai `ignored` sem chamada; a de texto vai no prompt), e para quem escreve prompt a tarefa de código é a que o runtime escolheria (seção 5); sem ela o item sai decidido em código, como no runtime.
 
@@ -905,6 +946,7 @@ Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimi
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
 | `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
 | `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
+| `AnthropicAccess` | `"apiKey"`, `"claudeCode"`. Em `settings`, o nome sem aspas na chave `anthropic.access` (sem ela, `apiKey`); ao lado ficam `claudeCode.path` (o caminho do executável) e `claudeCode.acceptedAuthMethod` (o método de login aceito em Modelos, como `api_key`) |
 | `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) e a última leitura de cada limite em `planUsage.lastSamples` (`{"plan.session":{"resetsAt":"2026-12-04T15:00:00.000Z","value":42}}`). Na primeira subida desta versão o Helper traz do Orbita antigo (domínio `io.github.lucasalmeidasilveira.orbita`: `isConnected`, `refreshIntervalSeconds`, `menuBarMetric`, `showsPercentInMenuBar`) o que ainda não estiver gravado aqui, com o valor desconhecido trocado pelo padrão, e grava `planUsage.migrated` (`"1"`): o domínio dele não é lido de novo nem alterado |
 
 Datas em ISO 8601 com fuso. Chaves ordenadas.
@@ -927,7 +969,7 @@ A lista de partida de `AGENTS.md` seção 3 fica em código (`PlanetNames.starte
 1. a busca, cujo resultado é lido bloco a bloco (páginas, trechos citados e texto); turno pausado (`pause_turn`) é retomado até 3 vezes; erro da busca chega dentro de uma resposta 200;
 2. a escolha, com saída estruturada, sobre os resultados postos em `<dados_nao_confiaveis>`.
 
-Um candidato só vale se a fonte for uma das páginas que a busca devolveu, de um domínio aceito, com nome de 2 a 24 caracteres, fora dos nomes em uso e sem repetir. Devolve até 5. Sem rede, sem busca no provedor ou com a busca falhando, o resultado é "indisponível" e o Lume usa só a lista de partida e avisa.
+Um candidato só vale se a fonte for uma das páginas que a busca devolveu, de um domínio aceito, com nome de 2 a 24 caracteres, fora dos nomes em uso e sem repetir. Devolve até 5. Sem rede, sem busca no provedor ou com a busca falhando, o resultado é "indisponível" e o Lume usa só a lista de partida e avisa. Com o acesso pelo Claude Code (fase 8, seção 7) não há busca: o resultado é sempre "indisponível", sem chamar o modelo, e a escolha dos candidatos nem roda.
 
 ## 9. JSON-RPC com os sidecars
 

@@ -85,6 +85,17 @@ public enum RuntimeRequest: Codable, Sendable {
     case planUsageRefresh(maxAge: TimeInterval)
     /// Grava as preferências (intervalo fora da lista volta ao padrão) e reagenda a leitura.
     case setPlanUsagePreferences(PlanUsagePreferences)
+    // Acesso pelo Claude Code (fase 8)
+    /// Por onde as chamadas da Anthropic saem. Grava e vale na próxima chamada; a chave salva fica.
+    /// Trocar para o Claude Code lê o estado dele dentro do pedido. Responde `.providers`.
+    case setAnthropicAccess(AnthropicAccess)
+    /// Acha o `claude` e lê a versão e o login de novo. Responde `.providers`.
+    case refreshClaudeCode
+    /// "Usar assim mesmo": aceita o método de login de agora, que não é o do plano. Responde `.providers`.
+    case confirmClaudeCodeAuth
+    /// Abre o Terminal com `claude auth login`. Responde `.ok`: o login acontece no Claude Code, e o
+    /// estado se lê depois, com `refreshClaudeCode`.
+    case claudeCodeLogin
 }
 
 public enum RuntimeResponse: Codable, Sendable {
@@ -128,6 +139,9 @@ public enum RuntimeUpdate: Codable, Sendable {
     /// A fonte Claude Code mudou: uma leitura terminou, ela foi ligada ou desligada, ou as
     /// preferências mudaram (fase 7). Nunca leva o token.
     case planUsage(PlanUsageState)
+    /// O estado dos provedores mudou sem a tela pedir (fase 8): uma chamada pelo Claude Code falhou
+    /// por acesso (login, plano, modelo) ou voltou a dar certo.
+    case providers([ProviderStatus])
 }
 
 /// Um alerta publicado: já passou pelas permissões e pela autonomia (ou foi aprovado em
@@ -541,18 +555,41 @@ public struct ManifestIssue: Codable, Sendable, Hashable {
     }
 }
 
-/// O que a tela Modelos sabe de um provedor: se há adaptador e se há chave. Nunca a chave.
+/// O que a tela Modelos sabe de um provedor: se há adaptador, se há chave, por onde as chamadas
+/// saem e se esse caminho está pronto. Nunca a chave.
 public struct ProviderStatus: Codable, Sendable, Hashable, Identifiable {
     public let provider: ProviderID
     /// Há adaptador para este provedor nesta versão do app.
     public let isAvailable: Bool
+    /// Há chave no Keychain, usada ou não: trocar para o Claude Code não a apaga.
     public let hasKey: Bool
+    /// Por onde as chamadas saem. Só a Anthropic escolhe (fase 8); nos outros é `nil`, e elas vão
+    /// pela chave.
+    public let access: AnthropicAccess?
+    /// O estado do Claude Code, só na Anthropic; `nil` enquanto o Helper não o leu.
+    public let claudeCode: ClaudeCodeStatus?
 
     public var id: ProviderID { provider }
 
-    public init(provider: ProviderID, isAvailable: Bool, hasKey: Bool) {
+    public init(
+        provider: ProviderID, isAvailable: Bool, hasKey: Bool,
+        access: AnthropicAccess? = nil, claudeCode: ClaudeCodeStatus? = nil
+    ) {
         self.provider = provider
         self.isAvailable = isAvailable
         self.hasKey = hasKey
+        self.access = access
+        self.claudeCode = claudeCode
+    }
+
+    /// O acesso escolhido pode chamar o modelo agora: com a chave, há chave; com o Claude Code, ele
+    /// está instalado e logado no plano (ou noutro método já aceito). É o que os modelos oferecidos
+    /// ao Lume, o aviso do menu de modelo e a limpeza da falha dos agentes perguntam.
+    public var isReady: Bool {
+        guard isAvailable else { return false }
+        switch access ?? .apiKey {
+        case .apiKey: return hasKey
+        case .claudeCode: return claudeCode?.isReady ?? false
+        }
     }
 }

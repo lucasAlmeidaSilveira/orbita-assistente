@@ -124,7 +124,10 @@ actor DemoRuntimeClient: RuntimeClient {
 
         case .providerStatus:
             return .providers(ProviderID.allCases.map {
-                ProviderStatus(provider: $0, isAvailable: $0 == .anthropic, hasKey: keys.contains($0))
+                ProviderStatus(
+                    provider: $0, isAvailable: $0 == .anthropic, hasKey: keys.contains($0),
+                    access: $0 == .anthropic ? .standard : nil
+                )
             })
 
         case .setProviderKey(let provider, let key):
@@ -565,6 +568,10 @@ actor DemoRuntimeClient: RuntimeClient {
             plan.preferences = preferences.normalized()
             broadcastPlan()
             return .planUsage(plan)
+
+        case .setAnthropicAccess, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin:
+            // Os estados do Claude Code entram na demonstração com a tela Modelos (fase 8, etapa 7).
+            return .failure(message: "O acesso pelo Claude Code ainda não está disponível nesta versão.")
         }
     }
 

@@ -2,11 +2,11 @@
 
 ## Situação (04/12/2026)
 
-Planejada. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. Nenhuma etapa de código começou.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. A etapa 1 está feita.
 
 | Etapa | Estado |
 | --- | --- |
-| 1. Domínio, erros e contrato | A fazer |
+| 1. Domínio, erros e contrato | Feita (04/12/2026) |
 | 2. A chamada e o resultado | A fazer |
 | 3. O processo | A fazer |
 | 4. Plano esgotado | A fazer |
@@ -87,7 +87,7 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
 ## Decisões onde a spec é omissa (sigo assim se você não disser o contrário)
 
 1. **Tipos e lugares.**
-   - `OrbitaCore`: `AnthropicAccess` (`apiKey`, `claudeCode`), `ClaudeCodeStatus` e os campos novos de `ProviderStatus`.
+   - `OrbitaCore`: `AnthropicAccess` (`apiKey`, `claudeCode`), `ClaudeCodeStatus`, os prazos (`ClaudeCodeTimeouts`) e os campos novos de `ProviderStatus`. O `ClaudeCodeStatus` vai dentro do `ProviderStatus` da Anthropic (etapa 1): a tela Modelos tem uma fonte só para o acesso, o "pronto" e o estado do Claude Code.
    - `OrbitaProviders`: o `ClaudeCodeProvider` e, ao lado dele, a montagem da chamada (argumentos e ambiente num lugar só), a leitura do resultado, o processo, a fila de 2, o localizador e a leitura do estado. E o roteador `AnthropicAccessProvider`, que escolhe entre o `AnthropicProvider` e o `ClaudeCodeProvider` a cada chamada.
    - `OrbitaRuntime`: a escolha em `settings`, os pedidos, o plano esgotado nos agentes e a montagem no Helper.
 2. **Esforço.** `CompletionRequest.effort` vira `--effort low|medium|high`, como o `output_config.effort` da API: decisão em `low`, Lume em `medium`, ou o que você escolheu em Modelos. Sem isso, toda chamada sairia no esforço padrão do Claude Code.
@@ -104,9 +104,11 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
    | o executável não existe ou não roda | `claudeCodeMissing` | "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos." |
    | `no_credential` | `claudeCodeSignedOut` | "O Claude Code está sem login. Entre em Modelos › Entrar no Claude Code." |
    | `token_revoked`, `stored_login_refused`, 401 ou "OAuth session expired" | `claudeCodeLoginExpired` | "O login do Claude Code venceu. Entre de novo em Modelos." |
-   | `usage_limit_reached` | `planExhausted(resetsAt:)` | "Limite do plano do Claude Code até 15:00" (ou "até amanhã às 09:00", "até 11/12 às 09:00"; sem hora, "Limite do plano do Claude Code atingido") |
+   | `usage_limit_reached` | `planExhausted(resetsAt:)` | "Limite do plano do Claude Code até 15:00" (ou "até amanhã às 09:00", "até terça às 09:00", "até 11/12 às 09:00", como o `DayLabel`; sem hora, "Limite do plano do Claude Code atingido") |
+   | 429 sem `usage_limit_reached` | `planExhausted(resetsAt: nil)` | o de cima, sem hora: bloqueia 15 minutos em vez de insistir. Assim, transitórios ficam só a rede e o 5xx, como a spec pede |
    | `model_requires_usage_credits`, ou 404 com "issue with the selected model" | `modelNotInPlan(model)` | "O Fable 5.2 não está no seu plano do Claude Code. Troque o modelo em Modelos." |
    | `claude_code_version_too_old` | `claudeCodeOutdated` | "Atualize o Claude Code (claude update) e tente de novo." |
+   | outro método de login ainda não aceito (decisão 7; o roteador recusa antes de subir o processo) | `claudeCodeOtherCredential` | "O Claude Code está entrando por outra credencial, não pelo plano. Confirme em Modelos para usar assim mesmo." |
    | `max_output_tokens` | `truncated` (já existe) | o de hoje |
    | `safety_monitor_blocked` | `refused` (já existe) | o de hoje |
    | `connection_failed`, `request_timeout`, `stream_idle_timeout`, `no_response`, `network_edge_blocked` | `network` (já existe; transitório) | o de hoje |
@@ -124,7 +126,7 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
    - Em "Verificar de novo" e depois de um erro de login.
 
    A spec manda ler sempre que o Helper sobe. Com a chave escolhida, seriam dois processos de ~150 MB a cada login, para nada.
-7. **Outro método de login.** Com `authMethod` diferente de `claude.ai`, Modelos mostra "Entrando com chave de API: as chamadas seriam cobradas nela, não no plano" e o botão "Usar assim mesmo". O botão manda um pedido novo, `confirmClaudeCodeAuth`, que grava o método aceito em `settings`. Se o método mudar de novo, o acesso só fica pronto depois de outro clique.
+7. **Outro método de login.** Com `authMethod` diferente de `claude.ai`, Modelos mostra "Entrando com chave de API: as chamadas seriam cobradas nela, não no plano" e o botão "Usar assim mesmo". O botão manda um pedido novo, `confirmClaudeCodeAuth`, que grava o método aceito em `settings`. Se o método mudar de novo, o acesso só fica pronto depois de outro clique. Até lá nenhuma chamada sai, com o erro `claudeCodeOtherCredential`.
 8. **`settings`.** Ficam `anthropic.access` (`apiKey` por padrão), `claudeCode.path` e `claudeCode.acceptedAuthMethod`. O estado lido fica só em memória.
 9. **O processo.**
    - O executável é o caminho gravado, conferido antes de cada chamada. Nunca passa por um shell.
@@ -154,11 +156,12 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
 | Onde | Mudança |
 | --- | --- |
 | Seção 2, custo de uma chamada | Pelo Claude Code, o schema vai em `--json-schema`, o esforço em `--effort` e o teto em `CLAUDE_CODE_MAX_OUTPUT_TOKENS` (com as novas tentativas dele). O cache é o do Claude Code (1 h), e o custo em dólar é só referência |
-| Seção 7, pedidos | `setAnthropicAccess(AnthropicAccess)`, que responde `.providers`; `refreshClaudeCode` e `confirmClaudeCodeAuth`, que respondem `.claudeCode(ClaudeCodeStatus)`; `claudeCodeLogin`, que responde `.ok` |
-| Seção 7, avisos | `claudeCode(ClaudeCodeStatus)` quando o estado muda depois de um erro de login |
-| Seção 7, tipos | `AnthropicAccess`; `ClaudeCodeStatus` (instalado, versão, logado, método, plano, vencimento do login, último erro e se espera confirmação; nunca e-mail nem organização); `ProviderStatus.access` e `isReady` |
+| Seção 7, pedidos | `setAnthropicAccess(AnthropicAccess)`, `refreshClaudeCode` e `confirmClaudeCodeAuth`, que respondem `.providers`; `claudeCodeLogin`, que responde `.ok`. Na etapa 1, o plano previa uma resposta `.claudeCode(ClaudeCodeStatus)`; com o estado dentro do `ProviderStatus`, ela não é preciso |
+| Seção 7, avisos | `providers([ProviderStatus])` quando o estado muda sem a tela pedir: uma chamada falhou por acesso ou deu certo depois de um erro de acesso |
+| Seção 7, tipos | `AnthropicAccess`; `ClaudeCodeStatus` (estado, versão, método, plano, vencimento do login, se outro método foi aceito e último erro; instalado, logado e pronto saem do estado; nunca e-mail nem organização); `ProviderStatus.access`, `claudeCode` e `isReady` (calculado) |
 | Seção 7, texto | "Chaves de API" vira "Chaves e acesso": o processo do `claude`, os argumentos, o ambiente, a pasta, a fila, os prazos, o plano esgotado e as chaves em `settings` |
-| Formas JSON | `AnthropicAccess` como string; `ClaudeCodeStatus` |
+| Formas JSON | `AnthropicAccess` como string, e as chaves de `settings`. O `ClaudeCodeStatus` só vai pelo XPC, na codificação sintetizada, e não precisa de forma fixa |
+| Seção 8 | Pelo Claude Code a busca de nomes é sempre "indisponível", sem chamar o modelo |
 
 `ARCHITECTURE.md`: o adaptador, na seção dos provedores. `DESIGN.md`: Modelos com o seletor do acesso. `AGENTS.md`: a busca de nomes no modo Claude Code.
 
@@ -167,7 +170,7 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
 ### 1. Domínio, erros e contrato
 - Os tipos da decisão 1 em `OrbitaCore`, os casos novos de `ProviderError` com os textos da decisão 5, os pedidos e o aviso novos, e a seção 7 de `CONTRACTS.md`.
 - Testes:
-  - ida e volta em JSON dos tipos novos, e o `ProviderStatus` de antes ainda decodifica;
+  - ida e volta em JSON dos tipos novos e dos pedidos e do aviso. O teste do `ProviderStatus` antigo saiu: o app registra o Helper de novo a cada montagem, e os dois são sempre da mesma versão, como diz a seção 7;
   - os textos, e quais erros são transitórios (só rede e 5xx);
   - a hora do plano esgotado: hoje, amanhã, outro dia e sem hora;
   - o `ClaudeCodeStatus` em JSON nunca tem e-mail nem organização.

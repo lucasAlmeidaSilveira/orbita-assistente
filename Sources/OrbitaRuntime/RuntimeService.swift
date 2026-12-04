@@ -533,7 +533,8 @@ public actor RuntimeService {
                 ProviderStatus(
                     provider: provider,
                     isAvailable: providers[provider] != nil,
-                    hasKey: keyring.hasKey(for: provider)
+                    hasKey: keyring.hasKey(for: provider),
+                    access: provider == .anthropic ? .standard : nil
                 )
             })
 
@@ -582,6 +583,10 @@ public actor RuntimeService {
 
         case .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
             return try await respondToPlanUsage(request)
+
+        case .setAnthropicAccess, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin:
+            // Pedidos da fase 8 que ainda não têm o adaptador por trás (etapa 6).
+            return .failure(message: "O acesso pelo Claude Code ainda não está disponível nesta versão.")
         }
     }
 

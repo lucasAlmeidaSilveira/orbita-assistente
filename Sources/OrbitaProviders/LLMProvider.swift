@@ -200,14 +200,45 @@ public enum ProviderError: Error, Sendable, Equatable {
     case truncated
     /// A resposta não segue o schema pedido. Nunca é "consertada".
     case invalidOutput(String)
+    // Acesso pelo Claude Code (fase 8)
+    /// O `claude` não foi achado, ou o caminho gravado sumiu.
+    case claudeCodeMissing
+    /// O Claude Code está instalado e sem login.
+    case claudeCodeSignedOut
+    /// O login do Claude Code venceu ou foi revogado.
+    case claudeCodeLoginExpired
+    /// O Claude Code entra por outra credencial, não pelo plano, e isso ainda não foi aceito em Modelos.
+    case claudeCodeOtherCredential
+    /// O limite do plano acabou. `resetsAt`: quando volta, se o Claude Code disse.
+    case planExhausted(resetsAt: Date?)
+    /// O modelo (id no provedor) não está no plano.
+    case modelNotInPlan(String)
+    /// A versão instalada do Claude Code é velha demais para a API.
+    case claudeCodeOutdated
+    /// O `claude` passou do prazo e foi encerrado.
+    case claudeCodeTimeout(seconds: Int)
 
-    /// Erros que valem nova tentativa: rede, 408, 409, 429 e 5xx.
+    /// Erros que valem nova tentativa: rede, 408, 409, 429 e 5xx. Nenhum erro de acesso do Claude
+    /// Code é transitório: sem login, plano esgotado ou modelo fora do plano não melhoram sozinhos.
     public var isTransient: Bool {
         switch self {
         case .network: true
         case .http(let status, _, _): status == 408 || status == 409 || status == 429 || status >= 500
-        case .missingKey, .unavailable, .refused, .truncated, .invalidOutput: false
+        case .missingKey, .unavailable, .refused, .truncated, .invalidOutput,
+             .claudeCodeMissing, .claudeCodeSignedOut, .claudeCodeLoginExpired, .claudeCodeOtherCredential,
+             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout:
+            false
         }
+    }
+
+    /// "Limite do plano do Claude Code até 15:00", "… até amanhã às 09:00", "… até sexta às 09:00",
+    /// "… até 11/12 às 09:00"; sem a hora de volta, "… atingido".
+    public static func planExhaustedText(resetsAt: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let prefix = "Limite do plano do Claude Code"
+        guard let resetsAt else { return "\(prefix) atingido" }
+        let time = DayLabel.time(resetsAt, calendar: calendar)
+        guard !calendar.isDate(resetsAt, inSameDayAs: now) else { return "\(prefix) até \(time)" }
+        return "\(prefix) até \(DayLabel.text(for: resetsAt, relativeTo: now, calendar: calendar)) às \(time)"
     }
 }
 
@@ -228,6 +259,22 @@ extension ProviderError: LocalizedError {
             "A resposta do modelo foi cortada pelo limite de tokens."
         case .invalidOutput(let detail):
             "A saída do modelo não segue o formato pedido: \(detail)"
+        case .claudeCodeMissing:
+            "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos."
+        case .claudeCodeSignedOut:
+            "O Claude Code está sem login. Entre em Modelos › Entrar no Claude Code."
+        case .claudeCodeLoginExpired:
+            "O login do Claude Code venceu. Entre de novo em Modelos."
+        case .claudeCodeOtherCredential:
+            "O Claude Code está entrando por outra credencial, não pelo plano. Confirme em Modelos para usar assim mesmo."
+        case .planExhausted(let resetsAt):
+            Self.planExhaustedText(resetsAt: resetsAt)
+        case .modelNotInPlan(let model):
+            "O \(ModelCatalog.label(of: model) ?? model) não está no seu plano do Claude Code. Troque o modelo em Modelos."
+        case .claudeCodeOutdated:
+            "Atualize o Claude Code (claude update) e tente de novo."
+        case .claudeCodeTimeout(let seconds):
+            "O Claude Code não respondeu em \(seconds) s."
         }
     }
 }

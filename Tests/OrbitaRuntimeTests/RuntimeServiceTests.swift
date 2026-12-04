@@ -464,8 +464,11 @@ struct RuntimeServiceTests {
             return
         }
         #expect(before.map(\.provider) == ProviderID.allCases)
-        #expect(before.first { $0.provider == .anthropic } == ProviderStatus(provider: .anthropic, isAvailable: true, hasKey: false))
+        #expect(before.first { $0.provider == .anthropic } == ProviderStatus(provider: .anthropic, isAvailable: true, hasKey: false, access: .apiKey))
+        #expect(before.first { $0.provider == .anthropic }?.isReady == false)
         #expect(before.first { $0.provider == .local }?.isAvailable == false)
+        // Só a Anthropic escolhe o acesso; os outros vão pela chave.
+        #expect(before.filter { $0.provider != .anthropic }.allSatisfy { $0.access == nil })
 
         #expect(isOK(await harness.service.handle(.setProviderKey(.anthropic, key: "sk-ant-abc"))))
         #expect(try harness.secrets.secret(for: "provider.anthropic") == "sk-ant-abc")
@@ -474,6 +477,7 @@ struct RuntimeServiceTests {
             return
         }
         #expect(after.first { $0.provider == .anthropic }?.hasKey == true)
+        #expect(after.first { $0.provider == .anthropic }?.isReady == true)
         // O estado codificado não carrega a chave.
         #expect(!(try OrbitaJSON.encodeString(RuntimeResponse.providers(after))).contains("sk-ant-abc"))
 
@@ -496,6 +500,10 @@ struct RuntimeServiceTests {
         #expect(tasks == [task])
         #expect(failureMessage(await harness.service.handle(.whatsappConnect)) != nil)
         #expect(failureMessage(await harness.service.handle(.launch(makeManifest("draugr"), trajectories: []))) != nil)
+        // O acesso pelo Claude Code chega com o adaptador (fase 8, etapa 6).
+        for request: RuntimeRequest in [.setAnthropicAccess(.claudeCode), .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin] {
+            #expect(failureMessage(await harness.service.handle(request)) == "O acesso pelo Claude Code ainda não está disponível nesta versão.")
+        }
         await harness.service.stop()
     }
 }

@@ -381,6 +381,11 @@ public enum ModelCatalog {
         entries.first { $0.model.model == model }?.price
     }
 
+    /// O nome do modelo para o texto ("Fable 5.2") pelo id no provedor. `nil` fora do catálogo.
+    public static func label(of model: String) -> String? {
+        entries.first { $0.model.model == model }?.label
+    }
+
     /// O modelo do Lume: o mais capaz.
     public static let lume = ModelRef(provider: .anthropic, model: "claude-fable-5-2")
     /// A busca de nomes de planetas (pesquisa na web e escolha dos candidatos): tarefa simples,
