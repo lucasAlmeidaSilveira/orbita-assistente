@@ -61,7 +61,7 @@ public struct AnthropicProvider: LLMProvider {
             do {
                 output = try OrbitaJSON.decode(Output.self, from: text)
             } catch {
-                throw ProviderError.invalidOutput(Self.describe(error))
+                throw ProviderError.invalidOutput(ProviderError.decodingDetail(error))
             }
         } catch {
             // A resposta chegou e foi cobrada, mesmo sem servir: quem mede o orçamento fica sabendo.
@@ -341,18 +341,6 @@ public struct AnthropicProvider: LLMProvider {
         )
     }
 
-    private static func describe(_ error: any Error) -> String {
-        switch error {
-        case DecodingError.keyNotFound(let key, _):
-            return "falta o campo “\(key.stringValue)”"
-        case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context),
-             DecodingError.dataCorrupted(let context):
-            let path = context.codingPath.map(\.stringValue).joined(separator: ".")
-            return path.isEmpty ? context.debugDescription : "\(path): \(context.debugDescription)"
-        default:
-            return error.localizedDescription
-        }
-    }
 }
 
 // MARK: Formato da API

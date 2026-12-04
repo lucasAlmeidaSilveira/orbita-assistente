@@ -2,12 +2,12 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. A etapa 1 está feita.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 e 2 estão feitas.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Domínio, erros e contrato | Feita (04/12/2026) |
-| 2. A chamada e o resultado | A fazer |
+| 2. A chamada e o resultado | Feita (04/12/2026) |
 | 3. O processo | A fazer |
 | 4. Plano esgotado | A fazer |
 | 5. Achar o `claude` e ler o estado | A fazer |
@@ -116,6 +116,7 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
    | passou do prazo | `claudeCodeTimeout(seconds)` | "O Claude Code não respondeu em 120 s." |
    | resposta sem `structured_output`, ou que não decodifica | `invalidOutput` (já existe) | o de hoje, sem conserto |
    | saída que não é o JSON do resultado | `invalidOutput` | "a resposta do Claude Code veio fora do formato esperado" |
+   | erro sem código e de um tipo desconhecido (um `api_error` novo, `error_max_turns`) | `claudeCodeFailed(texto)` (etapa 2) | "O Claude Code falhou: " e a primeira linha da mensagem dele, com até 200 caracteres |
 
    - O `stderr` é lido e descartado. Nunca vai ao log, porque pode repetir o pedido.
    - O consumo de uma resposta que terminou em erro entra no orçamento, como no `AnthropicProvider`.
@@ -177,6 +178,7 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
 
 ### 2. A chamada e o resultado (sem processo)
 - A montagem dos argumentos e do ambiente, e a leitura do resultado, com as fixtures da etapa 0.
+- As quatro respostas reais da etapa 0 entram inteiras nos testes. Os erros que não dá para provocar (plano esgotado, login revogado, modelo fora do plano…) são montados sobre a resposta real de "sem login", trocando só o tipo, o código, o texto e o consumo.
 - Testes:
   - critério de aceite: os argumentos têm sempre `--tools ""`, `--no-session-persistence` e `--safe-mode`, além das outras flags fixas, e nunca `--bare`, `--mcp-config` nem as de pular permissão;
   - critério de aceite: o texto do pedido e o do SYSTEM nunca estão nos argumentos;

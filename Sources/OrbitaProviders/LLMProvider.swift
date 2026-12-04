@@ -217,6 +217,8 @@ public enum ProviderError: Error, Sendable, Equatable {
     case claudeCodeOutdated
     /// O `claude` passou do prazo e foi encerrado.
     case claudeCodeTimeout(seconds: Int)
+    /// O Claude Code terminou com um erro sem código HTTP e de um tipo que o Órbita não conhece.
+    case claudeCodeFailed(String)
 
     /// Erros que valem nova tentativa: rede, 408, 409, 429 e 5xx. Nenhum erro de acesso do Claude
     /// Code é transitório: sem login, plano esgotado ou modelo fora do plano não melhoram sozinhos.
@@ -226,8 +228,23 @@ public enum ProviderError: Error, Sendable, Equatable {
         case .http(let status, _, _): status == 408 || status == 409 || status == 429 || status >= 500
         case .missingKey, .unavailable, .refused, .truncated, .invalidOutput,
              .claudeCodeMissing, .claudeCodeSignedOut, .claudeCodeLoginExpired, .claudeCodeOtherCredential,
-             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout:
+             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout, .claudeCodeFailed:
             false
+        }
+    }
+
+    /// O motivo de uma saída que não decodifica, em poucas palavras ("falta o campo “ok”"). O mesmo
+    /// para todo provedor: a saída fora do schema vira `invalidOutput`, nunca é consertada.
+    static func decodingDetail(_ error: any Error) -> String {
+        switch error {
+        case DecodingError.keyNotFound(let key, _):
+            return "falta o campo “\(key.stringValue)”"
+        case DecodingError.typeMismatch(_, let context), DecodingError.valueNotFound(_, let context),
+             DecodingError.dataCorrupted(let context):
+            let path = context.codingPath.map(\.stringValue).joined(separator: ".")
+            return path.isEmpty ? context.debugDescription : "\(path): \(context.debugDescription)"
+        default:
+            return error.localizedDescription
         }
     }
 
@@ -275,6 +292,8 @@ extension ProviderError: LocalizedError {
             "Atualize o Claude Code (claude update) e tente de novo."
         case .claudeCodeTimeout(let seconds):
             "O Claude Code não respondeu em \(seconds) s."
+        case .claudeCodeFailed(let detail):
+            "O Claude Code falhou: \(detail)"
         }
     }
 }

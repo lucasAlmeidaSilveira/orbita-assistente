@@ -9,7 +9,7 @@ struct ClaudeCodeErrorTests {
     private static let accessErrors: [ProviderError] = [
         .claudeCodeMissing, .claudeCodeSignedOut, .claudeCodeLoginExpired, .claudeCodeOtherCredential,
         .planExhausted(resetsAt: nil), .planExhausted(resetsAt: Date()), .modelNotInPlan("claude-fable-5-2"),
-        .claudeCodeOutdated, .claudeCodeTimeout(seconds: 120),
+        .claudeCodeOutdated, .claudeCodeTimeout(seconds: 120), .claudeCodeFailed("API Error: empty response"),
     ]
 
     @Test("Cada erro do Claude Code tem texto, e nenhum é transitório")
@@ -28,6 +28,8 @@ struct ClaudeCodeErrorTests {
         #expect(ProviderError.claudeCodeOutdated.errorDescription
             == "Atualize o Claude Code (claude update) e tente de novo.")
         #expect(ProviderError.claudeCodeTimeout(seconds: 180).errorDescription == "O Claude Code não respondeu em 180 s.")
+        #expect(ProviderError.claudeCodeFailed("API Error: empty response").errorDescription
+            == "O Claude Code falhou: API Error: empty response")
         // O erro é o texto que vai para o `failing` do agente e para o inspetor.
         #expect(ProviderError.claudeCodeSignedOut.localizedDescription == ProviderError.claudeCodeSignedOut.errorDescription)
     }
