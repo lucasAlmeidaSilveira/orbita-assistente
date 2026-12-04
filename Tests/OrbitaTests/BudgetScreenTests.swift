@@ -32,8 +32,11 @@ struct BudgetScreenTests {
         await system.setEffort(proxima, .high)
         #expect(client.sentManifests.count == 1)
 
+        // A demonstração, como o Helper, já incrementou a versão: vale o manifesto da vez, só sem o esforço.
+        var reset = try #require(system.agents.first { $0.id == proxima })
         await system.setEffort(proxima, nil)
-        #expect(client.sentManifests.last == before)
+        reset.model.effort = nil
+        #expect(client.sentManifests.last == reset)
         #expect(system.agents.first { $0.id == proxima }?.effectiveEffort == before.defaultEffort)
     }
 

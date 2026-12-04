@@ -479,8 +479,23 @@ public actor RuntimeService {
             let issues = validator.validate(manifest, existing: agents, mode: .update)
             guard issues.isEmpty else { return .invalid(issues) }
             if let problem = manifest.budget.problem { return .failure(message: problem) }
-            try await save(manifest)
+            // As ligações acompanham o que o agente recebe e produz (fase 9), conferidas antes de
+            // gravar qualquer coisa: recusada a lista, nada muda.
+            var linked = trajectories
+            if let current = agents.first(where: { $0.id == manifest.id }) {
+                let rules = TrajectoryRules(agents: agents.map { $0.id == manifest.id ? manifest : $0 })
+                linked = rules.reconcile(trajectories, changing: current)
+                if linked != trajectories, let reason = rules.refusal(for: linked, current: trajectories) {
+                    return .failure(message: reason)
+                }
+            }
+            try await save(manifest, trajectories: linked)
             return .ok
+
+        case .originalInstructions(var manifest):
+            // O prompt nativo segue o que está gravado, como em `save`: o pedido não decide quem é nativo.
+            manifest.isNative = agents.first { $0.id == manifest.id }?.isNative ?? false
+            return .instructions(assembler.originalInstructions(for: manifest))
 
         case .deleteAgent(let id):
             guard agents.contains(where: { $0.id == id }) else {
@@ -600,7 +615,9 @@ public actor RuntimeService {
     }
 
     /// Grava uma alteração de manifesto: preserva a criação, incrementa a versão e aplica ao agente.
-    func save(_ incoming: AgentManifest) async throws {
+    /// Com `next`, troca as trajetórias antes de avisar o app, para a tela não ver o manifesto novo
+    /// com ligações que ele já não aceita.
+    func save(_ incoming: AgentManifest, trajectories next: [Trajectory]? = nil) async throws {
         var manifest = incoming
         let date = now()
         let current = agents.first { $0.id == manifest.id }
@@ -618,7 +635,12 @@ public actor RuntimeService {
         }
         lastFailure[manifest.id] = nil
         await apply(manifest)
-        await refreshListeners()
+        if let next, next != trajectories {
+            // Também refaz os ouvintes do WhatsApp.
+            try await setTrajectories(next)
+        } else {
+            await refreshListeners()
+        }
         await broadcastSnapshot()
     }
 

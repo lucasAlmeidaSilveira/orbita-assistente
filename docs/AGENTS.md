@@ -1,13 +1,13 @@
 # Agentes: prompts e saídas
 
-Os prompts ficam como recursos de texto em `Sources/OrbitaRuntime/Prompts/` (um `.md` por agente nativo) e são montados pelo `PromptAssembler`. O prompt nativo só vale para agente com `isNative` (os da carga inicial); os criados pelo usuário ou pelo Lume usam o prompt genérico + regras do manifesto, mesmo com o id de um nativo. A saída de todos segue o formato da seção 4 de `CONTRACTS.md`.
+Os prompts ficam como recursos de texto em `Sources/OrbitaRuntime/Prompts/` (um `.md` por agente nativo) e são montados pelo `PromptAssembler`. O prompt nativo só vale para agente com `isNative` (os da carga inicial); os criados pelo usuário ou pelo Lume usam o prompt genérico + regras do manifesto, mesmo com o id de um nativo. Desde a fase 9, o usuário pode reescrever o prompt de qualquer agente na tela do planeta (`instructions` no manifesto): o texto dele vale no lugar do nativo ou do genérico, e "Restaurar original" volta a eles. A saída de todos segue o formato da seção 4 de `CONTRACTS.md`.
 
 ## 1. Montagem do prompt
 
 ```
 SYSTEM
   [base]                 ← comum a todos (abaixo)
-  [prompt do agente]     ← arquivo do agente nativo, ou o genérico
+  [prompt do agente]     ← as instruções do manifesto; sem elas, o arquivo do agente nativo (com o nome atual em {planet}), ou o genérico
   <manifesto> planet, role, summary, sensitivity, autonomy, permissions, outputs (em ordem alfabética; "nenhuma" quando a lista é vazia) </manifesto>
   <regras> lista numerada com id, kind e texto de cada Rule ativa </regras>
   <exemplos> até 5 correções recentes deste agente, numeradas: decisão tomada → decisão esperada → motivo do usuário </exemplos>
@@ -123,6 +123,8 @@ Quando o turno só conversa ou só pede uma ferramenta, devolva draft null. Os c
 ### Proxima — Escuta WhatsApp (órbita Comunicação)
 
 Gatilho: `event(message)` da fonte `whatsapp`. Saídas: `task`. Modelo padrão: Anthropic, `claude-haiku-5-5`: ele roda a cada mensagem escutada (até a fase 6 era o Sonnet; a revisão 6 da carga inicial troca no banco se o modelo ainda for o instalado, e o esforço escolhido em Modelos fica).
+
+O arquivo começa com `Você é o {planet}.`, e o runtime põe o nome atual; o mesmo vale para o Kepler e o Galileo (fase 9). Com o nome de hoje, o texto enviado é o de baixo.
 
 ```
 Você é o Proxima. Você lê mensagens que chegaram ao usuário e decide se alguma delas cria uma tarefa para ele.

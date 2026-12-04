@@ -52,6 +52,14 @@ public struct ManifestValidator: Sendable {
         if manifest.rules.contains(where: { $0.text.count > Self.limits.rule }) {
             issues.append(ManifestIssue(field: "rules", message: "Cada regra pode ter no máximo \(Self.limits.rule) caracteres."))
         }
+        // Instruções próprias (fase 9): `nil` é o original; texto em branco não diria nada ao modelo.
+        if let instructions = manifest.instructions {
+            if instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues.append(ManifestIssue(field: "instructions", message: "Escreva as instruções ou restaure o original."))
+            } else if instructions.count > Self.limits.instructions {
+                issues.append(ManifestIssue(field: "instructions", message: "As instruções podem ter no máximo 4.000 caracteres."))
+            }
+        }
 
         let planet = Self.normalized(manifest.planet)
         if others.contains(where: { Self.normalized($0.planet) == planet }) {
@@ -117,8 +125,8 @@ public struct ManifestValidator: Sendable {
         return issues
     }
 
-    /// Tamanhos do schema `AgentManifestDraft` (`CONTRACTS.md`, seção 2).
-    static let limits = (planet: 2...24, meaning: 160, role: 40, summary: 200, rule: 200)
+    /// Tamanhos do schema `AgentManifestDraft` (`CONTRACTS.md`, seção 2) e das instruções (fase 9).
+    public static let limits = (planet: 2...24, meaning: 160, role: 40, summary: 200, rule: 200, instructions: 4_000)
 
     /// Comparação de nomes de planeta: sem acento e sem diferenciar maiúsculas.
     static func normalized(_ planet: String) -> String {

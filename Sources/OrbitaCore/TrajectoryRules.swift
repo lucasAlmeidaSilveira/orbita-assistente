@@ -74,9 +74,7 @@ public struct TrajectoryRules: Sendable {
     /// com "Só quando passar de 90%". Fonte sem nada a entregar ao agente fica de fora. `agents`
     /// precisa incluir o agente novo.
     public func sourceTrajectories(for manifest: AgentManifest) -> [Trajectory] {
-        var sources: [SourceID] = []
-        for ref in manifest.sources where !sources.contains(ref.source) { sources.append(ref.source) }
-        return sources.compactMap { newTrajectory(from: .source($0), to: manifest.id) }
+        Self.sources(of: manifest).compactMap { newTrajectory(from: .source($0), to: manifest.id) }
     }
 
     // MARK: Conferência
@@ -199,6 +197,96 @@ public struct TrajectoryRules: Sendable {
         let names = PayloadKind.allCases.filter(kinds.contains).map(\.singularName)
         guard let last = names.last else { return "nada" }
         return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " e " + last
+    }
+}
+
+// MARK: Manifesto que muda (fase 9)
+
+/// Uma ligação que muda porque o manifesto de um agente mudou: o editor avisa antes de salvar.
+public enum TrajectoryChange: Sendable, Hashable {
+    case added(Trajectory)
+    case removed(Trajectory)
+    /// Continua, sem os tipos de `dropped`.
+    case narrowed(Trajectory, dropped: Set<PayloadKind>)
+}
+
+extension TrajectoryRules {
+    /// As ligações depois de o manifesto de um agente mudar de `old` para o que está em `agents`
+    /// (`CONTRACTS.md` seção 3). Só mexe quando muda o que o agente recebe, o que ele produz ou as
+    /// fontes dele: uma troca de modelo não tira uma ligação gravada antes das regras.
+    /// - A fonte tirada leva a ligação que sai dela para o agente.
+    /// - A ligação que entra no agente ou sai dele fica só com os tipos que a origem produz e o
+    ///   destino recebe agora; sem tipo, sai.
+    /// - A fonte nova ganha a ligação do lançamento (`newTrajectory`), se ainda não há uma.
+    ///
+    /// A ordem da lista se mantém, e as ligações novas vão para o fim.
+    public func reconcile(_ list: [Trajectory], changing old: AgentManifest) -> [Trajectory] {
+        let id = old.id
+        guard let new = agents.first(where: { $0.id == id }) else { return list }
+        let before = TrajectoryRules(agents: agents.map { $0.id == id ? old : $0 })
+        let oldSources = Self.sources(of: old)
+        let newSources = Self.sources(of: new)
+        guard Set(oldSources) != Set(newSources)
+            || before.receives(id) != receives(id)
+            || before.produces(.agent(id)) != produces(.agent(id)) else { return list }
+
+        var result: [Trajectory] = []
+        for var trajectory in list {
+            guard trajectory.to == id || trajectory.from == .agent(id) else {
+                result.append(trajectory)
+                continue
+            }
+            if trajectory.to == id, case .source(let source) = trajectory.from,
+               oldSources.contains(source), !newSources.contains(source) { continue }
+            trajectory.carries.formIntersection(produces(trajectory.from).intersection(receives(trajectory.to)))
+            if !trajectory.carries.isEmpty { result.append(trajectory) }
+        }
+        for source in newSources where !oldSources.contains(source) {
+            guard !result.contains(where: { $0.from == .source(source) && $0.to == id }),
+                  let trajectory = newTrajectory(from: .source(source), to: id) else { continue }
+            result.append(trajectory)
+        }
+        return result
+    }
+
+    /// O que muda de `current` para `next`, na ordem de `current` e depois as que entram.
+    public static func changes(from current: [Trajectory], to next: [Trajectory]) -> [TrajectoryChange] {
+        var changes: [TrajectoryChange] = []
+        for trajectory in current {
+            guard let kept = next.first(where: { $0.id == trajectory.id }) else {
+                changes.append(.removed(trajectory))
+                continue
+            }
+            let dropped = trajectory.carries.subtracting(kept.carries)
+            if !dropped.isEmpty { changes.append(.narrowed(kept, dropped: dropped)) }
+        }
+        let known = Set(current.map(\.id))
+        changes += next.filter { !known.contains($0.id) }.map { .added($0) }
+        return changes
+    }
+
+    /// "Entra a ligação WhatsApp → Kepler · mensagem", "Sai a ligação Kepler → Galileo · tarefa",
+    /// "A ligação Proxima → Kepler deixa de levar alerta". Os nomes são os de `agents`.
+    public func text(for change: TrajectoryChange) -> String {
+        switch change {
+        case .added(let trajectory):
+            "Entra a ligação \(route(of: trajectory)) · \(Self.list(trajectory.carries))"
+        case .removed(let trajectory):
+            "Sai a ligação \(route(of: trajectory)) · \(Self.list(trajectory.carries))"
+        case .narrowed(let trajectory, let dropped):
+            "A ligação \(route(of: trajectory)) deixa de levar \(Self.list(dropped))"
+        }
+    }
+
+    private func route(of trajectory: Trajectory) -> String {
+        "\(name(of: trajectory.from)) → \(name(of: trajectory.to))"
+    }
+
+    /// As fontes do manifesto, sem repetir, na ordem em que aparecem.
+    private static func sources(of manifest: AgentManifest) -> [SourceID] {
+        var sources: [SourceID] = []
+        for ref in manifest.sources where !sources.contains(ref.source) { sources.append(ref.source) }
+        return sources
     }
 }
 

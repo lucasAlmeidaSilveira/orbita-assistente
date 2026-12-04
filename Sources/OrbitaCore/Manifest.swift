@@ -29,6 +29,9 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     /// Veio da carga inicial: só então o agente usa o prompt nativo (`Prompts/<id>.md`).
     /// O Lume e a interface não mudam este campo. Ausente no JSON vale `false`.
     public var isNative: Bool
+    /// Instruções escritas pelo usuário (fase 9): entram no SYSTEM no lugar do prompt do agente
+    /// (o nativo ou o genérico). `nil` = o original; fora do JSON quando `nil`.
+    public var instructions: String?
     /// Incrementa a cada alteração salva.
     public var version: Int
     public var createdAt: Date
@@ -55,6 +58,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         budget: Budget = Budget(),
         isEnabled: Bool = false,
         isNative: Bool = false,
+        instructions: String? = nil,
         version: Int = 1,
         createdAt: Date,
         updatedAt: Date
@@ -79,6 +83,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         self.budget = budget
         self.isEnabled = isEnabled
         self.isNative = isNative
+        self.instructions = instructions
         self.version = version
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -86,7 +91,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
 }
 
 extension AgentManifest {
-    /// Lido à mão só para aceitar o JSON gravado antes de `isNative` existir.
+    /// Lido à mão só para aceitar o JSON gravado antes de `isNative` e `instructions` existirem.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
@@ -109,6 +114,7 @@ extension AgentManifest {
         budget = try container.decode(Budget.self, forKey: .budget)
         isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
         isNative = try container.decodeIfPresent(Bool.self, forKey: .isNative) ?? false
+        instructions = try container.decodeIfPresent(String.self, forKey: .instructions)
         version = try container.decode(Int.self, forKey: .version)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)

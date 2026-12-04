@@ -5,8 +5,16 @@ public enum RuntimeRequest: Codable, Sendable {
     // Sistema
     case snapshot
     case setEnabled(AgentID, Bool)
+    /// Grava o manifesto. Quando mudam as fontes, o que o agente recebe ou o que ele produz, as
+    /// ligações dele acompanham na mesma mudança (`TrajectoryRules.reconcile`); se a lista que
+    /// resulta fere as regras de ligação, responde `.failure` e nada é gravado.
     case upsertManifest(AgentManifest)
+    /// Apaga o agente, qualquer um, predefinido ou não (fase 9): as ligações dele saem, os pedidos
+    /// dele em "Aguardando você" expiram e as decisões ficam no log. Não tem volta.
     case deleteAgent(AgentID)
+    /// O texto que vale sem instruções próprias, montado para este rascunho: o prompt nativo com o
+    /// nome dele ou o genérico (fase 9). Responde `.instructions`. Só lê: não chama o modelo.
+    case originalInstructions(AgentManifest)
     case setTrajectories([Trajectory])
     /// Contagem do dia por trajetória e por agente e tipo, e o que espera entrega agrupada (Fluxo).
     case flowActivity
@@ -121,6 +129,8 @@ public enum RuntimeResponse: Codable, Sendable {
     case transcription(TranscriptionStatus)
     /// Resposta de todos os pedidos da fonte Claude Code (fase 7).
     case planUsage(PlanUsageState)
+    /// As instruções originais de um agente (fase 9).
+    case instructions(String)
     case failure(message: String)
 }
 

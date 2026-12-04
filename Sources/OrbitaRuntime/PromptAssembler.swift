@@ -278,9 +278,22 @@ public struct PromptAssembler: Sendable {
         return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
     }
 
+    /// As instruções escritas pelo usuário, se houver (fase 9); senão, as originais. Entram como o
+    /// usuário escreveu, sem chaves de substituição: são texto dele, como as regras.
     private func agentPrompt(for manifest: AgentManifest) -> String {
+        if let instructions = manifest.instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !instructions.isEmpty {
+            return instructions
+        }
+        return originalInstructions(for: manifest)
+    }
+
+    /// O que vale sem instruções próprias: o prompt nativo com o nome atual no lugar de `{planet}`,
+    /// ou o genérico montado com o manifesto. É o ponto de partida do editor (fase 9).
+    public func originalInstructions(for manifest: AgentManifest) -> String {
         // Só quem veio da carga inicial: um agente do Lume com o id de um nativo apagado usa o genérico.
-        if manifest.isNative, let native = library.native[manifest.id.rawValue] { return native }
+        if manifest.isNative, let native = library.native[manifest.id.rawValue] {
+            return native.replacingOccurrences(of: "{planet}", with: manifest.planet)
+        }
         let outputs = manifest.outputs.map(\.rawValue).sorted().joined(separator: ", ")
         return library.generic
             .replacingOccurrences(of: "{planet}", with: manifest.planet)

@@ -110,16 +110,39 @@ actor DemoRuntimeClient: RuntimeClient {
             broadcast()
             return .ok
 
-        case .upsertManifest(let manifest):
+        case .upsertManifest(var manifest):
+            // Como o Helper: o Lume fica de fora, o orçamento é conferido e as ligações acompanham
+            // o que o agente recebe e produz, recusadas antes de gravar (fase 9).
+            guard manifest.id != .lume else {
+                return .failure(message: "O manifesto do Lume não é editável pela interface.")
+            }
             let issues = ManifestValidator().validate(manifest, existing: agents)
             guard issues.isEmpty else { return .invalid(issues) }
-            if let index = agents.firstIndex(where: { $0.id == manifest.id }) {
-                agents[index] = manifest
-            } else {
+            if let problem = manifest.budget.problem { return .failure(message: problem) }
+            guard let index = agents.firstIndex(where: { $0.id == manifest.id }) else {
+                manifest.isNative = false
                 agents.append(manifest)
+                broadcast()
+                return .ok
             }
+            let current = agents[index]
+            let rules = TrajectoryRules(agents: agents.map { $0.id == manifest.id ? manifest : $0 })
+            let linked = rules.reconcile(trajectories, changing: current)
+            if linked != trajectories, let reason = rules.refusal(for: linked, current: trajectories) {
+                return .failure(message: reason)
+            }
+            manifest.isNative = current.isNative
+            manifest.createdAt = current.createdAt
+            manifest.version = current.version + 1
+            manifest.updatedAt = Date()
+            agents[index] = manifest
+            trajectories = linked
             broadcast()
             return .ok
+
+        case .originalInstructions(var manifest):
+            manifest.isNative = agents.first { $0.id == manifest.id }?.isNative ?? false
+            return .instructions(DemoSystem.originalInstructions(for: manifest))
 
         case .decisions(let query):
             let wanted = query.agents.map(Set.init)
@@ -508,9 +531,15 @@ actor DemoRuntimeClient: RuntimeClient {
             return .ok
 
         case .deleteAgent(let id):
+            // Como o Helper: qualquer agente; os pedidos dele saem de "Aguardando você" e as
+            // decisões ficam no log.
+            guard agents.contains(where: { $0.id == id }) else {
+                return .failure(message: "Não existe um agente “\(id.rawValue)”.")
+            }
             agents.removeAll { $0.id == id }
             launched.remove(id)
             trajectories.removeAll { $0.to == id || $0.from == .agent(id) }
+            approvals.removeAll { $0.agent == id }
             broadcast()
             return .ok
 
@@ -787,6 +816,55 @@ struct DemoSystem: Sendable {
     /// O texto do Helper quando o `claude` não está no Mac (`ProviderError.claudeCodeMissing`).
     static let claudeCodeMissing = "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos."
 
+    /// As instruções originais como o Helper as monta (fase 9). O app não tem os prompts do runtime:
+    /// os nativos levam um resumo do arquivo, com a mesma primeira linha, e o genérico é o de
+    /// `Prompts/generic.md` (os testes de paridade conferem os dois).
+    static func originalInstructions(for manifest: AgentManifest) -> String {
+        if manifest.isNative, let native = nativeInstructions[manifest.id.rawValue] {
+            return native.replacingOccurrences(of: "{planet}", with: manifest.planet)
+        }
+        let outputs = manifest.outputs.map(\.rawValue).sorted().joined(separator: ", ")
+        return genericInstructions
+            .replacingOccurrences(of: "{planet}", with: manifest.planet)
+            .replacingOccurrences(of: "{role}", with: manifest.role)
+            .replacingOccurrences(of: "{summary}", with: manifest.summary)
+            .replacingOccurrences(of: "{outputs}", with: outputs.isEmpty ? "nenhuma" : outputs)
+    }
+
+    static let genericInstructions = """
+        Você é {planet}, um agente do Órbita com a função "{role}": {summary}
+        Siga as <regras> do manifesto. Gere só as saídas listadas no manifesto: {outputs}.
+        Quando as regras não cobrirem o caso, prefira "ignored" com confidence low a inventar uma ação.
+        """
+
+    static let nativeInstructions: [String: String] = [
+        "proxima": """
+            Você é o {planet}. Você lê mensagens que chegaram ao usuário e decide se alguma delas cria uma tarefa para ele.
+
+            Crie tarefa quando houver um pedido dirigido ao usuário, um prazo combinado ou um compromisso (reunião, ligação).
+            Ignore conversa casual, cumprimentos, memes, pedidos para outra pessoa e assuntos já cobertos por tarefa aberta.
+
+            Verdicts permitidos: task, ignored.
+            """,
+        "kepler": """
+            Você é o {planet}. Você recebe tarefas propostas por outros agentes e as organiza.
+
+            1. Escolha o projeto pelas pessoas e sinais de cada projeto. Sem correspondência clara, use a Caixa geral.
+            2. Detecte duplicatas: se uma das tarefas existentes já cobre o mesmo pedido, devolva "ignored".
+            3. Mover uma tarefa de projeto ou mesclar tarefas é ação com impacto: devolva "needsApproval".
+
+            Verdicts permitidos: task, reclassified, needsApproval, ignored.
+            """,
+        "galileo": """
+            Você é o {planet}. Você transforma uma tarefa que exige código num prompt pronto para o Claude Code.
+
+            Escreva o prompt em markdown com as seções # Contexto, # Objetivo, # Critérios de aceite, # Pontos de atenção e # Como trabalhar, nesta ordem.
+            Nunca invente arquivos, caminhos ou requisitos. O que você não sabe vira uma lacuna ⟨descrição curta: aguardando você⟩.
+
+            Verdict: promptGenerated.
+            """,
+    ]
+
     /// Os estados do Claude Code que as prévias e as capturas mostram.
     enum ClaudeCodeSample: String, CaseIterable, Sendable {
         case connected, signedOut, loginExpired, notInstalled, otherCredential, accepted, planLimit
@@ -965,7 +1043,7 @@ struct DemoSystem: Sendable {
                 Rule(kind: .ignore, text: "Já existe uma tarefa igual aberta"),
             ],
             model: sonnet, autonomy: .suggest, permissions: [.readMessages, .createTasks], outputs: [.task],
-            isEnabled: true, createdAt: created, updatedAt: created
+            isEnabled: true, isNative: true, createdAt: created, updatedAt: created
         )
         let hypatia = AgentManifest(
             id: AgentID("hypatia"), planet: "Hypatia", planetMeaning: "Exoplaneta com nome da matemática de Alexandria.",
@@ -973,14 +1051,14 @@ struct DemoSystem: Sendable {
             orbit: .comunicacao, trigger: .schedule(cron: "0 18 * * 5"), sources: [SourceRef(source: .whatsapp)],
             filters: [.chat(ana)], model: sonnet, autonomy: .observe,
             permissions: [.readMessages, .createNotes], outputs: [.summary],
-            isEnabled: false, createdAt: created.addingTimeInterval(60), updatedAt: created
+            isEnabled: false, isNative: true, createdAt: created.addingTimeInterval(60), updatedAt: created
         )
         let kepler = AgentManifest(
             id: AgentID("kepler"), planet: "Kepler", planetMeaning: "O telescópio que encontrou milhares de planetas.",
             role: "Organizador", summary: "Coloca cada tarefa no projeto certo.",
             orbit: .projetos, trigger: .event(.task), model: sonnet, autonomy: .suggest,
             permissions: [.createTasks], outputs: [.task],
-            isEnabled: true, createdAt: created.addingTimeInterval(120), updatedAt: created
+            isEnabled: true, isNative: true, createdAt: created.addingTimeInterval(120), updatedAt: created
         )
         let galileo = AgentManifest(
             id: AgentID("galileo"), planet: "Galileo", planetMeaning: "Galileu observou e descreveu com precisão.",

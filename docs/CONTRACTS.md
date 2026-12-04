@@ -45,6 +45,7 @@ struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     var budget: Budget
     var isEnabled: Bool
     var isNative: Bool                  // veio da carga inicial; ausente no JSON vale false
+    var instructions: String?           // fase 9: instruções escritas pelo usuário; nil = as originais; fora do JSON quando nil
     var version: Int                    // incrementa a cada alteração salva
     var createdAt: Date
     var updatedAt: Date
@@ -178,6 +179,7 @@ Preços do catálogo, lidos em 02/12/2026 (entrada / saída / leitura de cache):
 - `planet` não pode repetir o de outro agente (comparação sem acento e sem diferenciar maiúsculas).
 - Ao criar, o id `lume` é recusado.
 - Os tamanhos do schema abaixo valem para todo manifesto, porque a saída estruturada não os aplica: `planet` de 2 a 24 caracteres, `planetMeaning` até 160, `role` não vazio e até 40, `summary` até 200, texto de regra até 200.
+- `instructions` (fase 9), quando existe, não fica em branco ("Escreva as instruções ou restaure o original.") e tem até 4.000 caracteres.
 - Erros voltam como lista `[ManifestIssue(field: String, message: String)]`, exibida no manifesto da tela de lançamento.
 
 ### JSON Schema do manifesto (o que o Lume gera)
@@ -194,7 +196,9 @@ O schema abaixo é a forma que o app grava, mostra e aceita. **Na chamada ao mod
 
 `Trigger` e `AgentManifestDraft` decodificam as duas formas; ao gravar e em "Ver manifesto em JSON" sai sempre a de baixo.
 
-**Prompt nativo.** Um agente usa `Prompts/<id>.md` só com `isNative == true`; os demais usam o genérico com as regras do manifesto. Só a carga inicial marca `isNative`; o Lume e a interface não mudam o campo.
+**Prompt nativo.** Um agente usa `Prompts/<id>.md` só com `isNative == true`; os demais usam o genérico com as regras do manifesto. Só a carga inicial marca `isNative`; o Lume e a interface não mudam o campo. O arquivo nativo começa com `Você é o {planet}.`, e o runtime põe ali o nome atual: renomear o agente muda o nome no prompt (fase 9). Um agente apagado não volta: outro com o mesmo id nasce com `isNative == false` e usa o genérico.
+
+**Instruções (fase 9).** Com `instructions`, o texto entra no SYSTEM no lugar do prompt do agente (o nativo ou o genérico), logo depois da base, como o usuário escreveu (sem as pontas em branco e sem chaves de substituição). Sem elas vale o original. A base comum, o `<manifesto>`, as `<regras>` e os exemplos continuam iguais. `originalInstructions` devolve o original montado para um rascunho, que o editor mostra como ponto de partida; quando o texto volta a ser igual ao original, o editor grava `nil`. O Lume não escreve instruções: o rascunho dele não tem o campo.
 
 ```json
 {
@@ -373,6 +377,14 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 - Tipo e repetição são conferidos só nas trajetórias novas ou religadas (origem, destino ou carga diferentes da gravada com o mesmo id), para uma ligação gravada antes destas regras não travar as outras mudanças. O ciclo é procurado a partir de cada ligação nova.
 - Trajetória que sai da fonte Claude Code precisa de uma das condições de limiar ligada ("Só quando passar de 70%" ou de 90%), porque a fonte publica a cada leitura. Vale para toda a lista, e não só para as novas: tirar a condição de uma ligação que já existe também é recusado.
 - A recusa vem com o motivo, que a tela mostra como está: "Kepler produz tarefa; Draugr só recebe mensagem.", "Kepler já alimenta Vesta.", "Isso fecharia o ciclo Vesta → Kepler → Vesta. …", "A fonte Claude Code publica a cada leitura: escolha Só quando passar de 70% ou de 90%.".
+
+**Manifesto que muda (fase 9, `TrajectoryRules.reconcile`).** `upsertManifest` ajusta as ligações do agente na mesma gravação quando mudam as fontes dele, o que ele recebe ou o que ele produz. Trocar o modelo, o nome, as regras ou as instruções não mexe em nenhuma, nem numa gravada antes destas regras.
+
+- A fonte tirada leva a ligação que sai dela para o agente.
+- A ligação que entra no agente ou sai dele fica só com os tipos que a origem produz e o destino recebem agora; sem tipo, sai.
+- A fonte nova ganha a ligação do lançamento (`newTrajectory`; a do Claude Code com "Só quando passar de 90%"), se ainda não houver uma dela para o agente. Uma saída que volta não religa nada: ligar é no Fluxo.
+- A lista que resulta passa pela conferência acima antes de gravar. Recusada, o Helper responde `.failure` com o motivo e não grava nem o manifesto.
+- O editor calcula o mesmo, com o mesmo código, e avisa antes de salvar (`TrajectoryRules.changes` e `text(for:)`): "Entra a ligação WhatsApp → Kepler · mensagem", "Sai a ligação Kepler → Galileo · tarefa", "A ligação Kepler → Galileo deixa de levar alerta".
 
 ### Condição e entrega
 
@@ -649,8 +661,9 @@ enum RuntimeRequest: Codable, Sendable {
     // Sistema
     case snapshot
     case setEnabled(AgentID, Bool)
-    case upsertManifest(AgentManifest)
-    case deleteAgent(AgentID)
+    case upsertManifest(AgentManifest)   // ajusta as ligações do agente junto (seção 3, "Manifesto que muda")
+    case deleteAgent(AgentID)            // qualquer agente, predefinido ou não; sem volta (fase 9)
+    case originalInstructions(AgentManifest)   // fase 9: o prompt que vale sem instruções; responde .instructions; não chama o modelo
     case setTrajectories([Trajectory])   // a lista inteira; .failure com o motivo se ferir as regras de ligação (seção 3)
     // Lume
     case lumeSend(conversationID: UUID, text: String)   // responde .ok; o Lume responde por lumeMessage
@@ -730,6 +743,7 @@ enum RuntimeResponse: Codable, Sendable {
     case usage(UsageReport)
     case transcription(TranscriptionStatus)
     case planUsage(PlanUsageState)      // fase 7: resposta de todos os pedidos da fonte Claude Code
+    case instructions(String)           // fase 9: resposta de originalInstructions
     case failure(message: String)
 }
 
@@ -899,6 +913,8 @@ struct ClaudeCodeStatus: Codable, Sendable, Hashable {
 - **Aviso.** O Helper manda `RuntimeUpdate.providers` quando o estado muda sem a tela pedir: a leitura de quando o Helper sobe, a que uma chamada ou o `claudeCodeLogin` fizeram por falta de estado ou de caminho, ou uma chamada que falhou por acesso (login recusado, que marca o login e faz ler o estado de novo; sem login ou sem o executável, que fazem ler de novo; plano esgotado, modelo fora do plano ou versão velha, que ficam em `lastError`) ou que deu certo com um `lastError` guardado. Só o erro de uma chamada que subiu o processo conta: a recusa antes dele vem do próprio estado, que a tela já tem.
 
 **Prévia por botão.** `previewRules` com `refresh: false` nunca chama o modelo: devolve em `items` o que o cache em memória já tem para aquele rascunho e o que o código decide sozinho (seção 4), e em `pending` quantas mensagens ficaram sem prévia. É o que a tela pede ao abrir e depois de cada mudança no rascunho. Com `refresh: true` (o botão "Atualizar prévia") o Helper chama o modelo para as que faltam, da conta do agente; com o orçamento do dia esgotado, responde `failure` com o motivo. A chave do cache é (prompt, modelo, mensagem, dia): mudar só o filtro aproveita o que já foi decidido, e mudar uma regra deixa todas as mensagens sem prévia até o botão. Falha do modelo não fica no cache. O teste no histórico (`testOnHistory`) sempre chama o modelo para o que falta. Prévia e teste seguem o caminho do runtime: a condição da trajetória por onde o evento chegaria ao agente vale (a pronta é conferida em código, e o item sai `ignored` sem chamada; a de texto vai no prompt), e para quem escreve prompt a tarefa de código é a que o runtime escolheria (seção 5); sem ela o item sai decidido em código, como no runtime.
+
+**Editar e apagar (fase 9).** `upsertManifest` grava qualquer campo do manifesto de um agente que existe, inclusive dos predefinidos: nome, sentido, função, resumo, órbita, instruções, regras, gatilho, fontes, saídas, permissões, autonomia e modelo. O `id` não muda (renomear muda só `planet`), e o Helper mantém `isNative`, `createdAt` e a versão. As ligações acompanham (seção 3). `deleteAgent` apaga qualquer agente: para o runner, tira as ligações dele (e a fila agrupada delas), expira os pedidos dele em "Aguardando você" e deixa as decisões no log; agente que não existe volta como `.failure` ("Não existe um agente “x”."). `originalInstructions` decide pelo `isNative` gravado, não pelo do pedido, e põe o nome do rascunho no prompt nativo.
 
 **Orçamento.** `usage` devolve o consumo de hoje; a tela Modelos pede ao abrir e de novo, com dois segundos de espera, a cada `decisionAppended`, `snapshot` ou `lumeMessage` enquanto está aberta. O limite de um agente muda por `upsertManifest` (limite fora da faixa volta como `.failure` com o motivo); o do Lume, por `setLumeBudget`. Subir o limite de quem está em `budgetExceeded` libera na hora. Quando a chamada que estoura o limite termina, o Helper manda um `snapshot` na hora: o estado `budgetExceeded` não espera o próximo evento. Estados do agente, em ordem: `eclipse`, `budgetExceeded`, `waitingForYou`, `failing`, `orbiting`. As regras estão em "Orçamento e consumo", na seção 2.
 

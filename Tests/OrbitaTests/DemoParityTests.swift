@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import OrbitaCore
+import OrbitaRuntime
 @testable import Orbita
 
 /// A demonstração responde como o Helper nos pedidos em que a tela depende da recusa ou do efeito:
@@ -160,5 +161,72 @@ struct DemoParityTests {
         #expect(links.map(\.from) == [.source(.claudeCode)])
         #expect(links.first?.carries == [.metric])
         #expect(links.first.flatMap(TrajectoryRules.threshold(of:)) == .above90)
+    }
+
+    @Test("Instruções originais: o genérico é o do Helper, e cada nativo começa como o arquivo dele (fase 9)")
+    func originalInstructionsMatchHelper() async throws {
+        let client = DemoRuntimeClient()
+        let helper = PromptAssembler()
+        guard case .snapshot(let snapshot) = await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        #expect(snapshot.agents.allSatisfy { $0.isNative })
+        for agent in snapshot.agents {
+            var renamed = agent
+            renamed.planet = "Vesta"
+            // A demonstração decide quem é nativo pelo que guarda, como o Helper.
+            renamed.isNative = false
+            guard case .instructions(let demo) = await client.send(.originalInstructions(renamed)) else {
+                Issue.record("sem instruções para \(agent.id.rawValue)")
+                continue
+            }
+            renamed.isNative = true
+            let real = helper.originalInstructions(for: renamed)
+            if DemoSystem.nativeInstructions[agent.id.rawValue] != nil {
+                #expect(demo.split(separator: "\n").first == real.split(separator: "\n").first, "\(agent.id.rawValue)")
+                #expect(demo.hasPrefix("Você é o Vesta."))
+            } else {
+                #expect(demo == real, "\(agent.id.rawValue)")
+            }
+        }
+        // Quem não está guardado usa o genérico, igual ao do Helper.
+        var stranger = try #require(snapshot.agents.first)
+        stranger.planet = "Vesta"
+        stranger.isNative = false
+        let generic = AgentManifest(
+            id: AgentID("vesta"), planet: "Vesta", planetMeaning: "", role: "Resumo", summary: "Resume o dia.",
+            orbit: .comunicacao, trigger: .manual, model: stranger.model, outputs: [.summary], createdAt: Date(), updatedAt: Date()
+        )
+        guard case .instructions(let demo) = await client.send(.originalInstructions(generic)) else { Issue.record("sem instruções"); return }
+        #expect(demo == helper.originalInstructions(for: generic))
+    }
+
+    @Test("Gravar o manifesto ajusta as ligações como o Helper; apagar tira os pedidos e recusa quem não existe (fase 9)")
+    func upsertAndDeleteMatchHelper() async throws {
+        let client = DemoRuntimeClient()
+        guard case .snapshot(let before) = await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        let current = try #require(before.agents.first { $0.id == AgentID("kepler") })
+        #expect(before.trajectories.contains { $0.from == .agent(current.id) })
+        var kepler = current
+        kepler.outputs = []
+        kepler.permissions = []
+        kepler.isNative = false
+        #expect(isOK(await client.send(.upsertManifest(kepler))))
+
+        guard case .snapshot(let after) = await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        let expected = TrajectoryRules(agents: before.agents.map { $0.id == kepler.id ? kepler : $0 })
+            .reconcile(before.trajectories, changing: current)
+        #expect(after.trajectories == expected)
+        #expect(!after.trajectories.contains { $0.from == .agent(kepler.id) })
+        let stored = try #require(after.agents.first { $0.id == kepler.id })
+        #expect(stored.isNative)
+        #expect(stored.version == current.version + 1)
+        #expect(stored.createdAt == current.createdAt)
+
+        #expect(message(await client.send(.deleteAgent(AgentID("plutao")))) == "Não existe um agente “plutao”.")
+        #expect(before.pendingApprovals.contains { $0.agent == kepler.id })
+        #expect(isOK(await client.send(.deleteAgent(kepler.id))))
+        guard case .snapshot(let gone) = await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        #expect(!gone.agents.contains { $0.id == kepler.id })
+        #expect(!gone.pendingApprovals.contains { $0.agent == kepler.id })
+        #expect(!gone.trajectories.contains { $0.to == kepler.id || $0.from == .agent(kepler.id) })
     }
 }

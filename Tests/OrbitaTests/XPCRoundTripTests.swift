@@ -230,4 +230,32 @@ struct XPCRoundTripTests {
         #expect(XPCRuntimeClient.patience(for: .setAnthropicAccess(.apiKey)) == nil)
         #expect(XPCRuntimeClient.patience(for: .confirmClaudeCodeAuth) == nil)
     }
+
+    @Test("As instruções originais e as ligações que acompanham o manifesto passam pelo XPC (fase 9)")
+    func planetEditingRoundTrip() async throws {
+        let helper = try await Helper()
+        let client = helper.client()
+        guard case .snapshot(let snapshot) = try await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        var kepler = try #require(snapshot.agents.first { $0.id == AgentID("kepler") })
+        kepler.planet = "Vesta"
+        guard case .instructions(let original) = try await client.send(.originalInstructions(kepler)) else {
+            Issue.record("esperava as instruções")
+            return
+        }
+        #expect(original.hasPrefix("Você é o Vesta. Você recebe tarefas propostas por outros agentes e as organiza."))
+
+        kepler.instructions = "Você é o Vesta. Só observe as tarefas."
+        kepler.outputs = []
+        kepler.permissions = [.readMessages]
+        guard case .ok = try await client.send(.upsertManifest(kepler)) else {
+            Issue.record("o Helper recusou o manifesto")
+            return
+        }
+        guard case .snapshot(let after) = try await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        let stored = try #require(after.agents.first { $0.id == kepler.id })
+        #expect(stored.planet == "Vesta")
+        #expect(stored.instructions == "Você é o Vesta. Só observe as tarefas.")
+        #expect(!after.trajectories.contains { $0.from == .agent(kepler.id) })
+        await helper.shutDown()
+    }
 }

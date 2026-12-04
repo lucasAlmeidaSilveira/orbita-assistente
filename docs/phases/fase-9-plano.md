@@ -4,8 +4,8 @@
 
 | Etapa | Estado |
 | --- | --- |
-| 1. Domínio e contrato | A fazer |
-| 2. Runtime | A fazer |
+| 1. Domínio e contrato | Feita |
+| 2. Runtime | Feita |
 | 3. Inspetor: modelo e esforço | A fazer |
 | 4. Planetas | A fazer |
 | 5. Editor do planeta | A fazer |
