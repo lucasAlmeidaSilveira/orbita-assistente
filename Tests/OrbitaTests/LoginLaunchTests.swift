@@ -25,4 +25,23 @@ struct LoginLaunchTests {
         #expect(!LoginLaunch.isLoginLaunch(openEvent(AEEventID(kAEReopenApplication), loginItem: true)))
         #expect(!LoginLaunch.isLoginLaunch(nil))
     }
+
+    @Test("Fecha só a primeira janela que aparece sozinha; a que você pede fica, mesmo sem janela antes")
+    func hidesOnlyTheFirstUnaskedWindow() {
+        var hiding = LoginLaunch.Hiding()
+        let unarmed = hiding.shouldHide()
+        #expect(!unarmed, "aberto sem ser pelo login, nenhuma janela fecha")
+
+        hiding.arm()
+        let first = hiding.shouldHide()
+        let second = hiding.shouldHide()
+        #expect(first, "a janela que o SwiftUI cria sozinho fecha")
+        #expect(!second, "só a primeira")
+
+        // O SwiftUI não criou a janela (estava fechada quando o app saiu) e você a pede pelo painel.
+        hiding.arm()
+        hiding.userOpened()
+        let asked = hiding.shouldHide()
+        #expect(!asked)
+    }
 }

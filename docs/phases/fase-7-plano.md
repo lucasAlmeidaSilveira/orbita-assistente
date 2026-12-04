@@ -2,18 +2,18 @@
 
 ## Situação (04/12/2026)
 
-Etapas 1 a 7 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
+Etapas 1 a 8 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Desenho para aprovação | Feita (`docs/design/limites.png` e `fontes.png`) e aprovada em 04/12/2026 |
 | 2. Domínio | Feita |
 | 3. Conector | Feita |
-| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, fica para depois da etapa 8: a migração pode ligar a fonte sozinha, e o app é montado de novo uma vez só |
+| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, saiu depois da etapa 8 (04/12/2026): a migração ligou a fonte sozinha e a leitura veio sem pedido do Keychain para o login do Claude Code |
 | 5. Métricas no barramento | Feita |
 | 6. Barra de menus | Feita. Diferenças do desenho: o erro com números mostra a mensagem de cada erro (a de rede é "Verifique sua internet. O Órbita continua tentando em segundo plano."); lendo, o botão de atualizar fica apagado; a linha "desconectado" leva a Fontes, que abre na etapa 7 |
 | 7. Fontes, Órbitas e Fluxo | Feita. Diferenças do desenho: sem o aviso do app antigo (etapas 8 e 9); o erro e as horas vêm da demonstração. A coluna de 760 pt é a dos cartões, com 32 pt de respiro em volta, como em `fontes.html` (em Modelos o respiro fica dentro dos 760). No ⌘K sem texto, "Fontes" entra entre as telas e o pedido de aprovação sai das 8 primeiras linhas: a busca ainda o acha. Sem desenho próprio, o nó do Fluxo fica na faixa do agente que recebe a fonte, ou na primeira faixa com agente, embaixo do WhatsApp |
-| 8. Migração e abrir ao iniciar sessão | A fazer |
+| 8. Migração e abrir ao iniciar sessão | Feita. A oferta de ligar no aviso do app antigo vai com o aviso, na etapa 9. Fora do desenho: com o macOS pedindo aprovação, o interruptor vira "Aprovar nos Ajustes". Saber que a abertura veio do login: pelo evento de abertura com `keyAELaunchedAsLogInItem` (escolha de 04/12); sem o sinal, a janela abre como antes. Aberto pelo login, o app sai do Dock na hora (o SwiftUI nem cria a janela se ela estava fechada quando o app saiu), a janela que aparecer sozinha fecha e a que você pedir fica. Conferido no app empacotado com o evento simulado; o login de verdade fica para o teste manual. O item de início sobreviveu a remontar o app: o mesmo registro no macOS, e o `SMAppService` diz ligado |
 | 9. Aposentar o app antigo | A fazer |
 | 10. O Lume e a fonte | A fazer |
 | 11. Fechar | A fazer |
@@ -248,10 +248,10 @@ Fica para o fim de todas as fases. Com o app empacotado, o Helper de verdade e o
 
 - **Endpoint não documentado.** `/api/oauth/usage` e o cabeçalho beta podem mudar sem aviso. O decodificador tolerante do app antigo vem junto, e um erro de resposta vira estado com texto, sem derrubar nada.
 - **Token fora do Claude Code.** O token do login é lido só para o pedido de uso, como o app antigo já faz, e nunca para chamar modelo (a fase 8 proíbe). A Anthropic pode recusar esse uso.
-- **Keychain lido pelo Helper.** O app antigo lê a partir de um app comum; o Helper é um LaunchAgent. Se o macOS pedir acesso, o pedido aparece no login, sem janela por trás. Conferido na etapa 4.
+- **Keychain lido pelo Helper.** O app antigo lê a partir de um app comum; o Helper é um LaunchAgent. Se o macOS pedir acesso, o pedido aparece no login, sem janela por trás. Conferido em 04/12: o login do Claude Code, lido pelo `/usr/bin/security`, não pede nada. Quem pede é o item "Órbita: whatsapp.session", uma vez a cada Helper com código novo (a assinatura ad hoc muda); remontado sem mudar o Helper, a assinatura fica igual e nada é pedido.
 - **Item de início do app antigo.** Depois de ir para o Lixo, ele pode continuar listado em Ajustes › Geral › Itens de Início até o macOS perceber. O aviso diz como tirar.
-- **Assinatura ad hoc.** Remontar o app pode desfazer o item de início, como já acontece com o Helper. Conferido na etapa 8.
+- **Assinatura ad hoc.** Remontar o app podia desfazer o item de início. Conferido na etapa 8: não desfaz, o registro fica pelo caminho do app.
 - **Onde o app mora.** Ele continua em `build/Orbita.app`, e o item de início aponta para lá. Instalar em `/Applications` não tem fase.
 - **Memória.** O anel e a seção ficam no app, que mede 52 MB com a janela fechada; o teto é 60 MB.
-- **Dois itens na barra** até você usar o aviso da etapa 9.
+- **Dois itens na barra** até você usar o aviso da etapa 9. Os dois apps também leem o mesmo endereço com o mesmo login, e a resposta pode vir "Muitas consultas" (visto em 04/12, provavelmente por isso); o Helper diminui o ritmo sozinho.
 - **Tamanho da fase.** São dez itens de escopo mais a tela Fontes, que não existia. As etapas 2 a 5 não têm tela e valem sozinhas.

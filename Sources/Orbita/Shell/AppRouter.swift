@@ -39,8 +39,8 @@ final class AppRouter {
     @ObservationIgnored var openWindow: (() -> Void)?
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var closeObserver: NSObjectProtocol?
-    /// Aberto pelo login: a primeira janela desta execução fecha assim que aparece.
-    @ObservationIgnored private var startsHidden = false
+    /// Aberto pelo login: a primeira janela que aparecer sozinha fecha.
+    @ObservationIgnored private var hiding = LoginLaunch.Hiding()
 
     var isWindowVisible: Bool { window?.isVisible ?? false }
 
@@ -59,18 +59,19 @@ final class AppRouter {
                 _ = NSApp.setActivationPolicy(.accessory)
             }
         }
-        if startsHidden { hideAtLaunch(window) }
+        if hiding.shouldHide() { hideAtLaunch(window) }
     }
 
-    /// Aberto pelo login (fase 7, decisão 8): o app fica só na barra de menus. A janela pode já
-    /// existir ou ainda vir; nos dois casos ela fecha pelo caminho de sempre e o app sai do Dock.
+    /// Aberto pelo login (fase 7, decisão 8): o app fica só na barra de menus. Sai do Dock já, sem
+    /// esperar a janela: o SwiftUI nem a cria se ela estava fechada quando o app saiu. A que ele
+    /// criar sozinho (agora ou depois) fecha pelo caminho de sempre.
     func startHidden() {
-        startsHidden = true
-        if let window { hideAtLaunch(window) }
+        hiding.arm()
+        NSApp.setActivationPolicy(.accessory)
+        if let window, hiding.shouldHide() { hideAtLaunch(window) }
     }
 
     private func hideAtLaunch(_ window: NSWindow) {
-        startsHidden = false
         window.orderOut(nil)
         // Fora da montagem da janela, como quem fecha no botão vermelho.
         Task { @MainActor in window.close() }
@@ -83,6 +84,8 @@ final class AppRouter {
 
     /// Abre a janela (voltando ao Dock) e, se pedido, leva a uma tela.
     func open(_ destination: AppDestination? = nil) {
+        // A janela pedida fica, mesmo a primeira depois de uma abertura pelo login.
+        hiding.userOpened()
         if let destination { request(destination) }
         NSApp.setActivationPolicy(.regular)
         if let window, window.isVisible {

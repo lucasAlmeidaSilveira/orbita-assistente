@@ -14,4 +14,22 @@ enum LoginLaunch {
         }
         return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
+
+    /// Qual janela fechar numa abertura pelo login: a primeira que aparecer sozinha. O SwiftUI pode
+    /// criá-la logo, mais tarde ou nunca (se ela estava fechada quando o app saiu); a que você pedir
+    /// (painel da barra, atalho, notificação, reabrir) fica aberta.
+    struct Hiding: Equatable, Sendable {
+        private(set) var isArmed = false
+
+        mutating func arm() { isArmed = true }
+
+        /// Uma janela apareceu. Fecha só a primeira, e só se você não pediu a janela antes.
+        mutating func shouldHide() -> Bool {
+            defer { isArmed = false }
+            return isArmed
+        }
+
+        /// Você pediu a janela: a que vier fica.
+        mutating func userOpened() { isArmed = false }
+    }
 }
