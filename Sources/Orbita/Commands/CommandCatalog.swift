@@ -78,6 +78,7 @@ enum CommandCatalog {
         return [
             Command(id: "ir:sistema", kind: .navigate, title: "Sistema", detail: "Os planetas em volta do Lume", keywords: ["órbitas", "planetas"], action: .go(.sistema)),
             Command(id: "ir:fluxo", kind: .navigate, title: "Fluxo", detail: "Quem alimenta quem", keywords: ["trajetórias", "grafo"], action: .flow),
+            Command(id: "ir:planetas", kind: .navigate, title: "Planetas", detail: "Editar e apagar cada planeta", keywords: ["agentes", "lista", "manifesto"], action: .go(.planetas)),
             Command(id: "ir:tarefas", kind: .navigate, title: "Tarefas", detail: plural(input.tasks.count, "aberta", "abertas"), action: .go(.tarefas)),
             Command(
                 id: "ir:aguardando", kind: .navigate, title: "Aguardando você",
@@ -112,9 +113,8 @@ enum CommandCatalog {
                     ? Command(id: "\(key):pausar", kind: .agent, title: "Pausar \(agent.planet)", detail: "Entra em eclipse e para de decidir", keywords: ["eclipse", "desligar"], action: .setEnabled(agent.id, false))
                     : Command(id: "\(key):retomar", kind: .agent, title: "Retomar \(agent.planet)", detail: "Volta à órbita", keywords: ["ligar", "órbita"], action: .setEnabled(agent.id, true)),
             ]
-            // A tela de configuração desta fase é a de quem escuta o WhatsApp.
-            if agent.sources.contains(where: { $0.source == .whatsapp }) {
-                list.append(Command(id: "\(key):configurar", kind: .agent, title: "Configurar \(agent.planet)", detail: "Quem escutar, regras e privacidade", keywords: ["editar", "manifesto"], action: .configure(agent.id)))
+            if agent.opensEditor {
+                list.append(Command(id: "\(key):editar", kind: .agent, title: "Editar \(agent.planet)", detail: "Quem escutar, regras e privacidade", keywords: ["configurar", "manifesto"], action: .configure(agent.id)))
             }
             list.append(Command(id: "\(key):log", kind: .agent, title: "Ver o log de \(agent.planet)", detail: "As decisões dele", keywords: ["decisões"], action: .log(agent.id)))
             return list

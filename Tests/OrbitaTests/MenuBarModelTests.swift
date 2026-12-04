@@ -180,9 +180,9 @@ struct AppRouterTests {
         #expect(router.take() == nil)
     }
 
-    @Test("A navegação tem as cinco telas, Fontes inclusive (fase 7)")
+    @Test("A navegação tem as seis telas, Fontes (fase 7) e Planetas (fase 9) inclusive")
     func routes() {
-        #expect(Route.allCases == [.sistema, .tarefas, .aguardando, .fontes, .modelos])
+        #expect(Route.allCases == [.sistema, .planetas, .tarefas, .aguardando, .fontes, .modelos])
         #expect(Route.fontes.title == "Fontes")
         #expect(LaunchOptions(arguments: ["--screen=fontes"]).route == .fontes)
     }

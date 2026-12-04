@@ -26,7 +26,7 @@ import OrbitaDesign
 ///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
 ///                                        pode repetir: os cliques acontecem na ordem
-///     Orbita --screen=modelos            abre em outra tela (tarefas, modelos, log, config:<id do agente>)
+///     Orbita --screen=modelos            abre em outra tela (planetas, tarefas, modelos, log, config:<id do agente>)
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --screen=lancar             abre Lançar agente
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;

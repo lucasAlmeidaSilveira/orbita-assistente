@@ -4,13 +4,14 @@ import OrbitaDesign
 
 /// Telas da navegação lateral.
 enum Route: String, CaseIterable, Identifiable {
-    case sistema, tarefas, aguardando, fontes, modelos
+    case sistema, planetas, tarefas, aguardando, fontes, modelos
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .sistema: "Sistema"
+        case .planetas: "Planetas"
         case .tarefas: "Tarefas"
         case .aguardando: "Aguardando você"
         case .fontes: "Fontes"
@@ -21,17 +22,24 @@ enum Route: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .sistema: "circle"
+        case .planetas: "globe"
         case .tarefas: "checkmark.square"
         case .aguardando: "sun.max"
         case .fontes: "star"
         case .modelos: "cpu"
         }
     }
+
+    /// O voltar de uma tela aberta por cima desta, para o VoiceOver: "Voltar ao Sistema".
+    var backLabel: String {
+        self == .sistema ? "Voltar ao Sistema" : "Voltar para \(title)"
+    }
 }
 
-/// Telas que abrem por cima do Sistema, sem item próprio na navegação.
+/// Telas que abrem por cima de outra, sem item próprio na navegação.
 enum ShellDetail: Hashable, Sendable {
-    /// Configuração de um agente que escuta o WhatsApp.
+    /// O editor de um planeta, por cima da tela em que se estava (Sistema, Planetas, Fontes),
+    /// e o voltar leva de volta a ela.
     case config(AgentID)
     case log
     /// Lançar agente: a conversa com o Lume.
@@ -98,8 +106,16 @@ struct AppShell: View {
             config?.stop()
             config = AgentConfigModel(agent: agent, client: model.client, hub: model.hub, dismissals: SuggestionDismissals(defaults: flow.defaults))
         }
-        route = .sistema
+        // Abre por cima da tela em que se está; o voltar leva a ela.
         detail = .config(id)
+    }
+
+    /// O planeta do editor saiu (apagado): o editor fecha e volta para a tela de onde veio.
+    private func dropDeleted() {
+        guard let config, !model.agents.contains(where: { $0.id == config.saved.id }) else { return }
+        config.stop()
+        self.config = nil
+        if case .config = detail { detail = nil }
     }
 
     /// Sair de Lançar pela navegação descarta a conversa, como o Esc.
@@ -195,7 +211,7 @@ struct AppShell: View {
             }
         case (.config(let id), _):
             if let config, config.saved.id == id {
-                AgentConfigScreen(model: config, onBack: { detail = nil }, onLog: { openLog(agent: id) })
+                AgentConfigScreen(model: config, origin: route, onBack: { detail = nil }, onLog: { openLog(agent: id) })
             } else {
                 // Aberta pela linha de comando antes de o sistema chegar: mostra o Sistema (que diz
                 // se o Helper está fora do ar) e abre assim que o agente existir.
@@ -203,6 +219,8 @@ struct AppShell: View {
             }
         case (.log, _):
             DecisionLogScreen(model: log, agents: model.agents)
+        case (nil, .planetas):
+            PlanetsScreen(model: model, onEdit: openConfig, onLaunch: { openLaunch([]) })
         case (nil, .modelos):
             ModelsScreen(model: providers, system: model)
         case (nil, .fontes):
@@ -243,6 +261,7 @@ struct AppShell: View {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onChange(of: model.agents.map(\.id)) { dropDeleted() }
         .onChange(of: model.connection) { old, new in
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
             if new == .connected, old != .connected { launch?.helperRestarted() }

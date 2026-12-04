@@ -302,6 +302,8 @@ public enum Tokens {
         public static let modelsPreview = CGSize(width: 900, height: 760)
         /// Coluna da tela "Aguardando você".
         public static let approvalsColumn: CGFloat = 760
+        /// Coluna da tela Planetas (fase 9): a esfera, o texto do planeta e os dois botões numa linha.
+        public static let planetsColumn: CGFloat = 760
         /// Painel de comando (⌥Espaço e ⌘K): largura fixa, altura pelas linhas.
         public static let commandPalette: CGFloat = 640
         public static let commandRow: CGFloat = 40

@@ -87,10 +87,7 @@ struct InspectorView: View {
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
 
-    /// A tela de configuração desta fase é a de quem escuta o WhatsApp.
-    private var isConfigurable: Bool {
-        agent.sources.contains { $0.source == .whatsapp }
-    }
+    private var isConfigurable: Bool { agent.opensEditor }
 
     private var status: AgentStatus { model.status(of: agent.id) }
     /// Recém-lançado e ainda sem decisão: esfera âmbar e "● NOVO" (Lançar · 3).

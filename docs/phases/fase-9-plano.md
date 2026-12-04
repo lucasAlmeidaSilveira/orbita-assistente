@@ -7,7 +7,7 @@
 | 1. Domínio e contrato | Feita |
 | 2. Runtime | Feita |
 | 3. Inspetor: modelo e esforço | Feita |
-| 4. Planetas | A fazer |
+| 4. Planetas | Feita |
 | 5. Editor do planeta | A fazer |
 | 6. Fechar | A fazer |
 
@@ -73,14 +73,14 @@ As quatro decisões da fase estão em `fase-9.md` (respondidas em 04/12/2026).
 ### 4. Planetas
 - `Route.planetas`, `PlanetsScreen` (sem modelo próprio: lê o `SystemModel`, como Aguardando você) e `SystemModel.deleteAgent`.
 - Roteamento: o editor abre por cima da tela em que se está (Planetas ou Sistema) e volta para ela.
-- ⌘K: "Planetas" e "Editar <planeta>" para todos.
+- ⌘K: "Planetas" entre as telas, e "Configurar <planeta>" vira "Editar <planeta>". O Editar da lista, o do inspetor e o do ⌘K seguem o mesmo critério (`opensEditor`): nesta etapa, quem escuta o WhatsApp; na 5, todos.
 - Prévias e `--screen=planetas`.
 - Testes: grupos por órbita, apagar, comandos.
 
 ### 5. Editor do planeta
 - `AgentConfigModel` edita o manifesto inteiro: identidade, instruções (com o original pedido ao Helper e "Restaurar original"), gatilho, fontes, saídas, permissões, autonomia, modelo e esforço. Carrega o WhatsApp só com a fonte ligada. Calcula as alterações, os problemas do validador e as ligações que mudam. Ao receber mudança de fora, junta campo a campo: o que o rascunho não mexeu vem do Helper.
 - `AgentConfigScreen`: as seções novas, as abas da decisão 8, o lado direito da decisão 9 e o cartão Apagar.
-- "Editar manifesto" e "+ Adicionar" do inspetor abrem o editor para todos.
+- "Editar manifesto" e "+ Adicionar" do inspetor, o Editar de Planetas e o "Editar <planeta>" do ⌘K abrem o editor para todos (`opensEditor` sai).
 - Prévias para um predefinido sem WhatsApp, um com WhatsApp, instruções editadas, problemas do validador e ligações que saem.
 - Testes do modelo da tela.
 

@@ -7,6 +7,8 @@ import OrbitaDesign
 struct AgentConfigScreen: View {
     @Bindable var model: AgentConfigModel
     var status: AgentStatus = .orbiting
+    /// A tela de onde o editor abriu: é para onde o voltar leva.
+    var origin: Route = .sistema
     var onBack: () -> Void = {}
     var onLog: () -> Void = {}
 
@@ -69,13 +71,13 @@ struct AgentConfigScreen: View {
             Button(action: onBack) {
                 HStack(spacing: Tokens.Space.s6) {
                     Image(systemName: "chevron.left").font(Tokens.Fonts.iconArrow)
-                    Text("Sistema").font(Tokens.Fonts.caption)
+                    Text(origin.title).font(Tokens.Fonts.caption)
                 }
                 .foregroundStyle(Tokens.Colors.textTertiary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Voltar ao Sistema")
+            .accessibilityLabel(origin.backLabel)
 
             HStack(spacing: Tokens.Space.s16) {
                 PlanetSphere(orbit: agent.orbit, status: model.isEnabled ? .orbiting : .eclipse, size: Tokens.Size.planetConfig)

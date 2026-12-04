@@ -25,10 +25,11 @@ struct CommandCatalogTests {
     func emptyQuery() {
         let list = CommandCatalog.results(for: "  ", in: CommandCatalog.commands(designInput()))
         #expect(list.count == CommandCatalog.limit)
-        #expect(list.map(\.title) == ["Sistema", "Fluxo", "Tarefas", "Aguardando você", "Fontes", "Modelos", "Log de decisões", "Lançar agente"])
+        #expect(list.map(\.title) == ["Sistema", "Fluxo", "Planetas", "Tarefas", "Aguardando você", "Fontes", "Modelos", "Log de decisões"])
         #expect(!list.contains { $0.kind == .lume })
-        // O pedido não cabe mais na lista vazia, mas a busca acha.
+        // O pedido e o Lançar (que tem o botão do cabeçalho) não cabem mais na lista vazia, mas a busca acha.
         #expect(titles("aprovar").first == "Aprovar: Mover 2 tarefas para “Loja”")
+        #expect(titles("lancar").first == "Lançar agente")
     }
 
     @Test("Com o Claude Code conectado, o ⌘K oferece a ligação já com Só quando passar de 90%; desconectado e sem ligação, não")
@@ -103,7 +104,7 @@ struct CommandCatalogTests {
         #expect(list.last?.kind == .lume)
     }
 
-    @Test("Por agente: abrir, pausar ou retomar, ver o log; configurar só quem escuta o WhatsApp")
+    @Test("Por agente: abrir, pausar ou retomar, ver o log; editar quem o editor abre (quem escuta o WhatsApp)")
     func agentCommands() {
         let commands = CommandCatalog.commands(designInput())
         func actions(_ id: AgentID) -> [CommandAction] {
@@ -114,6 +115,8 @@ struct CommandCatalogTests {
         // A Hypatia está em eclipse: o comando é retomar.
         #expect(actions(hypatia).contains(.setEnabled(hypatia, true)))
         #expect(commands.first { $0.id == "agente:hypatia:retomar" }?.title == "Retomar Hypatia")
+        #expect(commands.first { $0.id == "agente:proxima:editar" }?.title == "Editar Proxima")
+        #expect(titles("configurar prox").first == "Editar Proxima")
     }
 
     @Test("Por pedido: aprovar e recusar; por tarefa: só as abertas")
@@ -233,15 +236,16 @@ struct CommandPaletteModelTests {
     func navigation() async throws {
         let (model, client, trace) = await palette()
         let before = client.requests
+        await model.run(try command(model, "ir:planetas"))
         await model.run(try command(model, "ir:tarefas"))
         await model.run(try command(model, "ir:aguardando"))
         await model.run(try command(model, "ir:fontes"))
         await model.run(try command(model, "ir:modelos"))
         await model.run(try command(model, "ir:log"))
         await model.run(try command(model, "agente:kepler:log"))
-        await model.run(try command(model, "agente:proxima:configurar"))
-        #expect(trace.destinations == [.route(.tarefas), .route(.aguardando), .route(.fontes), .route(.modelos), .log(nil), .log(kepler), .config(proxima)])
-        #expect(trace.closes == 7)
+        await model.run(try command(model, "agente:proxima:editar"))
+        #expect(trace.destinations == [.route(.planetas), .route(.tarefas), .route(.aguardando), .route(.fontes), .route(.modelos), .log(nil), .log(kepler), .config(proxima)])
+        #expect(trace.closes == 8)
         #expect(client.requests == before)
 
         #expect(model.system.mode == .orbitas)
@@ -417,7 +421,7 @@ struct CommandPaletteModelTests {
         let model = CommandPaletteModel(system: system, flow: flow) { trace.destinations.append($0) }
         model.close = { trace.closes += 1 }
         await model.opened()
-        #expect(model.results.map(\.title).prefix(3) == ["Sistema", "Fluxo", "Tarefas"])
+        #expect(model.results.map(\.title).prefix(3) == ["Sistema", "Fluxo", "Planetas"])
 
         model.query = "crie um agente"
         await model.run()

@@ -43,6 +43,8 @@ final class StagedClient: RuntimeClient {
     private(set) var resolved: [(id: ApprovalRequest.ID, approve: Bool)] = []
     /// Cada `setEnabled` mandado, na ordem.
     private(set) var enabled: [(agent: AgentID, isEnabled: Bool)] = []
+    /// Cada `deleteAgent` mandado, na ordem.
+    private(set) var deleted: [AgentID] = []
     /// Quantos pedidos chegaram ao todo, para ver que uma ação não pediu nada.
     private(set) var requests = 0
     /// Os pedidos da fonte Claude Code, na ordem: "status", "refresh 30", "connect"…
@@ -85,6 +87,7 @@ final class StagedClient: RuntimeClient {
     func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
         requests += 1
         if case .previewRules(_, let refresh) = request { previewRefreshes.append(refresh) }
+        if case .deleteAgent(let id) = request { deleted.append(id) }
         switch request {
         case .previewRules where holdsPreview:
             await withCheckedContinuation { held.append($0) }

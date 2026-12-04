@@ -302,11 +302,19 @@ final class SystemModel {
     /// Desfazer: apaga o agente e as trajetórias dele. As decisões ficam no log.
     func undoLaunch() async {
         guard let offer = undo else { return }
-        await perform(on: offer.agent, .deleteAgent(offer.agent))
         // Se o Helper recusou, o aviso fica para tentar de novo (o motivo aparece no inspetor).
-        guard !snapshot.agents.contains(where: { $0.id == offer.agent }) else { return }
+        guard await deleteAgent(offer.agent) else { return }
         dismissUndo()
         newAgents.remove(offer.agent)
+    }
+
+    /// Apaga o planeta de vez (fase 9), predefinido ou não, depois da confirmação na tela. O Helper
+    /// para o runner, tira as ligações dele e expira os pedidos dele em "Aguardando você"; as
+    /// decisões ficam no log. Devolve se o planeta saiu; recusado, o motivo fica em `notice`.
+    @discardableResult
+    func deleteAgent(_ id: AgentID) async -> Bool {
+        guard await perform(on: id, .deleteAgent(id)) else { return false }
+        return !snapshot.agents.contains { $0.id == id }
     }
 
     /// Liga ou pausa um agente. O estado na tela só muda quando o Helper confirma e avisa.
@@ -367,8 +375,10 @@ final class SystemModel {
         await perform(on: approval.agent, .resolveApproval(approval.id, approve: approve))
     }
 
-    private func perform(on id: AgentID, _ request: RuntimeRequest) async {
-        guard !busy.contains(id) else { return }
+    /// Manda o pedido de um agente, um por vez. Devolve se o Helper aceitou.
+    @discardableResult
+    private func perform(on id: AgentID, _ request: RuntimeRequest) async -> Bool {
+        guard !busy.contains(id) else { return false }
         busy.insert(id)
         defer { busy.remove(id) }
         do {
@@ -377,6 +387,7 @@ final class SystemModel {
                 notice = nil
                 // O aviso do Helper costuma chegar antes; isto cobre a conexão sem assinatura.
                 try await refresh()
+                return true
             case .invalid(let issues):
                 notice = issues.map(\.message).joined(separator: " ")
             case .failure(let message):
@@ -387,6 +398,7 @@ final class SystemModel {
         } catch {
             notice = error.localizedDescription
         }
+        return false
     }
 
     private func loadDecisions() async {
