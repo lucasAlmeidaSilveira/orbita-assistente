@@ -2,7 +2,7 @@
 
 ## Situação (04/12/2026)
 
-Etapas 1 a 8 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
+Etapas 1 a 9 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
 
 | Etapa | Estado |
 | --- | --- |
@@ -14,7 +14,7 @@ Etapas 1 a 8 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, 
 | 6. Barra de menus | Feita. Diferenças do desenho: o erro com números mostra a mensagem de cada erro (a de rede é "Verifique sua internet. O Órbita continua tentando em segundo plano."); lendo, o botão de atualizar fica apagado; a linha "desconectado" leva a Fontes, que abre na etapa 7 |
 | 7. Fontes, Órbitas e Fluxo | Feita. Diferenças do desenho: sem o aviso do app antigo (etapas 8 e 9); o erro e as horas vêm da demonstração. A coluna de 760 pt é a dos cartões, com 32 pt de respiro em volta, como em `fontes.html` (em Modelos o respiro fica dentro dos 760). No ⌘K sem texto, "Fontes" entra entre as telas e o pedido de aprovação sai das 8 primeiras linhas: a busca ainda o acha. Sem desenho próprio, o nó do Fluxo fica na faixa do agente que recebe a fonte, ou na primeira faixa com agente, embaixo do WhatsApp |
 | 8. Migração e abrir ao iniciar sessão | Feita. A oferta de ligar no aviso do app antigo vai com o aviso, na etapa 9. Fora do desenho: com o macOS pedindo aprovação, o interruptor vira "Aprovar nos Ajustes". Saber que a abertura veio do login: pelo evento de abertura com `keyAELaunchedAsLogInItem` (escolha de 04/12); sem o sinal, a janela abre como antes. Aberto pelo login, o app sai do Dock na hora (o SwiftUI nem cria a janela se ela estava fechada quando o app saiu), a janela que aparecer sozinha fecha e a que você pedir fica. Conferido no app empacotado com o evento simulado; o login de verdade fica para o teste manual. O item de início sobreviveu a remontar o app: o mesmo registro no macOS, e o `SMAppService` diz ligado |
-| 9. Aposentar o app antigo | A fazer |
+| 9. Aposentar o app antigo | Feita. Achado pelo bundle id: `/Applications/Orbita.app` com o id antigo (lido do Info.plist) e, para encerrar, as cópias abertas com esse id, pelo pedido normal de encerrar (como o ⌘Q dele), nunca à força. "Agora não" e "o aviso já apareceu" ficam nas preferências do app; a demonstração (`--antigo=aviso`, `dispensado`, `falha` ou `lixo`) e as capturas não guardam nada. A janela abre em Fontes numa abertura normal enquanto o aviso não apareceu (não pelo login, não numa captura). Diferenças do desenho: depois de "Agora não" fica uma linha no fim de Fontes com o mesmo botão, como diz a nota do desenho (o plano dizia "no cartão"); a oferta de abrir ao iniciar sessão usa o texto do desenho e é o mesmo item do painel da barra, e continua no aviso depois de uma falha (o exemplo da falha não a mostra). Sem imagem no desenho: a linha do fim, o recado do Lixo, o "Encerrando o Orbita antigo…" e o motivo de o macOS recusar o Lixo. Conferido: capturas de cada estado na demonstração; o caminho botão, alerta, confirmação e recado do Lixo na demonstração, pela Acessibilidade; e a detecção de verdade numa captura, sem gravar nem tocar no app antigo. Aposentar o app de verdade é o seu clique, no teste manual. Achado no caminho e corrigido à parte: aberto pelo Finder ou pelo `open` depois de sair com a janela fechada, o app ficava no Dock sem janela (o SwiftUI restaura as janelas como estavam); agora a janela abre, pelo item dela no menu Janela quando nenhuma view entregou a ação de abrir |
 | 10. O Lume e a fonte | A fazer |
 | 11. Fechar | A fazer |
 
@@ -250,6 +250,7 @@ Fica para o fim de todas as fases. Com o app empacotado, o Helper de verdade e o
 - **Token fora do Claude Code.** O token do login é lido só para o pedido de uso, como o app antigo já faz, e nunca para chamar modelo (a fase 8 proíbe). A Anthropic pode recusar esse uso.
 - **Keychain lido pelo Helper.** O app antigo lê a partir de um app comum; o Helper é um LaunchAgent. Se o macOS pedir acesso, o pedido aparece no login, sem janela por trás. Conferido em 04/12: o login do Claude Code, lido pelo `/usr/bin/security`, não pede nada. Quem pede é o item "Órbita: whatsapp.session", uma vez a cada Helper com código novo (a assinatura ad hoc muda); remontado sem mudar o Helper, a assinatura fica igual e nada é pedido.
 - **Item de início do app antigo.** Depois de ir para o Lixo, ele pode continuar listado em Ajustes › Geral › Itens de Início até o macOS perceber. O aviso diz como tirar.
+- **Lixo recusado.** O macOS pode não deixar um app mover outro app para o Lixo (permissão de gerenciar apps). O antigo já terá encerrado; o aviso mostra o motivo e manda arrastar pelo Finder.
 - **Assinatura ad hoc.** Remontar o app podia desfazer o item de início. Conferido na etapa 8: não desfaz, o registro fica pelo caminho do app.
 - **Onde o app mora.** Ele continua em `build/Orbita.app`, e o item de início aponta para lá. Instalar em `/Applications` não tem fase.
 - **Memória.** O anel e a seção ficam no app, que mede 52 MB com a janela fechada; o teto é 60 MB.

@@ -12,6 +12,8 @@ struct OrbitaApp: App {
     @State private var menuBar: MenuBarModel
     /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
     @State private var plan: PlanUsageModel
+    /// O Orbita antigo, enquanto estiver instalado (fase 7, decisão 9).
+    @State private var legacy: LegacyAppModel
     private let router = AppRouter.shared
     private let options = LaunchOptions.current
     /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
@@ -43,6 +45,19 @@ struct OrbitaApp: App {
         // A demonstração não mexe nos itens de início do Mac.
         let menuBar = MenuBarModel(system: system, plan: plan, loginItem: isDemo ? .inMemory() : .system())
         _menuBar = State(initialValue: menuBar)
+        // O Orbita antigo de verdade só fora da demonstração. A demonstração e as capturas não
+        // guardam "Agora não" nem "o aviso já apareceu".
+        let legacy = isDemo
+            ? options.demoLegacy()
+            : LegacyAppModel(control: SystemLegacyApp(), defaults: options.snapshot == nil ? .standard : nil)
+        _legacy = State(initialValue: legacy)
+        // Na abertura (não pelo login nem numa captura), enquanto o aviso do Orbita antigo não
+        // apareceu, a janela abre em Fontes.
+        if options.snapshot == nil {
+            AppDelegate.onLaunch = { atLogin in
+                if !atLogin, legacy.opensSourcesAtLaunch() { AppRouter.shared.open(.route(.fontes)) }
+            }
+        }
 
         let panel = CommandPanelController(model: CommandPaletteModel(system: system, flow: flow) { AppRouter.shared.open($0) })
         commandPanel = panel
@@ -77,7 +92,7 @@ struct OrbitaApp: App {
         Window(AppRouter.windowTitle, id: AppRouter.windowID) {
             AppShell(
                 model: model, flow: flow, providers: providers, plan: plan, router: router,
-                route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette
+                legacy: legacy, loginItem: menuBar.loginItem, route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette
             )
             .environment(\.orbitaMotionDisabled, options.still)
             .task { await SnapshotRunner.run(options, model: model, flow: flow, router: router, commandPanel: commandPanel) }
@@ -134,6 +149,10 @@ extension OrbitaApp {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// O que o app faz quando termina de abrir, sabendo se foi pelo login. Preenchido pelo
+    /// `OrbitaApp`, que nasce antes.
+    @MainActor static var onLaunch: ((_ atLogin: Bool) -> Void)?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Fora do pacote .app (swift run) o processo nasce sem Dock nem foco.
         if Bundle.main.bundleIdentifier == nil {
@@ -142,11 +161,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Aberto pelo login (fase 7, decisão 8): só a barra de menus, sem janela. O evento de
         // abertura só é o atual aqui dentro.
-        if LoginLaunch.isLoginLaunch() {
+        let atLogin = LoginLaunch.isLoginLaunch()
+        if atLogin {
             AppRouter.shared.startHidden()
         } else if !LaunchOptions.current.startsClosed {
             AppRouter.shared.showAtLaunch()
         }
+        Self.onLaunch?(atLogin)
     }
 
     /// O app é residente (fase 6): fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e

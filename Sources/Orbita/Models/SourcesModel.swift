@@ -3,20 +3,25 @@ import Observation
 import OrbitaCore
 import OrbitaDesign
 
-/// A tela Fontes (fase 7): o Claude Code (pelo `PlanUsageModel`, o mesmo da barra de menus) e o
-/// estado do WhatsApp, cuja conexão continua na configuração do agente que escuta. Só pede ao
-/// Helper: nada aqui lê credencial ou chama modelo.
+/// A tela Fontes (fase 7): o Claude Code (pelo `PlanUsageModel`, o mesmo da barra de menus), o
+/// estado do WhatsApp, cuja conexão continua na configuração do agente que escuta, e o aviso do
+/// Orbita antigo (com a oferta de abrir ao iniciar sessão, o mesmo item do painel da barra). Só pede
+/// ao Helper: nada aqui lê credencial ou chama modelo.
 @Observable
 @MainActor
 final class SourcesModel {
     @ObservationIgnored let system: SystemModel
     @ObservationIgnored let plan: PlanUsageModel
+    @ObservationIgnored let legacy: LegacyAppModel
+    @ObservationIgnored let loginItem: LoginItemModel
     /// `nil` enquanto o estado não chegou.
     private(set) var whatsapp: WhatsAppStatus?
 
-    init(system: SystemModel, plan: PlanUsageModel) {
+    init(system: SystemModel, plan: PlanUsageModel, legacy: LegacyAppModel? = nil, loginItem: LoginItemModel? = nil) {
         self.system = system
         self.plan = plan
+        self.legacy = legacy ?? .absent()
+        self.loginItem = loginItem ?? .inMemory()
     }
 
     // MARK: WhatsApp

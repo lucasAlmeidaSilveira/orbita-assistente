@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OrbitaCore
+import OrbitaDesign
 
 /// Opções de linha de comando, para conferir a interface sem clicar:
 ///
@@ -13,6 +14,8 @@ import OrbitaCore
 ///     Orbita --demo=limites              o mesmo, com o Cassini (vigia do plano) ligado à fonte Claude Code
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
+///     Orbita --antigo=<estado>           na demonstração, um Orbita antigo de mentira: aviso, dispensado
+///                                        (depois de "Agora não"), falha (não encerrou) ou lixo
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
 ///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
@@ -38,7 +41,8 @@ import OrbitaCore
 ///                                        para ver no painel da barra se o sistema aceitou o registro
 ///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
-///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras)
+///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras);
+///                                        em Fontes, --scroll=fim rola até o fim da tela
 ///     Orbita --still                     sem animações em ciclo
 ///     Orbita --measure=<segundos>        antes da captura, fica esse tempo parado e diz no stderr quanto
 ///                                        de CPU o app gastou nele (com o painel aberto, se foi pedido)
@@ -59,6 +63,12 @@ struct LaunchOptions: Sendable {
     var claudeCodeWatch = false
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
     var plan: DemoSystem.PlanSample?
+    /// `--antigo=<estado>`: o Orbita antigo de mentira na demonstração.
+    var legacy: LegacySample?
+
+    enum LegacySample: String, Sendable {
+        case aviso, dispensado, falha, lixo
+    }
     var still = false
     var snapshot: URL?
     var select: AgentID?
@@ -73,7 +83,8 @@ struct LaunchOptions: Sendable {
     var route = Route.sistema
     var detail: ShellDetail?
     var size: CGSize?
-    /// Seção da tela de configuração a mostrar no topo (conexao, quem, projetos, regras, privacidade).
+    /// Seção da tela de configuração a mostrar no topo (conexao, quem, projetos, regras, privacidade);
+    /// em Fontes, `fim` rola até o fim da tela.
     var scroll: String?
     /// Mensagens ao Lume, em ordem, quando a tela Lançar abre pela linha de comando.
     var lume: [String] = []
@@ -118,6 +129,7 @@ struct LaunchOptions: Sendable {
                 demo = true
                 claudeCodeWatch = true
             case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
+            case ("--antigo", let name?): legacy = LegacySample(rawValue: name)
             case ("--still", nil): still = true
             case ("--measure", let seconds?): measure = Double(seconds)
             case ("--atalho", nil): forcesHotKey = true
@@ -163,6 +175,18 @@ extension LaunchOptions {
         if let plan { sample.plan = DemoSystem.plan(plan) }
         if claudeCodeWatch { sample = sample.withClaudeCodeWatch() }
         return sample
+    }
+
+    /// O Orbita antigo de mentira que o `--antigo` pediu. Sem ele, a demonstração não tem app antigo.
+    @MainActor
+    func demoLegacy() -> LegacyAppModel {
+        switch legacy {
+        case nil: .absent()
+        case .aviso: LegacyAppModel(control: MemoryLegacyApp(), defaults: nil)
+        case .dispensado: LegacyAppModel(control: MemoryLegacyApp(), defaults: nil, isDismissed: true)
+        case .falha: LegacyAppModel(control: MemoryLegacyApp(quits: false), defaults: nil, phase: .failed(LegacyAppPresentation.didNotQuit))
+        case .lixo: LegacyAppModel(control: MemoryLegacyApp(presence: nil), defaults: nil, phase: .trashed)
+        }
     }
 }
 

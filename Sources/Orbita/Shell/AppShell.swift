@@ -60,9 +60,11 @@ struct AppShell: View {
     private let lumeScript: [String]
     private let showsPalette: Bool
 
-    /// Sem `plan`, usa o do Fluxo ou cria um (as prévias e os testes).
+    /// Sem `plan`, usa o do Fluxo ou cria um (as prévias e os testes). Sem `legacy`, não há Orbita
+    /// antigo; sem `loginItem`, o item de início fica na memória.
     init(
         model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
+        legacy: LegacyAppModel? = nil, loginItem: LoginItemModel? = nil,
         route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false
     ) {
         self.lumeScript = lumeScript
@@ -75,7 +77,7 @@ struct AppShell: View {
             return own
         }()
         self.plan = plan
-        self._sources = State(initialValue: SourcesModel(system: model, plan: plan))
+        self._sources = State(initialValue: SourcesModel(system: model, plan: plan, legacy: legacy, loginItem: loginItem))
         let flow = flow ?? FlowModel(system: model, plan: plan)
         self.flow = flow
         self._palette = State(initialValue: CommandPaletteModel(system: model, flow: flow))

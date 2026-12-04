@@ -215,32 +215,23 @@ struct MenuBarPanel: View {
 private struct LoginItemRow: View {
     let model: LoginItemModel
 
-    private var help: String {
-        if let problem = model.problem { return problem }
-        guard model.isSupported else { return "Só o app instalado abre ao iniciar sessão." }
-        switch model.status {
-        case .on: return "O Órbita abre sozinho ao iniciar sessão, só na barra de menus."
-        case .off: return "Para o anel aparecer na barra depois de reiniciar o Mac, sem você abrir o app."
-        case .requiresApproval: return "O macOS espera a sua aprovação em Ajustes do Sistema › Geral › Itens de Início."
-        }
-    }
-
     var body: some View {
-        MenuRow(help: help) {
-            model.status == .requiresApproval ? model.openSystemSettings() : model.toggle()
+        let state = model.presentationState
+        MenuRow(help: LoginItemPresentation.hint(state, problem: model.problem)) {
+            state == .needsApproval ? model.openSystemSettings() : model.toggle()
         } label: {
-            Text("Abrir ao iniciar sessão").font(Tokens.Fonts.body)
+            Text(LoginItemPresentation.title).font(Tokens.Fonts.body)
             Spacer(minLength: Tokens.Space.s8)
-            if model.status == .requiresApproval {
-                Text("Aprovar nos Ajustes").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.attention)
+            if state == .needsApproval {
+                Text(LoginItemPresentation.approve).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.attention)
             } else {
                 MiniToggle(isOn: model.isOn)
             }
         }
         .disabled(!model.isSupported)
         .opacity(model.isSupported ? 1 : Tokens.Opacity.disabled)
-        .accessibilityLabel("Abrir ao iniciar sessão")
-        .accessibilityValue(model.status == .requiresApproval ? "espera aprovação nos Ajustes" : model.isOn ? "ligado" : "desligado")
+        .accessibilityLabel(LoginItemPresentation.title)
+        .accessibilityValue(LoginItemPresentation.accessibilityValue(state))
         .accessibilityAddTraits(.isToggle)
     }
 }

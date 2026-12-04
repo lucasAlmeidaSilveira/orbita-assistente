@@ -647,6 +647,7 @@ struct ReduceMotionSourceTests {
         for name in [
             "PlanUsage.swift", "PlanUsagePresentation.swift", "MenuBarGlyph.swift", "PlanUsageModel.swift", "MenuBarPanel.swift",
             "Sources.swift", "SourcesPresentation.swift", "SourcesModel.swift", "SourcesScreen.swift", "WindowVisibility.swift",
+            "LegacyApp.swift", "LegacyAppPresentation.swift", "LegacyAppModel.swift", "LoginItemPresentation.swift",
         ] {
             #expect(names.contains(name), "\(name) ficou fora da varredura")
         }
