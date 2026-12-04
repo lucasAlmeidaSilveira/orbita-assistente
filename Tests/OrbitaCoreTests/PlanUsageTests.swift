@@ -153,7 +153,7 @@ struct PlanUsageTests {
         #expect(Set(all.map(\.title)).count == 7)
     }
 
-    @Test("A espera entre leituras dobra a cada falha, até 15 minutos, e respeita o Retry-After")
+    @Test("A primeira falha mantém o intervalo; depois a espera dobra a cada falha, até 15 minutos, e respeita o Retry-After")
     func backoff() {
         #expect(PlanUsageBackoff.delay(base: 120, failures: 0, retryAfter: nil) == 120)
         #expect(PlanUsageBackoff.delay(base: 120, failures: 1, retryAfter: nil) == 120)
@@ -164,6 +164,20 @@ struct PlanUsageTests {
         #expect(PlanUsageBackoff.delay(base: 120, failures: 1, retryAfter: 1200) == 1200)
         #expect(PlanUsageBackoff.delay(base: 900, failures: 3, retryAfter: nil) == 900)
         #expect(PlanUsageBackoff.delay(base: 60, failures: 0, retryAfter: 600) == 60, "sem falha, o Retry-After não conta")
+    }
+
+    @Test("Decodificar um limite passa pelo mesmo limite de 0 a 100 do init, e a ida e volta não muda nada")
+    func decodingClamps() throws {
+        func decode(_ percent: String) throws -> PlanLimit {
+            try OrbitaJSON.decode(PlanLimit.self, from: Data(#"{"id":"session","kind":{"session":{}},"usedPercent":\#(percent)}"#.utf8))
+        }
+        #expect(try decode("140").usedPercent == 100)
+        #expect(try decode("-5").usedPercent == 0)
+        #expect(try decode("42.5").usedPercent == 42.5)
+        #expect(try decode("42.5").resetsAt == nil)
+
+        let limit = PlanLimit(id: "weekly:fable", kind: .weeklyModel("Fable"), usedPercent: 46, resetsAt: Date(timeIntervalSince1970: 1_796_000_000))
+        #expect(try OrbitaJSON.decode(PlanLimit.self, from: OrbitaJSON.encode(limit)) == limit)
     }
 
     @Test("A fonte Claude Code tem o id do contrato")

@@ -409,8 +409,18 @@ struct Sources_Previews: PreviewProvider {
 
     static let routes = SourcesPresentation.routes([])
 
-    static func card(_ state: PlanUsageState, isRequesting: Bool = false) -> some View {
-        ClaudeCodeSourceCard(state: state, now: now, isRequesting: isRequesting, routes: routes)
+    static func card(
+        _ state: PlanUsageState, isRequesting: Bool = false, notice: String? = nil, routes: String = routes
+    ) -> some View {
+        ClaudeCodeSourceCard(state: state, now: now, isRequesting: isRequesting, notice: notice, routes: routes)
+            .frame(width: Tokens.Size.modelsColumn - 2 * Tokens.Space.s32)
+            .padding(Tokens.Space.s32)
+            .background(Tokens.Colors.bg)
+            .preferredColorScheme(.dark)
+    }
+
+    static func whatsapp(_ state: WhatsAppStatus.State, listener: String? = "Proxima") -> some View {
+        WhatsAppSourceCard(status: WhatsAppStatus(state: state), listener: listener)
             .frame(width: Tokens.Size.modelsColumn - 2 * Tokens.Space.s32)
             .padding(Tokens.Space.s32)
             .background(Tokens.Colors.bg)
@@ -428,18 +438,21 @@ struct Sources_Previews: PreviewProvider {
             .previewDisplayName("Fontes · Claude Code sem leitura")
         card(PlanUsageState(isConnected: true, isRefreshing: true))
             .previewDisplayName("Fontes · Claude Code lendo")
-        WhatsAppSourceCard(status: WhatsAppStatus(state: .connected), listener: "Proxima")
-            .frame(width: Tokens.Size.modelsColumn - 2 * Tokens.Space.s32)
-            .padding(Tokens.Space.s32)
-            .background(Tokens.Colors.bg)
-            .preferredColorScheme(.dark)
-            .previewDisplayName("Fontes · WhatsApp conectado")
-        WhatsAppSourceCard(status: WhatsAppStatus(state: .disconnected), listener: nil)
-            .frame(width: Tokens.Size.modelsColumn - 2 * Tokens.Space.s32)
-            .padding(Tokens.Space.s32)
-            .background(Tokens.Colors.bg)
-            .preferredColorScheme(.dark)
-            .previewDisplayName("Fontes · WhatsApp sem agente que escuta")
+        card(PlanUsageState(isConnected: true, usage: reading(session: 74, weekly: 25, fable: 46)), isRequesting: true)
+            .previewDisplayName("Fontes · Claude Code atualizando")
+        card(PlanUsageState(isConnected: true, usage: PlanUsage(limits: [], plan: "max", fetchedAt: now.addingTimeInterval(-60))))
+            .previewDisplayName("Fontes · Claude Code sem limites")
+        card(PlanUsageState(isConnected: true, usage: reading(session: 74, weekly: 25, fable: 46)), notice: "O Helper do Órbita não respondeu.")
+            .previewDisplayName("Fontes · Claude Code com pedido recusado")
+        card(
+            PlanUsageState(isConnected: true, usage: reading(session: 74, weekly: 25, fable: 46)),
+            routes: SourcesPresentation.routes([.init(planet: "Vigia", threshold: .above90), .init(planet: "Sentinela", threshold: .above70)])
+        )
+        .previewDisplayName("Fontes · Claude Code ligado a agentes")
+        whatsapp(.connected).previewDisplayName("Fontes · WhatsApp conectado")
+        whatsapp(.connecting).previewDisplayName("Fontes · WhatsApp conectando")
+        whatsapp(.waitingForQR).previewDisplayName("Fontes · WhatsApp esperando o QR")
+        whatsapp(.disconnected, listener: nil).previewDisplayName("Fontes · WhatsApp sem agente que escuta")
     }
 }
 #endif

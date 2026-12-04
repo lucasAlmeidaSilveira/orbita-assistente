@@ -61,7 +61,7 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
         }
     }
 
-    /// Os poucos pedidos que esperam um modelo ou o bridge dentro do próprio pedido.
+    /// Os poucos pedidos que esperam um modelo, o bridge ou a rede dentro do próprio pedido.
     /// `nil` = o prazo normal.
     static func patience(for request: RuntimeRequest) -> Duration? {
         switch request {
@@ -69,6 +69,8 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
         case .testOnHistory: .seconds(120)
         case .proposeRule: .seconds(45)
         case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
+        // Atualizar os limites lê o login e pede o uso pela rede, com folga sobre os dois prazos.
+        case .planUsageRefresh: .seconds(PlanUsageTimeouts.read + 10)
         // Ligar a transcrição pode esperar a pessoa responder ao pedido de permissão do macOS.
         case .setPrivacy(let settings) where settings.transcribeAudio: .seconds(90)
         default: nil

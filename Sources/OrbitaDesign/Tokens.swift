@@ -206,6 +206,8 @@ public enum Tokens {
     public static let chatLineSpacing: CGFloat = 5
 
     public enum Space {
+        /// Abaixo da grade, só para colar um sinal ao número ("42%").
+        public static let s1: CGFloat = 1
         public static let s2: CGFloat = 2
         public static let s3: CGFloat = 3
         public static let s4: CGFloat = 4

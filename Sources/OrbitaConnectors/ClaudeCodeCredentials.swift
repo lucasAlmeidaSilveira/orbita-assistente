@@ -111,21 +111,34 @@ public struct ClaudeCodeCredentials: ClaudeCodeCredentialReading {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         process.arguments = ["find-generic-password", "-s", service, "-a", account, "-w"]
+        guard let result = run(process, timeout: PlanUsageTimeouts.credentials) else {
+            return .failure(.credentialsUnreadable)
+        }
+        switch result.status {
+        case 0: return .success(result.output)
+        case 44: return .success(nil)   // errSecItemNotFound
+        default: return .failure(.credentialsUnreadable)
+        }
+    }
+
+    /// Roda o processo e devolve o código de saída e a saída padrão; `nil` se ele nem abriu.
+    /// Passado o prazo, o processo recebe o pedido normal de encerrar (`terminate()`, o SIGTERM) e
+    /// sai com o código do sinal: a leitura falha em vez de ficar presa.
+    static func run(_ process: Process, timeout: TimeInterval) -> (status: Int32, output: Data)? {
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            return .failure(.credentialsUnreadable)
+            return nil
         }
+        let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: deadline)
         // Esvazia o cano antes de esperar: o conteúdo pode passar do tamanho do buffer.
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        switch process.terminationStatus {
-        case 0: return .success(data)
-        case 44: return .success(nil)   // errSecItemNotFound
-        default: return .failure(.credentialsUnreadable)
-        }
+        deadline.cancel()
+        return (process.terminationStatus, data)
     }
 }

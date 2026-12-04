@@ -231,27 +231,99 @@ struct ClaudeCodeCredentialTests {
         await #expect(throws: PlanUsageError.credentialsNotFound) { try await reader.read() }
     }
 
+    @Test("O security preso não prende a leitura: passado o prazo, ele é encerrado e a leitura falha")
+    func securityDeadline() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["5"]
+        let start = Date()
+        let result = try #require(ClaudeCodeCredentials.run(process, timeout: 0.2))
+        #expect(Date().timeIntervalSince(start) < 3)
+        #expect(result.status == SIGTERM)
+        #expect(result.output.isEmpty)
+    }
+
+    @Test("Dentro do prazo, a saída e o código chegam inteiros")
+    func securityInTime() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/echo")
+        process.arguments = ["{}"]
+        let result = try #require(ClaudeCodeCredentials.run(process, timeout: 5))
+        #expect(result.status == 0)
+        #expect(String(decoding: result.output, as: UTF8.self) == "{}\n")
+    }
+
     @Test("Critério de aceite: o conector nunca grava no Keychain, renova o token, escreve em disco ou registra nada")
     func connectorIsReadOnly() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let files = ["ClaudeCodeCredentials.swift", "PlanUsageClient.swift", "PlanUsageResponse.swift"]
-        let forbidden = [
+        let keychainWrites = [
             "add-generic-password", "delete-generic-password", "add-internet-password",
             "SecItemAdd", "SecItemUpdate", "SecItemDelete", "SecKeychainAdd",
-            "/oauth/token", "refreshToken", "refresh_token", "grant_type",
+        ]
+        let tokenRenewal = ["/oauth/token", "refreshToken", "refresh_token", "grant_type"]
+        let diskAndLogs = [
             ".write(to", "createFile(", "forWritingTo", "createDirectory(", "UserDefaults",
             "print(", "NSLog(", "Logger(", "os_log(",
         ]
-        for file in files {
-            let text = try String(contentsOf: root.appendingPathComponent("Sources/OrbitaConnectors/\(file)"), encoding: .utf8)
-            for word in forbidden {
-                #expect(!text.contains(word), "\(file) contém \(word)")
+        let sources = try Self.swiftFiles(in: root.appendingPathComponent("Sources"))
+        #expect(sources.count > 40)
+        for file in sources {
+            // Em todo o código: ninguém renova o token, e o item do login do Claude Code só aparece
+            // na leitura. O Helper grava no Keychain as chaves de API e a sessão do WhatsApp, nunca ele.
+            for word in tokenRenewal {
+                #expect(!file.text.contains(word), "\(file.path) contém \(word)")
+            }
+            if file.text.contains("Claude Code-credentials") {
+                #expect(file.path == "OrbitaConnectors/ClaudeCodeCredentials.swift", "\(file.path) cita o item do login do Claude Code")
+            }
+            // No módulo dos conectores, arquivo nenhum grava no Keychain.
+            if file.path.hasPrefix("OrbitaConnectors/") {
+                for word in keychainWrites {
+                    #expect(!file.text.contains(word), "\(file.path) contém \(word)")
+                }
+            }
+        }
+        // A leitura do login, o pedido e a resposta: nada em disco nem em log.
+        for name in ["ClaudeCodeCredentials.swift", "PlanUsageClient.swift", "PlanUsageResponse.swift"] {
+            let file = try #require(sources.first { $0.path == "OrbitaConnectors/\(name)" })
+            for word in diskAndLogs {
+                #expect(!file.text.contains(word), "\(name) contém \(word)")
             }
         }
         // O único comando do Keychain é o de leitura.
-        let reader = try String(contentsOf: root.appendingPathComponent("Sources/OrbitaConnectors/ClaudeCodeCredentials.swift"), encoding: .utf8)
+        let reader = try #require(sources.first { $0.path == "OrbitaConnectors/ClaudeCodeCredentials.swift" }).text
         #expect(reader.contains(#"["find-generic-password", "-s", service, "-a", account, "-w"]"#))
         #expect(reader.components(separatedBy: "process.arguments").count == 2)
+    }
+
+    /// Os `.swift` de uma pasta e das de dentro, com o caminho a partir dela.
+    private static func swiftFiles(in folder: URL) throws -> [(path: String, text: String)] {
+        let depth = folder.standardizedFileURL.pathComponents.count
+        let items = try #require(FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil))
+        return try items.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map { url in
+            let path = url.standardizedFileURL.pathComponents.dropFirst(depth).joined(separator: "/")
+            return (path: path, text: try String(contentsOf: url, encoding: .utf8))
+        }
+    }
+}
+
+@Suite("Conector do Claude Code: o pedido não segue redirecionamento")
+struct PlanUsageRedirectTests {
+    @Test("A sessão recusa o redirecionamento: a resposta 3xx volta como está e o token não vai a outro endereço")
+    func refusesRedirects() async throws {
+        let delegate = RefusesRedirects()
+        // A URLSession só consulta o delegado se ele responde ao seletor do redirecionamento.
+        #expect(delegate.responds(to: #selector(URLSessionTaskDelegate.urlSession(_:task:willPerformHTTPRedirection:newRequest:completionHandler:))))
+        let usage = try #require(URL(string: "https://api.anthropic.com/api/oauth/usage"))
+        let elsewhere = try #require(URL(string: "https://example.com/usage"))
+        let response = try #require(HTTPURLResponse(url: usage, statusCode: 302, httpVersion: nil, headerFields: ["Location": elsewhere.absoluteString]))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        // A tarefa nunca começa: nada sai do Mac.
+        let next = await delegate.urlSession(
+            session, task: session.dataTask(with: usage), willPerformHTTPRedirection: response, newRequest: URLRequest(url: elsewhere)
+        )
+        #expect(next == nil)
     }
 }
 

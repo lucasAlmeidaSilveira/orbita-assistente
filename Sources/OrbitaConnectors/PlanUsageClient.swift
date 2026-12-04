@@ -86,16 +86,19 @@ public struct PlanUsageClient: Sendable {
         }
     }
 
-    /// `URLSession` efêmera: sem cookies, sem cache e sem credencial guardada; 20 s de espera.
+    /// `URLSession` efêmera: sem cookies, sem cache e sem credencial guardada; até 20 s pelo pedido
+    /// inteiro (`PlanUsageTimeouts.request`). Não segue redirecionamento: o token só vai ao
+    /// endereço do uso.
     public static func ephemeralSend() -> Send {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.urlCredentialStorage = nil
-        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForRequest = PlanUsageTimeouts.request
+        configuration.timeoutIntervalForResource = PlanUsageTimeouts.request
         configuration.waitsForConnectivity = false
-        let session = URLSession(configuration: configuration)
+        let session = URLSession(configuration: configuration, delegate: RefusesRedirects(), delegateQueue: nil)
         return { request in
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
@@ -108,6 +111,17 @@ public struct PlanUsageClient: Sendable {
     public static func userAgent(version: String) -> String {
         let safe = version.unicodeScalars.allSatisfy { $0.isASCII && !CharacterSet.whitespacesAndNewlines.contains($0) } && !version.isEmpty
         return "Orbita/\(safe ? version : "dev") (macOS)"
+    }
+}
+
+/// Recusa todo redirecionamento: a resposta 3xx volta como está (e vira `server`), e o pedido com
+/// o token nunca sai para outro endereço.
+final class RefusesRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }
 

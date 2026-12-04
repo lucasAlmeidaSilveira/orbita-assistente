@@ -138,6 +138,28 @@ struct PlanHarness {
         try await eventually { await source.count >= count && clock.parkedCount >= parked }
         try await eventually { await service.handle(.planUsageStatus).planState?.isRefreshing == false }
     }
+
+    /// Escuta o barramento no lugar do runtime: guarda cada `MetricSample` da fonte publicado,
+    /// chegue ele a um agente ou não, e repassa todo evento ao runtime, como a escuta dele faz.
+    func tapMetrics() async -> MetricTap {
+        let tap = MetricTap()
+        await service.bus.setTap { [weak service] event in
+            if case .source(.claudeCode) = event.emitter, case .metric(let sample) = event.payload {
+                await tap.record(sample)
+            }
+            await service?.didPublish(event)
+        }
+        return tap
+    }
+}
+
+/// Os `MetricSample` publicados no barramento, na ordem.
+actor MetricTap {
+    private(set) var samples: [MetricSample] = []
+
+    func record(_ sample: MetricSample) {
+        samples.append(sample)
+    }
 }
 
 extension RuntimeResponse {
@@ -198,7 +220,7 @@ struct PlanUsageRuntimeTests {
         await harness.service.stop()
     }
 
-    @Test("Falhando, a espera dobra até 15 minutos e respeita o Retry-After")
+    @Test("Falhando, a primeira espera é o intervalo e as seguintes dobram, até 15 minutos, respeitando o Retry-After")
     func backoff() async throws {
         let harness = try await PlanHarness(script: [
             .failure(.network), .failure(.network), .failure(.server(status: 503)), .failure(.network),
@@ -517,10 +539,19 @@ struct PlanMetricsRuntimeTests {
         let harness = try await PlanHarness(
             script: [Self.reading(50, weekly: 20), Self.reading(80, weekly: 75), Self.reading(95, weekly: 76)], seed: Self.seed
         )
+        let tap = await harness.tapMetrics()
         _ = await harness.state(.planUsageConnect)
         try await Self.read(until: 3, harness)
         try await Self.waitForRequest(harness, name: "plan.session", value: 95)
         try await eventually { try await harness.decisions(of: "vigia").count == 1 && harness.provider.requests.count == 3 }
+
+        // No barramento, um MetricSample por limite a cada leitura, em %, inclusive na primeira,
+        // que não cruza nada: quem escolhe o que chega a cada agente é a entrega.
+        try await eventually { await tap.samples.count == 6 }
+        let samples = await tap.samples
+        #expect(samples.map(\.name) == ["plan.session", "plan.weekly", "plan.session", "plan.weekly", "plan.session", "plan.weekly"])
+        #expect(samples.map(\.value) == [50, 20, 80, 75, 95, 76])
+        #expect(samples.allSatisfy { $0.unit == "%" })
 
         // Sentinela (70 %) recebe a sessão e a semana, que cruzaram juntas na segunda leitura;
         // Vigia (90 %), só a sessão na terceira; Farol, pausada, nada.
@@ -547,12 +578,16 @@ struct PlanMetricsRuntimeTests {
             script: values.map { Self.reading($0, weekly: 20) },
             seed: SeedData(manifests: [Self.watcher("vigia")], trajectories: [Self.link("vigia", "Só quando passar de 90%")])
         )
+        let tap = await harness.tapMetrics()
         _ = await harness.state(.planUsageConnect)
         try await Self.read(until: values.count, harness)
         try await Self.waitForRequest(harness, name: "plan.session", value: 91)
         #expect(harness.provider.requests.count == 2)
         try await eventually { try await harness.decisions(of: "vigia").count == 2 }
         #expect(try await harness.decisions(of: "vigia").count == 2)
+        // Toda leitura foi ao barramento, com a sessão e a semana; só duas chegaram ao agente.
+        try await eventually { await tap.samples.count == values.count * 2 }
+        #expect(await tap.samples.filter { $0.name == "plan.session" }.map(\.value) == values)
         await harness.service.stop()
     }
 

@@ -306,13 +306,14 @@ struct MenuBarPanel_Previews: PreviewProvider {
     @MainActor
     private static func panel(
         _ sample: DemoSystem = .design, plan: DemoSystem.PlanSample? = nil, helperProblem: String? = nil,
-        loginItem: LoginItemModel.Status = .off
+        loginItem: LoginItemModel.Status = .off, loginSupported: Bool = true
     ) -> some View {
         var sample = sample
         if let plan { sample.plan = DemoSystem.plan(plan) }
         let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
         system.start()
-        return MenuBarPanel(model: MenuBarModel(system: system, loginItem: .inMemory(loginItem)))
+        let login = LoginItemModel(service: MemoryLoginItem(status: loginItem), isSupported: loginSupported)
+        return MenuBarPanel(model: MenuBarModel(system: system, loginItem: login))
     }
 
     static var previews: some View {
@@ -328,6 +329,32 @@ struct MenuBarPanel_Previews: PreviewProvider {
         panel(plan: .disconnected).previewDisplayName("Barra de menus · Claude Code desconectado")
         panel(loginItem: .on).previewDisplayName("Barra de menus · abre ao iniciar sessão")
         panel(loginItem: .requiresApproval).previewDisplayName("Barra de menus · item de início esperando aprovação")
+        panel(loginSupported: false).previewDisplayName("Barra de menus · item de início indisponível (cópia fora de Aplicativos)")
+    }
+}
+
+/// O ícone da barra: a estrela sem leitura; com ela, o anel em cada faixa, com e sem a
+/// porcentagem, com e sem pedidos.
+struct MenuBarLabel_Previews: PreviewProvider {
+    @MainActor
+    private static func label(_ plan: DemoSystem.PlanSample, showsPercent: Bool = true, pending: Bool = true) -> some View {
+        var sample = DemoSystem.design
+        sample.plan = DemoSystem.plan(plan)
+        sample.plan.preferences.showsPercent = showsPercent
+        if !pending { sample.approvals = [] }
+        let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { nil })
+        system.start()
+        return MenuBarLabel(model: MenuBarModel(system: system, loginItem: .inMemory()))
+            .padding(Tokens.Space.s8)
+    }
+
+    static var previews: some View {
+        label(.disconnected).previewDisplayName("Ícone · sem leitura, com pedido")
+        label(.disconnected, pending: false).previewDisplayName("Ícone · sem leitura, sem pedido")
+        label(.normal).previewDisplayName("Ícone · normal, com a porcentagem")
+        label(.elevated).previewDisplayName("Ícone · 70%")
+        label(.critical).previewDisplayName("Ícone · 90%")
+        label(.normal, showsPercent: false, pending: false).previewDisplayName("Ícone · sem a porcentagem, sem pedido")
     }
 }
 #endif

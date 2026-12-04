@@ -87,6 +87,19 @@ public struct PlanLimit: Identifiable, Hashable, Codable, Sendable {
         self.resetsAt = resetsAt
     }
 
+    private enum CodingKeys: String, CodingKey { case id, kind, usedPercent, resetsAt }
+
+    /// Decodificar passa pelo `init`, com o mesmo limite de 0 a 100.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try container.decode(String.self, forKey: .id),
+            kind: try container.decode(Kind.self, forKey: .kind),
+            usedPercent: try container.decode(Double.self, forKey: .usedPercent),
+            resetsAt: try container.decodeIfPresent(Date.self, forKey: .resetsAt)
+        )
+    }
+
     public var severity: Severity { Severity(usedPercent: usedPercent) }
 
     /// `usedPercent` de 0 a 1.
@@ -220,8 +233,9 @@ public struct PlanUsagePreferences: Hashable, Codable, Sendable {
 }
 
 /// A espera até a próxima leitura (a mesma regra do Orbita antigo): o intervalo escolhido sem
-/// falha; com falhas seguidas, o dobro a cada uma, até 15 minutos (ou o intervalo, se maior), e
-/// nunca antes do que o `Retry-After` de um 429 pediu.
+/// falha e depois da primeira; a partir da segunda falha seguida, o dobro a cada uma (com 2 min:
+/// 2, 4, 8 e 15 min), até 15 minutos (ou o intervalo, se maior), e nunca antes do que o
+/// `Retry-After` de um 429 pediu.
 public enum PlanUsageBackoff {
     public static let maximum: TimeInterval = 15 * 60
 
@@ -231,6 +245,18 @@ public enum PlanUsageBackoff {
         let capped = min(backoff, max(maximum, base))
         return max(capped, retryAfter ?? 0)
     }
+}
+
+/// Quanto cada parte de uma leitura pode demorar. "Atualizar agora" lê dentro do próprio pedido ao
+/// Helper, então o app espera a resposta por mais que a soma.
+public enum PlanUsageTimeouts {
+    /// O `security` entrega o login na hora. Passar disso é ele preso, num pedido do macOS sem
+    /// resposta, por exemplo: a leitura falha em vez de ficar presa.
+    public static let credentials: TimeInterval = 30
+    /// O pedido do uso, da conexão ao fim da resposta.
+    public static let request: TimeInterval = 20
+    /// A leitura mais lenta que ainda dá resultado.
+    public static var read: TimeInterval { credentials + request }
 }
 
 /// O estado da fonte Claude Code, como o Helper manda ao app.

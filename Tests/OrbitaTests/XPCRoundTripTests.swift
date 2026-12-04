@@ -209,4 +209,15 @@ struct XPCRoundTripTests {
             _ = try await client.subscribe()
         }
     }
+
+    @Test("Atualizar os limites espera a leitura inteira (login e rede); conectar e o resto respondem na hora")
+    func planRefreshPatience() throws {
+        for maxAge in [0.0, 30] {
+            let patience = try #require(XPCRuntimeClient.patience(for: .planUsageRefresh(maxAge: maxAge)))
+            #expect(patience > .seconds(PlanUsageTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
+        }
+        #expect(XPCRuntimeClient.patience(for: .planUsageConnect) == nil)
+        #expect(XPCRuntimeClient.patience(for: .planUsageStatus) == nil)
+        #expect(XPCRuntimeClient.patience(for: .planUsageDisconnect) == nil)
+    }
 }

@@ -74,7 +74,7 @@ struct PlanPercent: View {
     let color: Color
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 1) {
+        HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s1) {
             Text(text).font(Tokens.Fonts.planPercent).foregroundStyle(color)
             Text("%").font(Tokens.Fonts.captionMedium).foregroundStyle(Tokens.Colors.textMuted)
         }
@@ -378,8 +378,8 @@ struct PlanUsage_Previews: PreviewProvider {
         ], plan: "max", fetchedAt: now.addingTimeInterval(-60))
     }
 
-    private static func card(_ state: PlanUsageState) -> some View {
-        PlanUsageReadout(state: state, now: now)
+    private static func card(_ state: PlanUsageState, isRequesting: Bool = false) -> some View {
+        PlanUsageReadout(state: state, now: now, isRequesting: isRequesting)
             .padding(.horizontal, Tokens.Space.s14)
             .padding(.vertical, Tokens.Space.s12)
             .frame(width: Tokens.Size.menuBarPanel)
@@ -394,6 +394,10 @@ struct PlanUsage_Previews: PreviewProvider {
         card(PlanUsageState(isConnected: true, usage: reading(42, 25, 46), error: .network)).previewDisplayName("Claude Code · erro com números")
         card(PlanUsageState(isConnected: true, error: .sessionExpired)).previewDisplayName("Claude Code · erro sem números")
         card(PlanUsageState(isConnected: true, isRefreshing: true)).previewDisplayName("Claude Code · carregando")
+        card(PlanUsageState(isConnected: true, usage: reading(42, 25, 46)), isRequesting: true)
+            .previewDisplayName("Claude Code · atualizando com números")
+        card(PlanUsageState(isConnected: true, usage: PlanUsage(limits: [], plan: "max", fetchedAt: now.addingTimeInterval(-60))))
+            .previewDisplayName("Claude Code · sem limites")
         PlanUsageDisconnectedRow {}
             .padding(Tokens.Space.s14)
             .frame(width: Tokens.Size.menuBarPanel)
