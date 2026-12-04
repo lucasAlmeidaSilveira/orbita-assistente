@@ -27,6 +27,9 @@ struct ClaudeCodeResult: Sendable, Equatable {
 
 extension ClaudeCodeResult {
     static let unreadable = ProviderError.invalidOutput("a resposta do Claude Code veio fora do formato esperado")
+    static let offSchema = ProviderError.invalidOutput(
+        "nenhuma das \(ClaudeCodeInvocation.maxTurns) respostas pelo Claude Code passou no schema"
+    )
 
     /// Lê a saída padrão inteira. O que não for o JSON do resultado vira `unreadable`.
     init(stdout: Data) throws {
@@ -116,6 +119,8 @@ extension ClaudeCodeResult {
             default: return .http(status: status, type: apiErrorType, message: detail)
             }
         }
+        // Sem ferramentas, as rodadas só acabam com respostas que o schema recusou.
+        if subtype == "error_max_turns" { return Self.offSchema }
         let lowered = (text ?? "").lowercased()
         if lowered.contains("not logged in") { return .claudeCodeSignedOut }
         if lowered.contains("oauth session expired") || lowered.contains("token has expired")

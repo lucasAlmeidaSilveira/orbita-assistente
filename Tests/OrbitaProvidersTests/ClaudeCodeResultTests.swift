@@ -150,9 +150,9 @@ struct ClaudeCodeResultTests {
             ("tipo desconhecido sem código", try ClaudeCodeFixtures.failure(
                 apiError: "empty_completion", text: "API Error: empty response"
             ), .claudeCodeFailed("API Error: empty response")),
-            ("rodadas esgotadas", try ClaudeCodeFixtures.failure(
+            ("rodadas esgotadas: o schema recusou todas as respostas", try ClaudeCodeFixtures.failure(
                 apiError: nil, text: nil, subtype: "error_max_turns"
-            ), .claudeCodeFailed("error_max_turns")),
+            ), .invalidOutput("nenhuma das 3 respostas pelo Claude Code passou no schema")),
         ]
         for network in ["connection_failed", "request_timeout", "stream_idle_timeout", "no_response", "network_edge_blocked"] {
             let data = try ClaudeCodeFixtures.failure(apiError: network, text: "API Error: Connection error.")

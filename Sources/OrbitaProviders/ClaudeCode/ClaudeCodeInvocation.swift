@@ -15,8 +15,11 @@ struct ClaudeCodeInvocation: Sendable, Equatable {
 }
 
 extension ClaudeCodeInvocation {
-    /// A resposta pela ferramenta `StructuredOutput` cabe numa rodada (etapa 0).
-    static let maxTurns = 1
+    /// A resposta e até duas correções. O Claude Code não prende a geração ao schema, como a API
+    /// faz: ele confere a chamada da ferramenta `StructuredOutput` depois e, se ela não bate,
+    /// devolve o erro ao modelo, que responde de novo numa rodada nova. Com uma rodada só, um campo
+    /// errado no schema grande da conversa do Lume já virava `error_max_turns`.
+    static let maxTurns = 3
     /// Só as pastas do sistema: o `claude` roda pelo caminho absoluto, e o que ele chama (o
     /// `security`, para ler o próprio login) está nelas.
     static let path = "/usr/bin:/bin:/usr/sbin:/sbin"

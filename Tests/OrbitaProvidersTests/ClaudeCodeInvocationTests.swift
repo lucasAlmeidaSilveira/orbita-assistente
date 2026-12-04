@@ -49,7 +49,7 @@ struct ClaudeCodeInvocationTests {
             "--safe-mode",
             "--no-session-persistence",
             "--permission-mode", "dontAsk",
-            "--max-turns", "1",
+            "--max-turns", "3",
         ])
         let arguments = invocation.arguments
         // `--tools` com o valor vazio logo depois: nenhuma ferramenta.
