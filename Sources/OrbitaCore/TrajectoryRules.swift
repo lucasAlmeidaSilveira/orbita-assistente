@@ -15,13 +15,30 @@ public struct TrajectoryRules: Sendable {
 
     // MARK: Produz e recebe
 
-    /// Tipos que o emissor põe no barramento: a fonte WhatsApp, mensagens; um agente, as saídas dele.
+    /// Tipos que o emissor põe no barramento: a fonte WhatsApp, mensagens; a Claude Code, as
+    /// métricas do plano; um agente, as saídas dele.
     public func produces(_ emitter: EmitterID) -> Set<PayloadKind> {
         switch emitter {
-        case .source(let source): source == .whatsapp ? [.message] : []
+        case .source(.whatsapp): [.message]
+        case .source(.claudeCode): [.metric]
+        case .source: []
         case .agent(let id): agent(id)?.outputs ?? []
         case .lume, .user: []
         }
+    }
+
+    /// As condições aceitas numa trajetória que sai da fonte Claude Code: ela publica a cada
+    /// leitura, então só segue a leitura que cruza um limiar (fase 7).
+    public static let claudeCodeConditions: [ConditionPreset] = [.above90, .above70]
+
+    public static let claudeCodeRefusal =
+        "A fonte Claude Code publica a cada leitura: escolha Só quando passar de 70% ou de 90%."
+
+    /// A frase de limiar da trajetória, se ela tem uma ligada.
+    public static func threshold(of trajectory: Trajectory) -> ConditionPreset? {
+        guard let rule = trajectory.condition, rule.isEnabled, let preset = ConditionPreset(text: rule.text),
+              claudeCodeConditions.contains(preset) else { return nil }
+        return preset
     }
 
     /// Tipos que o agente recebe por trajetória: o do gatilho `event(tipo)` e, como dado, mensagens
@@ -51,6 +68,8 @@ public struct TrajectoryRules: Sendable {
     public func refusal(for list: [Trajectory], current: [Trajectory]) -> String? {
         for trajectory in list {
             if let missing = missingAgent(trajectory) { return missing }
+            // Toda a lista, e não só as novas: mudar a condição não muda a ligação.
+            if trajectory.from == .source(.claudeCode), Self.threshold(of: trajectory) == nil { return Self.claudeCodeRefusal }
         }
         let fresh = list.filter { trajectory in
             !current.contains { $0.id == trajectory.id && $0.from == trajectory.from && $0.to == trajectory.to && $0.carries == trajectory.carries }
@@ -82,6 +101,7 @@ public struct TrajectoryRules: Sendable {
         guard trajectory.carries.isSubset(of: produced.intersection(received)) else {
             return incompatibility(from: trajectory.from, produced: produced, to: trajectory.to, received: received)
         }
+        if trajectory.from == .source(.claudeCode), Self.threshold(of: trajectory) == nil { return Self.claudeCodeRefusal }
         return nil
     }
 
@@ -139,7 +159,10 @@ public struct TrajectoryRules: Sendable {
 
     public func name(of emitter: EmitterID) -> String {
         switch emitter {
-        case .source(let source): source == .whatsapp ? "WhatsApp" : source == .system ? "Sistema" : source.rawValue
+        case .source(.whatsapp): "WhatsApp"
+        case .source(.claudeCode): "Claude Code"
+        case .source(.system): "Sistema"
+        case .source(let source): source.rawValue
         case .agent(let id): name(of: id)
         case .lume: "Lume"
         case .user: "Você"

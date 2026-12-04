@@ -363,18 +363,19 @@ enum Delivery: Codable, Sendable, Hashable { case immediate, batched(everySecond
 
 Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas compatíveis):
 
-- **Produz**: a fonte WhatsApp, `message`; um agente, as `outputs` do manifesto; Lume e usuário, nada por trajetória.
+- **Produz**: a fonte WhatsApp, `message`; a fonte Claude Code, `metric` (fase 7); um agente, as `outputs` do manifesto; Lume e usuário, nada por trajetória.
 - **Recebe**: o tipo do gatilho `event(tipo)` e, como dado, `message` para quem tem a fonte WhatsApp e `readMessages` (um agente agendado lê as conversas que recebe).
 - Uma ligação leva só tipos que a origem produz e o destino recebe. Origem e destino existem, e nenhum agente alimenta a si mesmo.
 - Uma origem alimenta um destino uma vez só. Assim o emissor de um evento diz por qual trajetória ele chegou.
 - Nenhum ciclo entre agentes (A → B → A, ou maior): um agente em `act` num ciclo chamaria o modelo sem parar até existir o orçamento da fase 6.
 - Tipo e repetição são conferidos só nas trajetórias novas ou religadas (origem, destino ou carga diferentes da gravada com o mesmo id), para uma ligação gravada antes destas regras não travar as outras mudanças. O ciclo é procurado a partir de cada ligação nova.
-- A recusa vem com o motivo, que a tela mostra como está: "Kepler produz tarefa; Draugr só recebe mensagem.", "Kepler já alimenta Vesta.", "Isso fecharia o ciclo Vesta → Kepler → Vesta. …".
+- Trajetória que sai da fonte Claude Code precisa de uma das condições de limiar ligada ("Só quando passar de 70%" ou de 90%), porque a fonte publica a cada leitura. Vale para toda a lista, e não só para as novas: tirar a condição de uma ligação que já existe também é recusado.
+- A recusa vem com o motivo, que a tela mostra como está: "Kepler produz tarefa; Draugr só recebe mensagem.", "Kepler já alimenta Vesta.", "Isso fecharia o ciclo Vesta → Kepler → Vesta. …", "A fonte Claude Code publica a cada leitura: escolha Só quando passar de 70% ou de 90%.".
 
 ### Condição e entrega
 
 - **Condição**: o runtime acha a trajetória pelo emissor do evento (uma origem por destino) e passa a condição ao prompt do destino. O id dela vale em `rulesApplied` só para o evento que chegou por essa trajetória; citado em outro, é saída inválida (`failed`).
-- **Condição pronta** (`ConditionPreset`): as cinco frases do menu do Fluxo são conferidas em código, pelo texto (sem contar maiúsculas, acentos e espaços nas pontas), e não vão ao modelo:
+- **Condição pronta** (`ConditionPreset`): as frases do menu do Fluxo são conferidas em código, pelo texto (sem contar maiúsculas, acentos e espaços nas pontas), e não vão ao modelo:
 
   | Frase | Tipo | Vale quando |
   | --- | --- | --- |
@@ -383,8 +384,11 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
   | Só tarefas com prazo | `task` | `due != nil` |
   | Só quando o nível for URGENTE | `alert` | `level == .urgent` |
   | Só mensagens que me mencionam | `message` | `mentionsMe` |
+  | Só quando passar de 70% | `metric` | `unit == "%"` e `value >= 70` (fase 7) |
+  | Só quando passar de 90% | `metric` | `unit == "%"` e `value >= 90` (fase 7) |
 
-  Não vale: o destino grava uma decisão em código (seção 4) com "A condição da trajetória não vale: tarefa sem prazo." e o id da condição em `rulesApplied`. Vale: o evento segue para o modelo sem a condição no prompt. Evento de outro tipo que a frase não olha, e condição escrita à mão, continuam com o modelo.
+  Não vale: o destino grava uma decisão em código (seção 4) com "A condição da trajetória não vale: tarefa sem prazo." e o id da condição em `rulesApplied`. Vale: o evento segue para o modelo sem a condição no prompt. Evento de outro tipo que a frase não olha, métrica que não é porcentagem e condição escrita à mão continuam com o modelo.
+- **Métricas do Claude Code** (fase 7): cada leitura boa publica um `MetricSample` por limite, com emissor `source:claude-code`, unidade `%` e valor de 0 a 100 (o limite que já zerou entra com 0): `plan.session`, `plan.weekly`, `plan.weekly.<modelo>` (minúsculas, sem acento: `plan.weekly.fable`) e `plan.<tipo>` para um tipo desconhecido. A condição de limiar é conferida na entrega (`EventBus.publish(_, only:)`), e vale só na leitura que cruza o limiar subindo: a anterior do mesmo limite estava abaixo, e esta está no limiar ou acima. A leitura que não cruza não entra na caixa de nenhum agente, não grava decisão e não chama o modelo; a que cruza chega como as outras, com a condição tirada do prompt. A anterior de uma janela que já zerou conta como 0, e assim uma janela nova arma de novo mesmo sem leitura no meio. A última leitura de cada limite fica em `settings` (`planUsage.lastSamples`, gravada antes da entrega e só quando muda): reiniciar o Helper não perde nem repete um cruzamento. Conectar e desconectar a esquecem, e a primeira leitura depois de conectar só serve de base.
 - **`batched(everySeconds:)`**: o evento espera na tabela `deliveries` e sai na primeira marca do relógio depois do mais antigo da fila, contada da meia-noite local (com 900: :00, :15, :30, :45; a última do dia é a meia-noite; mínimo de 60 s). Na marca, a fila sai inteira, na ordem de chegada.
 - A fila sobrevive a reinício do Helper: ao subir, o que já passou da hora sai. Pausar guarda a fila (e o que chega pausado não entra, como em `accepts`); retomar ou voltar a `immediate` entrega o que esperava; remover a trajetória (ou o agente) descarta a fila.
 - Mensagem do WhatsApp à espera segue as regras de `messages`: sai pela retenção, ao desconectar e quando o telefone encerra a sessão.
@@ -395,7 +399,7 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 
 **Tique com dados.** O tique de um agente agendado (`schedule` ou `continuous`) com a fonte WhatsApp e `readMessages` leva as mensagens das conversas que ele escuta (`Filter.chat`, com os remetentes do grupo e o "Nunca ler" de agora) que chegaram ao Mac desde o tique da última decisão dele que não falhou, no máximo 7 dias atrás: as 60 mais recentes, da mais antiga para a mais nova (pela hora de envio), com as minhas no meio, cada texto cortado em 300 caracteres. Vão no USER, em `desde` e `mensagens_do_periodo` (`AGENTS.md`, seção 1). O período é contado pela hora de chegada (`messages.receivedAt`, a hora em que o Helper criou o evento da mensagem), e não pela de envio: mensagem entregue com atraso (bridge fora do ar, celular sem rede) tem hora de envio anterior ao último resumo e, pela de envio, ficaria fora dele e do seguinte. Sem nenhuma mensagem de outra pessoa no período, o agente grava uma decisão em código (seção 4): "Nada novo desde o último resumo."
 
-Fontes e saídas fixas (não são agentes): a fonte `whatsapp`; saídas `tasks`, `notifications`, `notes`, `widgets`. `source:system` não é fonte: é o emissor do tique dos gatilhos `schedule` e `continuous`. A primeira fonte de métricas (`claude-code`) chega na fase 7; `readSystemMetrics` e `metric` ficam no contrato para ela. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
+Fontes e saídas fixas (não são agentes): as fontes `whatsapp` e `claude-code` (fase 7, a primeira de métricas); saídas `tasks`, `notifications`, `notes`, `widgets`. `source:system` não é fonte: é o emissor do tique dos gatilhos `schedule` e `continuous`. `readSystemMetrics` fica no contrato sem uso: receber as métricas do Claude Code depende só do gatilho `event(metric)` e da trajetória. No grafo elas são nós; no barramento, saídas são consumidores internos do runtime.
 
 ## 4. Decisões, correções e aprovações
 
@@ -891,7 +895,7 @@ Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimi
 
 | Tipo | JSON |
 | --- | --- |
-| `EmitterID` | `"source:whatsapp"`, `"agent:proxima"`, `"lume"`, `"user"` |
+| `EmitterID` | `"source:whatsapp"`, `"source:claude-code"`, `"agent:proxima"`, `"lume"`, `"user"` |
 | `Trigger` | `{"event":"message"}`, `{"schedule":"0 18 * * 5"}`, `{"continuousSeconds":60}`, `{"manual":true}`. Na saída estruturada do Lume, a forma plana da seção 2: `{"kind":"schedule","event":"message","cron":"0 18 * * 5","seconds":0}` |
 | `Filter` | `{"type":"chat","contact":"…"}`, `{"type":"groupSenders","contact":"…","senders":[…]}`, `{"type":"never","contact":"…"}`, `{"type":"keyword","keyword":"…"}`. Na saída estruturada do Lume os quatro campos vêm sempre, e só os do `type` são lidos |
 | `Rule.Origin` | `"user"`, `"lume"`, `{"correction":"<uuid da decisão>"}` |
@@ -900,7 +904,7 @@ Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimi
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
 | `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
 | `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
-| `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) |
+| `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) e a última leitura de cada limite em `planUsage.lastSamples` (`{"plan.session":{"resetsAt":"2026-12-04T15:00:00.000Z","value":42}}`) |
 
 Datas em ISO 8601 com fuso. Chaves ordenadas.
 

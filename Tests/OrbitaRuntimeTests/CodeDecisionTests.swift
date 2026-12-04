@@ -70,9 +70,10 @@ struct CodeDecisionRuleTests {
         #expect(CodeDecision.make(for: event(message("Consegue me mandar o orçamento?")), context: .empty) == nil)
     }
 
-    @Test("As cinco frases prontas são reconhecidas pelo texto, sem contar maiúsculas e acentos")
+    @Test("As sete frases prontas são reconhecidas pelo texto, sem contar maiúsculas e acentos")
     func recognizesPresets() {
-        #expect(ConditionPreset.allCases.count == 5)
+        // As cinco da fase 6 e as duas de limiar da fase 7.
+        #expect(ConditionPreset.allCases.count == 7)
         #expect(ConditionPreset(text: "Só tarefas com prazo") == .datedTask)
         #expect(ConditionPreset(text: "  so tarefas com PRAZO ") == .datedTask)
         #expect(ConditionPreset(text: "Só tarefas com prazo curto") == nil)
@@ -80,6 +81,7 @@ struct CodeDecisionRuleTests {
         #expect(ConditionPreset.presets(for: .task) == [.urgentTask, .codeTask, .datedTask])
         #expect(ConditionPreset.presets(for: .alert) == [.urgentAlert])
         #expect(ConditionPreset.presets(for: .message) == [.mention])
+        #expect(ConditionPreset.presets(for: .metric) == [.above70, .above90])
         #expect(ConditionPreset.presets(for: .summary).isEmpty)
     }
 

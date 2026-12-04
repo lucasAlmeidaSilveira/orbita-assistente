@@ -96,17 +96,26 @@ struct PlanHarness {
     let database: OrbitaDatabase
     let clock: StepClock
     let source: FakePlanSource
+    let provider: FixtureProvider
     let service: RuntimeService
 
-    init(database: OrbitaDatabase? = nil, clock: StepClock = StepClock(testDate), script: [Result<PlanUsage, PlanUsageError>] = []) async throws {
+    init(
+        database: OrbitaDatabase? = nil, clock: StepClock = StepClock(testDate),
+        script: [Result<PlanUsage, PlanUsageError>] = [], seed: SeedData? = nil
+    ) async throws {
         self.database = try database ?? OrbitaDatabase.inMemory()
         self.clock = clock
         source = FakePlanSource(clock: clock, script: script)
+        provider = FixtureProvider([], route: { _ in .json(Outputs.ignored) })
         service = RuntimeService(
-            database: self.database, providers: [], keyring: ProviderKeyring(store: InMemorySecretStore()),
+            database: self.database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),
             assembler: testAssembler, planUsage: source, now: { clock.now }, schedulerSleep: { try await clock.sleep($0) }
         )
-        try await service.start()
+        try await service.start(seed: seed)
+    }
+
+    func decisions(of agent: String) async throws -> [Decision] {
+        try await database.decisions.query(DecisionQuery(agents: [AgentID(agent)])).reversed()
     }
 
     func state(_ request: RuntimeRequest) async -> PlanUsageState? {
@@ -380,5 +389,196 @@ struct SchedulerRepeatingWorkTests {
         try await eventually { clock.parkedCount == 0 }
         #expect(await scheduler.isRepeating("outra") == false)
         await scheduler.cancelAll()
+    }
+}
+
+@Suite("Métricas do Claude Code no barramento")
+struct PlanMetricsRuntimeTests {
+    /// Disparado por métrica: recebe as leituras da fonte pelas trajetórias.
+    static func watcher(_ id: String) -> AgentManifest {
+        makeManifest(id, trigger: .event(.metric), autonomy: .act, permissions: [.notify], outputs: [.alert], rules: [])
+    }
+
+    static func link(_ id: String, _ condition: String, paused: Bool = false) -> Trajectory {
+        Trajectory(
+            from: .source(.claudeCode), to: AgentID(id), carries: [.metric],
+            condition: Rule(kind: .condition, text: condition), isPaused: paused
+        )
+    }
+
+    /// Vigia com 90 %, Sentinela com 70 % e Farol com 90 %, mas pausada.
+    static let seed = SeedData(
+        manifests: [watcher("vigia"), watcher("sentinela"), watcher("farol")],
+        trajectories: [
+            link("vigia", "Só quando passar de 90%"), link("sentinela", "Só quando passar de 70%"),
+            link("farol", "Só quando passar de 90%", paused: true),
+        ]
+    )
+
+    static func reading(_ session: Double, weekly: Double = 20, at date: Date = testDate) -> Result<PlanUsage, PlanUsageError> {
+        .success(FakePlanSource.reading(session: session, weekly: weekly, at: date))
+    }
+
+    /// Espera a primeira leitura e solta uma espera por vez até a leitura número `count`, sem
+    /// passar dela (uma leitura a mais sairia do roteiro).
+    static func read(until count: Int, _ harness: PlanHarness) async throws {
+        try await harness.waitForRead(1)
+        while await harness.source.count < count {
+            let done = await harness.source.count
+            harness.clock.release()
+            try await harness.waitForRead(done + 1)
+        }
+        #expect(await harness.source.count == count)
+    }
+
+    /// Espera o pedido ao modelo com esta leitura: o agente decide uma de cada vez, então tudo o
+    /// que chegou antes já foi pedido também.
+    static func waitForRequest(_ harness: PlanHarness, name: String, value: Int) async throws {
+        try await eventually {
+            harness.provider.requests.contains { $0.user.contains("\"name\":\"\(name)\"") && $0.user.contains("\"value\":\(value)") }
+        }
+    }
+
+    @Test("Critério de aceite: cada leitura publica um MetricSample por limite, e a trajetória com “Só quando passar de 90%” entrega a leitura que cruza")
+    func crossingReachesTheAgent() async throws {
+        let harness = try await PlanHarness(
+            script: [Self.reading(50, weekly: 20), Self.reading(80, weekly: 75), Self.reading(95, weekly: 76)], seed: Self.seed
+        )
+        _ = await harness.state(.planUsageConnect)
+        try await Self.read(until: 3, harness)
+        try await Self.waitForRequest(harness, name: "plan.session", value: 95)
+        try await eventually { try await harness.decisions(of: "vigia").count == 1 && harness.provider.requests.count == 3 }
+
+        // Sentinela (70 %) recebe a sessão e a semana, que cruzaram juntas na segunda leitura;
+        // Vigia (90 %), só a sessão na terceira; Farol, pausada, nada.
+        let requests = harness.provider.requests
+        #expect(requests.count == 3)
+        let sentinela = requests.filter { $0.system.contains("Você é Sentinela") }.map(\.user)
+        #expect(sentinela.count == 2)
+        #expect(sentinela.contains { $0.contains("\"name\":\"plan.session\"") && $0.contains("\"value\":80") })
+        #expect(sentinela.contains { $0.contains("\"name\":\"plan.weekly\"") && $0.contains("\"value\":75") })
+        let vigia = try #require(requests.first { $0.system.contains("Você é Vigia") })
+        #expect(vigia.user.contains("\"name\":\"plan.session\"") && vigia.user.contains("\"value\":95") && vigia.user.contains("\"unit\":\"%\""))
+        #expect(vigia.user.contains("claude-code"))
+        // A condição já foi conferida em código: sai do prompt.
+        #expect(requests.allSatisfy { !$0.fullSystem.contains("condicao_da_trajetoria") })
+        try await eventually { try await harness.decisions(of: "sentinela").count == 2 }
+        #expect(try await harness.decisions(of: "farol").isEmpty)
+        await harness.service.stop()
+    }
+
+    @Test("Abaixo do limiar, e acima depois de cruzar, nada chega ao agente nem ao log")
+    func onlyTheCrossing() async throws {
+        let values: [Double] = [50, 60, 95, 97, 92, 89.9, 10, 91]
+        let harness = try await PlanHarness(
+            script: values.map { Self.reading($0, weekly: 20) },
+            seed: SeedData(manifests: [Self.watcher("vigia")], trajectories: [Self.link("vigia", "Só quando passar de 90%")])
+        )
+        _ = await harness.state(.planUsageConnect)
+        try await Self.read(until: values.count, harness)
+        try await Self.waitForRequest(harness, name: "plan.session", value: 91)
+        #expect(harness.provider.requests.count == 2)
+        try await eventually { try await harness.decisions(of: "vigia").count == 2 }
+        #expect(try await harness.decisions(of: "vigia").count == 2)
+        await harness.service.stop()
+    }
+
+    @Test("A janela que zera arma de novo, mesmo sem leitura no meio")
+    func windowResetRearms() async throws {
+        let later = testDate.addingTimeInterval(4 * 3600)
+        let harness = try await PlanHarness(
+            script: [
+                Self.reading(50), Self.reading(95), Self.reading(10), Self.reading(93), Self.reading(96),
+                // A sessão de antes zerou às 3 h; esta já é da janela nova.
+                Self.reading(92, at: later),
+            ],
+            seed: SeedData(manifests: [Self.watcher("vigia")], trajectories: [Self.link("vigia", "Só quando passar de 90%")])
+        )
+        _ = await harness.state(.planUsageConnect)
+        try await Self.read(until: 6, harness)
+        try await Self.waitForRequest(harness, name: "plan.session", value: 92)
+        let values = harness.provider.requests.map(\.user)
+        #expect(values.count == 3)
+        #expect(values[0].contains("\"value\":95"))
+        #expect(values[1].contains("\"value\":93"))
+        #expect(values[2].contains("\"value\":92"))
+        await harness.service.stop()
+    }
+
+    @Test("Reiniciar o runtime não repete nem perde um cruzamento")
+    func restartKeepsTheLastReading() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let seed = SeedData(manifests: [Self.watcher("vigia")], trajectories: [Self.link("vigia", "Só quando passar de 90%")])
+
+        let first = try await PlanHarness(database: database, script: [Self.reading(50), Self.reading(95)], seed: seed)
+        _ = await first.state(.planUsageConnect)
+        try await Self.read(until: 2, first)
+        try await Self.waitForRequest(first, name: "plan.session", value: 95)
+        await first.service.stop()
+        let stored = try #require(try await database.settings.value(for: "planUsage.lastSamples"))
+        #expect(stored.contains("plan.session") && stored.contains("95"))
+
+        // 96 depois de reiniciar não repete; 60 arma; 94 cruza.
+        let second = try await PlanHarness(
+            database: database, script: [Self.reading(96), Self.reading(60), Self.reading(94), Self.reading(40)], seed: seed
+        )
+        try await Self.read(until: 4, second)
+        try await Self.waitForRequest(second, name: "plan.session", value: 94)
+        #expect(second.provider.requests.count == 1)
+        await second.service.stop()
+
+        // A última antes de parar foi 40: a primeira depois de subir, 93, cruza.
+        let third = try await PlanHarness(database: database, script: [Self.reading(93)], seed: seed)
+        try await third.waitForRead(1)
+        try await Self.waitForRequest(third, name: "plan.session", value: 93)
+        #expect(third.provider.requests.count == 1)
+        await third.service.stop()
+    }
+
+    @Test("A primeira leitura depois de conectar só serve de base")
+    func connectStartsFresh() async throws {
+        let harness = try await PlanHarness(
+            script: [Self.reading(50), Self.reading(95), Self.reading(20), Self.reading(91)],
+            seed: SeedData(manifests: [Self.watcher("vigia")], trajectories: [Self.link("vigia", "Só quando passar de 90%")])
+        )
+        _ = await harness.state(.planUsageConnect)
+        try await harness.waitForRead(1)
+        _ = await harness.state(.planUsageDisconnect)
+        #expect(try await harness.database.settings.value(for: "planUsage.lastSamples") == "{}")
+        _ = await harness.state(.planUsageConnect)
+        // 95 logo depois de conectar de novo: base, mesmo com 50 antes de desligar.
+        try await harness.waitForRead(2)
+        try await Self.read(until: 4, harness)
+        try await Self.waitForRequest(harness, name: "plan.session", value: 91)
+        #expect(harness.provider.requests.count == 1)
+        await harness.service.stop()
+    }
+
+    @Test("Ligar a fonte a um agente sem condição pronta é recusado; com ela, vale")
+    func refusesLinkWithoutThreshold() async throws {
+        let harness = try await PlanHarness(seed: SeedData(manifests: [Self.watcher("vigia")], trajectories: []))
+        let bare = Trajectory(from: .source(.claudeCode), to: AgentID("vigia"), carries: [.metric])
+        guard case .failure(let reason) = await harness.service.handle(.setTrajectories([bare])) else {
+            Issue.record("deveria recusar"); return
+        }
+        #expect(reason == "A fonte Claude Code publica a cada leitura: escolha Só quando passar de 70% ou de 90%.")
+        let linked = Self.link("vigia", "Só quando passar de 90%")
+        guard case .ok = await harness.service.handle(.setTrajectories([linked])) else {
+            Issue.record("deveria aceitar"); return
+        }
+        await harness.service.stop()
+    }
+
+    @Test("A última leitura conta vazia depois de zerar, e só muda de verdade com outro valor ou outra janela")
+    func memory() {
+        let resets = testDate.addingTimeInterval(3600)
+        let sample = PlanSampleMemory(value: 95, resetsAt: resets)
+        #expect(sample.value(at: testDate) == 95)
+        #expect(sample.value(at: resets) == 0)
+        #expect(PlanSampleMemory(value: 40, resetsAt: nil).value(at: resets) == 40)
+        #expect(sample.matches(PlanSampleMemory(value: 95, resetsAt: resets.addingTimeInterval(0.4))))
+        #expect(!sample.matches(PlanSampleMemory(value: 96, resetsAt: resets)))
+        #expect(!sample.matches(PlanSampleMemory(value: 95, resetsAt: resets.addingTimeInterval(5 * 3600))))
+        #expect(!sample.matches(PlanSampleMemory(value: 95, resetsAt: nil)))
     }
 }
