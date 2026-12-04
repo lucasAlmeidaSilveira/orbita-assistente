@@ -185,6 +185,9 @@ final class LaunchModel {
         entries.append(.lume(message))
         isThinking = false
         for card in message.actions { cards[card.id] = card }
+        // Conversa achada pela busca do Lume: fora das recentes carregadas, mas o rascunho a usa.
+        let known = Set(chats.map(\.id))
+        chats += message.chats.filter { !known.contains($0.id) }
         guard message.error == nil else {
             sendNextScripted()
             return

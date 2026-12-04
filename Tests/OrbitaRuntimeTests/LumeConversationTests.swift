@@ -427,6 +427,57 @@ struct LumeConversationTests {
         await latch.open()
     }
 
+    @Test("Conversa fora da lista: o Lume procura pelo nome e recebe o id para usar no rascunho")
+    func searchesChats() async throws {
+        let harness = try await LumeHarness([
+            lumeTurn("Vou procurar o grupo.", tool: "searchChats", idea: "producao"),
+            lumeTurn("Achei o grupo Produção.", draft: draugrDraft()),
+        ])
+        let reply = try await harness.send("Um radar de atrasos do grupo Produção")
+        #expect(reply.error == nil)
+        #expect(reply.manifestDraft?.filters == [.chat(productionChat)])
+        #expect(harness.provider.requests.count == 2)
+        let user = try #require(harness.provider.requests.last?.user)
+        #expect(user.contains(#"busca_de_conversas "producao": 1 encontrada(s)"#))
+        #expect(user.contains("- id: \(productionChat) | nome: Produção | grupo"))
+    }
+
+    @Test("A busca de conversa não devolve quem está em Nunca ler e diz quando não acha")
+    func chatSearchSkipsBlocked() async throws {
+        let harness = try await LumeHarness([
+            lumeTurn("Vou procurar.", tool: "searchChats", idea: "Banco"),
+            lumeTurn("Não achei o Banco."),
+        ])
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot),
+              var proxima = snapshot.agents.first(where: { $0.id == AgentID("proxima") }) else {
+            Issue.record("sem o Proxima"); return
+        }
+        proxima.filters.append(Filter.never(blockedChat))
+        #expect(isOK(await harness.service.handle(.upsertManifest(proxima))))
+
+        let reply = try await harness.send("Escute o Banco")
+        #expect(reply.text == "Não achei o Banco.")
+        let user = try #require(harness.provider.requests.last?.user)
+        #expect(user.contains(#"busca_de_conversas "Banco": nenhuma conversa com esse nome"#))
+        #expect(!user.contains(blockedChat))
+    }
+
+    @Test("Busca de conversa sem nome é saída inválida; na última rodada, não roda")
+    func chatSearchLimits() async throws {
+        let empty = try await LumeHarness([lumeTurn("Vou procurar.", tool: "searchChats", idea: " ")])
+        #expect(try await empty.send("Escute o Guido").error == RuntimeService.lumeOutOfFormat)
+
+        let twice = try await LumeHarness([
+            lumeTurn("Vou procurar.", tool: "searchChats", idea: "Guido"),
+            lumeTurn("Vou procurar de novo.", tool: "searchChats", idea: "Guido Arte"),
+            lumeTurn("Esta resposta não pode ser pedida."),
+        ])
+        let reply = try await twice.send("Escute o Guido")
+        #expect(reply.error == nil)
+        #expect(reply.text == "Vou procurar de novo.")
+        #expect(twice.provider.requests.count == 2)
+    }
+
     @Test("Sem resposta do provedor, o erro aparece e o rascunho fica")
     func providerFailure() async throws {
         let harness = try await LumeHarness([lumeTurn("Ok.", draft: draugrDraft()), .failure(.network("offline"))])

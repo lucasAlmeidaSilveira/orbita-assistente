@@ -107,6 +107,9 @@ extension RuntimeService {
                     toolResult = .namesUnavailable(reason)
                     searchWarning = reason == ClaudeCodeSearchUnavailable.reason ? Self.lumeNoSearch : Self.lumeOffline
                 }
+            case .searchChats:
+                guard !isLast else { break }
+                toolResult = await lumeSearchChats(turn.idea ?? "", in: id)
             case .testOnHistory:
                 tested = await lumeTest(current)
             }
@@ -132,7 +135,8 @@ extension RuntimeService {
             testResult: testResult.flatMap { items in
                 conversation.draft.map { testedBehaviours.contains(AgentManifestDraft($0)) } == true ? items : nil
             },
-            actions: cards
+            actions: cards,
+            chats: lumeFoundChats(conversation)
         )
         // Na conversa fica o que o app mostrou: o aviso, o resumo do teste e os cartões com o estado
         // de cada um, para o Lume saber na mensagem seguinte o que já propôs.

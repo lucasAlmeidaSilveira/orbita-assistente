@@ -153,9 +153,12 @@ test('lista: contato salvo aparece sem mensagem recente e a busca acha por qualq
   assert.deepEqual(names('ARTE'), ['Guido Arte Própria'])
   assert.deepEqual(names('🎨'), ['Guido Arte Própria'], 'pelo nome do perfil também')
   assert.deepEqual(names('11 90000-0005'), ['Guido Arte Própria'], 'pelos dígitos do número')
+  assert.deepEqual(names('+55 (11) 90000-0005'), ['Guido Arte Própria'], 'com DDI, parênteses e traço')
   assert.deepEqual(names('producao'), ['Grupo Produção'])
   assert.deepEqual(names('guido ana'), [], 'todas as palavras no mesmo nome')
   assert.deepEqual(memory.listChats(null, 50).map((chat) => chat.id), [ANA, GROUP], 'sem agenda, só o que está em memória')
+  memory.upsertChat({ id: '120363000000000002@g.us', name: 'Formatura 0000', isGroup: true })
+  assert.deepEqual(names('Formatura 0000'), ['Formatura 0000'], 'busca com letras é nome: o 0000 dos telefones não entra')
 })
 
 test('sessão antiga sem nenhum nome salvo pede a agenda; a recém-pareada e a que já tem, não', () => {

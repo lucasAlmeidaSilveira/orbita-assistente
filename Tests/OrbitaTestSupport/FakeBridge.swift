@@ -18,6 +18,7 @@ public final class FakeBridge: @unchecked Sendable {
     private var received: [(method: String, params: [String: Any])] = []
     private var status: [String: Any] = ["state": "disconnected", "me": NSNull(), "lastSyncAt": NSNull()]
     private var chats: [[String: Any]] = []
+    private var searchable: [[String: Any]] = []
     private var history: [String: [[String: Any]]] = [:]
     /// O que o método `audio` "baixa", por id de mensagem.
     private var audios: [String: Data] = [:]
@@ -34,12 +35,23 @@ public final class FakeBridge: @unchecked Sendable {
         lock.withLock { received.last { $0.method == method }?.params }
     }
 
+    /// Os parâmetros de cada chamada ao método, na ordem.
+    public func calls(of method: String) -> [[String: Any]] {
+        lock.withLock { received.filter { $0.method == method }.map(\.params) }
+    }
+
     public func setStatus(state: String, me: String? = nil) {
         lock.withLock { status = ["state": state, "me": me ?? NSNull() as Any, "lastSyncAt": NSNull()] }
     }
 
     public func setChats(_ list: [[String: Any]]) {
         lock.withLock { chats = list }
+    }
+
+    /// Conversas que só a busca acha (fora das recentes): `listChats` com `query` devolve as que têm
+    /// o texto no nome, sem diferenciar maiúscula, depois das de `setChats`.
+    public func setSearchable(_ list: [[String: Any]]) {
+        lock.withLock { searchable = list }
     }
 
     public func setHistory(_ chat: String, _ messages: [[String: Any]]) {
@@ -112,7 +124,12 @@ public final class FakeBridge: @unchecked Sendable {
             received.append((method, params))
             let result: Any = switch method {
             case "status": status
-            case "listChats": chats
+            case "listChats":
+                if let query = params["query"] as? String {
+                    chats + searchable.filter { ($0["name"] as? String)?.localizedCaseInsensitiveContains(query) == true }
+                } else {
+                    chats
+                }
             case "history": history[params["chat"] as? String ?? ""] ?? []
             default: ["ok": true]
             }

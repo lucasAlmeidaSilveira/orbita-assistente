@@ -53,7 +53,7 @@ extension LumeTurn {
             }
           }
         },
-        "tool": { "enum": ["none", "searchPlanetNames", "testOnHistory"] },
+        "tool": { "enum": ["none", "searchPlanetNames", "searchChats", "testOnHistory"] },
         "idea": { "type": "string" }
 """
 }

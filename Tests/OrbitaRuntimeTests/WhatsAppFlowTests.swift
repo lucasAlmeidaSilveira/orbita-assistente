@@ -574,6 +574,54 @@ struct WhatsAppFlowTests {
     }
 }
 
+@Suite("WhatsApp → Lume")
+struct WhatsAppLumeTests {
+    @Test("O Lume acha pelo bridge um contato fora das conversas recentes, e ele segue conhecido na conversa")
+    func lumeFindsContactThroughTheBridge() async throws {
+        let guido: ContactID = "5511900000005@s.whatsapp.net"
+        let harness = try WhatsAppHarness([
+            lumeTurn("Vou procurar o Guido.", tool: "searchChats", idea: "Guido Arte Própria"),
+            lumeTurn("Achei o Guido Arte Própria."),
+            lumeTurn("Ok."),
+        ])
+        defer { Task { await harness.stop() } }
+        try await harness.start()
+        // Fora das recentes: só a busca acha.
+        harness.bridge.setSearchable([
+            ["id": guido, "name": "Guido Arte Própria", "isGroup": false, "participantCount": NSNull(), "lastMessageAt": NSNull()],
+        ])
+        let updates = await harness.service.updates()
+        let conversation = UUID()
+        func send(_ text: String) async throws -> LumeMessage {
+            #expect(isOK(await harness.service.handle(.lumeSend(conversationID: conversation, text: text))))
+            return try #require(await firstUpdate(in: updates) { update -> LumeMessage? in
+                if case .lumeMessage(conversation, let message) = update { return message }
+                return nil
+            })
+        }
+
+        let reply = try await send("Quero um agente que observe o Guido Arte Própria")
+        #expect(reply.error == nil)
+        let first = try #require(harness.provider.requests.first?.user)
+        #expect(!first.contains(guido))
+        // O app recebe o nome junto, para o rascunho não mostrar só o fim do número.
+        #expect(reply.chats.map(\.id) == [guido])
+        #expect(reply.chats.first?.name == "Guido Arte Própria")
+        let search = try #require(harness.bridge.calls(of: "listChats").first { $0["query"] as? String != nil })
+        #expect(search["query"] as? String == "Guido Arte Própria")
+        #expect(search["limit"] as? Int == 10)
+        let afterSearch = try #require(harness.provider.requests.last?.user)
+        #expect(afterSearch.contains(#"busca_de_conversas "Guido Arte Própria": 1 encontrada(s)"#))
+        #expect(afterSearch.contains("- id: \(guido) | nome: Guido Arte Própria | conversa direta"))
+
+        // Na mensagem seguinte ele continua entre as conhecidas desta conversa.
+        _ = try await send("Pode seguir")
+        let next = try #require(harness.provider.requests.last?.user)
+        let known = try #require(next.components(separatedBy: "conversas_conhecidas:").last)
+        #expect(known.contains("- id: \(guido) | nome: Guido Arte Própria"))
+    }
+}
+
 @Suite("Subida do bridge")
 struct WhatsAppBootTests {
     @Test("A chave da sessão nasce uma vez, tem 32 bytes e só mora no cofre")

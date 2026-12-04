@@ -52,6 +52,8 @@ export class WhatsAppBackend implements Backend {
   private retry: NodeJS.Timeout | null = null
   private pending: Promise<void> = Promise.resolve()
   private generation = 0
+  /** A cópia dos contatos já foi pedida neste processo: uma conta sem contato salvo não pede de novo a cada reconexão. */
+  private agendaRequested = false
 
   constructor(key: Buffer | null, notify: Notify, agenda: Agenda = new Agenda()) {
     this.key = key
@@ -130,7 +132,7 @@ export class WhatsAppBackend implements Backend {
     const session = await openSession(vault)
     // Sessão antiga sem agenda (ela chega só depois do QR e, antes, ficava só na memória): a versão
     // guardada dos contatos sai, para o pedido depois de conectar trazer a cópia inteira.
-    let recoverAgenda = needsAgenda(session, this.agenda)
+    let recoverAgenda = !this.agendaRequested && needsAgenda(session, this.agenda)
     if (recoverAgenda) await session.forgetContactsVersion()
     const version = await fetchLatestWaWebVersion().then((result) => result.version).catch(() => undefined)
     if (generation !== this.generation || !this.wanted) return
@@ -172,6 +174,7 @@ export class WhatsAppBackend implements Backend {
       if (update.receivedPendingNotifications && recoverAgenda) {
         // Depois das notificações pendentes, quando o Baileys já está em dia: um pedido só.
         recoverAgenda = false
+        this.agendaRequested = true
         void this.recoverAgenda(socket, current)
       }
       if (update.connection === 'close') {
@@ -378,13 +381,17 @@ export class WhatsAppBackend implements Backend {
   }
 
   /**
-   * Pede ao WhatsApp a cópia inteira dos contatos, uma vez, quando a sessão antiga não tem agenda.
+   * Pede ao WhatsApp a cópia inteira dos contatos, uma vez por processo, quando a sessão antiga não tem agenda.
    * É leitura: o mesmo pedido de logo depois do QR, sem mudar nada na conta nem no telefone.
    */
   private async recoverAgenda(socket: WASocket, current: () => boolean): Promise<void> {
     try {
       await socket.resyncAppState([CONTACTS_COLLECTION], false)
-      if (current()) log(`agenda recuperada (${this.agenda.savedCount} contatos salvos)`)
+      if (!current()) return
+      const saved = this.agenda.savedCount
+      // Sem nenhum: a conta não tem contato salvo, ou o Baileys deixou a coleção esperando a chave
+      // (ele a pede de novo quando a chave chega). Na próxima subida do bridge, pede outra vez.
+      log(saved > 0 ? `agenda recuperada (${saved} contatos salvos)` : 'a cópia dos contatos veio sem nome salvo')
     } catch {
       log('não consegui recuperar a agenda')
     }

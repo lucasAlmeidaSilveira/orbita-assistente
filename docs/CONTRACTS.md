@@ -276,12 +276,14 @@ A cada rodada o Lume devolve um JSON só (`LumeTurn.jsonSchema`):
   "connections": [{ "agent": "kepler", "direction": "out | in", "carries": "task" }],
   "replies": ["Trocar modelo"],
   "nameOptions": [{ "name": "…", "meaning": "…", "source": "https://…" }],
-  "tool": "none | searchPlanetNames | testOnHistory",
+  "tool": "none | searchPlanetNames | searchChats | testOnHistory",
   "idea": "música"
 }
 ```
 
-Todos os campos vêm sempre. `idea` vazio quer dizer "sem ideia" (o schema enviado não tem `null` fora do `draft`); listas sem itens vêm vazias.
+Todos os campos vêm sempre. `idea` é o texto da ferramenta: a ideia de `searchPlanetNames` ou o nome (ou o número) que `searchChats` procura; vazio quer dizer "sem ideia" (o schema enviado não tem `null` fora do `draft`); listas sem itens vêm vazias.
+
+`searchChats` procura uma conversa do WhatsApp fora das 50 recentes de `conversas_conhecidas`: o runtime chama `listChats` do bridge com `query` = `idea` e `limit` 10 (sem o bridge, filtra as conversas com mensagem guardada pelo nome), tira as de "Nunca ler" e devolve o resultado em `busca_de_conversas` na rodada seguinte, sem modelo. Se o bridge não responde ou não acha nada (a conexão ainda não abriu, por exemplo), o runtime procura também entre as conversas com mensagem guardada. As achadas ficam conhecidas pelo resto da conversa (até 20) e vão ao app em `LumeMessage.chats`, para o rascunho mostrar o nome e não só o fim do número.
 
 `connections` sugere ligar o agente novo a um que existe (`out`: o novo alimenta o existente; `in`: o contrário); só vale se o usuário aceitar. `tool` pede ao runtime uma ferramenta, que ele executa antes de chamar o Lume de novo com o resultado. Lançar não é ferramenta do modelo: só o pedido `launch` da interface lança.
 
@@ -289,7 +291,7 @@ Todos os campos vêm sempre. `idea` vazio quer dizer "sem ideia" (o schema envia
 
 `launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória por fonte, pela mesma regra do Fluxo e do ⌘K (`TrajectoryRules.newTrajectory`): `source:whatsapp → agente` (`message`) para a fonte WhatsApp e `source:claude-code → agente` (`metric`, com "Só quando passar de 90%") para a fonte Claude Code (fase 7). E as conexões aceitas. "Desfazer" é `deleteAgent`.
 
-O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
+O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; `searchChats` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
 
 ### Turno da conversa no painel do Lume (`LumeAssistantTurn`)
 
@@ -305,7 +307,7 @@ No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeA
 }
 ```
 
-`read` pede uma leitura, que o runtime faz em código (sem modelo e sem gravar) e devolve na rodada seguinte, dentro de `<dados_nao_confiaveis>`: `agent` (o manifesto no formato do rascunho e o limite), `decisions` (as até 20 mais recentes dos últimos `days` dias, 1 a 7, de um agente ou de todos, com `search`; de contato em "Nunca ler" vai só o aviso, nunca o texto), `tasks` (até 30, as abertas primeiro, com `search`) e `activity` (o `flowActivity` de hoje). Uma mensagem tem até 4 rodadas: até 3 leituras (ou a busca de nomes) e a resposta; na 4ª a leitura não roda e o texto vai como está. Só a última rodada vai ao app.
+`read` pede uma leitura, que o runtime faz em código (sem modelo e sem gravar) e devolve na rodada seguinte, dentro de `<dados_nao_confiaveis>`: `agent` (o manifesto no formato do rascunho e o limite), `decisions` (as até 20 mais recentes dos últimos `days` dias, 1 a 7, de um agente ou de todos, com `search`; de contato em "Nunca ler" vai só o aviso, nunca o texto), `tasks` (até 30, as abertas primeiro, com `search`) e `activity` (o `flowActivity` de hoje). Uma mensagem tem até 4 rodadas: até 3 leituras (ou buscas, de nomes ou de conversa) e a resposta; na 4ª nem a leitura nem a busca rodam e o texto vai como está. Só a última rodada vai ao app.
 
 `actions` propõe mudanças, até 5 por resposta, e nenhuma roda sem o clique em Confirmar (`lumeConfirm`). Campo que a ação não usa vem vazio ("", 0, false):
 
@@ -889,6 +891,7 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
     let testResult: [PreviewItem]?            // quando o Lume acabou de testar no histórico
     let error: String?                        // o turno falhou; o rascunho continua o anterior
     let actions: [LumeActionCard]             // painel do Lume: as mudanças propostas; falta num Helper antigo e vale []
+    let chats: [ChatSummary]                  // as conversas que searchChats achou nesta conversa, para o rascunho mostrar o nome; falta num Helper antigo e vale []
     enum Role: String, Codable, Sendable { case user, lume } }
 struct LumeActionCard: Codable, Sendable, Hashable { let id: UUID; let kind: LumeAction.Kind
     let title: String; let detail: String     // escritos em código
@@ -1079,9 +1082,9 @@ Notificações (bridge → Helper):
 
 `Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": null, "sentAt": "iso" }`. `audioPath` é sempre `null`: o bridge não baixa áudio sozinho (ver `audio`). O Swift converte em `IncomingMessage`; com a transcrição ligada, o áudio de uma mensagem que passou no filtro vira o texto `[áudio] …`. `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
 
-`listChats` devolve as conversas em memória mais as pessoas da agenda (salvas no telefone ou com conversa direta), mesmo sem mensagem recente: primeiro as que têm `lastMessageAt`, da mais recente, depois por nome. `name` é o nome salvo no telefone, senão o do perfil, o assunto do grupo ou o número. Com `query`, acha quando todas as palavras estão num mesmo nome conhecido da conversa (salvo, perfil ou assunto; sem diferenciar acento nem maiúscula) ou quando a busca tem 4 dígitos ou mais e eles estão no número.
+`listChats` devolve as conversas em memória mais as pessoas da agenda (salvas no telefone ou com conversa direta), mesmo sem mensagem recente: primeiro as que têm `lastMessageAt`, da mais recente, depois por nome. `name` é o nome salvo no telefone, senão o do perfil, o assunto do grupo ou o número. Com `query`, acha quando todas as palavras estão num mesmo nome conhecido da conversa (salvo, perfil ou assunto; sem diferenciar acento nem maiúscula) ou, numa busca sem letras com 4 dígitos ou mais, quando eles estão no número ("Formatura 2024" é nome e não acha quem tem 2024 no telefone).
 
-A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge. Na mesma pasta cifrada o bridge guarda a agenda (`orbita-agenda`: id, nome salvo, nome do perfil e se houve conversa direta; nunca mensagens), que `disconnect` com `wipeSession` apaga junto. Do socket do Baileys o bridge usa só eventos, o próprio usuário, `groupFetchAllParticipating`, `resyncAppState` da coleção dos contatos (leitura, quando a sessão antiga está sem agenda), `logout` e `end`; um teste trava essa lista.
+A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge. Na mesma pasta cifrada o bridge guarda a agenda (`orbita-agenda`: id, nome salvo, nome do perfil e se houve conversa direta; nunca mensagens), que `disconnect` com `wipeSession` apaga junto. Do socket do Baileys o bridge usa só eventos, o próprio usuário, `groupFetchAllParticipating`, `resyncAppState` da coleção dos contatos (leitura, uma vez por subida do bridge, quando a sessão antiga está sem agenda), `logout` e `end`; um teste trava essa lista.
 
 **Fim do processo.** O Helper encerra o bridge fechando o `stdin`. Se o Helper some sem fechar (morto ou caído), o bridge sai do mesmo jeito: o log para quando o `stderr` quebra, o processo sai quando o `stdout` quebra, e desligar o WhatsApp tem 3 s de prazo. Ninguém mais encerraria um bridge órfão.
 

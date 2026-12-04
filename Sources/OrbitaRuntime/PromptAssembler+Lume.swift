@@ -8,11 +8,13 @@ struct LumePromptInput: Sendable {
         let text: String
     }
 
-    /// Resultado da ferramenta pedida na rodada anterior. Só a busca de nomes volta ao Lume: o
-    /// teste no histórico é resumido pelo runtime (`LumeTestSummary`).
+    /// Resultado da ferramenta pedida na rodada anterior. As buscas voltam ao Lume; o teste no
+    /// histórico é resumido pelo runtime (`LumeTestSummary`).
     enum ToolResult: Sendable, Hashable {
         case names([PlanetNameCandidate])
         case namesUnavailable(String)
+        /// As conversas que `searchChats` achou, já sem as da lista "Nunca ler".
+        case chats(query: String, [ChatSummary])
     }
 
     var namesInUse: [String]
@@ -26,6 +28,7 @@ struct LumePromptInput: Sendable {
     var issues: [ManifestIssue]
     var userDefined: Set<ManifestField>
     var lines: [Line]
+    /// As conversas mais recentes e as que `searchChats` achou nesta conversa.
     var chats: [ChatSummary]
     /// Todos os nomes pesquisados nesta conversa: é deles que saem os `nameOptions`.
     var candidates: [PlanetNameCandidate]
@@ -118,9 +121,7 @@ extension PromptAssembler {
     func lumeData(_ input: LumePromptInput) -> String {
         var lines = ["conversas_conhecidas:"]
         if input.chats.isEmpty { lines.append("(nenhuma: o WhatsApp não está conectado e não há mensagens guardadas)") }
-        lines += input.chats.map { chat in
-            "- id: \(Self.escape(chat.id)) | nome: \(Self.escape(Self.oneLine(chat.name, limit: 80))) | \(chat.isGroup ? "grupo" : "conversa direta")"
-        }
+        lines += input.chats.map(Self.chatLine)
         if !input.candidates.isEmpty {
             lines.append("candidatos_de_nome:")
             lines += input.candidates.map {
@@ -132,10 +133,22 @@ extension PromptAssembler {
             lines.append("busca_de_nomes: \(found.isEmpty ? "nenhum planeta confirmado; escolha da lista de partida ou peça outra ideia" : "\(found.count) candidato(s) acima")")
         case .namesUnavailable(let reason):
             lines.append("busca_de_nomes: indisponível (\(Self.escape(Self.oneLine(reason, limit: 160)))); escolha da lista de partida e avise")
+        case .chats(let query, let found):
+            let asked = Self.escape(Self.oneLine(query, limit: 80))
+            if found.isEmpty {
+                lines.append("busca_de_conversas \"\(asked)\": nenhuma conversa com esse nome; diga isso e peça o nome como está salvo no telefone ou o número")
+            } else {
+                lines.append("busca_de_conversas \"\(asked)\": \(found.count) encontrada(s)")
+                lines += found.map(Self.chatLine)
+            }
         case nil:
             break
         }
         return lines.joined(separator: "\n")
+    }
+
+    static func chatLine(_ chat: ChatSummary) -> String {
+        "- id: \(escape(chat.id)) | nome: \(escape(oneLine(chat.name, limit: 80))) | \(chat.isGroup ? "grupo" : "conversa direta")"
     }
 
     static func triggerText(_ trigger: Trigger) -> String {
@@ -145,10 +158,14 @@ extension PromptAssembler {
 
 /// Limites da conversa com o Lume (fase 4, decisões 2 e 4).
 enum LumeLimits {
-    /// Rodadas por mensagem do usuário: a primeira e mais uma depois da busca de nomes.
+    /// Rodadas por mensagem do usuário: a primeira e mais uma depois de uma busca (de nomes ou de conversa).
     static let rounds = 2
-    /// No painel do Lume: até 3 leituras (ou a busca de nomes) e a resposta.
+    /// No painel do Lume: até 3 leituras (ou buscas) e a resposta.
     static let assistantRounds = 4
+    /// Conversas que uma `searchChats` devolve ao Lume.
+    static let chatResults = 10
+    /// Conversas achadas que a conversa com o Lume guarda, para as rodadas e mensagens seguintes.
+    static let foundChats = 20
     /// Ações propostas numa resposta.
     static let actions = 5
     /// Itens de uma leitura de decisões e de tarefas.

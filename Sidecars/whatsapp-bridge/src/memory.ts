@@ -160,11 +160,12 @@ const nobody: People = { nameOf: () => null, namesOf: () => [], listed: () => []
 
 /**
  * A busca da lista: todas as palavras num mesmo nome ("guido propria" acha "Guido Arte Própria"),
- * ou, com 4 dígitos ou mais, o número. Busca vazia acha tudo.
+ * ou, numa busca só de número (sem letras) com 4 dígitos ou mais, o número. "Formatura 2024" é
+ * nome: não acha quem tem 2024 no telefone. Busca vazia acha tudo.
  */
 function searchOf(query: string): (id: string, names: string[]) => boolean {
   const words = fold(query).split(/\s+/).filter((word) => word !== '')
-  const digits = query.replace(/\D/g, '')
+  const digits = /\p{L}/u.test(query) ? '' : query.replace(/\D/g, '')
   return (id, names) => {
     if (words.length === 0) return true
     if (digits.length >= 4 && id.split('@')[0]!.includes(digits)) return true

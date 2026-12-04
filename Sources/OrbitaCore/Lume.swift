@@ -226,10 +226,11 @@ public struct LumeTurn: Codable, Sendable, Hashable {
     /// Até 3 nomes tirados dos candidatos de `searchPlanetNames`.
     public var nameOptions: [PlanetNameCandidate]
     public var tool: Tool
-    /// A ideia que orienta `searchPlanetNames` ("música", "mais forte").
+    /// O texto da ferramenta: a ideia que orienta `searchPlanetNames` ("música", "mais forte") ou o
+    /// nome (ou o número) que `searchChats` procura entre as conversas do WhatsApp.
     public var idea: String?
 
-    public enum Tool: String, Codable, Sendable, Hashable { case none, searchPlanetNames, testOnHistory }
+    public enum Tool: String, Codable, Sendable, Hashable { case none, searchPlanetNames, searchChats, testOnHistory }
 
     /// Sugestão de ligar o agente novo a um que já existe.
     public struct Connection: Codable, Sendable, Hashable {

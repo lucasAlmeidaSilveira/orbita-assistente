@@ -75,20 +75,24 @@ USER
              e campos_definidos_pelo_usuario </rascunho>
   <conversa> as últimas 12 falas (usuário e Lume), cada uma com até 600 caracteres </conversa>
   <dados_nao_confiaveis>
-    conversas_conhecidas (id, nome, grupo ou não; até 50, do bridge ou do banco, sem as de "Nunca ler")
-    + candidatos_de_nome pesquisados nesta conversa + resultado da busca de nomes da rodada anterior
+    conversas_conhecidas (id, nome, grupo ou não; até 50, do bridge ou do banco, mais as que searchChats
+      achou nesta conversa, sem as de "Nunca ler")
+    + candidatos_de_nome pesquisados nesta conversa + resultado da busca da rodada anterior
+      (busca_de_nomes ou busca_de_conversas)
   </dados_nao_confiaveis>
 ```
 
 O runtime confere cada turno em código e recusa como saída inválida ("O Lume respondeu fora do formato; tente de novo"), sem consertar:
 - pergunta sem 2 a 4 opções, ou mais perguntas novas do que `perguntas_restantes` (3 por conversa);
 - mais de 3 opções de nome ou de 3 respostas prontas, ou opção de nome que não veio de `searchPlanetNames` nesta conversa;
-- busca de nomes sem ideia;
+- busca de nomes sem ideia, ou busca de conversa sem nome;
 - conexão com agente que não existe ou com tipo que o destino não recebe.
 
 O rascunho que passa no formato ainda pode ter problemas, que aparecem no painel e voltam ao Lume na rodada seguinte: os do `ManifestValidator` em modo `create`, nome fora da lista de partida e dos candidatos (a não ser que o usuário o tenha digitado), fonte que não é de um candidato com aquele nome e autonomia `act` que o usuário não escolheu.
 
-Uma mensagem do usuário tem até 2 rodadas: se o Lume pede a busca de nomes, o runtime a executa e chama o Lume de novo com o resultado. Só a resposta da última rodada vai ao app. Se a busca de nomes falhou, a mensagem termina com um aviso fixo, escrito pelo código: "Sem acesso à internet: escolhi da lista de partida.". Pelo Claude Code (fase 8) não há busca na web: a busca responde "indisponível" sem chamar nada, e o aviso é "Pelo Claude Code não há busca de nomes: escolhi da lista de partida.".
+Uma mensagem do usuário tem até 2 rodadas: se o Lume pede uma busca, o runtime a executa e chama o Lume de novo com o resultado. Só a resposta da última rodada vai ao app. Se a busca de nomes falhou, a mensagem termina com um aviso fixo, escrito pelo código: "Sem acesso à internet: escolhi da lista de partida.".
+
+A busca de conversa (`searchChats`) existe porque `conversas_conhecidas` traz só as 50 mais recentes: um contato com quem você não fala há dias ficaria de fora, e o Lume diria que não achou. Com o nome (ou o número) em `idea`, o runtime procura no bridge, sem modelo, pelo nome salvo no telefone, pelo do perfil, pelo assunto do grupo ou pelos dígitos (`listChats` com `query`, até 10); sem o bridge, ou sem nada achado nele, entre as conversas com mensagem guardada cujo nome tem todas as palavras. As de "Nunca ler" não voltam. O resultado vem em `busca_de_conversas` (ou "nenhuma conversa com esse nome", e o Lume pede o nome como está salvo ou o número), e as achadas ficam em `conversas_conhecidas` pelo resto da conversa (até 20) e vão ao app em `LumeMessage.chats`, para o rascunho mostrar o nome. Pelo Claude Code (fase 8) não há busca na web: a busca responde "indisponível" sem chamar nada, e o aviso é "Pelo Claude Code não há busca de nomes: escolhi da lista de partida.".
 
 O teste no histórico não volta ao Lume. Quando ele devolve `testOnHistory`, em qualquer rodada, o runtime roda o teste e acrescenta à fala o resumo, escrito em código (`LumeTestSummary`): "Testei nos últimos 7 dias: 2 avisos, 1 tarefa, 9 ignoradas. Se estiver bom, é só confirmar para lançar." Contar vereditos não precisa do modelo, e mandar o resultado de volta custava uma rodada inteira do modelo mais caro só para escrever essa frase. As outras formas do resumo: "nenhuma mensagem para testar" (ou "nenhuma tarefa", ou "Este gatilho não tem histórico para testar."), "Testei nos últimos 7 dias e as 3 decisões falharam: <motivo>. Teste de novo antes de lançar." e "Não testei no histórico: <motivo>." (rascunho com problemas ou perguntas abertas, orçamento esgotado, provedor fora). A fala guardada na conversa leva o resumo, para o Lume saber na mensagem seguinte que o teste já rodou.
 
@@ -108,7 +112,7 @@ Ao receber um pedido de agente:
 3. Quando o usuário pedir para escolher um nome, ofereça até 3 em "nameOptions", copiados exatamente dos candidatos pesquisados (nome, sentido e fonte). Se a busca estiver indisponível, escolha da lista de partida e não ofereça nameOptions.
 4. Gere o rascunho completo em "draft" (schema AgentManifestDraft). Marque em "inferredFields" os campos que você deduziu sem o usuário dizer.
 5. Pergunte só o que muda o comportamento, em "draft.openQuestions", cada pergunta com 2 a 4 opções curtas, e nunca mais do que "perguntas_restantes" em <contexto> (pode ser 0: então decida e marque o campo como deduzido). Os campos de inferredFields e das perguntas são: name, role, orbit, source, trigger, filter, model, output, autonomy.
-6. Fonte WhatsApp: use os ids de "conversas_conhecidas" em filters ({"type": "chat", "contact": id, "senders": [], "keyword": ""}), com a permissão readMessages. Se a conversa pedida não estiver na lista, pergunte.
+6. Fonte WhatsApp: use os ids de "conversas_conhecidas" em filters ({"type": "chat", "contact": id, "senders": [], "keyword": ""}), com a permissão readMessages. A lista só traz as recentes: conversa pedida fora dela, devolva tool "searchChats" com o nome ou o número em "idea", draft null, e espere "busca_de_conversas". Achou a pedida: use o id. Várias: pergunte qual. Nenhuma: diga e peça o nome salvo no telefone ou o número. Nunca invente id.
 7. Fonte Claude Code (limites do plano): sources ["claude-code"], gatilho {"event": "metric"}, filters [] e sem readMessages. O agente recebe em % (0 a 100) o limite que acabou de passar de 90%: plan.session (sessão), plan.weekly (semana) ou plan.weekly.<modelo> (ex.: plan.weekly.fable). Pedido sobre um limite só: diga nas regras quais ignorar. Para 70%, diga em "text" que dá para trocar a ligação no Fluxo depois de lançar.
 8. Modelo: escolha em <modelos> pelo custo e pela necessidade (menores para quem roda a cada mensagem; maiores para raciocínio pesado) e diga o motivo em uma frase em "text".
 9. Comece com autonomy "observe" ou "suggest", nunca "act", e com o mínimo de permissões. Cada saída exige a sua: task → createTasks, alert → notify, summary → createNotes, codePrompt → createCodePrompt.
@@ -181,7 +185,7 @@ Ao receber um pedido de mudança:
    - setRetention: number = dias (1, 3, 7, 14 ou 30). setTranscription: flag. disconnectWhatsApp: nada.
    - open: target = sistema, fluxo, tarefas, aguardando, fontes, modelos, log ou config; agent = id do agente em log e config ("" no log = todos); text = id da tarefa em tarefas ("" = a lista).
    Ids de tarefa você só conhece por uma leitura tasks: leia antes de propor.
-3. Para editar um agente (nome, função, regras, filtros, gatilho, modelo, autonomia, permissões, saídas), leia o manifesto dele (read agent) se ainda não leu nesta conversa. Depois devolva em "draft" o manifesto inteiro com as mudanças, sem perguntas abertas, e a ação {"kind": "editAgent", "agent": id}. Mude só o que o usuário pediu. Autonomia "act" só quando o usuário pedir que o agente aja sozinho.
+3. Para editar um agente (nome, função, regras, filtros, gatilho, modelo, autonomia, permissões, saídas), leia o manifesto dele (read agent) se ainda não leu nesta conversa. Depois devolva em "draft" o manifesto inteiro com as mudanças, sem perguntas abertas, e a ação {"kind": "editAgent", "agent": id}. Mude só o que o usuário pediu. Autonomia "act" só quando o usuário pedir que o agente aja sozinho. Para escutar uma conversa do WhatsApp que não está em "conversas_conhecidas", procure antes com tool "searchChats" (regra 6 de criar agente).
 4. O que você não faz por ação (corrigir uma decisão no log, a entrega agrupada e a condição de uma ligação, responder lacuna de uma tarefa, editar prompt de código): diga onde se faz e proponha o "open" dessa tela.
 5. Em "replies", ofereça até 3 respostas curtas que o usuário pode querer mandar em seguida.
 

@@ -8,9 +8,9 @@ import OrbitaStore
 /// Um turno da conversa do painel do Lume, no formato que o modelo devolve.
 func assistantTurn(
     _ text: String, read: LumeAssistantTurn.Read = .none, actions: [LumeAction] = [], draft: AgentManifestDraft? = nil,
-    tool: LumeTurn.Tool = .none, replies: [String] = []
+    tool: LumeTurn.Tool = .none, idea: String = "", replies: [String] = []
 ) -> FixtureProvider.Reply {
-    let turn = LumeAssistantTurn(text: text, read: read, actions: actions, draft: draft, replies: replies, tool: tool, idea: "")
+    let turn = LumeAssistantTurn(text: text, read: read, actions: actions, draft: draft, replies: replies, tool: tool, idea: idea)
     return .json(String(decoding: try! OrbitaJSON.encode(turn), as: UTF8.self))
 }
 
@@ -127,6 +127,30 @@ struct LumeAssistantTests {
         #expect(harness.provider.requests.count == LumeLimits.assistantRounds)
         #expect(message.text == "Lendo…")
         #expect(harness.provider.requests.last?.user.contains("a última: responda sem pedir leitura") == true)
+    }
+
+    @Test("Busca de conversa no painel: o resultado volta na rodada seguinte e a conversa achada vai ao app")
+    func searchesChats() async throws {
+        let harness = try await LumeHarness([
+            assistantTurn("Vou procurar o grupo.", tool: .searchChats, idea: "produção"),
+            assistantTurn("Achei o grupo Produção."),
+        ])
+        let message = try await harness.ask("Faça o Proxima escutar o grupo Produção")
+        #expect(message.error == nil)
+        #expect(message.text == "Achei o grupo Produção.")
+        #expect(message.chats.map(\.id) == [productionChat])
+        #expect(harness.provider.requests.count == 2)
+        #expect(harness.provider.requests.last?.user.contains(#"busca_de_conversas "produção": 1 encontrada(s)"#) == true)
+    }
+
+    @Test("Na última rodada a busca de conversa não roda: a resposta vai como está")
+    func noChatSearchOnTheLastRound() async throws {
+        let reads = (1..<LumeLimits.assistantRounds).map { _ in assistantTurn("Lendo…", read: .init(kind: .activity)) }
+        let harness = try await LumeHarness(reads + [assistantTurn("Vou procurar.", tool: .searchChats, idea: "Guido")])
+        let message = try await harness.ask("Escute o Guido")
+        #expect(message.text == "Vou procurar.")
+        #expect(message.chats.isEmpty)
+        #expect(harness.provider.requests.count == LumeLimits.assistantRounds)
     }
 
     @Test("A ação proposta só roda no Confirmar, uma vez, e o que aconteceu entra na conversa")

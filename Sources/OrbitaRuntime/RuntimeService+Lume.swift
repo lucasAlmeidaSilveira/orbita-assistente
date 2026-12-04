@@ -19,6 +19,8 @@ struct LumeConversation: Sendable {
     var userDefined: Set<ManifestField> = []
     /// Nomes que `searchPlanetNames` confirmou nesta conversa, com a fonte.
     var candidates: [PlanetNameCandidate] = []
+    /// Conversas que `searchChats` achou nesta conversa: continuam conhecidas nas mensagens seguintes.
+    var foundChats: [ChatSummary] = []
     var issues: [ManifestIssue] = []
     var lastActive: Date
     /// A resposta em andamento; com ela, a conversa não aceita outra mensagem nem correção.
@@ -115,7 +117,8 @@ extension RuntimeService {
 
     // MARK: Rodadas
 
-    /// Chama o Lume e, se ele pedir a busca de nomes, chama de novo com o resultado: até 2 rodadas.
+    /// Chama o Lume e, se ele pedir uma busca (de nomes ou de conversa), chama de novo com o resultado:
+    /// até 2 rodadas.
     /// O teste no histórico não volta para ele: o runtime roda e escreve o resumo depois da fala.
     /// Só a última resposta vai ao app; o rascunho de cada rodada fica na conversa.
     func runLume(_ id: UUID) async {
@@ -186,6 +189,9 @@ extension RuntimeService {
                     toolResult = .namesUnavailable(reason)
                     searchWarning = reason == ClaudeCodeSearchUnavailable.reason ? Self.lumeNoSearch : Self.lumeOffline
                 }
+            case .searchChats:
+                guard round < LumeLimits.rounds else { break }
+                toolResult = await lumeSearchChats(turn.idea ?? "", in: id)
             case .testOnHistory:
                 tested = await lumeTest(current)
             }
@@ -209,7 +215,8 @@ extension RuntimeService {
             // pode mostrá-lo como pronto para lançar.
             testResult: testResult.flatMap { items in
                 conversation.draft.map { testedBehaviours.contains(AgentManifestDraft($0)) } == true ? items : nil
-            }
+            },
+            chats: lumeFoundChats(conversation)
         )
         // O que o runtime acrescentou à fala fica na conversa: na próxima mensagem o Lume sabe que o
         // teste já rodou e o que deu.
@@ -249,6 +256,9 @@ extension RuntimeService {
         if turn.replies.count > LumeLimits.replies { return "mais de 3 respostas prontas" }
         if turn.tool == .searchPlanetNames, (turn.idea ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
             return "busca de nomes sem ideia"
+        }
+        if turn.tool == .searchChats, (turn.idea ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+            return "busca de conversa sem nome"
         }
         if !turn.connections.isEmpty {
             guard let draft = turn.draft?.manifest(now: now(), previous: conversation.draft) ?? conversation.draft else {
@@ -334,21 +344,58 @@ extension RuntimeService {
             issues: conversation.issues,
             userDefined: conversation.userDefined,
             lines: conversation.lines,
-            chats: await knownChats(),
+            chats: await knownChats(adding: conversation.foundChats),
             candidates: conversation.candidates,
             toolResult: toolResult,
             round: round
         )
     }
 
-    /// Até 50 conversas: do bridge quando está no ar, senão as que têm mensagem guardada.
-    /// As da lista "Nunca ler" não aparecem.
-    func knownChats() async -> [ChatSummary] {
+    /// Até 50 conversas: do bridge quando está no ar, senão as que têm mensagem guardada, mais as que
+    /// `searchChats` achou nesta conversa. As da lista "Nunca ler" não aparecem.
+    func knownChats(adding found: [ChatSummary] = []) async -> [ChatSummary] {
         let blocked = ListenFilter.blocked(in: agents)
         var chats: [ChatSummary] = []
         if let whatsapp, let live = try? await whatsapp.listChats(query: nil) { chats = live }
         if chats.isEmpty { chats = (try? await database.messages.knownChats()) ?? [] }
+        let known = Set(chats.map(\.id))
+        chats += found.filter { !known.contains($0.id) }
         return chats.filter { !blocked.contains($0.id) }
+    }
+
+    /// `searchChats` pedido pelo Lume: a busca do bridge (nome salvo, do perfil, assunto ou número);
+    /// sem ele, ou sem nada achado, as conversas com mensagem guardada cujo nome tem todas as palavras.
+    /// Sem modelo.
+    /// As da lista "Nunca ler" não voltam; as achadas ficam conhecidas pelo resto da conversa.
+    func lumeSearchChats(_ query: String, in id: UUID) async -> LumePromptInput.ToolResult {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let blocked = ListenFilter.blocked(in: agents)
+        var found: [ChatSummary] = []
+        if let whatsapp, let live = try? await whatsapp.listChats(query: query, limit: LumeLimits.chatResults) {
+            found = live
+        }
+        // Bridge fora, ou no ar mas ainda sem a lista (a conexão não abriu): as conversas guardadas.
+        if found.isEmpty {
+            let words = query.foldedForMatching.split(whereSeparator: \.isWhitespace)
+            let stored = (try? await database.messages.knownChats(limit: 500)) ?? []
+            found = stored.filter { chat in
+                let name = chat.name.foldedForMatching
+                return words.allSatisfy { name.contains($0) }
+            }
+        }
+        found = Array(found.filter { !blocked.contains($0.id) }.prefix(LumeLimits.chatResults))
+        if var conversation = lumeConversations[id] {
+            let previous = conversation.foundChats.filter { old in !found.contains { $0.id == old.id } }
+            conversation.foundChats = Array((found + previous).prefix(LumeLimits.foundChats))
+            lumeConversations[id] = conversation
+        }
+        return .chats(query: query, found)
+    }
+
+    /// As conversas achadas nesta conversa, para o app dar nome a elas no rascunho; sem as de "Nunca ler".
+    func lumeFoundChats(_ conversation: LumeConversation) -> [ChatSummary] {
+        let blocked = ListenFilter.blocked(in: agents)
+        return conversation.foundChats.filter { !blocked.contains($0.id) }
     }
 
     /// `testOnHistory` pedido pelo Lume: só com o rascunho válido e sem perguntas abertas.

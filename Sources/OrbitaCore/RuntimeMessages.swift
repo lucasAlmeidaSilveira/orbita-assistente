@@ -553,14 +553,18 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
     public let error: String?
     /// Painel do Lume: as mudanças propostas nesta fala, cada uma esperando o seu clique.
     public let actions: [LumeActionCard]
+    /// As conversas que o Lume achou por `searchChats` nesta conversa: ficam fora das recentes que o
+    /// app carrega, e sem elas o rascunho mostraria só o fim do número.
+    public let chats: [ChatSummary]
 
     public init(
         id: UUID = UUID(), role: Role, text: String, questions: [OpenQuestion] = [],
         manifestDraft: AgentManifest? = nil, inferredFields: [String] = [], issues: [ManifestIssue] = [],
         nameOptions: [PlanetNameCandidate] = [], connections: [Trajectory] = [], replies: [String] = [],
-        testResult: [PreviewItem]? = nil, error: String? = nil, actions: [LumeActionCard] = []
+        testResult: [PreviewItem]? = nil, error: String? = nil, actions: [LumeActionCard] = [], chats: [ChatSummary] = []
     ) {
         self.actions = actions
+        self.chats = chats
         self.id = id
         self.role = role
         self.text = text
@@ -579,10 +583,10 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case id, role, text, questions, manifestDraft, inferredFields, issues, nameOptions, connections, replies
-        case testResult, error, actions
+        case testResult, error, actions, chats
     }
 
-    /// `actions` pode faltar: um Helper de antes do painel do Lume ainda responde até ser trocado.
+    /// `actions` e `chats` podem faltar: um Helper de antes deles ainda responde até ser trocado.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -598,6 +602,7 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
         testResult = try container.decodeIfPresent([PreviewItem].self, forKey: .testResult)
         error = try container.decodeIfPresent(String.self, forKey: .error)
         actions = try container.decodeIfPresent([LumeActionCard].self, forKey: .actions) ?? []
+        chats = try container.decodeIfPresent([ChatSummary].self, forKey: .chats) ?? []
     }
 }
 
