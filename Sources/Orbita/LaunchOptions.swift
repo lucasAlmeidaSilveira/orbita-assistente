@@ -45,8 +45,8 @@ import OrbitaDesign
 ///                                        para ver no painel da barra se o sistema aceitou o registro
 ///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar ou a conversa; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
-///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras);
-///                                        em Fontes, --scroll=fim rola até o fim da tela
+///     Orbita --scroll=<seção>            no editor do planeta, rola até a seção (ex.: funcao);
+///                                        no editor e em Fontes, --scroll=fim rola até o fim da tela
 ///     Orbita --still                     sem animações em ciclo
 ///     Orbita --measure=<segundos>        antes da captura, fica esse tempo parado e diz no stderr quanto
 ///                                        de CPU o app gastou nele (com o painel aberto, se foi pedido)

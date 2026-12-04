@@ -127,6 +127,15 @@ extension Sensitivity {
         case .attentive: "Cria em qualquer sinal de pedido."
         }
     }
+
+    /// A mesma frase para um planeta que não cria tarefa de mensagem (fase 9).
+    public var actionHint: String {
+        switch self {
+        case .conservative: "Só age com sinal claro."
+        case .balanced: "Na dúvida, pede você antes de agir."
+        case .attentive: "Age em qualquer sinal."
+        }
+    }
 }
 
 /// Pílula de escolha: selecionada tem borda de destaque, fundo a 12% e um check.

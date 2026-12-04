@@ -8,26 +8,30 @@ public struct PromptEditor: View {
     @Binding private var text: String
     private let project: String?
     private let isEditable: Bool
+    private let label: String
     private let onCommit: () -> Void
 
     /// - Parameters:
     ///   - project: nome do projeto da tarefa; fica violeta onde vier depois de "Projeto ".
+    ///   - label: o que o VoiceOver diz do campo (as instruções de um planeta usam o mesmo editor).
     ///   - onCommit: o editor perdeu o foco depois de uma edição; é a hora de gravar.
     public init(
-        text: Binding<String>, project: String? = nil, isEditable: Bool = true, onCommit: @escaping () -> Void = {}
+        text: Binding<String>, project: String? = nil, isEditable: Bool = true,
+        label: String = "Prompt para Claude Code", onCommit: @escaping () -> Void = {}
     ) {
         self._text = text
         self.project = project
         self.isEditable = isEditable
+        self.label = label
         self.onCommit = onCommit
     }
 
     public var body: some View {
-        PromptTextView(text: $text, project: project, isEditable: isEditable, onCommit: onCommit)
+        PromptTextView(text: $text, project: project, isEditable: isEditable, label: label, onCommit: onCommit)
             .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
             .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
-            .accessibilityLabel("Prompt para Claude Code")
+            .accessibilityLabel(label)
     }
 
     // MARK: Destaque
@@ -131,6 +135,7 @@ private struct PromptTextView: NSViewRepresentable {
     @Binding var text: String
     let project: String?
     let isEditable: Bool
+    let label: String
     let onCommit: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -161,7 +166,7 @@ private struct PromptTextView: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.setAccessibilityLabel("Prompt para Claude Code")
+        textView.setAccessibilityLabel(label)
         textView.layoutManager?.delegate = context.coordinator.lineBreaks
         scroll.documentView = textView
         context.coordinator.load(text, into: textView)

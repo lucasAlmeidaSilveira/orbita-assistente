@@ -1,16 +1,22 @@
 import Foundation
 import Observation
 import OrbitaCore
+import OrbitaDesign
 
-/// Estado da tela de configuração de um agente que escuta o WhatsApp (o Proxima):
-/// conexão, quem escutar, projetos, regras, sensibilidade, privacidade e a prévia ao vivo.
+/// O editor de um planeta (fase 9), predefinido ou lançado pelo Lume: o manifesto inteiro
+/// (identidade, instruções, gatilho, fontes, saídas, permissões, autonomia, modelo e esforço) e,
+/// com a fonte WhatsApp, a conexão, quem escutar, projetos, privacidade e a prévia ao vivo.
 ///
 /// Tudo é editado num rascunho. Só "Salvar" manda ao Helper; "Descartar" volta ao que está gravado.
-/// A prévia roda sobre o rascunho e não grava nada.
+/// A prévia roda sobre o rascunho e não grava nada. Nada aqui chama o modelo sozinho: só o
+/// "Atualizar prévia" de quem escuta o WhatsApp.
 @Observable
 @MainActor
 final class AgentConfigModel {
     enum ListTab: Hashable { case listening, people, groups, blocked }
+
+    /// Os quatro jeitos de disparar um planeta, no seletor "Quando age".
+    enum TriggerKind: Hashable, CaseIterable { case event, schedule, interval, manual }
 
     /// Uma linha de "Quem escutar": conversa vinda do WhatsApp ou só conhecida pelo manifesto.
     struct Contact: Identifiable, Hashable {
@@ -29,6 +35,18 @@ final class AgentConfigModel {
     private(set) var saved: AgentManifest
     private(set) var draft: AgentManifest
     private(set) var isEnabled: Bool
+
+    /// O que vale sem instruções próprias, montado pelo Helper para o rascunho: o prompt nativo
+    /// com o nome atual, ou o genérico. Só lê, não chama o modelo. `nil` até chegar.
+    private(set) var original: String?
+    /// Por que o original não chegou.
+    private(set) var originalProblem: String?
+    /// Os planetas e as ligações do último estado do Helper: o nome repetido e as ligações que
+    /// mudam ao salvar saem daqui.
+    private(set) var agents: [AgentManifest] = []
+    private(set) var trajectories: [Trajectory] = []
+    /// Os provedores, para o menu de modelo e o aviso do acesso que não está pronto.
+    private(set) var providers: [ProviderStatus] = []
 
     private(set) var status = WhatsAppStatus(state: .disconnected)
     private(set) var isConnecting = false
@@ -71,6 +89,11 @@ final class AgentConfigModel {
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var previewRound = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var originalTask: Task<Void, Never>?
+    /// O WhatsApp já foi carregado nesta tela. Ligar a fonte num planeta que não escutava carrega.
+    @ObservationIgnored private var loadedWhatsApp = false
+    /// O que o último pedido do original levou: o nome, a função, o resumo e as saídas.
+    @ObservationIgnored private var askedOriginal: OriginalInputs?
     @ObservationIgnored private var names: [ContactID: String] = [:]
     @ObservationIgnored private let dismissals: SuggestionDismissals
     @ObservationIgnored private let now: () -> Date
@@ -107,12 +130,22 @@ final class AgentConfigModel {
         listener = nil
         previewTask?.cancel()
         searchTask?.cancel()
+        originalTask?.cancel()
     }
 
     func load() async {
         // A tela pode ter ficado fechada (sem ouvir avisos) enquanto o manifesto mudava por fora,
         // por exemplo com uma regra criada por uma correção no log: relê antes de mostrar.
         if case .snapshot(let snapshot)? = try? await client.send(.snapshot) { absorb(snapshot) }
+        if case .providers(let list)? = try? await client.send(.providerStatus) { providers = list }
+        await loadOriginal()
+        // O WhatsApp só para quem escuta: os outros planetas não têm conexão nem prévia.
+        if hasWhatsApp { await loadWhatsApp() }
+    }
+
+    /// A conexão, os projetos, a privacidade, as conversas e a conferência da prévia.
+    private func loadWhatsApp() async {
+        loadedWhatsApp = true
         if case .whatsapp(let fresh)? = try? await client.send(.whatsappStatus) { status = fresh }
         if case .projects(let list)? = try? await client.send(.projects) {
             savedProjects = list
@@ -132,7 +165,7 @@ final class AgentConfigModel {
         case .whatsapp(let fresh):
             let wasConnected = status.state == .connected
             status = fresh
-            if fresh.state == .connected, !wasConnected {
+            if fresh.state == .connected, !wasConnected, hasWhatsApp {
                 connectionMessage = nil
                 Task {
                     await loadChats()
@@ -145,8 +178,275 @@ final class AgentConfigModel {
             let untouched = projects == savedProjects
             savedProjects = list
             if untouched { projects = list }
+        case .providers(let fresh):
+            providers = fresh
         default:
             break
+        }
+    }
+
+    // MARK: Planeta
+
+    /// Renomear muda só o nome: o id fica (o log, as tarefas e as ligações seguem por ele), e a
+    /// página que confirmava o nome antigo sai.
+    var planet: String {
+        get { draft.planet }
+        set {
+            guard draft.planet != newValue else { return }
+            draft.planet = newValue
+            draft.planetSource = newValue == saved.planet ? saved.planetSource : nil
+            changed()
+        }
+    }
+
+    var planetMeaning: String {
+        get { draft.planetMeaning }
+        set { edit(\.planetMeaning, newValue) }
+    }
+
+    var role: String {
+        get { draft.role }
+        set { edit(\.role, newValue) }
+    }
+
+    var summary: String {
+        get { draft.summary }
+        set { edit(\.summary, newValue) }
+    }
+
+    var orbit: Orbit {
+        get { draft.orbit }
+        set { edit(\.orbit, newValue) }
+    }
+
+    var autonomy: Autonomy {
+        get { draft.autonomy }
+        set { edit(\.autonomy, newValue) }
+    }
+
+    // MARK: Quando age
+
+    /// Os eventos oferecidos em "Quando age". O tique é do relógio do runtime e fica de fora.
+    static let eventKinds: [PayloadKind] = [.message, .task, .alert, .metric, .summary, .codePrompt]
+
+    var triggerKind: TriggerKind {
+        get { Self.kind(of: draft.trigger) }
+        set {
+            guard newValue != triggerKind else { return }
+            setTrigger(Self.trigger(newValue, saved: saved.trigger))
+        }
+    }
+
+    static func kind(of trigger: Trigger) -> TriggerKind {
+        switch trigger {
+        case .event: .event
+        case .schedule: .schedule
+        case .continuous: .interval
+        case .manual: .manual
+        }
+    }
+
+    /// Ao trocar de jeito, volta ao gravado se ele é desse jeito; senão, um ponto de partida.
+    static func trigger(_ kind: TriggerKind, saved: Trigger) -> Trigger {
+        if Self.kind(of: saved) == kind { return saved }
+        return switch kind {
+        case .event: .event(.message)
+        case .schedule: .schedule(cron: "0 9 * * *")
+        case .interval: .continuous(everySeconds: 60)
+        case .manual: .manual
+        }
+    }
+
+    func setTrigger(_ trigger: Trigger) {
+        edit(\.trigger, trigger)
+    }
+
+    /// O cron da agenda, como foi digitado: um cron inválido aparece nos problemas.
+    var cron: String {
+        get { if case .schedule(let cron) = draft.trigger { cron } else { "" } }
+        set { setTrigger(.schedule(cron: newValue)) }
+    }
+
+    /// Os segundos do intervalo: menos de 10 aparece nos problemas.
+    var intervalSeconds: Int {
+        get { if case .continuous(let seconds) = draft.trigger { seconds } else { 60 } }
+        set { setTrigger(.continuous(everySeconds: newValue)) }
+    }
+
+    /// A fonte Claude Code só entrega métricas: com ela ligada, o gatilho fica em "Nova métrica".
+    var isTriggerLocked: Bool { hasSource(.claudeCode) }
+
+    // MARK: Fontes, saídas e permissões
+
+    func hasSource(_ source: SourceID) -> Bool {
+        draft.sources.contains { $0.source == source }
+    }
+
+    /// Escuta o WhatsApp no rascunho: traz a conexão, quem escutar, projetos, privacidade e a prévia.
+    var hasWhatsApp: Bool { hasSource(.whatsapp) }
+
+    /// Ligar o WhatsApp liga a leitura de mensagens, presa enquanto a fonte estiver ligada. Ligar o
+    /// Claude Code põe o gatilho em "Nova métrica", o único que ele aceita. As ligações acompanham
+    /// ao salvar.
+    func setSource(_ source: SourceID, _ isOn: Bool) {
+        guard hasSource(source) != isOn else { return }
+        if isOn {
+            draft.sources.append(SourceRef(source: source))
+            if source == .whatsapp { draft.permissions.insert(.readMessages) }
+            if source == .claudeCode { draft.trigger = .event(.metric) }
+        } else {
+            draft.sources.removeAll { $0.source == source }
+        }
+        changed()
+        if source == .whatsapp, isOn, !loadedWhatsApp { Task { await loadWhatsApp() } }
+    }
+
+    /// As saídas oferecidas: as que têm permissão própria. Outra que já esteja no manifesto
+    /// (mensagem, métrica) fica como está.
+    static let offeredOutputs: [PayloadKind] = [.task, .alert, .summary, .codePrompt]
+
+    func hasOutput(_ kind: PayloadKind) -> Bool {
+        draft.outputs.contains(kind)
+    }
+
+    /// Ligar uma saída liga a permissão que ela exige; desligar tira.
+    func setOutput(_ kind: PayloadKind, _ isOn: Bool) {
+        guard hasOutput(kind) != isOn else { return }
+        if isOn {
+            draft.outputs.insert(kind)
+            if let permission = kind.requiredPermission { draft.permissions.insert(permission) }
+        } else {
+            draft.outputs.remove(kind)
+            if let permission = kind.requiredPermission { draft.permissions.remove(permission) }
+        }
+        changed()
+    }
+
+    /// As permissões que não andam com uma saída: o que o planeta pode ler.
+    static let readPermissions: [Permission] = [.readMessages, .readRepository]
+
+    func hasPermission(_ permission: Permission) -> Bool {
+        draft.permissions.contains(permission)
+    }
+
+    /// Ler mensagens fica presa enquanto a fonte WhatsApp estiver ligada.
+    func isLocked(_ permission: Permission) -> Bool {
+        permission == .readMessages && hasWhatsApp
+    }
+
+    func setPermission(_ permission: Permission, _ isOn: Bool) {
+        guard !isLocked(permission), hasPermission(permission) != isOn else { return }
+        if isOn { draft.permissions.insert(permission) } else { draft.permissions.remove(permission) }
+        changed()
+    }
+
+    // MARK: Modelo
+
+    /// O modelo do rascunho: vale ao salvar, como o resto. O esforço escolhido continua.
+    func setModel(_ model: ModelRef) {
+        guard !draft.model.isSameModel(as: model) else { return }
+        draft.model = ModelRef(provider: model.provider, model: model.model, effort: draft.model.effort)
+        changed()
+    }
+
+    /// `nil` volta ao padrão do agente.
+    func setEffort(_ effort: Effort?) {
+        edit(\.model.effort, effort)
+    }
+
+    var modelChoices: [ModelCatalog.Entry] { providers.modelChoices }
+
+    /// "Falta a chave da Anthropic": o acesso do provedor do modelo do rascunho não está pronto.
+    var accessWarning: String? { providers.accessWarning(for: draft.model.provider) }
+
+    // MARK: Instruções
+
+    /// O texto do cartão Instruções: as próprias, ou o original como ponto de partida.
+    var instructionsText: String { draft.instructions ?? original ?? "" }
+
+    var hasOwnInstructions: Bool { draft.instructions != nil }
+
+    /// Sem instruções próprias e sem o original ainda, não há o que editar.
+    var canEditInstructions: Bool { draft.instructions != nil || original != nil }
+
+    /// Voltar exatamente ao original vale como original: grava `nil`, e o planeta segue o arquivo
+    /// nativo e o nome atual.
+    func setInstructions(_ text: String) {
+        edit(\.instructions, text == original ? nil : text)
+    }
+
+    func restoreInstructions() {
+        edit(\.instructions, nil)
+    }
+
+    /// "1.234 de 4.000 caracteres".
+    var instructionsCount: String {
+        let count = instructionsText.count
+        let limit = ManifestValidator.limits.instructions
+        return "\(count.formatted(.number.locale(Locale(identifier: "pt_BR")))) de \(limit.formatted(.number.locale(Locale(identifier: "pt_BR")))) caracteres"
+    }
+
+    /// Onde a forma do manifesto liga uma regra do runtime, que as instruções não mudam.
+    var instructionNotes: [String] {
+        var notes: [String] = []
+        if draft.organizesTasks {
+            notes.append("Disparado por tarefa e devolvendo tarefa, recebe as tarefas abertas com id e projeto; mover e mesclar passam por você.")
+        }
+        if draft.writesCodePrompts {
+            notes.append("Escreve prompt de código: as cinco seções # são conferidas em código, e um prompt fora delas vira falha.")
+        }
+        return notes
+    }
+
+    /// O cartão de regras de quem cria tarefa de mensagem diz o que vira tarefa (o Proxima).
+    var createsTasksFromMessages: Bool {
+        draft.trigger == .event(.message) && draft.outputs.contains(.task)
+    }
+
+    /// O que o original depende do rascunho: o nativo leva o nome; o genérico, a função, o resumo
+    /// e as saídas.
+    private struct OriginalInputs: Equatable {
+        let planet: String
+        let role: String
+        let summary: String
+        let outputs: Set<PayloadKind>
+
+        init(_ manifest: AgentManifest) {
+            planet = manifest.planet
+            role = manifest.role
+            summary = manifest.summary
+            outputs = manifest.outputs
+        }
+    }
+
+    private func loadOriginal() async {
+        let asked = draft
+        askedOriginal = OriginalInputs(asked)
+        do {
+            switch try await client.send(.originalInstructions(asked)) {
+            case .instructions(let text):
+                // Um pedido mais novo já saiu: a resposta dele é que vale.
+                guard askedOriginal == OriginalInputs(asked) else { return }
+                original = text
+                originalProblem = nil
+            case .failure(let message):
+                originalProblem = message
+            default:
+                originalProblem = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            originalProblem = error.localizedDescription
+        }
+    }
+
+    /// O original muda com o nome (nativo) ou com a função, o resumo e as saídas (genérico).
+    private func scheduleOriginal() {
+        askedOriginal = OriginalInputs(draft)
+        originalTask?.cancel()
+        originalTask = Task { [weak self, previewDelay] in
+            try? await Task.sleep(for: previewDelay)
+            guard !Task.isCancelled else { return }
+            await self?.loadOriginal()
         }
     }
 
@@ -495,34 +795,197 @@ final class AgentConfigModel {
 
     // MARK: Salvar e descartar
 
-    /// Quantas coisas mudaram desde o que está gravado.
+    /// Quantas coisas mudaram desde o que está gravado: cada conversa, regra e projeto conta; dos
+    /// outros campos do manifesto, cada um conta uma vez.
     var changeCount: Int {
-        var count = Set(draft.filters).symmetricDifference(Set(saved.filters)).count
-        let before = Dictionary(saved.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let after = Dictionary(draft.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        count += Set(before.keys).symmetricDifference(Set(after.keys)).count
-        count += after.filter { before[$0.key] != nil && before[$0.key] != $0.value }.count
+        var count = filterChanges
+        let rules = ruleChanges
+        count += rules.added + rules.removed + rules.edited
         if draft.sensitivity != saved.sensitivity { count += 1 }
-        let oldProjects = Dictionary(savedProjects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let newProjects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        count += Set(oldProjects.keys).symmetricDifference(Set(newProjects.keys)).count
-        count += newProjects.filter { oldProjects[$0.key] != nil && oldProjects[$0.key] != $0.value }.count
+        count += projectChanges
         if privacy != savedPrivacy { count += 1 }
-        return count
+        return count + manifestLines.count
     }
 
     var hasChanges: Bool { changeCount > 0 }
+
+    /// O que muda ao salvar, uma linha por campo: "Nome: Kepler → Vesta", "Saídas: − tarefa".
+    var changeLines: [String] {
+        var lines = manifestLines
+        if filterChanges > 0 { lines.append("Quem escutar: \(Self.count(filterChanges, "mudança", "mudanças"))") }
+        let rules = ruleChanges
+        let ruleParts = [
+            rules.added > 0 ? Self.count(rules.added, "nova", "novas") : nil,
+            rules.removed > 0 ? Self.count(rules.removed, "removida", "removidas") : nil,
+            rules.edited > 0 ? Self.count(rules.edited, "editada", "editadas") : nil,
+        ].compactMap { $0 }
+        if !ruleParts.isEmpty { lines.append("Regras: \(ruleParts.joined(separator: " · "))") }
+        if draft.sensitivity != saved.sensitivity {
+            lines.append("Sensibilidade: \(saved.sensitivity.displayName) → \(draft.sensitivity.displayName)")
+        }
+        if projectChanges > 0 { lines.append("Projetos: \(Self.count(projectChanges, "mudança", "mudanças"))") }
+        if privacy != savedPrivacy { lines.append("Privacidade") }
+        return lines
+    }
+
+    /// Os campos do manifesto fora do WhatsApp e das regras, um por linha.
+    private var manifestLines: [String] {
+        var lines: [String] = []
+        if draft.planet != saved.planet { lines.append("Nome: \(saved.planet) → \(draft.planet)") }
+        if draft.planetMeaning != saved.planetMeaning { lines.append("Sentido do nome") }
+        if draft.role != saved.role { lines.append("Função: \(saved.role) → \(draft.role)") }
+        if draft.summary != saved.summary { lines.append("Resumo") }
+        if draft.orbit != saved.orbit { lines.append("Órbita: \(saved.orbit.displayName) → \(draft.orbit.displayName)") }
+        if draft.instructions != saved.instructions {
+            lines.append(draft.instructions == nil ? "Instruções: voltam ao original" : saved.instructions == nil ? "Instruções: suas, no lugar do original" : "Instruções")
+        }
+        if draft.trigger != saved.trigger { lines.append("Gatilho: \(saved.trigger.displayName) → \(draft.trigger.displayName)") }
+        let sources = Self.diff(Set(saved.sources.map(\.source)), Set(draft.sources.map(\.source))) { $0.displayName }
+        if !sources.isEmpty { lines.append("Fontes: \(sources)") }
+        let outputs = Self.diff(saved.outputs, draft.outputs) { $0.singularName }
+        if !outputs.isEmpty { lines.append("Saídas: \(outputs)") }
+        // A permissão que acompanha uma saída ou a fonte WhatsApp não conta de novo.
+        let implied = Self.implied(draft).symmetricDifference(Self.implied(saved))
+        let permissions = Self.diff(saved.permissions.subtracting(implied), draft.permissions.subtracting(implied)) { $0.displayName.lowercased() }
+        if !permissions.isEmpty { lines.append("Permissões: \(permissions)") }
+        if draft.autonomy != saved.autonomy { lines.append("Autonomia: \(saved.autonomy.displayName) → \(draft.autonomy.displayName)") }
+        if !draft.model.isSameModel(as: saved.model) { lines.append("Modelo: \(saved.model.displayName) → \(draft.model.displayName)") }
+        if draft.model.effort != saved.model.effort {
+            lines.append("Esforço: \(Self.effortName(saved)) → \(Self.effortName(draft))")
+        }
+        return lines
+    }
+
+    /// As ligações que entram, saem ou mudam ao salvar, como o Helper vai fazer
+    /// (`TrajectoryRules.reconcile`): "Sai a ligação Kepler → Galileo · tarefa".
+    var linkLines: [String] {
+        guard let next = reconciled else { return [] }
+        let rules = TrajectoryRules(agents: agentsWithDraft)
+        return TrajectoryRules.changes(from: trajectories, to: next).map(rules.text(for:))
+    }
+
+    /// As ligações gravadas que entram no planeta ou saem dele: "WhatsApp → Proxima · mensagem".
+    var currentLinks: [String] {
+        let rules = TrajectoryRules(agents: agents)
+        return trajectories.filter { $0.to == saved.id || $0.from == .agent(saved.id) }.map {
+            "\(rules.name(of: $0.from)) → \(rules.name(of: $0.to)) · \(TrajectoryRules.list($0.carries))"
+        }
+    }
+
+    /// O que impede o Salvar, em frases: os problemas do validador e a recusa das ligações.
+    var problems: [String] {
+        var lines = ManifestValidator().validate(normalized(draft), existing: agents).map { issue in
+            // "Use no máximo 40 caracteres." não diz de onde: vai com o nome do campo.
+            issue.message.hasPrefix("Use ")
+                ? "\(Self.fieldName(issue.field)): \(issue.message.prefix(1).lowercased())\(issue.message.dropFirst())"
+                : issue.message
+        }
+        if let next = reconciled, next != trajectories,
+           let reason = TrajectoryRules(agents: agentsWithDraft).refusal(for: next, current: trajectories) {
+            lines.append(reason)
+        }
+        return lines
+    }
+
+    var canSave: Bool { hasChanges && problems.isEmpty && !isSaving }
+
+    /// As ligações depois de salvar o rascunho; `nil` sem mudança no manifesto.
+    private var reconciled: [Trajectory]? {
+        guard draft != saved else { return nil }
+        return TrajectoryRules(agents: agentsWithDraft).reconcile(trajectories, changing: saved)
+    }
+
+    /// Os planetas com o rascunho no lugar do gravado.
+    private var agentsWithDraft: [AgentManifest] {
+        agents.contains { $0.id == draft.id } ? agents.map { $0.id == draft.id ? draft : $0 } : agents + [draft]
+    }
+
+    private var filterChanges: Int {
+        Set(draft.filters).symmetricDifference(Set(saved.filters)).count
+    }
+
+    private var ruleChanges: (added: Int, removed: Int, edited: Int) {
+        let before = Dictionary(saved.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let after = Dictionary(draft.rules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return (
+            Set(after.keys).subtracting(before.keys).count,
+            Set(before.keys).subtracting(after.keys).count,
+            after.filter { before[$0.key] != nil && before[$0.key] != $0.value }.count
+        )
+    }
+
+    private var projectChanges: Int {
+        let oldProjects = Dictionary(savedProjects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let newProjects = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return Set(oldProjects.keys).symmetricDifference(Set(newProjects.keys)).count
+            + newProjects.filter { oldProjects[$0.key] != nil && oldProjects[$0.key] != $0.value }.count
+    }
+
+    /// "+ WhatsApp, − Claude Code", na ordem do nome.
+    private static func diff<Value: Hashable>(_ before: Set<Value>, _ after: Set<Value>, name: (Value) -> String) -> String {
+        let added = after.subtracting(before).map(name).sorted().map { "+ \($0)" }
+        let removed = before.subtracting(after).map(name).sorted().map { "− \($0)" }
+        return (added + removed).joined(separator: ", ")
+    }
+
+    /// As permissões que vêm das saídas e da fonte WhatsApp.
+    private static func implied(_ manifest: AgentManifest) -> Set<Permission> {
+        var permissions = Set(manifest.outputs.compactMap(\.requiredPermission))
+        if manifest.sources.contains(where: { $0.source == .whatsapp }) { permissions.insert(.readMessages) }
+        return permissions
+    }
+
+    /// "baixo (padrão)" ou "alto".
+    private static func effortName(_ manifest: AgentManifest) -> String {
+        let name = manifest.effectiveEffort.displayName.lowercased()
+        return manifest.model.effort == nil ? "\(name) (padrão)" : name
+    }
+
+    private static func fieldName(_ field: String) -> String {
+        switch field {
+        case "planet": "Nome"
+        case "planetMeaning": "Sentido do nome"
+        case "role": "Função"
+        case "summary": "Resumo"
+        case "instructions": "Instruções"
+        case "rules": "Regras"
+        case "trigger": "Gatilho"
+        default: field
+        }
+    }
+
+    static func count(_ value: Int, _ one: String, _ many: String) -> String {
+        "\(value) \(value == 1 ? one : many)"
+    }
+
+    /// O que vai ao Helper: os textos sem espaço nas pontas e, se as instruções voltaram a ser
+    /// exatamente o original, `nil`.
+    private func normalized(_ manifest: AgentManifest) -> AgentManifest {
+        var clean = manifest
+        clean.planet = manifest.planet.trimmingCharacters(in: .whitespacesAndNewlines)
+        clean.planetMeaning = manifest.planetMeaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        clean.role = manifest.role.trimmingCharacters(in: .whitespacesAndNewlines)
+        clean.summary = manifest.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let original, clean.instructions == original { clean.instructions = nil }
+        return clean
+    }
 
     func discard() {
         draft = saved
         projects = savedProjects
         privacy = savedPrivacy
         notice = nil
-        schedulePreview(immediately: true)
+        draftReplaced()
+        if hasWhatsApp { schedulePreview(immediately: true) }
     }
 
     func save() async {
         guard hasChanges, !isSaving else { return }
+        // O botão fica desligado com problema; quem chama direto recebe o motivo.
+        if !problems.isEmpty {
+            notice = problems.joined(separator: " ")
+            return
+        }
         isSaving = true
         defer { isSaving = false }
         notice = nil
@@ -530,15 +993,20 @@ final class AgentConfigModel {
             // O manifesto primeiro: é o único que a validação pode recusar, e nesse caso nada mais
             // é gravado (apagar um projeto solta as tarefas dele, e o Descartar não desfaria isso).
             if draft != saved {
-                try await expectOK(.upsertManifest(draft))
-                // A versão e a data quem põe é o Helper: o que vale é o que ele gravou.
+                let outgoing = normalized(draft)
+                try await expectOK(.upsertManifest(outgoing))
+                // A versão, a data e as ligações quem põe é o Helper: o que vale é o que ele gravou.
                 if case .snapshot(let snapshot) = try await client.send(.snapshot),
                    let fresh = snapshot.agents.first(where: { $0.id == saved.id }) {
+                    agents = snapshot.agents
+                    trajectories = snapshot.trajectories
                     saved = fresh
                     draft = fresh
                 } else {
-                    saved = draft
+                    saved = outgoing
+                    draft = outgoing
                 }
+                draftReplaced()
             }
             for removed in savedProjects where !projects.contains(where: { $0.id == removed.id }) {
                 try await expectOK(.deleteProject(removed.id))
@@ -564,7 +1032,7 @@ final class AgentConfigModel {
                     throw SaveError.message("A privacidade não foi gravada.")
                 }
             }
-            schedulePreview(immediately: true)
+            if hasWhatsApp { schedulePreview(immediately: true) }
         } catch let error as SaveError {
             notice = error.text
         } catch {
@@ -588,25 +1056,79 @@ final class AgentConfigModel {
         }
     }
 
-    /// O que o Helper tem gravado para este agente. Mudou por fora (pausa, autonomia, regra criada
-    /// por uma correção)? O rascunho guarda só o que esta tela edita; o resto vem do que o Helper
-    /// gravou, para o Salvar não desfazer nada.
+    /// O que o Helper tem gravado. Mudou por fora (pausa, autonomia ou modelo pelo inspetor, regra
+    /// criada por uma correção)? Junta campo a campo: o que o rascunho mexeu fica, o resto vem do
+    /// que o Helper gravou, para o Salvar não desfazer nada.
     private func absorb(_ snapshot: SystemSnapshot) {
+        agents = snapshot.agents
+        trajectories = snapshot.trajectories
         guard let fresh = snapshot.agents.first(where: { $0.id == saved.id }) else { return }
         isEnabled = fresh.isEnabled
         guard fresh != saved else { return }
-        let added = fresh.rules.filter { rule in !saved.rules.contains { $0.id == rule.id } }
-        var merged = fresh
-        if draft != saved {
-            merged.filters = draft.filters
-            merged.sensitivity = draft.sensitivity
-            merged.rules = draft.rules + added.filter { rule in !draft.rules.contains { $0.id == rule.id } }
-        }
-        let decidesDifferently = merged.rules != draft.rules || merged.filters != draft.filters
-            || merged.sensitivity != draft.sensitivity || merged.model != draft.model
+        let merged = Self.merge(fresh: fresh, saved: saved, draft: draft)
+        let decidesDifferently = Self.decisionInputs(merged) != Self.decisionInputs(draft)
         saved = fresh
         draft = merged
-        if decidesDifferently { schedulePreview(immediately: true) }
+        draftReplaced()
+        if decidesDifferently, hasWhatsApp { schedulePreview(immediately: true) }
+    }
+
+    /// O rascunho que junta o gravado por fora (`fresh`) com o que esta tela mudou desde `saved`.
+    /// Uma regra que chegou por fora entra também num rascunho com regras mexidas.
+    static func merge(fresh: AgentManifest, saved: AgentManifest, draft: AgentManifest) -> AgentManifest {
+        var merged = fresh
+        func keep<Value: Equatable>(_ key: WritableKeyPath<AgentManifest, Value>) {
+            if draft[keyPath: key] != saved[keyPath: key] { merged[keyPath: key] = draft[keyPath: key] }
+        }
+        keep(\.planet)
+        keep(\.planetMeaning)
+        keep(\.planetSource)
+        keep(\.role)
+        keep(\.summary)
+        keep(\.orbit)
+        keep(\.trigger)
+        keep(\.sources)
+        keep(\.filters)
+        keep(\.sensitivity)
+        keep(\.autonomy)
+        keep(\.permissions)
+        keep(\.outputs)
+        keep(\.instructions)
+        keep(\.model.effort)
+        if !draft.model.isSameModel(as: saved.model) {
+            merged.model.provider = draft.model.provider
+            merged.model.model = draft.model.model
+        }
+        if draft.rules != saved.rules {
+            let added = fresh.rules.filter { rule in
+                !saved.rules.contains { $0.id == rule.id } && !draft.rules.contains { $0.id == rule.id }
+            }
+            merged.rules = draft.rules + added
+        }
+        return merged
+    }
+
+    /// O que pesa numa decisão: o manifesto sem a versão, as datas, o ligado e o orçamento.
+    private static func decisionInputs(_ manifest: AgentManifest) -> AgentManifest {
+        var inputs = manifest
+        inputs.isEnabled = false
+        inputs.version = 0
+        inputs.createdAt = .distantPast
+        inputs.updatedAt = .distantPast
+        inputs.budget = Budget()
+        return inputs
+    }
+
+    /// O rascunho mudou de uma vez (descartar, salvar, mudança por fora): o original segue.
+    private func draftReplaced() {
+        if askedOriginal != OriginalInputs(draft) { scheduleOriginal() }
+    }
+
+    /// Uma mudança num campo: a prévia (de quem escuta o WhatsApp) e o original acompanham.
+    private func edit<Value: Equatable>(_ key: WritableKeyPath<AgentManifest, Value>, _ value: Value) {
+        guard draft[keyPath: key] != value else { return }
+        draft[keyPath: key] = value
+        changed()
     }
 
     // MARK: Prévia
@@ -615,7 +1137,8 @@ final class AgentConfigModel {
     var previewIgnored: Int { preview.filter { $0.verdict == .ignored }.count }
 
     private func changed() {
-        schedulePreview(immediately: false)
+        if hasWhatsApp { schedulePreview(immediately: false) }
+        if askedOriginal != OriginalInputs(draft) { scheduleOriginal() }
     }
 
     /// "12 de 20 mensagens sem prévia"; `nil` quando todas têm.

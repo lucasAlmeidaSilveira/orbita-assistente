@@ -59,6 +59,24 @@ struct EffortChoices: View {
     }
 }
 
+extension Array where Element == ProviderStatus {
+    /// O provedor tem adaptador nesta versão. Antes de o Helper dizer, conta que tem.
+    func isAvailable(_ provider: ProviderID) -> Bool {
+        first { $0.provider == provider }?.isAvailable ?? true
+    }
+
+    /// Os modelos do catálogo cujo provedor tem adaptador: os do menu de modelo.
+    var modelChoices: [ModelCatalog.Entry] {
+        ModelCatalog.entries.filter { isAvailable($0.model.provider) }
+    }
+
+    /// "Falta a chave da Anthropic" ou "O Claude Code não está pronto": o acesso escolhido para o
+    /// provedor não está pronto. `nil` pronto, ou antes de o Helper dizer.
+    func accessWarning(for provider: ProviderID) -> String? {
+        first { $0.provider == provider }?.accessWarning
+    }
+}
+
 extension AgentManifest {
     /// "Esforço médio": o que vale agora, escolhido ou o padrão.
     var effortLine: String {

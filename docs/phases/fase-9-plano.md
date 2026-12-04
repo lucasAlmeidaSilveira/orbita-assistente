@@ -8,7 +8,7 @@
 | 2. Runtime | Feita |
 | 3. Inspetor: modelo e esforço | Feita |
 | 4. Planetas | Feita |
-| 5. Editor do planeta | A fazer |
+| 5. Editor do planeta | Feita |
 | 6. Fechar | A fazer |
 
 As quatro decisões da fase estão em `fase-9.md` (respondidas em 04/12/2026).
@@ -83,6 +83,7 @@ As quatro decisões da fase estão em `fase-9.md` (respondidas em 04/12/2026).
 - "Editar manifesto" e "+ Adicionar" do inspetor, o Editar de Planetas e o "Editar <planeta>" do ⌘K abrem o editor para todos (`opensEditor` sai).
 - Prévias para um predefinido sem WhatsApp, um com WhatsApp, instruções editadas, problemas do validador e ligações que saem.
 - Testes do modelo da tela.
+- Feita assim: o modelo e a tela seguem as decisões 4 a 13. Ficaram de fora do editor a fonte "Sistema" (o validador só aceita WhatsApp e Claude Code) e o "Ler métricas do sistema" (nada no runtime usa). `--scroll=` aceita `funcao` (e `regras`, o nome de antes) e `fim`. Os predicados de forma do runtime foram para o `OrbitaCore` (`AgentManifest.organizesTasks` e `writesCodePrompts`), e o editor usa os mesmos para as notas do cartão Instruções.
 
 ### 6. Fechar
 - `ARCHITECTURE.md` (navegação, telas, roadmap), `DESIGN.md` (Planetas, editor, inspetor) e `README.md`.

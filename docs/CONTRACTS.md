@@ -568,7 +568,7 @@ O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `cor
 
 A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa transação só. Ao aprovar, o `PermissionGuard` confere as saídas de novo contra o manifesto atual: se o agente foi apagado ou perdeu a permissão, o pedido vira `.expired` e nada é publicado. Apagar um agente expira os pedidos pendentes dele. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`. O mesmo vale para qualquer saída `task` com `replaces` preenchido: mover e mesclar tarefas sempre passam por você.
 
-**Quem organiza tarefas** é o agente disparado por `event(task)` que tem `task` nas saídas (o Kepler). Só ele:
+**Quem organiza tarefas** é o agente disparado por `event(task)` que tem `task` nas saídas (o Kepler; `AgentManifest.organizesTasks`). Só ele:
 
 - recebe no USER as tarefas abertas com id, título e projeto (`tarefas_existentes`), no lugar da lista só de títulos; `replaces` com um id fora dessa lista torna a saída inválida;
 - define o projeto em definitivo: `projectHint` nulo, ou que não casa com nenhum projeto, manda a tarefa para a Caixa geral, mesmo que outro agente tenha sugerido um projeto;
@@ -639,7 +639,7 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
 }
 ```
 
-**Andamento de uma tarefa de código.** Quem escreve prompts é o agente com `codePrompt` nas saídas (o Galileo); ele só é disparado por evento `task` com `needsCode` quando o runtime sabe qual tarefa de código vai receber o prompt, e ela não está em `inProgress` nem `done`.
+**Andamento de uma tarefa de código.** Quem escreve prompts é o agente com `codePrompt` nas saídas (o Galileo; `AgentManifest.writesCodePrompts`); ele só é disparado por evento `task` com `needsCode` quando o runtime sabe qual tarefa de código vai receber o prompt, e ela não está em `inProgress` nem `done`.
 
 **Qual tarefa recebe o prompt.** Nessa ordem:
 

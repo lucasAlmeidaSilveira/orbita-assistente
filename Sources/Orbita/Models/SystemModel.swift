@@ -127,18 +127,18 @@ final class SystemModel {
     }
 
     func isProviderAvailable(_ provider: ProviderID) -> Bool {
-        providers.first { $0.provider == provider }?.isAvailable ?? true
+        providers.isAvailable(provider)
     }
 
     /// Os modelos do catálogo cujo provedor tem adaptador nesta versão: os do menu de modelo.
     var modelChoices: [ModelCatalog.Entry] {
-        ModelCatalog.entries.filter { isProviderAvailable($0.model.provider) }
+        providers.modelChoices
     }
 
     /// "Falta a chave da Anthropic" ou "O Claude Code não está pronto": o acesso escolhido para o
     /// provedor não está pronto. `nil` pronto, ou antes de o Helper dizer.
     func accessWarning(for provider: ProviderID) -> String? {
-        providers.first { $0.provider == provider }?.accessWarning
+        providers.accessWarning(for: provider)
     }
 
     /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE"; com alguém parado

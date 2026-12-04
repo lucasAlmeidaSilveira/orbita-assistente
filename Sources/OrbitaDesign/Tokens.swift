@@ -304,6 +304,11 @@ public enum Tokens {
         public static let approvalsColumn: CGFloat = 760
         /// Coluna da tela Planetas (fase 9): a esfera, o texto do planeta e os dois botões numa linha.
         public static let planetsColumn: CGFloat = 760
+        /// O editor das instruções no cartão Função do editor do planeta (fase 9).
+        public static let instructionsEditor: CGFloat = 320
+        /// O campo do cron e o dos segundos em "Quando age".
+        public static let cronField: CGFloat = 220
+        public static let secondsField: CGFloat = 96
         /// Painel de comando (⌥Espaço e ⌘K): largura fixa, altura pelas linhas.
         public static let commandPalette: CGFloat = 640
         public static let commandRow: CGFloat = 40

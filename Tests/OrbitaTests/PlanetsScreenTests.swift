@@ -118,12 +118,12 @@ struct PlanetsScreenTests {
         system.stop()
     }
 
-    @Test("Editar abre o editor de quem escuta o WhatsApp, o mesmo critério do inspetor e do ⌘K")
+    @Test("Todo planeta tem editor, os predefinidos também: o ⌘K tem Editar para cada um (fase 9, etapa 5)")
     func editable() throws {
         let agents = DemoSystem.design.agents
-        #expect(agents.filter(\.opensEditor).map(\.id) == [proxima, hypatia])
         let commands = CommandCatalog.commands(CommandCatalog.Input(agents: agents))
-        #expect(commands.filter { $0.id.hasSuffix(":editar") }.map(\.action) == [.configure(proxima), .configure(hypatia)])
+        #expect(commands.filter { $0.id.hasSuffix(":editar") }.map(\.action) == agents.map { .configure($0.id) })
+        #expect(commands.first { $0.id == "agente:kepler:editar" }?.detail == "Nome, função, instruções, entradas e saídas")
         #expect(commands.first { $0.id == "ir:planetas" }?.action == .go(.planetas))
     }
 }

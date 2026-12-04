@@ -87,7 +87,6 @@ struct InspectorView: View {
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
 
-    private var isConfigurable: Bool { agent.opensEditor }
 
     private var status: AgentStatus { model.status(of: agent.id) }
     /// Recém-lançado e ainda sem decisão: esfera âmbar e "● NOVO" (Lançar · 3).
@@ -116,10 +115,10 @@ struct InspectorView: View {
             section("Escutando") {
                 FlowLayout {
                     ForEach(listening, id: \.self) { Chip($0) }
-                    Chip("+ Adicionar", isAction: true)
-                        .opacity(Tokens.Opacity.disabled)
-                        .help("Editar o que o agente escuta chega numa próxima fase")
-                        .accessibilityHidden(true)
+                    Button { onConfigure(agent.id) } label: { Chip("+ Adicionar", isAction: true) }
+                        .buttonStyle(.plain)
+                        .help("Abrir o editor de \(agent.planet) para mudar o que ele escuta")
+                        .accessibilityLabel("Mudar o que \(agent.planet) escuta")
                 }
             }
 
@@ -178,10 +177,7 @@ struct InspectorView: View {
             HStack(spacing: Tokens.Space.s8) {
                 Button("Editar manifesto") { onConfigure(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))
-                    .disabled(!isConfigurable)
-                    .help(isConfigurable
-                        ? "Conexão, quem escutar, projetos e regras do \(agent.planet)"
-                        : "A edição deste tipo de agente chega numa próxima fase")
+                    .help("Nome, função, instruções, entradas e saídas de \(agent.planet)")
                 Button("Ver log") { onLog(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))
                     .help("Decisões do \(agent.planet), com correção")

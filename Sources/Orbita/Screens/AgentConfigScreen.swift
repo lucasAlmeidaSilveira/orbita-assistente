@@ -2,8 +2,10 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Configuração de um agente que escuta o WhatsApp (`docs/design/proxima.png`): à esquerda as
-/// seções do manifesto, à direita a prévia ao vivo com Salvar/Descartar.
+/// O editor de um planeta (fase 9), predefinido ou lançado pelo Lume. À esquerda as seções do
+/// manifesto: Planeta, as do WhatsApp com a fonte ligada (`docs/design/proxima.png`), Função
+/// (instruções e regras), Privacidade e Apagar. À direita a prévia ao vivo (com o WhatsApp) ou o
+/// que muda ao salvar, com Salvar e Descartar.
 struct AgentConfigScreen: View {
     @Bindable var model: AgentConfigModel
     var status: AgentStatus = .orbiting
@@ -11,22 +13,39 @@ struct AgentConfigScreen: View {
     var origin: Route = .sistema
     var onBack: () -> Void = {}
     var onLog: () -> Void = {}
+    /// Apagar, depois da confirmação. A casca fecha o editor quando o planeta sai.
+    var onDelete: (AgentID) -> Void = { _ in }
 
-    private enum Anchor: String, CaseIterable {
-        case conexao, quem, projetos, regras, privacidade
+    enum Anchor: String, CaseIterable {
+        case planeta, conexao, quem, projetos, funcao, privacidade
 
         var title: String {
             switch self {
+            case .planeta: "Planeta"
             case .conexao: "Conexão"
             case .quem: "Quem escutar"
             case .projetos: "Projetos"
-            case .regras: "O que vira tarefa"
+            case .funcao: "Função"
             case .privacidade: "Privacidade"
             }
         }
+
+        /// As abas do editor (fase 9, decisão 8): as do WhatsApp só com a fonte ligada no rascunho.
+        static func visible(hasWhatsApp: Bool) -> [Anchor] {
+            hasWhatsApp ? allCases : [.planeta, .funcao]
+        }
+
+        /// O nome de `--scroll=`; "regras", o de antes da fase 9, leva à Função.
+        init?(launchName: String) {
+            if launchName == "regras" { self = .funcao } else { self.init(rawValue: launchName) }
+        }
     }
 
-    @State private var anchor = Anchor.conexao
+    @State private var anchor = Anchor.planeta
+    /// O fim da página, o cartão Apagar: `--scroll=fim` rola até ele.
+    private static let end = "fim"
+    /// O planeta da confirmação de apagar aberta.
+    @State private var deleting: AgentManifest?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -35,34 +54,53 @@ struct AgentConfigScreen: View {
                     header(proxy)
                     ScrollView {
                         VStack(spacing: Tokens.Space.s16) {
-                            ConnectionSection(model: model).id(Anchor.conexao)
-                            ListenSection(model: model).id(Anchor.quem)
-                            ProjectsSection(model: model).id(Anchor.projetos)
-                            RulesSection(model: model).id(Anchor.regras)
-                            PrivacySection(model: model).id(Anchor.privacidade)
+                            PlanetSection(model: model).id(Anchor.planeta)
+                            if model.hasWhatsApp {
+                                ConnectionSection(model: model).id(Anchor.conexao)
+                                ListenSection(model: model).id(Anchor.quem)
+                                ProjectsSection(model: model).id(Anchor.projetos)
+                            }
+                            InstructionsSection(model: model).id(Anchor.funcao)
+                            RulesSection(model: model)
+                            if model.hasWhatsApp {
+                                PrivacySection(model: model).id(Anchor.privacidade)
+                            }
+                            DeleteSection(agent: model.saved, isBusy: model.isSaving) { deleting = model.saved }
+                                .id(Self.end)
                         }
                         .padding(.horizontal, Tokens.Space.s32)
                         .padding(.vertical, Tokens.Space.s24)
                     }
                 }
                 .task {
-                    // `--scroll=regras`: capturar as seções de baixo sem clicar.
-                    guard let name = LaunchOptions.current.scroll, let target = Anchor(rawValue: name) else { return }
+                    // `--scroll=funcao` ou `--scroll=fim`: capturar as seções de baixo sem clicar.
+                    guard let name = LaunchOptions.current.scroll else { return }
                     try? await Task.sleep(for: .milliseconds(300))
-                    anchor = target
-                    proxy.scrollTo(target, anchor: .top)
+                    if name == Self.end {
+                        proxy.scrollTo(Self.end, anchor: .bottom)
+                    } else if let target = Anchor(launchName: name) {
+                        anchor = target
+                        proxy.scrollTo(target, anchor: .top)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            PreviewAside(model: model)
-                .frame(width: Tokens.Size.previewAside)
-                .background(Tokens.Colors.bgChrome)
-                .overlay(alignment: .leading) { Hairline(axis: .vertical) }
+            Group {
+                if model.hasWhatsApp {
+                    PreviewAside(model: model)
+                } else {
+                    ChangesAside(model: model)
+                }
+            }
+            .frame(width: Tokens.Size.previewAside)
+            .background(Tokens.Colors.bgChrome)
+            .overlay(alignment: .leading) { Hairline(axis: .vertical) }
         }
         .background(Tokens.Colors.bg)
         .task { model.start() }
         .onDisappear { model.stop() }
+        .confirmsPlanetDeletion($deleting) { onDelete($0.id) }
     }
 
     private func header(_ proxy: ScrollViewProxy) -> some View {
@@ -82,9 +120,12 @@ struct AgentConfigScreen: View {
             HStack(spacing: Tokens.Space.s16) {
                 PlanetSphere(orbit: agent.orbit, status: model.isEnabled ? .orbiting : .eclipse, size: Tokens.Size.planetConfig)
                 VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-                    Text(agent.planet)
-                        .font(Tokens.Fonts.configName)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s10) {
+                        Text(agent.planet)
+                            .font(Tokens.Fonts.configName)
+                            .accessibilityAddTraits(.isHeader)
+                        if agent.isNative { HUDLabel("Predefinido", tracking: Tokens.Tracking.legend) }
+                    }
                     Text("\(agent.role) · Órbita \(agent.orbit.displayName) · \(agent.model.displayName)".uppercased())
                         .font(Tokens.Fonts.mono11)
                         .tracking(Tokens.Tracking.status)
@@ -101,15 +142,19 @@ struct AgentConfigScreen: View {
                 )
             }
 
-            HStack(spacing: Tokens.Space.s24) {
-                ForEach(Anchor.allCases, id: \.self) { item in
-                    SectionTab(title: item.title, isSelected: anchor == item) {
-                        anchor = item
-                        proxy.scrollTo(item, anchor: .top)
+            // Com as abas do WhatsApp, a linha pode não caber: rola de lado. As abas se identificam
+            // pelo nome, não pelo `Anchor`: com o mesmo id, o `scrollTo` acharia a aba nesta linha
+            // e rolaria ela em vez das seções.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Tokens.Space.s24) {
+                    ForEach(Anchor.visible(hasWhatsApp: model.hasWhatsApp), id: \.rawValue) { item in
+                        SectionTab(title: item.title, isSelected: anchor == item) {
+                            anchor = item
+                            proxy.scrollTo(item, anchor: .top)
+                        }
                     }
+                    SectionTab(title: "Log de decisões", isSelected: false, action: onLog)
                 }
-                SectionTab(title: "Log de decisões", isSelected: false, action: onLog)
-                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, Tokens.Space.s32)
@@ -164,6 +209,259 @@ struct ConfigSection<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Tokens.Colors.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.section))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.section).strokeBorder(Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
+    }
+}
+
+// MARK: Planeta
+
+/// Quem o planeta é, quando age, o que recebe e lê, o que produz, a autonomia e o modelo, e as
+/// ligações gravadas (fase 9). Tudo vai para o rascunho e vale ao salvar.
+private struct PlanetSection: View {
+    @Bindable var model: AgentConfigModel
+
+    var body: some View {
+        ConfigSection(title: "Planeta", subtitle: "Quem ele é, quando age, o que recebe e o que produz. Tudo vale ao salvar.") {
+            VStack(alignment: .leading, spacing: Tokens.Space.s12) {
+                HStack(alignment: .top, spacing: Tokens.Space.s12) {
+                    LabeledField(label: "Nome", text: $model.planet, prompt: "Ex.: Vesta")
+                    LabeledField(label: "Função", text: $model.role, prompt: "Ex.: organizador")
+                }
+                LabeledField(label: "Resumo", text: $model.summary, prompt: "O que ele faz, em uma frase")
+                LabeledField(label: "Sentido do nome", text: $model.planetMeaning, prompt: "De onde vem o nome")
+                Text("Renomear não muda o histórico: o log, as tarefas e as ligações seguem o planeta.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            group("Órbita") {
+                SegmentedControl(
+                    "Órbita", options: Orbit.allCases.map { .init($0, $0.displayName) },
+                    selection: $model.orbit, fillsWidth: false
+                )
+            }
+            group("Quando age") { TriggerEditor(model: model) }
+            group("Recebe de") { sources }
+            group("Produz") { outputs }
+            group("Pode ler") { reads }
+            HStack(alignment: .top, spacing: Tokens.Space.s16) {
+                group("Autonomia") {
+                    SegmentedControl("Autonomia", options: Autonomy.allCases.map { .init($0, $0.displayName) }, selection: $model.autonomy)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                modelMenu
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, Tokens.Space.s6)
+            }
+            group("Ligações") { links }
+        }
+    }
+
+    private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+            HUDLabel(title).accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .padding(.top, Tokens.Space.s6)
+    }
+
+    private var sources: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            OptionRow(
+                title: "WhatsApp",
+                detail: "As mensagens das conversas que você escolher. Traz as seções Conexão, Quem escutar, Projetos e Privacidade.",
+                isOn: model.hasSource(.whatsapp)
+            ) { model.setSource(.whatsapp, !model.hasSource(.whatsapp)) }
+            OptionRow(
+                title: "Claude Code",
+                detail: "O consumo do plano quando passa de um limite. Com ele, o gatilho fica em Nova métrica.",
+                isOn: model.hasSource(.claudeCode)
+            ) { model.setSource(.claudeCode, !model.hasSource(.claudeCode)) }
+        }
+    }
+
+    private var outputs: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(AgentConfigModel.offeredOutputs, id: \.self) { kind in
+                OptionRow(
+                    title: kind.choiceName,
+                    detail: kind.requiredPermission.map { "Liga junto a permissão “\($0.displayName)”." } ?? "",
+                    isOn: model.hasOutput(kind)
+                ) { model.setOutput(kind, !model.hasOutput(kind)) }
+            }
+            let others = model.draft.outputs.subtracting(AgentConfigModel.offeredOutputs)
+            if !others.isEmpty {
+                Text("Também produz \(TrajectoryRules.list(others)), que o editor não muda.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .padding(.top, Tokens.Space.s6)
+            }
+        }
+    }
+
+    private var reads: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(AgentConfigModel.readPermissions, id: \.self) { permission in
+                OptionRow(
+                    title: permission.displayName,
+                    detail: Self.readDetail(permission, isLocked: model.isLocked(permission)),
+                    isOn: model.hasPermission(permission),
+                    isLocked: model.isLocked(permission)
+                ) { model.setPermission(permission, !model.hasPermission(permission)) }
+            }
+        }
+    }
+
+    /// O que cada leitura põe no prompt, como o runtime confere.
+    static func readDetail(_ permission: Permission, isLocked: Bool) -> String {
+        switch permission {
+        case .readMessages where isLocked: "Presa enquanto a fonte WhatsApp estiver ligada."
+        case .readMessages: "A mensagem de onde vem o evento entra no prompt, fora as conversas em Nunca ler."
+        case .readRepository: "Num prompt de código, a pasta do projeto e o CLAUDE.md entram no contexto."
+        default: ""
+        }
+    }
+
+    /// O cartão Modelo (decisão 10): o mesmo menu do inspetor, mas no rascunho, valendo ao salvar.
+    private var modelMenu: some View {
+        let agent = model.draft
+        let warning = model.accessWarning
+        return Menu {
+            Section("Modelo") {
+                ModelChoices(current: agent.model, choices: model.modelChoices, warning: warning) { model.setModel($0) }
+            }
+            Section("Esforço") {
+                EffortChoices(agent: agent) { model.setEffort($0) }
+            }
+        } label: {
+            FieldCard("Modelo", value: agent.model.displayName, detail: agent.effortLine, showsMenuIndicator: true)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("Modelo e esforço de raciocínio. Vale ao salvar.")
+        .accessibilityLabel("Modelo de \(agent.planet)")
+        .accessibilityValue(
+            [agent.model.displayName, "esforço \(agent.spokenEffort.lowercased())", warning?.lowercased()]
+                .compactMap { $0 }.joined(separator: ", ")
+        )
+    }
+
+    private var links: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s6) {
+            if model.currentLinks.isEmpty {
+                Text("Nenhuma ligação.").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textTertiary)
+            }
+            ForEach(Array(model.currentLinks.enumerated()), id: \.offset) { _, line in
+                Text(line).font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textSecondary)
+            }
+            Text("As ligações mudam no Fluxo. Ao salvar, a que não valer mais com o manifesto novo sai, e o aviso vem antes, junto do Salvar.")
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// "Quando age" (fase 9, decisão 6): Evento, Agenda, Intervalo ou Manual.
+private struct TriggerEditor: View {
+    @Bindable var model: AgentConfigModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s10) {
+            SegmentedControl(
+                "Quando age",
+                options: [.init(.event, "Evento"), .init(.schedule, "Agenda"), .init(.interval, "Intervalo"), .init(.manual, "Manual")],
+                selection: $model.triggerKind, fillsWidth: false
+            )
+            .disabled(model.isTriggerLocked)
+
+            switch model.triggerKind {
+            case .event:
+                FlowLayout {
+                    ForEach(AgentConfigModel.eventKinds, id: \.self) { kind in
+                        ChoiceChip(Trigger.event(kind).displayName, isSelected: model.draft.trigger == .event(kind), showsCheck: true) {
+                            model.setTrigger(.event(kind))
+                        }
+                        .disabled(model.isTriggerLocked)
+                    }
+                }
+            case .schedule:
+                HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
+                    LabeledField(label: "Cron", text: $model.cron, prompt: "0 18 * * 5")
+                        .frame(width: Tokens.Size.cronField)
+                    Text(model.draft.trigger.displayName)
+                        .font(Tokens.Fonts.body)
+                        .foregroundStyle(Tokens.Colors.textSecondary)
+                        .frame(height: Tokens.Size.buttonBar)
+                }
+                note("Cinco campos: minuto, hora, dia do mês, mês e dia da semana. “0 18 * * 5” é sexta às 18:00.")
+            case .interval:
+                HStack(spacing: Tokens.Space.s8) {
+                    Text("A cada").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textTertiary)
+                    TextField("Segundos", value: $model.intervalSeconds, format: .number)
+                        .textFieldStyle(.plain)
+                        .font(Tokens.Fonts.body)
+                        .multilineTextAlignment(.trailing)
+                        .padding(.horizontal, Tokens.Space.s10)
+                        .frame(width: Tokens.Size.secondsField, height: Tokens.Size.buttonBar)
+                        .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.small))
+                        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+                        .accessibilityLabel("Intervalo em segundos")
+                    Text("segundos · \(model.draft.trigger.displayName)").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textTertiary)
+                }
+                note("No mínimo 10 segundos.")
+            case .manual:
+                note("Nada dispara este planeta sozinho.")
+            }
+            if model.isTriggerLocked {
+                note("A fonte Claude Code só entrega métricas: o gatilho fica em Nova métrica.")
+            }
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(Tokens.Fonts.caption)
+            .foregroundStyle(Tokens.Colors.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Uma opção do editor do planeta: a caixa, o nome e o que ela faz. Presa, não muda e diz por quê.
+private struct OptionRow: View {
+    let title: String
+    let detail: String
+    let isOn: Bool
+    var isLocked = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: Tokens.Space.s10) {
+                Checkbox(isOn: isOn).padding(.top, Tokens.Space.s2)
+                VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                    Text(title).font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textPrimary)
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(Tokens.Fonts.caption)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, Tokens.Space.s6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isLocked)
+        .opacity(isLocked ? Tokens.Opacity.disabled : 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "ligado" : "desligado")
+        .accessibilityHint(detail)
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     }
 }
 
@@ -762,6 +1060,63 @@ struct LabeledField: View {
     }
 }
 
+// MARK: Função
+
+/// As instruções do planeta (fase 9): as próprias ou o original, com "Restaurar original" e as
+/// regras que o código aplica pela forma do manifesto (decisão 13).
+private struct InstructionsSection: View {
+    let model: AgentConfigModel
+
+    var body: some View {
+        ConfigSection(
+            title: "Instruções",
+            subtitle: "O que \(model.draft.planet) faz e como decide. Vão no prompt dele depois da base comum do Órbita, que não muda."
+        ) {
+            HStack(spacing: Tokens.Space.s10) {
+                HUDLabel(
+                    model.hasOwnInstructions ? "Suas instruções" : "Original",
+                    color: model.hasOwnInstructions ? Tokens.Colors.attention : Tokens.Colors.textMuted
+                )
+                Text(model.instructionsCount)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(isOverLimit ? Tokens.Colors.danger : Tokens.Colors.textMuted)
+                Spacer(minLength: Tokens.Space.s8)
+                Button("Restaurar original") { model.restoreInstructions() }
+                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
+                    .disabled(!model.hasOwnInstructions)
+                    .help("Volta ao texto do Órbita para este planeta. Vale ao salvar.")
+            }
+            if model.canEditInstructions {
+                PromptEditor(
+                    text: Binding(get: { model.instructionsText }, set: { model.setInstructions($0) }),
+                    label: "Instruções de \(model.draft.planet)"
+                )
+                .frame(height: Tokens.Size.instructionsEditor)
+            } else {
+                Text(model.originalProblem.map { "O original não chegou. \($0)" } ?? "Carregando o original…")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(model.originalProblem == nil ? Tokens.Colors.textMuted : Tokens.Colors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: Tokens.Size.ruleRow, alignment: .leading)
+            }
+            ForEach(model.instructionNotes, id: \.self) { note in
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s8) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        .font(Tokens.Fonts.caption)
+                        .accessibilityHidden(true)
+                    Text(note).font(Tokens.Fonts.caption).fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(Tokens.Colors.textTertiary)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private var isOverLimit: Bool {
+        model.instructionsText.count > ManifestValidator.limits.instructions
+    }
+}
+
 // MARK: Regras
 
 private struct RulesSection: View {
@@ -769,24 +1124,31 @@ private struct RulesSection: View {
     @State private var newRule = ""
     @State private var newKind = Rule.Kind.create
 
+    /// Quem cria tarefa de mensagem (o Proxima) vê "O que vira tarefa"; os outros, "Regras".
+    private var createsTasks: Bool { model.createsTasksFromMessages }
+
     var body: some View {
         ConfigSection(
-            title: "O que vira tarefa",
-            subtitle: "Regras em linguagem natural. Você pode corrigir a qualquer momento, aqui ou pelo log de decisões."
+            title: createsTasks ? "O que vira tarefa" : "Regras",
+            subtitle: createsTasks
+                ? "Regras em linguagem natural. Você pode corrigir a qualquer momento, aqui ou pelo log de decisões."
+                : "Regras em linguagem natural, que valem em toda decisão. Você pode corrigir a qualquer momento, aqui ou pelo log de decisões."
         ) {
             HStack(alignment: .top, spacing: Tokens.Space.s16) {
-                column("Criar tarefa quando", kinds: [.create, .condition], color: Tokens.Colors.accent, text: Tokens.Colors.textPrimary)
+                column(createsTasks ? "Criar tarefa quando" : "Fazer quando", kinds: [.create, .condition], color: Tokens.Colors.accent, text: Tokens.Colors.textPrimary)
                 column("Ignorar quando", kinds: [.ignore], color: Tokens.Colors.textMuted, text: Tokens.Colors.textTertiary)
             }
 
             HStack(spacing: Tokens.Space.s12) {
                 PromptField(
                     "Nova regra", text: $newRule,
-                    prompt: "Nova regra em linguagem natural, ex.: “áudios do Thiago sempre viram tarefa”"
+                    prompt: createsTasks
+                        ? "Nova regra em linguagem natural, ex.: “áudios do Thiago sempre viram tarefa”"
+                        : "Nova regra em linguagem natural"
                 )
                 .onSubmit(add)
                 SegmentedControl(
-                    "Tipo da regra", options: [.init(Rule.Kind.create, "Criar"), .init(.ignore, "Ignorar")],
+                    "Tipo da regra", options: [.init(Rule.Kind.create, createsTasks ? "Criar" : "Fazer"), .init(.ignore, "Ignorar")],
                     selection: $newKind, fillsWidth: false
                 )
                 Button("Adicionar", action: add)
@@ -805,7 +1167,9 @@ private struct RulesSection: View {
                     "Sensibilidade", options: Sensitivity.allCases.map { .init($0, $0.displayName) },
                     selection: $model.sensitivity, fillsWidth: false
                 )
-                Text(model.sensitivity.hint).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textMuted)
+                Text(createsTasks ? model.sensitivity.hint : model.sensitivity.actionHint)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
             }
         }
     }
@@ -954,6 +1318,36 @@ struct SettingRow<Control: View>: View {
     }
 }
 
+// MARK: Apagar
+
+/// O fim do editor (fase 9, decisão 11): apagar o planeta de vez, com a confirmação do sistema.
+private struct DeleteSection: View {
+    let agent: AgentManifest
+    let isBusy: Bool
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Tokens.Space.s16) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+                Text("Apagar \(agent.planet)").font(Tokens.Fonts.sectionTitle).accessibilityAddTraits(.isHeader)
+                Text(PlanetDeletion.message(agent))
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(PlanetDeletion.button(agent), action: onDelete)
+                .buttonStyle(.orbita(.danger, height: Tokens.Size.buttonBar))
+                .disabled(isBusy)
+                .help("Apagar \(agent.planet) de vez, depois de confirmar")
+        }
+        .padding(Tokens.Space.s20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.Colors.surface, in: RoundedRectangle(cornerRadius: Tokens.Radius.section))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.section).strokeBorder(Tokens.Colors.dangerBorder, lineWidth: Tokens.Stroke.hairline))
+    }
+}
+
 // MARK: Prévia ao vivo
 
 private struct PreviewAside: View {
@@ -1021,34 +1415,7 @@ private struct PreviewAside: View {
                 }
                 .font(Tokens.Fonts.body)
 
-                if let notice = model.notice {
-                    Text(notice)
-                        .font(Tokens.Fonts.caption)
-                        .foregroundStyle(Tokens.Colors.danger)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                HStack(spacing: Tokens.Space.s10) {
-                    if model.hasChanges {
-                        HStack(spacing: Tokens.Space.s6) {
-                            Circle().fill(Tokens.Colors.attention).frame(width: Tokens.Size.changeDot, height: Tokens.Size.changeDot)
-                            Text(Self.count(model.changeCount, "alteração", "alterações"))
-                        }
-                        .font(Tokens.Fonts.caption)
-                        .foregroundStyle(Tokens.Colors.attention)
-                        .accessibilityElement(children: .combine)
-                    } else {
-                        Text("Tudo salvo").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textMuted)
-                    }
-                    Spacer()
-                    Button("Descartar") { model.discard() }
-                        .buttonStyle(.orbita(.secondary))
-                        .disabled(!model.hasChanges || model.isSaving)
-                    Button(model.isSaving ? "Salvando…" : "Salvar") { Task { await model.save() } }
-                        .buttonStyle(.orbita(.primary))
-                        .disabled(!model.hasChanges || model.isSaving)
-                }
+                SaveControls(model: model, showsDetails: true)
             }
             .padding(.horizontal, Tokens.Space.s20)
             .padding(.vertical, Tokens.Space.s16)
@@ -1057,7 +1424,135 @@ private struct PreviewAside: View {
     }
 
     static func count(_ value: Int, _ one: String, _ many: String) -> String {
-        "\(value) \(value == 1 ? one : many)"
+        AgentConfigModel.count(value, one, many)
+    }
+}
+
+// MARK: O que muda ao salvar
+
+/// O lado direito sem a fonte WhatsApp (fase 9, decisão 9): uma linha por campo mudado, as
+/// ligações que entram e saem e o que impede o Salvar.
+private struct ChangesAside: View {
+    let model: AgentConfigModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+                HUDLabel("Antes de salvar", color: Tokens.Colors.accent)
+                Text("O que muda ao salvar").font(Tokens.Fonts.sectionTitle).accessibilityAddTraits(.isHeader)
+                Text("Nada vale até o Salvar; o Descartar volta ao que está gravado.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, Tokens.Space.s20)
+            .padding(.top, Tokens.Space.s20)
+            .padding(.bottom, Tokens.Space.s12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: Tokens.Space.s20) {
+                    if model.changeLines.isEmpty {
+                        Text("Nada mudou ainda. O que você mudar ao lado aparece aqui, com as ligações que acompanham.")
+                            .font(Tokens.Fonts.caption)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ChangeList(title: "Campos", lines: model.changeLines, color: Tokens.Colors.textSecondary)
+                    }
+                    if !model.linkLines.isEmpty {
+                        ChangeList(title: "Ligações", lines: model.linkLines, color: Tokens.Colors.attention)
+                    }
+                    if !model.problems.isEmpty {
+                        ChangeList(title: "Antes de salvar, resolva", lines: model.problems, color: Tokens.Colors.danger)
+                    }
+                }
+                .padding(.horizontal, Tokens.Space.s20)
+                .padding(.bottom, Tokens.Space.s16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            SaveControls(model: model, showsDetails: false)
+                .padding(.horizontal, Tokens.Space.s20)
+                .padding(.vertical, Tokens.Space.s16)
+                .overlay(alignment: .top) { Hairline(axis: .horizontal) }
+        }
+    }
+}
+
+/// Um grupo do que muda: o título em HUD e uma linha por item, com o ponto da cor.
+private struct ChangeList: View {
+    let title: String
+    let lines: [String]
+    let color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s6) {
+            HUDLabel(title, color: color).accessibilityAddTraits(.isHeader)
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .top, spacing: Tokens.Space.s8) {
+                    Circle()
+                        .fill(color)
+                        .frame(width: Tokens.Size.changeDot, height: Tokens.Size.changeDot)
+                        .padding(.top, Tokens.Space.s6)
+                        .accessibilityHidden(true)
+                    Text(line)
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Descartar e Salvar com as alterações (decisão 9). Com a prévia ao lado, as ligações que mudam e
+/// os problemas vêm aqui também; sem ela, o lado direito já os lista.
+private struct SaveControls: View {
+    let model: AgentConfigModel
+    let showsDetails: Bool
+
+    var body: some View {
+        VStack(spacing: Tokens.Space.s12) {
+            if showsDetails {
+                if !model.linkLines.isEmpty {
+                    ChangeList(title: "Ligações", lines: model.linkLines, color: Tokens.Colors.attention)
+                }
+                if !model.problems.isEmpty {
+                    ChangeList(title: "Antes de salvar, resolva", lines: model.problems, color: Tokens.Colors.danger)
+                }
+            }
+
+            if let notice = model.notice {
+                Text(notice)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: Tokens.Space.s10) {
+                if model.hasChanges {
+                    HStack(spacing: Tokens.Space.s6) {
+                        Circle().fill(Tokens.Colors.attention).frame(width: Tokens.Size.changeDot, height: Tokens.Size.changeDot)
+                        Text(AgentConfigModel.count(model.changeCount, "alteração", "alterações"))
+                    }
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.attention)
+                    .accessibilityElement(children: .combine)
+                } else {
+                    Text("Tudo salvo").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textMuted)
+                }
+                Spacer()
+                Button("Descartar") { model.discard() }
+                    .buttonStyle(.orbita(.secondary))
+                    .disabled(!model.hasChanges || model.isSaving)
+                Button(model.isSaving ? "Salvando…" : "Salvar") { Task { await model.save() } }
+                    .buttonStyle(.orbita(.primary))
+                    .disabled(!model.canSave)
+                    .help(model.problems.isEmpty ? "Gravar as alterações" : "Antes de salvar, resolva: \(model.problems.joined(separator: " "))")
+            }
+        }
     }
 }
 
@@ -1157,7 +1652,34 @@ struct AgentConfigScreen_Previews: PreviewProvider {
             .preferredColorScheme(.dark)
     }
 
+    /// O editor de outro planeta, com o rascunho já mexido por `edit` (fase 9).
+    @MainActor
+    private static func editor(_ id: String, edit: (AgentConfigModel) -> Void = { _ in }) -> some View {
+        let sample = DemoSystem.design
+        let agent = sample.agents.first { $0.id == AgentID(id) } ?? sample.agents[0]
+        let model = AgentConfigModel(agent: agent, client: DemoRuntimeClient(sample: sample), dismissals: .inMemory())
+        edit(model)
+        return AgentConfigScreen(model: model, origin: .planetas)
+            .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height)
+            .foregroundStyle(Tokens.Colors.textPrimary)
+            .preferredColorScheme(.dark)
+    }
+
     static var previews: some View {
+        editor("kepler").previewDisplayName("Kepler · predefinido, sem WhatsApp")
+        editor("kepler") { $0.setInstructions("Você é o Kepler. Coloque cada tarefa no projeto do cliente que a pediu.") }
+            .previewDisplayName("Kepler · instruções editadas")
+        editor("kepler") { model in
+            model.planet = "K"
+            model.role = ""
+        }
+        .previewDisplayName("Kepler · problemas do validador")
+        editor("kepler") { $0.setOutput(.task, false) }
+            .previewDisplayName("Kepler · sai a ligação para o Galileo")
+        editor("kepler") { $0.setSource(.claudeCode, true) }
+            .previewDisplayName("Kepler · fonte Claude Code, gatilho preso")
+        editor("galileo").previewDisplayName("Galileo · escreve prompt de código")
+        editor("hypatia").previewDisplayName("Hypatia · WhatsApp e agenda")
         screen().previewDisplayName("Proxima · conectado")
         screen { $0.whatsapp = WhatsAppStatus(state: .waitingForQR, qrCode: "2@codigo-de-exemplo,chave,identidade") }
             .previewDisplayName("Proxima · esperando o QR")

@@ -43,11 +43,9 @@ extension RuntimeService {
         }
     }
 
-    /// Quem organiza tarefas: é disparado por tarefa e devolve tarefa (o Kepler). Só ele tira uma
-    /// tarefa do projeto, vê as tarefas abertas com id e apaga duplicata.
+    /// Quem organiza tarefas (o Kepler): `AgentManifest.organizesTasks`.
     static func organizes(_ manifest: AgentManifest) -> Bool {
-        guard case .event(.task) = manifest.trigger else { return false }
-        return manifest.outputs.contains(.task)
+        manifest.organizesTasks
     }
 
     /// Mover, renomear ou mesclar tarefas que já existem (`TaskDraft.replaces`). Só chega aqui

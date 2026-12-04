@@ -124,6 +124,35 @@ extension PayloadKind {
         case .tick: "Tiques"
         }
     }
+
+    /// Nome da saída no editor do planeta: "Tarefa", "Prompt de código".
+    public var choiceName: String {
+        switch self {
+        case .message: "Mensagem"
+        case .task: "Tarefa"
+        case .alert: "Alerta"
+        case .metric: "Métrica"
+        case .summary: "Resumo"
+        case .codePrompt: "Prompt de código"
+        case .tick: "Tique"
+        }
+    }
+}
+
+extension Permission {
+    /// O que a permissão deixa o planeta fazer, no editor: "Ler mensagens".
+    public var displayName: String {
+        switch self {
+        case .readMessages: "Ler mensagens"
+        case .readSystemMetrics: "Ler métricas do sistema"
+        case .readRepository: "Ler o repositório"
+        case .createTasks: "Criar tarefas"
+        case .createNotes: "Criar notas"
+        case .notify: "Notificar"
+        case .createCodePrompt: "Escrever prompt de código"
+        case .editSystem: "Editar o sistema"
+        }
+    }
 }
 
 extension Trigger {

@@ -180,8 +180,8 @@ struct PlanetRow: View {
 
             Button("Editar", action: onEdit)
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
-                .disabled(isLocked || !agent.opensEditor)
-                .help(agent.opensEditor ? "Abrir o editor de \(agent.planet)" : "A edição deste tipo de agente chega numa próxima fase")
+                .disabled(isLocked)
+                .help("Abrir o editor de \(agent.planet)")
                 .accessibilityLabel("Editar \(agent.planet)")
             Button("Apagar…", action: onDelete)
                 .buttonStyle(.orbita(.danger, height: Tokens.Size.buttonBar))

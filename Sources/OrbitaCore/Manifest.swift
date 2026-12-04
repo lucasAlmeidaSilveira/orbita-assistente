@@ -337,6 +337,19 @@ extension AgentManifest {
     public var effectiveEffort: Effort {
         model.effort ?? defaultEffort
     }
+
+    /// Quem organiza tarefas (o Kepler): é disparado por tarefa e devolve tarefa. Só ele tira uma
+    /// tarefa do projeto, vê as tarefas abertas com id e apaga duplicata. O que o runtime trata de
+    /// um jeito especial sai da forma do manifesto, não do id (fase 9).
+    public var organizesTasks: Bool {
+        trigger == .event(.task) && outputs.contains(.task)
+    }
+
+    /// Quem escreve prompts de código (o Galileo): tem `codePrompt` nas saídas. Só é disparado
+    /// por tarefa com `needsCode`, e o prompt é conferido em código.
+    public var writesCodePrompts: Bool {
+        outputs.contains(.codePrompt)
+    }
 }
 
 public enum ProviderID: String, Codable, Sendable, CaseIterable { case anthropic, openai, local, agentSDK }

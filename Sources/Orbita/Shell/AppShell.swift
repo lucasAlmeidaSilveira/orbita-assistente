@@ -255,7 +255,11 @@ struct AppShell: View {
             }
         case (.config(let id), _):
             if let config, config.saved.id == id {
-                AgentConfigScreen(model: config, origin: route, onBack: { detail = nil }, onLog: { openLog(agent: id) })
+                AgentConfigScreen(
+                    model: config, origin: route, onBack: { detail = nil }, onLog: { openLog(agent: id) },
+                    // Apagado, o planeta sai de `model.agents` e o `dropDeleted` fecha o editor.
+                    onDelete: { agent in Task { await model.deleteAgent(agent) } }
+                )
             } else {
                 // Aberta pela linha de comando antes de o sistema chegar: mostra o Sistema (que diz
                 // se o Helper está fora do ar) e abre assim que o agente existir.

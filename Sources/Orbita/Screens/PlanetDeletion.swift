@@ -40,11 +40,3 @@ extension View {
         }
     }
 }
-
-extension AgentManifest {
-    /// Quem o editor de hoje abre: quem escuta o WhatsApp. O mesmo critério no inspetor, em
-    /// Planetas e no ⌘K.
-    var opensEditor: Bool {
-        sources.contains { $0.source == .whatsapp }
-    }
-}

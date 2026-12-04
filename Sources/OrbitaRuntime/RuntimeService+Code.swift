@@ -6,10 +6,9 @@ import OrbitaStore
 /// Prompts para Claude Code: quem os escreve, o contexto do repositório, o andamento da tarefa
 /// enquanto o prompt é gerado e o anexo do prompt pronto.
 extension RuntimeService {
-    /// Quem escreve prompts de código (o Galileo): tem `codePrompt` nas saídas. Só é disparado
-    /// por tarefa com `needsCode`.
+    /// Quem escreve prompts de código (o Galileo): `AgentManifest.writesCodePrompts`.
     static func writesCode(_ manifest: AgentManifest) -> Bool {
-        manifest.outputs.contains(.codePrompt)
+        manifest.writesCodePrompts
     }
 
     // MARK: Andamento

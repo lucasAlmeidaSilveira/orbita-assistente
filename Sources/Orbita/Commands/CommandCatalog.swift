@@ -113,9 +113,7 @@ enum CommandCatalog {
                     ? Command(id: "\(key):pausar", kind: .agent, title: "Pausar \(agent.planet)", detail: "Entra em eclipse e para de decidir", keywords: ["eclipse", "desligar"], action: .setEnabled(agent.id, false))
                     : Command(id: "\(key):retomar", kind: .agent, title: "Retomar \(agent.planet)", detail: "Volta à órbita", keywords: ["ligar", "órbita"], action: .setEnabled(agent.id, true)),
             ]
-            if agent.opensEditor {
-                list.append(Command(id: "\(key):editar", kind: .agent, title: "Editar \(agent.planet)", detail: "Quem escutar, regras e privacidade", keywords: ["configurar", "manifesto"], action: .configure(agent.id)))
-            }
+            list.append(Command(id: "\(key):editar", kind: .agent, title: "Editar \(agent.planet)", detail: "Nome, função, instruções, entradas e saídas", keywords: ["configurar", "manifesto", "instruções"], action: .configure(agent.id)))
             list.append(Command(id: "\(key):log", kind: .agent, title: "Ver o log de \(agent.planet)", detail: "As decisões dele", keywords: ["decisões"], action: .log(agent.id)))
             return list
         }
