@@ -904,7 +904,7 @@ Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimi
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
 | `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
 | `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
-| `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) e a última leitura de cada limite em `planUsage.lastSamples` (`{"plan.session":{"resetsAt":"2026-12-04T15:00:00.000Z","value":42}}`) |
+| `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) e a última leitura de cada limite em `planUsage.lastSamples` (`{"plan.session":{"resetsAt":"2026-12-04T15:00:00.000Z","value":42}}`). Na primeira subida desta versão o Helper traz do Orbita antigo (domínio `io.github.lucasalmeidasilveira.orbita`: `isConnected`, `refreshIntervalSeconds`, `menuBarMetric`, `showsPercentInMenuBar`) o que ainda não estiver gravado aqui, com o valor desconhecido trocado pelo padrão, e grava `planUsage.migrated` (`"1"`): o domínio dele não é lido de novo nem alterado |
 
 Datas em ISO 8601 com fuso. Chaves ordenadas.
 

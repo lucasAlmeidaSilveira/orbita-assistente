@@ -92,6 +92,14 @@ actor FakePlanSource: PlanUsageFetching {
     }
 }
 
+/// Conta quantas vezes uma função de mentira foi chamada, de qualquer tarefa.
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
+}
+
 struct PlanHarness {
     let database: OrbitaDatabase
     let clock: StepClock
@@ -101,7 +109,8 @@ struct PlanHarness {
 
     init(
         database: OrbitaDatabase? = nil, clock: StepClock = StepClock(testDate),
-        script: [Result<PlanUsage, PlanUsageError>] = [], seed: SeedData? = nil
+        script: [Result<PlanUsage, PlanUsageError>] = [], seed: SeedData? = nil,
+        legacy: (@Sendable () -> LegacyPlanSettings?)? = nil
     ) async throws {
         self.database = try database ?? OrbitaDatabase.inMemory()
         self.clock = clock
@@ -109,7 +118,8 @@ struct PlanHarness {
         provider = FixtureProvider([], route: { _ in .json(Outputs.ignored) })
         service = RuntimeService(
             database: self.database, providers: [provider], keyring: ProviderKeyring(store: InMemorySecretStore()),
-            assembler: testAssembler, planUsage: source, now: { clock.now }, schedulerSleep: { try await clock.sleep($0) }
+            assembler: testAssembler, planUsage: source, legacyPlan: legacy, now: { clock.now },
+            schedulerSleep: { try await clock.sleep($0) }
         )
         try await service.start(seed: seed)
     }
@@ -283,6 +293,69 @@ struct PlanUsageRuntimeTests {
         #expect(await fourth.state(.planUsageStatus)?.isConnected == false)
         #expect(await fourth.service.isPlanReadScheduled() == false)
         await fourth.service.stop()
+    }
+
+    @Test("Critério de aceite: as preferências do app antigo aparecem iguais no novo, e a migração roda uma vez só")
+    func migratesOnce() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let reads = Counter()
+        let old = LegacyPlanSettings(isConnected: false, refreshIntervalSeconds: 300, menuBarMetric: "weekly", showsPercentInMenuBar: false)
+        let first = try await PlanHarness(database: database, legacy: { reads.increment(); return old })
+        let state = try #require(await first.state(.planUsageStatus))
+        #expect(state.isConnected == false)
+        #expect(state.preferences == PlanUsagePreferences(refreshSeconds: 300, ringMetric: .weekly, showsPercent: false))
+        #expect(try await database.settings.value(for: RuntimeService.planMigratedKey) == "1")
+        await first.service.stop()
+
+        // Mudar aqui e reiniciar: o domínio antigo não é lido de novo nem desfaz a mudança.
+        let second = try await PlanHarness(database: database, legacy: { reads.increment(); return LegacyPlanSettings(isConnected: true, refreshIntervalSeconds: 60) })
+        let mine = PlanUsagePreferences(refreshSeconds: 900, ringMetric: .highest, showsPercent: true)
+        _ = await second.state(.setPlanUsagePreferences(mine))
+        await second.service.stop()
+        let third = try await PlanHarness(database: database, legacy: { reads.increment(); return old })
+        #expect(await third.state(.planUsageStatus)?.preferences == mine)
+        #expect(await third.state(.planUsageStatus)?.isConnected == false)
+        #expect(reads.value == 1)
+        await third.service.stop()
+    }
+
+    @Test("Conectado no app antigo, a leitura começa no novo sem clique, no intervalo de lá")
+    func migratedConnectionReads() async throws {
+        let harness = try await PlanHarness(legacy: { LegacyPlanSettings(isConnected: true, refreshIntervalSeconds: 60) })
+        let state = try #require(await harness.state(.planUsageStatus))
+        #expect(state.isConnected)
+        try await harness.waitForRead(1)
+        #expect(await harness.source.count == 1)
+        #expect(harness.clock.sleeps == [.seconds(60)])
+        await harness.service.stop()
+    }
+
+    @Test("Valor desconhecido vira o padrão; sem o domínio, só marca e ficam os padrões; o que o app novo já gravou vale mais")
+    func migrationDefaults() async throws {
+        let odd = try await PlanHarness(legacy: { LegacyPlanSettings(refreshIntervalSeconds: 45, menuBarMetric: "monthly") })
+        let oddState = try #require(await odd.state(.planUsageStatus))
+        #expect(oddState.isConnected == false)
+        #expect(oddState.preferences == .standard)
+        await odd.service.stop()
+
+        let database = try OrbitaDatabase.inMemory()
+        let none = try await PlanHarness(database: database, legacy: { nil })
+        #expect(await none.state(.planUsageStatus) == .disconnected)
+        #expect(await none.service.isPlanReadScheduled() == false)
+        #expect(try await database.settings.value(for: RuntimeService.planMigratedKey) == "1")
+        #expect(try await database.settings.value(for: RuntimeService.planPreferencesKey) == nil)
+        await none.service.stop()
+
+        let saved = try OrbitaDatabase.inMemory()
+        let mine = PlanUsagePreferences(refreshSeconds: 900, ringMetric: .highest, showsPercent: true)
+        try await saved.settings.set("0", for: RuntimeService.planConnectedKey)
+        try await saved.settings.set(try OrbitaJSON.encodeString(mine), for: RuntimeService.planPreferencesKey)
+        let kept = try await PlanHarness(database: saved, legacy: { LegacyPlanSettings(isConnected: true, refreshIntervalSeconds: 60) })
+        let keptState = try #require(await kept.state(.planUsageStatus))
+        #expect(keptState.isConnected == false)
+        #expect(keptState.preferences == mine)
+        #expect(try await saved.settings.value(for: RuntimeService.planMigratedKey) == "1")
+        await kept.service.stop()
     }
 
     @Test("Desligar com uma leitura em andamento descarta o resultado dela")

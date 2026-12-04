@@ -50,7 +50,10 @@ struct MenuBarPanel: View {
         .preferredColorScheme(.dark)
         // A janela do painel fica criada e só some: é a visibilidade dela que diz aberto e fechado.
         .background(WindowVisibility { isOpen in
-            isOpen ? model.plan.panelDidOpen() : model.plan.panelDidClose()
+            guard isOpen else { return model.plan.panelDidClose() }
+            model.plan.panelDidOpen()
+            // O item de início também muda por Ajustes do Sistema: relê a cada abertura.
+            model.loginItem.reload()
         })
     }
 
@@ -195,6 +198,7 @@ struct MenuBarPanel: View {
                     Text("⌥Espaço").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
                 }
             }
+            LoginItemRow(model: model.loginItem)
             MenuRow(help: "Encerrar o app. O Helper continua no ar e os agentes seguem decidindo.", action: quit) {
                 Text("Encerrar").font(Tokens.Fonts.body)
                 Spacer(minLength: 0)
@@ -203,6 +207,41 @@ struct MenuBarPanel: View {
             .keyboardShortcut("q")
         }
         .padding(.vertical, Tokens.Space.s6)
+    }
+}
+
+/// "Abrir ao iniciar sessão", com o interruptor pequeno do desenho: a linha inteira liga e desliga.
+/// Esperando a aprovação do macOS, ela leva aos Ajustes; fora do pacote `.app`, fica apagada.
+private struct LoginItemRow: View {
+    let model: LoginItemModel
+
+    private var help: String {
+        if let problem = model.problem { return problem }
+        guard model.isSupported else { return "Só o app instalado abre ao iniciar sessão." }
+        switch model.status {
+        case .on: return "O Órbita abre sozinho ao iniciar sessão, só na barra de menus."
+        case .off: return "Para o anel aparecer na barra depois de reiniciar o Mac, sem você abrir o app."
+        case .requiresApproval: return "O macOS espera a sua aprovação em Ajustes do Sistema › Geral › Itens de Início."
+        }
+    }
+
+    var body: some View {
+        MenuRow(help: help) {
+            model.status == .requiresApproval ? model.openSystemSettings() : model.toggle()
+        } label: {
+            Text("Abrir ao iniciar sessão").font(Tokens.Fonts.body)
+            Spacer(minLength: Tokens.Space.s8)
+            if model.status == .requiresApproval {
+                Text("Aprovar nos Ajustes").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.attention)
+            } else {
+                MiniToggle(isOn: model.isOn)
+            }
+        }
+        .disabled(!model.isSupported)
+        .opacity(model.isSupported ? 1 : Tokens.Opacity.disabled)
+        .accessibilityLabel("Abrir ao iniciar sessão")
+        .accessibilityValue(model.status == .requiresApproval ? "espera aprovação nos Ajustes" : model.isOn ? "ligado" : "desligado")
+        .accessibilityAddTraits(.isToggle)
     }
 }
 
@@ -274,12 +313,15 @@ struct MenuBarDismisser: NSViewRepresentable {
 #if DEBUG
 struct MenuBarPanel_Previews: PreviewProvider {
     @MainActor
-    private static func panel(_ sample: DemoSystem = .design, plan: DemoSystem.PlanSample? = nil, helperProblem: String? = nil) -> some View {
+    private static func panel(
+        _ sample: DemoSystem = .design, plan: DemoSystem.PlanSample? = nil, helperProblem: String? = nil,
+        loginItem: LoginItemModel.Status = .off
+    ) -> some View {
         var sample = sample
         if let plan { sample.plan = DemoSystem.plan(plan) }
         let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
         system.start()
-        return MenuBarPanel(model: MenuBarModel(system: system))
+        return MenuBarPanel(model: MenuBarModel(system: system, loginItem: .inMemory(loginItem)))
     }
 
     static var previews: some View {
@@ -293,6 +335,8 @@ struct MenuBarPanel_Previews: PreviewProvider {
         panel(plan: .error).previewDisplayName("Barra de menus · Claude Code com erro")
         panel(plan: .loading).previewDisplayName("Barra de menus · Claude Code lendo")
         panel(plan: .disconnected).previewDisplayName("Barra de menus · Claude Code desconectado")
+        panel(loginItem: .on).previewDisplayName("Barra de menus · abre ao iniciar sessão")
+        panel(loginItem: .requiresApproval).previewDisplayName("Barra de menus · item de início esperando aprovação")
     }
 }
 #endif

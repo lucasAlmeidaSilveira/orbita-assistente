@@ -55,6 +55,8 @@ public actor RuntimeService {
     let terminal: any TerminalLauncher
     /// A leitura dos limites do plano do Claude Code (fase 7); `nil` nos testes que não a usam.
     let planSource: (any PlanUsageFetching)?
+    /// Lê as preferências do Orbita antigo, uma vez (fase 7, decisão 7); `nil` não migra.
+    let legacyPlan: (@Sendable () -> LegacyPlanSettings?)?
     /// O estado da fonte Claude Code e o que a leitura agendada precisa lembrar.
     var plan = PlanUsageRuntime()
 
@@ -103,6 +105,7 @@ public actor RuntimeService {
         handoff: ClaudeCodeHandoff = ClaudeCodeHandoff(),
         terminal: any TerminalLauncher = SystemTerminal(),
         planUsage: (any PlanUsageFetching)? = nil,
+        legacyPlan: (@Sendable () -> LegacyPlanSettings?)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
@@ -118,6 +121,7 @@ public actor RuntimeService {
         self.assembler = assembler
         self.whatsapp = whatsapp
         self.planSource = planUsage
+        self.legacyPlan = legacyPlan
         self.now = now
         self.gate = AutonomyGate(now: now)
         let bus = self.bus

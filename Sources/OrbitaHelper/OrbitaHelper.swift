@@ -34,7 +34,7 @@ enum OrbitaHelper {
         let anthropic = AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) })
         let runtime = RuntimeService(
             database: database, providers: [anthropic], keyring: keyring, whatsapp: whatsapp(secrets: secrets),
-            planUsage: planUsage()
+            planUsage: planUsage(), legacyPlan: { LegacyOrbitaPreferences.read() }
         )
         try await runtime.start(seed: seed())
 

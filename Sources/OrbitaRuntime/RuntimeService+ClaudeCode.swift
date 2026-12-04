@@ -50,12 +50,15 @@ extension RuntimeService {
     static let planPreferencesKey = "planUsage.preferences"
     static let planJob = "plan-usage"
     static let planSamplesKey = "planUsage.lastSamples"
+    static let planMigratedKey = "planUsage.migrated"
     private static let planUnavailable = "A leitura dos limites do Claude Code não está disponível nesta cópia do Órbita."
 
     // MARK: Ciclo de vida
 
-    /// Carrega a conexão e as preferências e, conectada, lê na hora e agenda.
+    /// Carrega a conexão e as preferências (trazidas do app antigo na primeira vez) e, conectada,
+    /// lê na hora e agenda.
     func startPlanUsage() async {
+        await migratePlanUsage()
         let connected = (try? await database.settings.value(for: Self.planConnectedKey)) == "1"
         var preferences = PlanUsagePreferences.standard
         if let text = try? await database.settings.value(for: Self.planPreferencesKey),
@@ -70,6 +73,29 @@ extension RuntimeService {
             plan.lastSamples = stored
         }
         await schedulePlanRead(after: 0)
+    }
+
+    /// Na primeira subida desta versão, traz do Orbita antigo a conexão e as preferências, e marca
+    /// como feito: depois disso o domínio dele não é mais lido. O que este app já gravou vale mais
+    /// (a migração só preenche o que falta); sem o domínio, só marca, e ficam os padrões. Se a
+    /// gravação falha, tenta de novo na próxima subida.
+    func migratePlanUsage() async {
+        guard let legacyPlan else { return }
+        let settings = database.settings
+        do {
+            guard try await settings.value(for: Self.planMigratedKey) == nil else { return }
+            if let legacy = legacyPlan() {
+                if try await settings.value(for: Self.planConnectedKey) == nil {
+                    try await settings.set(legacy.connectsHere ? "1" : "0", for: Self.planConnectedKey)
+                }
+                if try await settings.value(for: Self.planPreferencesKey) == nil {
+                    try await settings.set(try OrbitaJSON.encodeString(legacy.preferences), for: Self.planPreferencesKey)
+                }
+            }
+            try await settings.set("1", for: Self.planMigratedKey)
+        } catch {
+            Self.log.error("Preferências do Orbita antigo não migraram: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: Pedidos

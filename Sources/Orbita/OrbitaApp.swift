@@ -40,7 +40,8 @@ struct OrbitaApp: App {
         let flow = FlowModel(system: system, plan: plan, defaults: isDemo ? Self.demoDefaults() : .standard)
         _flow = State(initialValue: flow)
         _providers = State(initialValue: ProvidersModel(client: client))
-        let menuBar = MenuBarModel(system: system, plan: plan)
+        // A demonstração não mexe nos itens de início do Mac.
+        let menuBar = MenuBarModel(system: system, plan: plan, loginItem: isDemo ? .inMemory() : .system())
         _menuBar = State(initialValue: menuBar)
 
         let panel = CommandPanelController(model: CommandPaletteModel(system: system, flow: flow) { AppRouter.shared.open($0) })

@@ -99,6 +99,29 @@ public struct OrbitaToggle: View {
     }
 }
 
+/// O interruptor pequeno (28 × 16) das linhas de menu, como "Abrir ao iniciar sessão": só mostra
+/// o estado; quem liga e desliga é a linha inteira, que também diz o estado ao VoiceOver.
+public struct MiniToggle: View {
+    private let isOn: Bool
+
+    public init(isOn: Bool) {
+        self.isOn = isOn
+    }
+
+    public var body: some View {
+        Capsule()
+            .fill(isOn ? Tokens.Colors.accent : Tokens.Colors.borderStrong)
+            .frame(width: Tokens.Size.miniToggle.width, height: Tokens.Size.miniToggle.height)
+            .overlay(alignment: isOn ? .trailing : .leading) {
+                Circle()
+                    .fill(isOn ? Tokens.Colors.bg : Tokens.Colors.textTertiary)
+                    .frame(width: Tokens.Size.miniToggleKnob, height: Tokens.Size.miniToggleKnob)
+                    .padding(Tokens.Space.s2)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 /// Campo de texto sem moldura, com o exemplo em cinza. No macOS o exemplo de um `TextField`
 /// simples herda a cor do texto e fica tão forte quanto o que foi digitado; aqui ele é desenhado à parte.
 public struct PromptField: View {
@@ -423,6 +446,8 @@ private struct ControlsPreview: View {
                 OrbitaToggle(isOn: $isOn, label: "Agente em órbita")
                 OrbitaToggle(isOn: .constant(false), label: "Agente em eclipse")
                 OrbitaToggle(isOn: .constant(true), label: "Desabilitado").disabled(true)
+                MiniToggle(isOn: true)
+                MiniToggle(isOn: false)
             }
             FlowLayout {
                 Chip("Grupo · Produção")

@@ -32,13 +32,17 @@ final class MenuBarModel {
 
     @ObservationIgnored let system: SystemModel
     @ObservationIgnored let plan: PlanUsageModel
+    /// "Abrir ao iniciar sessão", no rodapé do painel.
+    @ObservationIgnored let loginItem: LoginItemModel
     /// `true` quando o sistema recusou o registro do ⌥Espaço: o painel de comando segue abrindo
     /// por aqui, e a linha do rodapé avisa.
     var shortcutUnavailable = false
 
-    /// Sem `plan`, cria um e já o põe para ouvir (os testes e as prévias).
-    init(system: SystemModel, plan: PlanUsageModel? = nil) {
+    /// Sem `plan`, cria um e já o põe para ouvir; sem `loginItem`, um só na memória (os testes e
+    /// as prévias nunca tocam nos itens de início).
+    init(system: SystemModel, plan: PlanUsageModel? = nil, loginItem: LoginItemModel? = nil) {
         self.system = system
+        self.loginItem = loginItem ?? .inMemory()
         if let plan {
             self.plan = plan
         } else {

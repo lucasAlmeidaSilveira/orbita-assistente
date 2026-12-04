@@ -107,6 +107,18 @@ struct PlanUsageTests {
         #expect(kind.metricName == expected)
     }
 
+    @Test("Preferências do app antigo: iguais quando reconhecidas, o padrão quando não")
+    func legacySettings() {
+        let old = LegacyPlanSettings(isConnected: true, refreshIntervalSeconds: 900, menuBarMetric: "highest", showsPercentInMenuBar: false)
+        #expect(old.connectsHere)
+        #expect(old.preferences == PlanUsagePreferences(refreshSeconds: 900, ringMetric: .highest, showsPercent: false))
+        let odd = LegacyPlanSettings(refreshIntervalSeconds: 30, menuBarMetric: "Weekly")
+        #expect(!odd.connectsHere)
+        #expect(odd.preferences == .standard)
+        #expect(LegacyPlanSettings().preferences == PlanUsagePreferences(refreshSeconds: 120, ringMetric: .session, showsPercent: true))
+        #expect(LegacyPlanSettings.Key.all == ["isConnected", "refreshIntervalSeconds", "menuBarMetric", "showsPercentInMenuBar"])
+    }
+
     @Test("Preferências: padrão, intervalo fora da lista e forma em JSON")
     func preferences() throws {
         #expect(PlanUsagePreferences.standard == PlanUsagePreferences(refreshSeconds: 120, ringMetric: .session, showsPercent: true))
