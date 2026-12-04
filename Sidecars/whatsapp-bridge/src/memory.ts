@@ -1,5 +1,7 @@
 // Conversas e mensagens recentes, só em memória. Atende `listChats` e `history`;
 // nada daqui vai para disco. Some quando o processo termina ou a sessão é apagada.
+// O nome das conversas diretas vem da agenda (`agenda.ts`), que sobrevive ao reinício.
+import type { People } from './agenda.ts'
 import type { ChatSummary, Message } from './protocol.ts'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -95,16 +97,31 @@ export class Memory {
     return this.count
   }
 
-  listChats(query: string | null, limit: number): ChatSummary[] {
-    const needle = query ? fold(query) : null
-    return [...this.chats.values()]
-      .filter((chat) => chat.name !== null || chat.lastMessageAt !== null)
-      .filter((chat) => needle === null || fold(chat.name ?? '').includes(needle) || chat.id.includes(needle))
-      .sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0) || (a.name ?? '').localeCompare(b.name ?? ''))
+  /**
+   * As conversas para escolher: as que têm mensagem ou nome aqui, mais as pessoas da agenda (salvas no
+   * telefone ou com conversa direta), mesmo sem mensagem recente. Primeiro as mais recentes, depois
+   * por nome. A busca acha pelo nome salvo, pelo do perfil ou pelo assunto (sem acento, palavras em
+   * qualquer ordem) e pelos dígitos do número.
+   */
+  listChats(query: string | null, limit: number, people: People = nobody): ChatSummary[] {
+    const rows = new Map<string, ChatEntry>(this.chats)
+    for (const id of people.listed()) {
+      if (!rows.has(id)) rows.set(id, { id, name: null, isGroup: false, participantCount: null, lastMessageAt: null })
+    }
+    const search = query === null ? null : searchOf(query)
+    return [...rows.values()]
+      .map((chat) => {
+        const names = chat.isGroup ? [chat.name] : [...people.namesOf(chat.id), chat.name]
+        const known = names.filter((name): name is string => name !== null)
+        return { chat, name: known[0] ?? null, known }
+      })
+      .filter(({ chat, name }) => name !== null || chat.lastMessageAt !== null)
+      .filter(({ chat, known }) => search === null || search(chat.id, known))
+      .sort((a, b) => (b.chat.lastMessageAt ?? 0) - (a.chat.lastMessageAt ?? 0) || (a.name ?? '').localeCompare(b.name ?? ''))
       .slice(0, limit)
-      .map((chat) => ({
+      .map(({ chat, name }) => ({
         id: chat.id,
-        name: chat.name ?? chat.id.split('@')[0]!,
+        name: name ?? chat.id.split('@')[0]!,
         isGroup: chat.isGroup,
         participantCount: chat.participantCount,
         lastMessageAt: chat.lastMessageAt === null ? null : new Date(chat.lastMessageAt).toISOString(),
@@ -136,6 +153,25 @@ export class Memory {
     this.messages.clear()
     this.seen.clear()
     this.count = 0
+  }
+}
+
+const nobody: People = { nameOf: () => null, namesOf: () => [], listed: () => [] }
+
+/**
+ * A busca da lista: todas as palavras num mesmo nome ("guido propria" acha "Guido Arte Própria"),
+ * ou, com 4 dígitos ou mais, o número. Busca vazia acha tudo.
+ */
+function searchOf(query: string): (id: string, names: string[]) => boolean {
+  const words = fold(query).split(/\s+/).filter((word) => word !== '')
+  const digits = query.replace(/\D/g, '')
+  return (id, names) => {
+    if (words.length === 0) return true
+    if (digits.length >= 4 && id.split('@')[0]!.includes(digits)) return true
+    return names.some((name) => {
+      const folded = fold(name)
+      return words.every((word) => folded.includes(word))
+    })
   }
 }
 

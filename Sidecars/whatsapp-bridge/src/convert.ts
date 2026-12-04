@@ -86,7 +86,8 @@ export function convertMessage(raw: WAMessage, directory: Directory): Message | 
   return {
     id: key.id,
     chat,
-    chatName: directory.nameOf(chat) ?? (isGroup ? 'Grupo' : raw.pushName ?? displayNumber(chat)),
+    // Numa mensagem minha o nome do perfil é o meu, não o da outra pessoa da conversa.
+    chatName: directory.nameOf(chat) ?? (isGroup ? 'Grupo' : (!key.fromMe && raw.pushName) || displayNumber(chat)),
     isGroup,
     sender,
     senderName: key.fromMe ? 'Você' : directory.nameOf(sender) ?? raw.pushName ?? displayNumber(sender),

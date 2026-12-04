@@ -144,6 +144,15 @@ test('status, canais, reações, edições e avisos do protocolo ficam de fora',
   for (const item of cases) assert.equal(convertMessage(item, directory), null, item.key.id ?? '')
 })
 
+test('mensagem minha numa conversa sem nome não dá o meu nome de perfil à conversa', () => {
+  const stranger = '5511900000003@s.whatsapp.net'
+  const mine = convertMessage(raw({ key: { remoteJid: stranger, id: 'P1', fromMe: true }, pushName: 'Lucas', message: { conversation: 'oi' } }), directory)
+  assert.equal(mine?.chatName, '+55 11 90000-0003')
+  assert.equal(mine?.senderName, 'Você')
+  const theirs = convertMessage(raw({ key: { remoteJid: stranger, id: 'P2', fromMe: false }, pushName: 'Carla', message: { conversation: 'oi' } }), directory)
+  assert.equal(theirs?.chatName, 'Carla')
+})
+
 test('número sem nome vira telefone legível; LID sem telefone vira "contato"', () => {
   assert.equal(displayNumber('5511900000003@s.whatsapp.net'), '+55 11 90000-0003')
   assert.equal(displayNumber('14155550100@s.whatsapp.net'), '+14155550100')

@@ -1,5 +1,6 @@
 // O WhatsApp de verdade, pelo Baileys, como dispositivo vinculado e só para leitura.
-// Do socket usamos apenas eventos, o próprio usuário, a lista de grupos e o encerramento.
+// Do socket usamos apenas eventos, o próprio usuário, a lista de grupos, o pedido da agenda
+// (leitura) e o encerramento.
 import {
   Browsers,
   DisconnectReason,
@@ -13,10 +14,12 @@ import {
   normalizeMessageContent,
   toNumber,
   downloadContentFromMessage,
+  type Contact,
   type GroupMetadata,
   type WAMessage,
   type WASocket,
 } from 'baileys'
+import { Agenda } from './agenda.ts'
 import { AudioShelf, saveAudio, type AudioRef } from './audio.ts'
 import { convertMessage, preferPhone, type Directory } from './convert.ts'
 import { log, quietLogger } from './log.ts'
@@ -35,7 +38,7 @@ export class WhatsAppBackend implements Backend {
   private readonly notify: Notify
   private readonly memory = new Memory()
   private readonly audios = new AudioShelf()
-  private readonly names = new Map<string, string>()
+  private readonly agenda: Agenda
   private readonly lidToPhone = new Map<string, string>()
 
   private socket: WASocket | null = null
@@ -50,9 +53,10 @@ export class WhatsAppBackend implements Backend {
   private pending: Promise<void> = Promise.resolve()
   private generation = 0
 
-  constructor(key: Buffer | null, notify: Notify) {
+  constructor(key: Buffer | null, notify: Notify, agenda: Agenda = new Agenda()) {
     this.key = key
     this.notify = notify
+    this.agenda = agenda
     setInterval(() => this.memory.prune(), PRUNE_EVERY_MS).unref()
   }
 
@@ -71,6 +75,8 @@ export class WhatsAppBackend implements Backend {
     this.wanted = true
     this.sessionDir = sessionDir
     this.vault = new Vault(sessionDir, this.key)
+    await this.vault.open()
+    await this.agenda.open(this.vault)
     this.attempt = 0
     await this.start()
   }
@@ -85,19 +91,21 @@ export class WhatsAppBackend implements Backend {
     }
     await this.close()
     if (wipeSession) {
+      this.agenda.forget()
       await this.vault?.wipe()
       this.memory.clear()
       this.audios.clear()
-      this.names.clear()
       this.lidToPhone.clear()
       this.lastSyncAt = null
       this.me = { pn: null, lid: null }
+    } else {
+      await this.agenda.flush()
     }
     this.setState('disconnected')
   }
 
   listChats(query: string | null, limit: number): ChatSummary[] {
-    return this.memory.listChats(query, limit)
+    return this.memory.listChats(query, limit, this.agenda)
   }
 
   history(chat: string, since: Date, limit: number): Message[] {
@@ -120,6 +128,10 @@ export class WhatsAppBackend implements Backend {
     this.setState('connecting')
 
     const session = await openSession(vault)
+    // Sessão antiga sem agenda (ela chega só depois do QR e, antes, ficava só na memória): a versão
+    // guardada dos contatos sai, para o pedido depois de conectar trazer a cópia inteira.
+    let recoverAgenda = needsAgenda(session, this.agenda)
+    if (recoverAgenda) await session.forgetContactsVersion()
     const version = await fetchLatestWaWebVersion().then((result) => result.version).catch(() => undefined)
     if (generation !== this.generation || !this.wanted) return
 
@@ -157,6 +169,11 @@ export class WhatsAppBackend implements Backend {
         this.setState('connected')
         void this.loadGroups(socket, current)
       }
+      if (update.receivedPendingNotifications && recoverAgenda) {
+        // Depois das notificações pendentes, quando o Baileys já está em dia: um pedido só.
+        recoverAgenda = false
+        void this.recoverAgenda(socket, current)
+      }
       if (update.connection === 'close') {
         const code = statusCode(update.lastDisconnect?.error)
         this.socket = null
@@ -172,12 +189,14 @@ export class WhatsAppBackend implements Backend {
         if (!chat.id) continue
         const id = preferPhone(chat.id, null, this.directory)
         if (!id) continue
-        const name = chat.name ?? undefined
-        if (name) this.names.set(id, name)
+        const isGroup = isJidGroup(id) === true
+        // Canais, status e listas de transmissão não são conversa para escutar.
+        if (!isGroup && !isPerson(id)) continue
+        if (!isGroup) this.agenda.learn(id, { direct: true })
         this.memory.upsertChat({
           id,
-          name: name ?? this.names.get(id) ?? null,
-          isGroup: isJidGroup(id) === true,
+          name: isGroup ? chat.name ?? null : null,
+          isGroup,
           lastMessageAt: chat.conversationTimestamp ? Number(chat.conversationTimestamp) * 1000 : null,
         })
       }
@@ -209,6 +228,7 @@ export class WhatsAppBackend implements Backend {
       // O telefone tirou este dispositivo: a sessão não vale mais.
       log('sessão encerrada pelo telefone')
       this.wanted = false
+      this.agenda.forget()
       await this.vault?.wipe()
       this.memory.clear()
       this.audios.clear()
@@ -254,7 +274,8 @@ export class WhatsAppBackend implements Backend {
   private readonly directory: Directory = {
     me: () => this.me,
     phoneOf: (lid) => this.lidToPhone.get(lid) ?? null,
-    nameOf: (jid) => this.names.get(jid) ?? this.memory.nameOf(jid),
+    // Pessoa pela agenda; grupo pelo assunto, que vem de novo a cada conexão.
+    nameOf: (jid) => this.agenda.nameOf(jid) ?? (isJidGroup(jid) ? this.memory.nameOf(jid) : null),
   }
 
   /** Um lote por vez, na ordem em que chegou: resolver um LID é assíncrono e não pode embaralhar a conversa. */
@@ -297,8 +318,10 @@ export class WhatsAppBackend implements Backend {
   private ingest(raw: WAMessage, live: boolean): void {
     const message = convertMessage(raw, this.directory)
     if (!message) return
-    if (!message.isGroup && raw.pushName && !raw.key.fromMe && !this.names.has(message.sender)) {
-      this.names.set(message.sender, raw.pushName)
+    if (!message.isGroup) {
+      // Numa mensagem minha o nome do perfil é o meu: não serve para a outra pessoa.
+      const profile = raw.key.fromMe ? null : raw.pushName ?? raw.verifiedBizName ?? null
+      this.agenda.learn(message.chat, { direct: true, profile })
     }
     const isNew = this.memory.add(message)
     if (!live || !isNew) return
@@ -328,7 +351,6 @@ export class WhatsAppBackend implements Backend {
   }
 
   private rememberGroup(group: GroupMetadata): void {
-    this.names.set(group.id, group.subject)
     for (const participant of group.participants ?? []) {
       if (participant.lid && participant.phoneNumber) this.rememberMapping(participant.lid, participant.phoneNumber)
     }
@@ -340,17 +362,32 @@ export class WhatsAppBackend implements Backend {
     })
   }
 
-  private rememberContact(contact: { id?: string; lid?: string; phoneNumber?: string; name?: string; notify?: string }): void {
+  /** `name` é o nome salvo no telefone; `notify`, o do perfil. Grupo e canal não entram na agenda. */
+  private rememberContact(contact: Partial<Contact>): void {
     if (contact.lid && contact.phoneNumber) this.rememberMapping(contact.lid, contact.phoneNumber)
-    const name = contact.name ?? contact.notify
     const id = contact.id ? preferPhone(contact.id, contact.phoneNumber, this.directory) : null
-    if (!id || !name) return
-    this.names.set(id, name)
-    if (contact.name) this.memory.upsertChat({ id, name, isGroup: false })
+    if (!id || !isPerson(id)) return
+    this.agenda.learn(id, { saved: contact.name, profile: contact.notify ?? contact.verifiedName })
   }
 
   private rememberMapping(lid: string, pn: string): void {
-    this.lidToPhone.set(jidNormalizedUser(lid), jidNormalizedUser(pn))
+    const from = jidNormalizedUser(lid)
+    const to = jidNormalizedUser(pn)
+    this.lidToPhone.set(from, to)
+    this.agenda.rekey(from, to)
+  }
+
+  /**
+   * Pede ao WhatsApp a cópia inteira dos contatos, uma vez, quando a sessão antiga não tem agenda.
+   * É leitura: o mesmo pedido de logo depois do QR, sem mudar nada na conta nem no telefone.
+   */
+  private async recoverAgenda(socket: WASocket, current: () => boolean): Promise<void> {
+    try {
+      await socket.resyncAppState([CONTACTS_COLLECTION], false)
+      if (current()) log(`agenda recuperada (${this.agenda.savedCount} contatos salvos)`)
+    } catch {
+      log('não consegui recuperar a agenda')
+    }
   }
 
   private touch(): void {
@@ -362,6 +399,21 @@ export class WhatsAppBackend implements Backend {
     this.state = state
     this.notify('status', this.status())
   }
+}
+
+/** A coleção do estado da conta em que o WhatsApp guarda os contatos salvos no telefone. */
+const CONTACTS_COLLECTION = 'critical_unblock_low'
+
+/**
+ * Sessão que já passou da primeira sincronização (o WhatsApp não manda os contatos de novo) e cuja
+ * agenda está sem nenhum nome salvo: a de antes de a agenda ser gravada, ou uma que se perdeu.
+ */
+export function needsAgenda(session: Pick<Session, 'isRegistered' | 'syncedBefore'>, agenda: Pick<Agenda, 'savedCount'>): boolean {
+  return session.isRegistered() && session.syncedBefore() && agenda.savedCount === 0
+}
+
+function isPerson(jid: string): boolean {
+  return isPnUser(jid) === true || isLidUser(jid) === true
 }
 
 /** O que é preciso para baixar o áudio depois, se a mensagem for um. */

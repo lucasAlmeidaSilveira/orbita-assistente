@@ -201,7 +201,9 @@ O caminho de uma mensagem, em ordem:
 
 **Retenção.** As mensagens ficam numa tabela à parte (`messages`), apagável, e não no log de eventos, que é só de inserção. A limpeza roda quando o Helper sobe e a cada 6 horas; além do prazo há um teto de 20.000 mensagens (as mais antigas saem primeiro) e o texto é cortado em 4.000 caracteres. A decisão continua no log depois que a mensagem sai: o detalhe só perde a citação. O bridge guarda em memória, sem disco, no máximo 8 dias, 300 mensagens por conversa e 10.000 no total, para atender a lista de conversas e a prévia.
 
-**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida. "Desconectar" apaga a sessão e as mensagens guardadas; o mesmo acontece quando o telefone remove o dispositivo.
+**Agenda.** Os nomes salvos no telefone chegam ao bridge uma vez só, logo depois do QR (e depois só o que muda); os grupos, ao contrário, ele pede de novo a cada conexão. Por isso o bridge grava a agenda (id, nome salvo, nome do perfil e se já houve conversa direta; mensagem nenhuma) cifrada na pasta da sessão, com a mesma chave, em lote alguns segundos depois da última mudança, com teto de 10.000 pessoas; quem só tem nome de perfil (gente de grupo) sai primeiro. A lista de conversas junta a agenda ao que está em memória, então um contato salvo aparece mesmo sem mensagem recente, e a busca acha pelo nome salvo, pelo do perfil, pelo assunto do grupo (sem acento, palavras em qualquer ordem) ou pelos dígitos do número. Uma sessão que já passou da primeira sincronização e está sem nenhum nome salvo (a de antes da agenda, ou uma que a perdeu) pede ao WhatsApp, depois de conectar, a cópia inteira da coleção dos contatos: é leitura, o mesmo pedido de depois do QR, sem precisar ler o QR de novo.
+
+**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida. "Desconectar" apaga a sessão, a agenda e as mensagens guardadas; o mesmo acontece quando o telefone remove o dispositivo.
 
 **Mensagens minhas.** O que eu envio numa conversa escutada é gravado com a marca `mine` e serve só de contexto: nunca dispara decisão nem aparece como item da prévia.
 
@@ -330,6 +332,7 @@ Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo clie
 | Mensagens lidas | SQLite via GRDB, tabela `messages`, apagável | Contexto e citação no log; saem pela retenção, pelo teto e ao desconectar |
 | Correções | SQLite, ligadas à decisão | Alimentam regras e exemplos |
 | Chaves de API, chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
+| Sessão e agenda do WhatsApp (nomes e números, sem mensagens) | Pasta cifrada `whatsapp-session/`, só o bridge abre | O WhatsApp manda a agenda uma vez só; sai ao desconectar |
 
 Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, aberto apenas pelo Helper. O SwiftData ficou de fora: as macros dele (`@Model`) não compilam só com as Command Line Tools, e um banco único é mais leve que dois.
 

@@ -75,7 +75,7 @@ test('o código não chama nenhuma função de escrita do Baileys', () => {
     'removeProfilePicture', 'updateBlockStatus', 'groupCreate', 'groupLeave', 'groupUpdateSubject',
     'groupUpdateDescription', 'groupParticipantsUpdate', 'groupSettingUpdate', 'groupAcceptInvite',
     'rejectCall', 'sendNode', 'updateMediaMessage', 'star', 'addChatLabel', 'addMessageLabel',
-    'newsletterCreate', 'newsletterFollow', 'requestPairingCode',
+    'newsletterCreate', 'newsletterFollow', 'requestPairingCode', 'appPatch',
   ]
   for (const { file, text } of sources) {
     for (const name of forbidden) {
@@ -85,7 +85,8 @@ test('o código não chama nenhuma função de escrita do Baileys', () => {
 })
 
 test('do socket do Baileys só se usa o que lê ou encerra a sessão', () => {
-  const allowed = new Set(['ev', 'user', 'logout', 'end', 'groupFetchAllParticipating'])
+  // `resyncAppState` só pede o estado da conta (a agenda): não manda mudança nenhuma.
+  const allowed = new Set(['ev', 'user', 'logout', 'end', 'groupFetchAllParticipating', 'resyncAppState'])
   let uses = 0
   for (const { file, text } of sources) {
     for (const match of text.matchAll(/\bsocket\??\.(\w+)/g)) {

@@ -22,6 +22,13 @@ export type Session = {
   isRegistered: () => boolean
   /** Telefone de um LID, pelo mapa que o Baileys guarda nesta sessão. Consulta local, sem rede. */
   phoneOfLid: (lidUser: string) => Promise<string | null>
+  /** Já passou da primeira sincronização: o WhatsApp não manda de novo o histórico nem os contatos. */
+  syncedBefore: () => boolean
+  /**
+   * Esquece em que versão está a coleção dos contatos: o próximo pedido dela traz a cópia inteira,
+   * como logo depois do QR. Só mexe no que esta pasta guarda.
+   */
+  forgetContactsVersion: () => Promise<void>
 }
 
 export async function openSession(vault: Vault): Promise<Session> {
@@ -60,10 +67,15 @@ export async function openSession(vault: Vault): Promise<Session> {
     },
   }
 
+  const state: AuthenticationState = { creds, keys: makeCacheableSignalKeyStore(keys) }
   return {
-    state: { creds, keys: makeCacheableSignalKeyStore(keys) },
+    state,
     saveCreds: () => write(CREDS, creds),
     isRegistered: () => creds.me !== undefined,
+    syncedBefore: () => (creds.accountSyncCounter ?? 0) > 0,
+    forgetContactsVersion: async () => {
+      await state.keys.set({ 'app-state-sync-version': { critical_unblock_low: null } })
+    },
     phoneOfLid: async (lidUser) => {
       const name = `${lidUser}_reverse`
       const found = (await keys.get('lid-mapping', [name]))[name]

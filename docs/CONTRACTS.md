@@ -1079,7 +1079,9 @@ Notificações (bridge → Helper):
 
 `Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": null, "sentAt": "iso" }`. `audioPath` é sempre `null`: o bridge não baixa áudio sozinho (ver `audio`). O Swift converte em `IncomingMessage`; com a transcrição ligada, o áudio de uma mensagem que passou no filtro vira o texto `[áudio] …`. `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
 
-A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge.
+`listChats` devolve as conversas em memória mais as pessoas da agenda (salvas no telefone ou com conversa direta), mesmo sem mensagem recente: primeiro as que têm `lastMessageAt`, da mais recente, depois por nome. `name` é o nome salvo no telefone, senão o do perfil, o assunto do grupo ou o número. Com `query`, acha quando todas as palavras estão num mesmo nome conhecido da conversa (salvo, perfil ou assunto; sem diferenciar acento nem maiúscula) ou quando a busca tem 4 dígitos ou mais e eles estão no número.
+
+A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge. Na mesma pasta cifrada o bridge guarda a agenda (`orbita-agenda`: id, nome salvo, nome do perfil e se houve conversa direta; nunca mensagens), que `disconnect` com `wipeSession` apaga junto. Do socket do Baileys o bridge usa só eventos, o próprio usuário, `groupFetchAllParticipating`, `resyncAppState` da coleção dos contatos (leitura, quando a sessão antiga está sem agenda), `logout` e `end`; um teste trava essa lista.
 
 **Fim do processo.** O Helper encerra o bridge fechando o `stdin`. Se o Helper some sem fechar (morto ou caído), o bridge sai do mesmo jeito: o log para quando o `stderr` quebra, o processo sai quando o `stdout` quebra, e desligar o WhatsApp tem 3 s de prazo. Ninguém mais encerraria um bridge órfão.
 
