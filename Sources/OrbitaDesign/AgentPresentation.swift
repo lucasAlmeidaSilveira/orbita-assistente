@@ -188,6 +188,7 @@ extension SourceID {
         switch self {
         case .whatsapp: "WhatsApp"
         case .system: "Sistema"
+        case .claudeCode: "Claude Code"
         default: rawValue.capitalized
         }
     }

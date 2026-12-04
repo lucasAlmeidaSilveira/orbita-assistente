@@ -35,6 +35,8 @@ public struct SourceID: RawRepresentable, Hashable, Codable, Sendable {
 
     public static let whatsapp = SourceID("whatsapp")
     public static let system = SourceID("system")
+    /// Os limites do plano do Claude Code (fase 7): publica `metric` a cada leitura.
+    public static let claudeCode = SourceID("claude-code")
 }
 
 /// JID do WhatsApp: "5511999999999@s.whatsapp.net" (pessoa) ou "...@g.us" (grupo).

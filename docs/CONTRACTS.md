@@ -8,7 +8,7 @@ Todos os tipos ficam em `OrbitaCore`, são `Codable`, `Sendable` e `Hashable` qu
 
 ```swift
 struct AgentID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }   // "proxima", "draugr"
-struct SourceID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }  // "whatsapp"; "system" só como emissor do tique (seção 3)
+struct SourceID: RawRepresentable, Hashable, Codable, Sendable { let rawValue: String }  // "whatsapp", "claude-code" (fase 7); "system" só como emissor do tique (seção 3)
 typealias ContactID = String   // JID do WhatsApp: "5511999999999@s.whatsapp.net" (pessoa) ou "...@g.us" (grupo)
 
 enum EmitterID: Hashable, Codable, Sendable {

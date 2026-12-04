@@ -7,7 +7,7 @@ Decisões em aberto respondidas e plano escrito; nada implementado. O desenho (e
 | Etapa | Estado |
 | --- | --- |
 | 1. Desenho para aprovação | Feita (`docs/design/limites.png` e `fontes.png`), esperando a sua aprovação |
-| 2. Domínio | A fazer |
+| 2. Domínio | Feita |
 | 3. Conector | A fazer |
 | 4. Leitura no Helper e contrato | A fazer |
 | 5. Métricas no barramento | A fazer |

@@ -27,3 +27,4 @@ Este repositório começa só com a especificação. O código é construído fa
 | `docs/AGENTS.md` | Prompts e saídas de cada agente, como o Lume escolhe nomes de planetas |
 | `docs/phases/` | Uma fase por arquivo, com escopo, critérios de aceite e prompt |
 | `docs/design/` | Imagens, versões standalone e fontes HTML das telas |
+| `LICENSES/orbita-MIT.txt` | Licença MIT do Orbita antigo (`../orbita`), de onde vieram a leitura e a matemática dos limites do Claude Code (fase 7) |
