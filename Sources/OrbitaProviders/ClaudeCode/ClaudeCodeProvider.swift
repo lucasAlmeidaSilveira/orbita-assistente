@@ -27,6 +27,15 @@ public final class ClaudeCodeProvider: LLMProvider {
     private let now: @Sendable () -> Date
     private let block = PlanBlock()
 
+    /// Pelo Claude Code do Mac: a conexão diz a cada chamada se ela pode sair e por qual caminho, e
+    /// os processos são os mesmos da leitura do estado (parar o Helper encerra todos).
+    public convenience init(connection: ClaudeCodeConnection, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.init(
+            workspace: connection.workspace, executable: { try await connection.readyExecutable() },
+            user: { .current }, processes: connection.processes, now: now
+        )
+    }
+
     /// `executable` devolve o caminho do `claude` pronto para chamar, ou o erro de acesso (não
     /// instalado, sem login, outra credencial ainda não aceita). É perguntado a cada chamada.
     public convenience init(
@@ -45,6 +54,7 @@ public final class ClaudeCodeProvider: LLMProvider {
         timeout: TimeInterval = ClaudeCodeTimeouts.call,
         terminateGrace: TimeInterval = ClaudeCodeTimeouts.terminateGrace,
         outputLimit: Int = ClaudeCodeProcesses.outputLimit,
+        processes: ClaudeCodeProcesses? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         didSpawn: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) {
@@ -54,7 +64,8 @@ public final class ClaudeCodeProvider: LLMProvider {
         self.timeout = timeout
         self.now = now
         slots = ClaudeCodeSlots(capacity: concurrency)
-        processes = ClaudeCodeProcesses(outputLimit: outputLimit, terminateGrace: terminateGrace, didSpawn: didSpawn)
+        self.processes = processes
+            ?? ClaudeCodeProcesses(outputLimit: outputLimit, terminateGrace: terminateGrace, didSpawn: didSpawn)
     }
 
     // MARK: Chamadas

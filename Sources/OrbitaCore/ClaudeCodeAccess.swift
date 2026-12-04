@@ -68,6 +68,33 @@ public struct ClaudeCodeStatus: Codable, Sendable, Hashable {
     public var isReady: Bool {
         state == .connected || (state == .otherCredential && isOtherCredentialAccepted)
     }
+
+    /// O estado em texto, como Modelos mostra: "Não instalado", "Sem login", "Login vencido",
+    /// "Conectado, plano Max", "Entrando com chave de API".
+    public var text: String {
+        switch state {
+        case .notInstalled: "Não instalado"
+        case .signedOut: "Sem login"
+        case .loginExpired: "Login vencido"
+        case .connected: plan.map { "Conectado, plano \(Self.planName($0))" } ?? "Conectado"
+        case .otherCredential: Self.methodText(authMethod)
+        }
+    }
+
+    /// O plano como o `auth status` diz, com a primeira letra maiúscula: "max" vira "Max".
+    public static func planName(_ plan: String) -> String {
+        plan.prefix(1).uppercased() + plan.dropFirst()
+    }
+
+    /// Como aparece o login por um método que não é o do plano.
+    static func methodText(_ method: String?) -> String {
+        switch method {
+        case "api_key", "api_key_helper": "Entrando com chave de API"
+        case "oauth_token": "Entrando com um token de acesso"
+        case "third_party": "Entrando por outro provedor de nuvem"
+        default: "Entrando por outra credencial"
+        }
+    }
 }
 
 /// Prazos do acesso pelo Claude Code (fase 8, decisão 4). A leitura do estado acontece dentro do

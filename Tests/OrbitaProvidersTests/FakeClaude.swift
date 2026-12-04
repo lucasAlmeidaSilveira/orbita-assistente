@@ -8,8 +8,9 @@ import Testing
 /// arquivo e da pasta dele, e anota no `log` quando começou e terminou. Enquanto existir o arquivo
 /// `hold`, espera; depois devolve `response` (se houver), escreve `stderr` na saída de erro e sai com
 /// o código de `exit-code`. Com `late-stderr`, deixa um neto que escreve isso na saída de erro 0,3 s
-/// depois de o processo sair. Com `ignore-term`, ignora o SIGTERM. Nenhum teste chama o `claude` de
-/// verdade.
+/// depois de o processo sair. Com `ignore-term`, ignora o SIGTERM. A `--version` responde `version`
+/// (ou "2.1.336 (Claude Code)") e a `auth status`, o `auth-status`, com os códigos de saída dos
+/// arquivos `version-exit-code` e `auth-exit-code`. Nenhum teste chama o `claude` de verdade.
 final class FakeClaude: Sendable {
     let folder: URL
     let workspace: URL
@@ -40,6 +41,16 @@ final class FakeClaude: Sendable {
     done
     : > "$run/ready"
     while [ -f "$dir/hold" ]; do /bin/sleep 0.05; done
+    if [ "$1" = "--version" ]; then
+      /bin/cat "$dir/version" 2>/dev/null || echo "2.1.336 (Claude Code)"
+      echo "end $$" >> "$dir/log"
+      exit "$(/bin/cat "$dir/version-exit-code" 2>/dev/null || echo 0)"
+    fi
+    if [ "$1" = "auth" ]; then
+      /bin/cat "$dir/auth-status" 2>/dev/null
+      echo "end $$" >> "$dir/log"
+      exit "$(/bin/cat "$dir/auth-exit-code" 2>/dev/null || echo 0)"
+    fi
     if [ -f "$dir/stderr" ]; then /bin/cat "$dir/stderr" >&2; fi
     if [ -f "$dir/late-stderr" ]; then (exec 1>&-; /bin/sleep 0.3; /bin/cat "$dir/late-stderr" >&2) & fi
     if [ -f "$dir/response" ]; then /bin/cat "$dir/response"; fi
@@ -71,8 +82,21 @@ final class FakeClaude: Sendable {
 
     var executable: URL { folder.appendingPathComponent("claude") }
 
+    /// A saída do `env`, sem o que o próprio `sh` acrescenta.
+    static func environment(from text: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for line in text.split(separator: "\n") {
+            guard let equals = line.firstIndex(of: "=") else { continue }
+            let key = String(line[..<equals])
+            guard !["PWD", "OLDPWD", "SHLVL", "_"].contains(key) else { continue }
+            result[key] = String(line[line.index(after: equals)...])
+        }
+        return result
+    }
+
     /// Grava (ou, com `nil`, apaga) um dos arquivos de controle: `hold`, `ignore-term`, `response`,
-    /// `stderr`, `late-stderr`, `exit-code`.
+    /// `stderr`, `late-stderr`, `exit-code`, `version`, `version-exit-code`, `auth-status`,
+    /// `auth-exit-code`, `shell-output`, `shell-hold`.
     func set(_ name: String, _ content: String?) throws {
         let file = folder.appendingPathComponent(name)
         if let content {
@@ -105,14 +129,7 @@ final class FakeClaude: Sendable {
 
         /// O ambiente que o processo recebeu, sem o que o próprio `sh` acrescenta.
         var environment: [String: String] {
-            var result: [String: String] = [:]
-            for line in text("env").split(separator: "\n") {
-                guard let equals = line.firstIndex(of: "=") else { continue }
-                let key = String(line[..<equals])
-                guard !["PWD", "OLDPWD", "SHLVL", "_"].contains(key) else { continue }
-                result[key] = String(line[line.index(after: equals)...])
-            }
-            return result
+            FakeClaude.environment(from: text("env"))
         }
 
         private func text(_ name: String) -> String {
@@ -169,6 +186,83 @@ final class FakeClaude: Sendable {
             timeout: timeout, terminateGrace: terminateGrace, outputLimit: outputLimit, now: now,
             didSpawn: { spawned.add($0) }
         )
+    }
+}
+
+extension FakeClaude {
+    /// O `auth status --json` como o `claude` 2.1.336 escreve, com o e-mail e a organização que o
+    /// Órbita não lê. Sem login, sai com 1.
+    func setAuth(loggedIn: Bool, method: String = "claude.ai", plan: String? = "max", expiresAt: String? = "2026-12-21T18:18:32.825Z") throws {
+        var status: [String: Any] = [
+            "loggedIn": loggedIn,
+            "authMethod": loggedIn ? method : "none",
+            "apiProvider": "firstParty",
+            "analyticsDisabled": false,
+            "projectsDirectory": "/Users/ana/.claude/projects",
+            "configDirectory": "/Users/ana/.claude",
+            "loginExpiresAt": (loggedIn ? expiresAt : nil) ?? NSNull(),
+        ]
+        if loggedIn {
+            status["email"] = "ana@exemplo.com"
+            status["orgId"] = "00000000-0000-0000-0000-000000000000"
+            status["orgName"] = "Exemplo"
+            status["subscriptionType"] = plan ?? NSNull()
+            status["planTier"] = plan.map { "\($0)_5x" } ?? NSNull()
+        }
+        let data = try JSONSerialization.data(withJSONObject: status, options: [.sortedKeys])
+        try set("auth-status", String(decoding: data, as: UTF8.self))
+        try set("auth-exit-code", loggedIn ? nil : "1")
+    }
+
+    /// Um shell de login de mentira: anota os argumentos e o ambiente, espera enquanto houver
+    /// `shell-hold` e escreve `shell-output`.
+    func makeShell() async throws -> URL {
+        let shell = folder.appendingPathComponent("shell")
+        let script = #"""
+        #!/bin/sh
+        if [ "$1" = "--aquecer" ]; then exit 0; fi
+        dir=$(/usr/bin/dirname "$0")
+        printf '%s\0' "$@" > "$dir/shell-args"
+        /usr/bin/env > "$dir/shell-env"
+        while [ -f "$dir/shell-hold" ]; do /bin/sleep 0.05; done
+        /bin/cat "$dir/shell-output" 2>/dev/null
+        exit 0
+        """#
+        try Data(script.utf8).write(to: shell)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shell.path)
+        _ = try await ClaudeCodeProcesses().run(ClaudeCodeInvocation(
+            executable: shell, arguments: ["--aquecer"], environment: ["PATH": ClaudeCodeInvocation.path],
+            workingDirectory: folder, input: Data()
+        ), timeout: 60)
+        return shell
+    }
+
+    /// O que o shell de mentira recebeu.
+    var shellArguments: [String]? {
+        (try? Data(contentsOf: folder.appendingPathComponent("shell-args"))).map {
+            String(decoding: $0, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
+        }
+    }
+
+    var shellEnvironment: [String: String]? {
+        (try? String(contentsOf: folder.appendingPathComponent("shell-env"), encoding: .utf8)).map(Self.environment(from:))
+    }
+
+    /// A conexão com este `claude`: o caminho gravado (ou nenhum), as pastas e o shell que o teste
+    /// der, e prazos curtos.
+    func connection(
+        saved: Bool = true, folders: [URL] = [], shell: URL? = nil, shellTimeout: TimeInterval = 5,
+        probeTimeout: TimeInterval = 10, accepted: String? = nil, now: @escaping @Sendable () -> Date = { Date() }
+    ) -> ClaudeCodeConnection {
+        let spawned = spawned
+        let connection = ClaudeCodeConnection(
+            workspace: ClaudeCodeWorkspace(folder: workspace),
+            processes: ClaudeCodeProcesses(terminateGrace: 0.2, didSpawn: { spawned.add($0) }),
+            locator: ClaudeCodeLocator(folders: folders, shell: shell, shellTimeout: shellTimeout),
+            user: { .current }, probeTimeout: probeTimeout, now: now
+        )
+        connection.configure(savedPath: saved ? executable.path : nil, acceptedAuthMethod: accepted)
+        return connection
     }
 }
 

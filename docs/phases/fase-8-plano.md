@@ -2,7 +2,7 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 4 estão feitas.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 5 estão feitas.
 
 | Etapa | Estado |
 | --- | --- |
@@ -10,7 +10,7 @@ Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/1
 | 2. A chamada e o resultado | Feita (04/12/2026) |
 | 3. O processo | Feita (04/12/2026) |
 | 4. Plano esgotado | Feita (04/12/2026) |
-| 5. Achar o `claude` e ler o estado | A fazer |
+| 5. Achar o `claude` e ler o estado | Feita (04/12/2026) |
 | 6. A escolha no runtime | A fazer |
 | 7. Tela Modelos | A fazer |
 | 8. Fechar | A fazer |
@@ -236,6 +236,15 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
   - a leitura usa o mesmo ambiente e a mesma pasta das chamadas;
   - outro método só fica pronto depois de `confirmClaudeCodeAuth`, e um método novo pede de novo;
   - critério de aceite: nenhum caminho de código lê a credencial do Claude Code para chamar modelo. Um teste lê o código do adaptador e do roteador e falha se aparecer o item do Keychain, o `.credentials.json`, o `security`, o `ClaudeCodeCredentials` da fase 7 ou um cabeçalho de chave.
+- Feita em 04/12/2026:
+  - `claude --version` responde "2.1.336 (Claude Code)" (rodado com o ambiente das chamadas, sem custo). Vale o começo da saída.
+  - O `loginExpiresAt` do `auth status` é o mesmo `credential_expires_at` do resultado das chamadas, lido no código do `claude` 2.1.336: é a validade da renovação do login, que o uso não adia ("Renewing it does not move that date"), em ISO 8601 com milissegundos e `null` fora do plano. Com a data no passado, o próprio Claude Code diz que o login pode ter terminado. Por isso data no passado vira `loginExpired`.
+  - O mesmo código avisa que o login pode terminar até três dias antes da data. Uma chamada recusada pelo login, então, marca o login visto (método e validade): enquanto o `auth status` mostrar o mesmo, o estado fica em login vencido e nenhuma chamada sai, em vez de cada evento subir um processo para ouvir a mesma recusa. Entrar de novo muda a validade e tira a marca. O runtime chama isso na etapa 6.
+  - Sem versão (não abre, sai com erro ou não diz uma), o estado é não instalado. Um `auth status` que não responde ou não se lê conta como sem login: sem ele não há como saber se as chamadas iriam pelo plano.
+  - A leitura não passa pela fila de 2: "Verificar de novo" esperaria até duas chamadas de 120 s. Usa os mesmos processos do adaptador, e parar o Helper a encerra sem mudar o estado. Uma leitura por vez; a que chega durante outra espera e lê de novo, porque pode vir depois de um login.
+  - O estado fica numa `ClaudeCodeConnection`, que diz ao adaptador a cada chamada se ela sai e por qual caminho (`ClaudeCodeProvider(connection:)`). O erro da última chamada (`lastError`) sobrevive às leituras.
+  - O texto de cada estado ficou em `ClaudeCodeStatus.text`. Além de "entrando com chave de API" (`api_key` e `api_key_helper`), `oauth_token` diz "Entrando com um token de acesso" e `third_party`, "Entrando por outro provedor de nuvem".
+  - As chaves em `settings` ficam em `AnthropicAccessSettings`; os pedidos que as gravam chegam na etapa 6.
 
 ### 6. A escolha no runtime
 - O roteador como o provedor `.anthropic` do Helper, `anthropic.access` em `settings`, os pedidos novos e o "pronto?" no lugar de "há chave?".
