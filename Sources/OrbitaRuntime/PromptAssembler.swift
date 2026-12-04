@@ -10,12 +10,15 @@ public struct PromptLibrary: Sendable {
     public let native: [String: String]
     /// O Lume não é agente com manifesto: o prompt dele fica à parte.
     public let lume: String
+    /// O Lume na conversa da tela do Lume. A parte de criar agente vem de `lume`.
+    public let lumeAssistant: String
 
-    public init(base: String, generic: String, native: [String: String] = [:], lume: String = "") {
+    public init(base: String, generic: String, native: [String: String] = [:], lume: String = "", lumeAssistant: String = "") {
         self.base = base
         self.generic = generic
         self.native = native
         self.lume = lume
+        self.lumeAssistant = lumeAssistant
     }
 
     /// Lê os `.md` de `Prompts/`: dentro do app em `Contents/Resources`, fora dele no bundle do pacote.
@@ -31,7 +34,8 @@ public struct PromptLibrary: Sendable {
         let base = texts.removeValue(forKey: "base") ?? ""
         let generic = texts.removeValue(forKey: "generic") ?? ""
         let lume = texts.removeValue(forKey: "lume") ?? ""
-        return PromptLibrary(base: base, generic: generic, native: texts, lume: lume)
+        let lumeAssistant = texts.removeValue(forKey: "lume-assistente") ?? ""
+        return PromptLibrary(base: base, generic: generic, native: texts, lume: lume, lumeAssistant: lumeAssistant)
     }()
 }
 

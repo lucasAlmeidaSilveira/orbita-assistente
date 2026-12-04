@@ -44,6 +44,11 @@ actor DemoRuntimeClient: RuntimeClient {
     /// O texto de cada versão guardada do prompt, por tarefa (as 10 últimas).
     private var promptHistory: [UUID: [Int: CodePrompt]] = [:]
     private var lumeDrafts: [UUID: AgentManifest] = [:]
+    /// Tela do Lume: os cartões propostos, pelo id, e de qual agente cada um fala.
+    private var lumeCards: [UUID: (card: LumeActionCard, agent: AgentID?)] = [:]
+    /// Tela do Lume: as conversas que estão criando um agente (seguem o roteiro do Lançar).
+    private var lumeCreating: Set<UUID> = []
+    private var lumeModel = ModelCatalog.lumeConversation
     /// Rascunhos cuja prévia "já foi calculada" (o cache do Helper, de mentira).
     private var previewed: Set<PreviewKey> = []
 
@@ -467,15 +472,73 @@ actor DemoRuntimeClient: RuntimeClient {
             return .ok
 
         case .lumeSend(let id, let text):
-            let turn = lumeTurns[id, default: 0]
-            lumeTurns[id] = turn + 1
-            let replies = DemoLume.replies(turn: turn, text: text, previous: lumeDrafts[id], agents: agents)
-            if let draft = replies.last?.manifestDraft { lumeDrafts[id] = draft }
+            let replies = scriptedLume(id, text: text)
             let delay = lumeDelay
             Task {
                 try? await Task.sleep(for: delay)
                 for reply in replies { self.send(.lumeMessage(conversationID: id, reply)) }
             }
+            return .ok
+
+        case .lumeAsk(let id, let text):
+            let reply: [LumeMessage]
+            let open = tasks.filter { $0.status != .done }.count
+            if lumeCreating.contains(id) {
+                reply = scriptedLume(id, text: text)
+            } else {
+                switch DemoLume.assistant(text: text, agents: agents, approvals: approvals.count, tasks: open) {
+                case .create:
+                    lumeCreating.insert(id)
+                    reply = scriptedLume(id, text: text)
+                case .message(let message):
+                    let folded = text.foldedForMatching
+                    let agent = agents.first { folded.contains($0.planet.foldedForMatching) }
+                        ?? agents.first { message.actions.first?.kind == .resumeAgent ? !$0.isEnabled : $0.isEnabled }
+                    for card in message.actions { lumeCards[card.id] = (card, agent?.id) }
+                    reply = [message]
+                }
+            }
+            let delay = lumeDelay
+            Task {
+                try? await Task.sleep(for: delay)
+                for message in reply { self.send(.lumeMessage(conversationID: id, message)) }
+            }
+            return .ok
+
+        case .lumeConfirm(_, let action, let approve):
+            guard let (card, agent) = lumeCards[action] else { return .failure(message: "Esse cartão não existe mais.") }
+            guard card.state == .pending else { return .failure(message: "Esse cartão já foi resolvido.") }
+            var settled = card
+            settled.state = approve ? .done : .declined
+            lumeCards[action] = (settled, agent)
+            guard approve else { return .ok }
+            switch card.kind {
+            case .pauseAgent, .resumeAgent:
+                guard let agent else { return .failure(message: "Esse agente não existe mais.") }
+                return send(.setEnabled(agent, card.kind == .resumeAgent))
+            case .deleteAgent:
+                guard let agent else { return .failure(message: "Esse agente não existe mais.") }
+                return send(.deleteAgent(agent))
+            default:
+                return .ok
+            }
+
+        case .lumeLaunch(let id, let proposed):
+            guard let draft = lumeDrafts[id] else { return .failure(message: "Não há rascunho para lançar.") }
+            let response = send(.launch(draft, trajectories: proposed))
+            if case .ok = response {
+                lumeDrafts[id] = nil
+                lumeTurns[id] = nil
+                lumeCreating.remove(id)
+            }
+            return response
+
+        case .setLumeModel(let model):
+            guard ModelCatalog.entries.contains(where: { $0.model == model }) else {
+                return .failure(message: "Esse modelo não está na lista do Órbita.")
+            }
+            lumeModel = model
+            broadcast()
             return .ok
 
         case .lumeUpdateDraft(let id, let manifest):
@@ -488,6 +551,7 @@ actor DemoRuntimeClient: RuntimeClient {
         case .lumeCancel(let id):
             lumeTurns[id] = nil
             lumeDrafts[id] = nil
+            lumeCreating.remove(id)
             return .ok
 
         case .testOnHistory(let manifest, _):
@@ -711,6 +775,15 @@ actor DemoRuntimeClient: RuntimeClient {
         }
     }
 
+    /// O roteiro de criar agente do Lançar, que a tela do Lume também segue.
+    private func scriptedLume(_ id: UUID, text: String) -> [LumeMessage] {
+        let turn = lumeTurns[id, default: 0]
+        lumeTurns[id] = turn + 1
+        let replies = DemoLume.replies(turn: turn, text: text, previous: lumeDrafts[id], agents: agents)
+        if let draft = replies.last?.manifestDraft { lumeDrafts[id] = draft }
+        return replies
+    }
+
     private var snapshot: SystemSnapshot {
         var status: [AgentID: AgentStatus] = [:]
         var pauses: [AgentID: BudgetPause] = [:]
@@ -728,7 +801,7 @@ actor DemoRuntimeClient: RuntimeClient {
         }
         return SystemSnapshot(
             agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: approvals,
-            budgetPauses: pauses, fresh: launched
+            budgetPauses: pauses, fresh: launched, lumeModel: lumeModel
         )
     }
 

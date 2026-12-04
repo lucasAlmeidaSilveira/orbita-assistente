@@ -9,6 +9,7 @@ import OrbitaCore
 struct SchemaShapeTests {
     static let all: [(name: String, model: String, schema: String)] = [
         ("lume", ModelCatalog.lume.model, LumeTurn.jsonSchema),
+        ("lume-conversa", ModelCatalog.lumeConversation.model, LumeAssistantTurn.jsonSchema),
         ("agente", "claude-haiku-5-5", AgentOutput.jsonSchema),
         ("nomes", ModelCatalog.planetNames.model, PlanetNameSearch.pickSchema),
         ("regra", "claude-sonnet-5-5", RuntimeService.RuleDraft.schema),
@@ -23,8 +24,32 @@ struct SchemaShapeTests {
 
     @Test("O do Lume é plano: uma escolha só, a do rascunho")
     func lumeIsFlat() {
-        #expect(LumeTurn.jsonSchema.components(separatedBy: "\"anyOf\"").count - 1 == 1)
-        #expect(!LumeTurn.jsonSchema.contains("\"format\""))
+        for schema in [LumeTurn.jsonSchema, LumeAssistantTurn.jsonSchema] {
+            #expect(schema.components(separatedBy: "\"anyOf\"").count - 1 == 1)
+            #expect(!schema.contains("\"format\""))
+        }
+    }
+
+    @Test("O da conversa tem todos os tipos de ação e decodifica uma resposta com leitura e ação")
+    func assistantShape() throws {
+        let schema = try #require(try JSONSerialization.jsonObject(with: Data(LumeAssistantTurn.jsonSchema.utf8)) as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: Any])
+        let actions = try #require(properties["actions"] as? [String: Any])
+        let item = try #require(actions["items"] as? [String: Any])
+        let fields = try #require(item["properties"] as? [String: Any])
+        let kind = try #require(fields["kind"] as? [String: Any])
+        #expect(kind["enum"] as? [String] == LumeAction.Kind.allCases.map(\.rawValue))
+        #expect(Set(try #require(schema["required"] as? [String])) == Set(properties.keys))
+
+        let json = """
+        { "text": "Proponho pausar.", "read": { "kind": "none", "agent": "", "search": "", "days": 0 },
+          "actions": [{ "kind": "pauseAgent", "agent": "kepler", "target": "", "carries": "", "text": "", "number": 0, "flag": false }],
+          "draft": null, "connections": [], "replies": [], "nameOptions": [], "tool": "none", "idea": "" }
+        """
+        let turn = try OrbitaJSON.decode(LumeAssistantTurn.self, from: json)
+        #expect(turn.actions == [LumeAction(kind: .pauseAgent, agent: "kepler")])
+        #expect(turn.read == .none)
+        #expect(turn.creation.draft == nil)
     }
 
     @Test("A forma plana do gatilho, do filtro e da fonte vazia decodifica no rascunho de sempre")
