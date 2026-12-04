@@ -31,6 +31,7 @@ Incorporar o Orbita que já existe (`../orbita`, o monitor de limites do Claude 
 
 ## Fora de escopo
 - Renovar o login do Claude Code ou gravar no Keychain dele.
+- Chamar modelos com o login do Claude Code: é a fase 8, pelo `claude -p`, e nunca com o token que este leitor obtém.
 - Limites de outros provedores (OpenAI, local).
 - Mudar o comportamento do repositório público `../orbita` (ver decisões em aberto).
 

@@ -37,7 +37,7 @@ O código fica num pacote SwiftPM com vários targets. O `OrbitaCore` não depen
 | --- | --- | --- |
 | `OrbitaCore` | Modelos de domínio (manifesto, eventos, decisões, tarefas, projetos) e protocolos | — |
 | `OrbitaRuntime` | Barramento de eventos, scheduler, execução dos agentes, Lume (orquestrador), fila de aprovação | Core, Store, Providers, Connectors |
-| `OrbitaProviders` | Protocolo `LLMProvider` e adaptadores (Anthropic, OpenAI, Ollama/MLX, Agent SDK) | Core |
+| `OrbitaProviders` | Protocolo `LLMProvider` e adaptadores (Anthropic, Claude Code, OpenAI, Ollama/MLX, Agent SDK) | Core |
 | `OrbitaConnectors` | Fontes de eventos: WhatsApp, arquivos, limites do Claude Code (fase 7) | Core |
 | `OrbitaStore` | Persistência: manifestos, tarefas, log de decisões, retenção | Core |
 | `OrbitaDesign` | Tokens, componentes (planeta, órbitas, linhas de manifesto) e renderizador de widgets | Core |
@@ -164,6 +164,7 @@ protocol LLMProvider: Sendable {
 | Adaptador | Uso típico | Como fala |
 | --- | --- | --- |
 | `AnthropicProvider` | Proxima, Draugr, Kepler, Galileo, Lume | API Messages via `URLSession`, saída estruturada por ferramenta/JSON |
+| `ClaudeCodeProvider` | Os mesmos agentes, pelo plano do Claude Code (fase 8) | `claude -p` como processo filho, saída por JSON Schema, sem ferramentas |
 | `OpenAIProvider` | Agentes que você quiser testar com GPT (sem fase marcada) | API via `URLSession` |
 | `LocalProvider` | Tarefas simples, sem custo (sem fase marcada) | Ollama (HTTP local) ou MLX |
 | `AgentSDKProvider` | Tarefas agênticas com ferramentas e MCP | Sidecar `agent-bridge` (Node) |
@@ -175,7 +176,7 @@ protocol LLMProvider: Sendable {
 - **Distribuição:** os pacotes vão dentro do bundle (`Contents/Resources/Sidecars/<nome>`: código compilado e só as dependências de produção, copiadas). Por ora o Node é o instalado na máquina (22.18 ou mais novo): o `Scripts/build-app.sh` grava o caminho dele em `Contents/Resources/Sidecars/node-path` e o Helper chama esse caminho. Embutir o binário do Node, para não depender da instalação, não tem fase marcada: são cerca de 100 MB num app de uso pessoal (fase 6, decisão 14). Sem Node ou pnpm na montagem, o app sai sem o conector e a tela do agente avisa.
 - **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como LaunchAgent via `SMAppService` (`RunAtLoad`: sobe no login, sem precisar abrir o app, para os agentes agendados não perderem o horário).
 
-**Chaves.** Usar chave de API em vez do login da assinatura Claude. As chaves ficam no Keychain, uma por provedor.
+**Chaves e acesso.** As chaves ficam no Keychain, uma por provedor. Para a Anthropic, a fase 8 deixa escolher em Modelos entre a chave de API (padrão) e o Claude Code já logado no Mac: aí o Helper roda o `claude` em modo não interativo, sem ferramentas, e nunca lê nem guarda a credencial dele. Os manifestos não mudam (`provider: anthropic`).
 
 **Abrir no Claude Code.** O botão da tarefa pede ao Helper, que grava o prompt num arquivo só do usuário e um script `.command` ao lado, e abre o script no Terminal (`open -a Terminal`). O script entra na pasta do repositório, lê o prompt para uma variável, apaga os dois arquivos e roda `claude` com ela (e `--permission-mode plan` se "modo plano" estiver ligado). O texto do prompt veio de mensagens: nunca é escrito dentro do script, só lido do arquivo. Detalhes em `CONTRACTS.md` seção 7.
 
@@ -308,3 +309,4 @@ Detalhes e critérios de aceite em `phases/`.
 5. **Sistema completo.** Modo Fluxo editável, widgets declarativos e a troca do modelo de cada agente.
 6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente, acessibilidade revisada.
 7. **Um Órbita só.** Incorporar o Orbita atual (`../orbita`, limites do Claude Code na barra de menus): fonte `claude-code` no Helper (a primeira de métricas), anel e painel de limites no menu bar, migração das preferências e aposentadoria do app antigo.
+8. **Acesso pelo Claude Code.** Escolher em Modelos entre a chave de API e o Claude Code logado (plano Pro/Max), pelo `claude -p`, sem tocar na credencial dele.

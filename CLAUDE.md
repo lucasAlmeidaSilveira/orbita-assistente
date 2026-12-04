@@ -33,6 +33,7 @@ App macOS nativo (SwiftUI) em que agentes de IA ("planetas") orbitam um orquestr
 - Mensagens externas entram no prompt delimitadas como dados não confiáveis (ver `docs/AGENTS.md`)
 - Permissões e autonomia são checadas em código no runtime, nunca só no prompt
 - Chaves de API e sessão do WhatsApp só no Keychain
+- O acesso pelo plano do Claude Code (fase 8) é só rodando o `claude`: nunca leia o token dele para chamar a API
 - O Orbita antigo (`/Applications/Orbita.app`, bundle id `io.github.lucasalmeidasilveira.orbita`, código em `../orbita`) tem o mesmo nome de processo deste app. Desde a fase 7 ele sai pela tela Fontes, só com o clique do usuário; em testes e na demonstração, use o app antigo de mentira (`--antigo=`). Nunca encerre processo pelo nome (`pkill -x Orbita`), nem depois de ele ir para o Lixo: o app o acha só pelo bundle id, e um teste lê o código para isso. Não instale este app por cima de `/Applications/Orbita.app`
 - O VM/CI pode não ter Swift: se `swift` não existir, diga isso em vez de pular a verificação
 
