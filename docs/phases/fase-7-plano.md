@@ -2,17 +2,17 @@
 
 ## Situação (04/12/2026)
 
-Etapas 1 a 6 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
+Etapas 1 a 7 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Desenho para aprovação | Feita (`docs/design/limites.png` e `fontes.png`) e aprovada em 04/12/2026 |
 | 2. Domínio | Feita |
 | 3. Conector | Feita |
-| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, fica para quando o app puder ligar a fonte (Fontes, etapa 7) |
+| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, fica para depois da etapa 8: a migração pode ligar a fonte sozinha, e o app é montado de novo uma vez só |
 | 5. Métricas no barramento | Feita |
 | 6. Barra de menus | Feita. Diferenças do desenho: o erro com números mostra a mensagem de cada erro (a de rede é "Verifique sua internet. O Órbita continua tentando em segundo plano."); lendo, o botão de atualizar fica apagado; a linha "desconectado" leva a Fontes, que abre na etapa 7 |
-| 7. Fontes, Órbitas e Fluxo | A fazer |
+| 7. Fontes, Órbitas e Fluxo | Feita. Diferenças do desenho: sem o aviso do app antigo (etapas 8 e 9); o erro e as horas vêm da demonstração. A coluna de 760 pt é a dos cartões, com 32 pt de respiro em volta, como em `fontes.html` (em Modelos o respiro fica dentro dos 760). No ⌘K sem texto, "Fontes" entra entre as telas e o pedido de aprovação sai das 8 primeiras linhas: a busca ainda o acha. Sem desenho próprio, o nó do Fluxo fica na faixa do agente que recebe a fonte, ou na primeira faixa com agente, embaixo do WhatsApp |
 | 8. Migração e abrir ao iniciar sessão | A fazer |
 | 9. Aposentar o app antigo | A fazer |
 | 10. O Lume e a fonte | A fazer |

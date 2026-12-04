@@ -53,16 +53,20 @@ public struct FlowGraphLayout: Sendable, Equatable {
         public var pinned: [AgentID: CGPoint]
         /// Largura visível, já dividida pelo zoom.
         public var width: CGFloat
+        /// Fontes conectadas, que aparecem mesmo sem trajetória: é delas que se arrasta (o Claude
+        /// Code, na fase 7). O WhatsApp aparece sempre.
+        public var sources: [SourceID]
 
         public init(
             agents: [AgentManifest], trajectories: [Trajectory], counts: [FlowEdgeID: Int] = [:],
-            pinned: [AgentID: CGPoint] = [:], width: CGFloat = FlowGraphLayout.designWidth
+            pinned: [AgentID: CGPoint] = [:], width: CGFloat = FlowGraphLayout.designWidth, sources: [SourceID] = []
         ) {
             self.agents = agents
             self.trajectories = trajectories
             self.counts = counts
             self.pinned = pinned
             self.width = width
+            self.sources = sources
         }
     }
 
@@ -183,8 +187,10 @@ public struct FlowGraphLayout: Sendable, Equatable {
         let byID = Dictionary(agents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let visible = Set(byID.keys)
 
-        // Fontes: o WhatsApp sempre (é de onde se arrasta); outra só se alguma trajetória sair dela.
+        // Fontes: o WhatsApp sempre (é de onde se arrasta); outra se estiver conectada ou se alguma
+        // trajetória sair dela.
         var sources: [SourceID] = [.whatsapp]
+        for source in input.sources where source != .system && !sources.contains(source) { sources.append(source) }
         for trajectory in input.trajectories {
             if case .source(let source) = trajectory.from, source != .system, !sources.contains(source) { sources.append(source) }
         }

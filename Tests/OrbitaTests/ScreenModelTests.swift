@@ -856,8 +856,6 @@ struct Phase2PresentationTests {
         #expect(config.scroll == "regras")
         #expect(LaunchOptions(arguments: ["--screen=tarefas"]).route == .tarefas)
         #expect(LaunchOptions(arguments: ["--screen=tarefas"]).detail == nil)
-        #expect(Route.tarefas.isAvailable)
-        #expect(!Route.fontes.isAvailable)
     }
 
     @Test("Etiquetas, iniciais e regra por extenso")

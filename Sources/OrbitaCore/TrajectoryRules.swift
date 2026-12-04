@@ -58,6 +58,17 @@ public struct TrajectoryRules: Sendable {
         produces(emitter).intersection(receives(id))
     }
 
+    /// A trajetória que ligar `emitter` a `id` cria: leva o que `carries(from:to:)` diz. Saindo da
+    /// fonte Claude Code, já nasce com "Só quando passar de 90%": a fonte publica a cada leitura, e
+    /// sem uma condição de limiar a ligação é recusada. É o que o Fluxo e o ⌘K gravam. `nil` sem
+    /// tipo em comum.
+    public func newTrajectory(from emitter: EmitterID, to id: AgentID) -> Trajectory? {
+        let kinds = carries(from: emitter, to: id)
+        guard !kinds.isEmpty else { return nil }
+        let condition = emitter == .source(.claudeCode) ? Rule(kind: .condition, text: ConditionPreset.above90.rawValue) : nil
+        return Trajectory(from: emitter, to: id, carries: kinds, condition: condition)
+    }
+
     // MARK: Conferência
 
     /// Motivo para recusar a lista de trajetórias, ou `nil` se ela vale.

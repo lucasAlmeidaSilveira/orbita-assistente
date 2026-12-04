@@ -64,6 +64,8 @@ final class FlowModel {
     }
 
     @ObservationIgnored let system: SystemModel
+    /// Os limites do Claude Code: com a fonte conectada, o nó dela aparece no Fluxo.
+    @ObservationIgnored let plan: PlanUsageModel?
     /// As preferências desta sessão (as de verdade, ou as descartáveis da demonstração).
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let activityInterval: Duration
@@ -79,8 +81,9 @@ final class FlowModel {
     static let undoWindow: Duration = .seconds(30)
     static let positionsKey = "fluxo.posicoes"
 
-    init(system: SystemModel, defaults: UserDefaults = .standard, activityInterval: Duration = .seconds(2)) {
+    init(system: SystemModel, plan: PlanUsageModel? = nil, defaults: UserDefaults = .standard, activityInterval: Duration = .seconds(2)) {
         self.system = system
+        self.plan = plan
         self.defaults = defaults
         self.activityInterval = activityInterval
         self.pinned = Self.loadPositions(from: defaults)
@@ -104,10 +107,17 @@ final class FlowModel {
         rules.name(of: emitter)
     }
 
+    /// Fontes conectadas além do WhatsApp (que aparece sempre): o Claude Code, com a fonte ligada.
+    var connectedSources: [SourceID] {
+        plan?.state.isConnected == true ? [.claudeCode] : []
+    }
+
     /// O que entra no layout. A tela passa a largura visível já dividida pelo zoom.
     func layoutInput(width: CGFloat) -> FlowGraphLayout.Input {
         let agents = showsEclipse ? system.agents : system.agents.filter(\.isEnabled)
-        return FlowGraphLayout.Input(agents: agents, trajectories: trajectories, counts: counts, pinned: pinned, width: width)
+        return FlowGraphLayout.Input(
+            agents: agents, trajectories: trajectories, counts: counts, pinned: pinned, width: width, sources: connectedSources
+        )
     }
 
     /// Contagem do dia por linha (decisão 4). A ligação até uma saída conta só os tipos dela: o
@@ -286,9 +296,7 @@ final class FlowModel {
         let current = trajectories
         let rules = self.rules
         return Set(system.agents.compactMap { agent in
-            let carries = rules.carries(from: origin, to: agent.id)
-            guard !carries.isEmpty else { return nil }
-            let candidate = Trajectory(from: origin, to: agent.id, carries: carries)
+            guard let candidate = rules.newTrajectory(from: origin, to: agent.id) else { return nil }
             return rules.refusal(for: current + [candidate], current: current) == nil ? agent.id : nil
         })
     }
@@ -321,18 +329,17 @@ final class FlowModel {
         if let reason = await link(origin, to: target) { showRefusal(reason, at: point) }
     }
 
-    /// Liga a origem ao destino, levando tudo o que um produz e o outro recebe. Devolve o motivo
-    /// quando não dá, ou `nil` se ligou. É o que o arraste e o comando "Ligar" do painel usam.
+    /// Liga a origem ao destino, levando tudo o que um produz e o outro recebe (e, saindo do Claude
+    /// Code, com a condição de 90%). Devolve o motivo quando não dá, ou `nil` se ligou. É o que o
+    /// arraste e o comando "Ligar" do painel usam.
     func link(_ origin: EmitterID, to target: AgentID) async -> String? {
         let current = trajectories
-        let carries = rules.carries(from: origin, to: target)
-        guard !carries.isEmpty else {
+        guard let candidate = rules.newTrajectory(from: origin, to: target) else {
             // Sem tipo em comum: a recusa de uma ligação sozinha diz o que cada lado produz e recebe.
             let produced = rules.produces(origin)
             let probe = Trajectory(from: origin, to: target, carries: produced.isEmpty ? [.tick] : produced)
             return rules.refusal(for: probe) ?? "Esses dois não se ligam."
         }
-        let candidate = Trajectory(from: origin, to: target, carries: carries)
         if let reason = rules.refusal(for: current + [candidate], current: current) { return reason }
         return await send(current + [candidate])
     }

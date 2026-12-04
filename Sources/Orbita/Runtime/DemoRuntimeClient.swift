@@ -1247,6 +1247,27 @@ struct DemoSystem: Sendable {
         return sample
     }()
 
+    /// `--demo=limites`: a amostra com um agente dos limites do Claude Code (disparado por métrica),
+    /// ligado à fonte com "Só quando passar de 90%". É o que a estrela do Órbitas e a ligação do
+    /// Fluxo precisam para aparecer.
+    func withClaudeCodeWatch() -> DemoSystem {
+        var sample = self
+        let created = (sample.agents.map(\.createdAt).max() ?? Date()).addingTimeInterval(3600)
+        let cassini = AgentManifest(
+            id: AgentID("cassini"), planet: "Cassini", planetMeaning: "A sonda que passou 13 anos em volta de Saturno.",
+            role: "Vigia do plano", summary: "Avisa quando o plano do Claude Code passa de 90%.",
+            orbit: .maquina, trigger: .event(.metric), model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"),
+            autonomy: .act, permissions: [.notify], outputs: [.alert],
+            isEnabled: true, createdAt: created, updatedAt: created
+        )
+        sample.agents.append(cassini)
+        sample.trajectories.append(Trajectory(
+            from: .source(.claudeCode), to: cassini.id, carries: [.metric],
+            condition: Rule(kind: .condition, text: ConditionPreset.above90.rawValue)
+        ))
+        return sample
+    }
+
     static let flow: DemoSystem = {
         var sample = DemoSystem.design
         let day = Calendar.current.startOfDay(for: Date())

@@ -33,13 +33,13 @@ struct OrbitaApp: App {
         let system = SystemModel(client: client, registerHelper: register, repairHelper: repair)
         system.mode = options.mode
         _model = State(initialValue: system)
-        // A demonstração não mexe nas posições que você arrumou no Fluxo de verdade.
-        let flow = FlowModel(system: system, defaults: isDemo ? Self.demoDefaults() : .standard)
-        _flow = State(initialValue: flow)
-        _providers = State(initialValue: ProvidersModel(client: client))
         let plan = PlanUsageModel(system: system)
         plan.start()
         _plan = State(initialValue: plan)
+        // A demonstração não mexe nas posições que você arrumou no Fluxo de verdade.
+        let flow = FlowModel(system: system, plan: plan, defaults: isDemo ? Self.demoDefaults() : .standard)
+        _flow = State(initialValue: flow)
+        _providers = State(initialValue: ProvidersModel(client: client))
         let menuBar = MenuBarModel(system: system, plan: plan)
         _menuBar = State(initialValue: menuBar)
 
@@ -75,7 +75,7 @@ struct OrbitaApp: App {
     var body: some Scene {
         Window("Órbita", id: AppRouter.windowID) {
             AppShell(
-                model: model, flow: flow, providers: providers, router: router,
+                model: model, flow: flow, providers: providers, plan: plan, router: router,
                 route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette
             )
             .environment(\.orbitaMotionDisabled, options.still)

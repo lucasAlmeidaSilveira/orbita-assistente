@@ -27,11 +27,6 @@ enum Route: String, CaseIterable, Identifiable {
         case .modelos: "cpu"
         }
     }
-
-    /// Telas que já existem nesta fase. As outras aparecem na navegação, desabilitadas.
-    var isAvailable: Bool {
-        self != .fontes
-    }
 }
 
 /// Telas que abrem por cima do Sistema, sem item próprio na navegação.
@@ -48,6 +43,8 @@ struct AppShell: View {
     let model: SystemModel
     let flow: FlowModel
     let providers: ProvidersModel
+    /// Os limites do Claude Code: os mesmos da barra de menus.
+    let plan: PlanUsageModel
     /// Pedidos de navegação que vêm de fora da janela (barra de menus, notificação).
     let router: AppRouter?
     @State private var route: Route
@@ -56,21 +53,30 @@ struct AppShell: View {
     @State private var log: DecisionLogModel
     @State private var config: AgentConfigModel?
     @State private var launch: LaunchModel?
+    @State private var sources: SourcesModel
     /// O ⌘K: a mesma lista do painel ⌥Espaço, por cima da janela.
     @State private var palette: CommandPaletteModel
     @State private var isPaletteOpen = false
     private let lumeScript: [String]
     private let showsPalette: Bool
 
+    /// Sem `plan`, usa o do Fluxo ou cria um (as prévias e os testes).
     init(
-        model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, router: AppRouter? = nil,
+        model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
         route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false
     ) {
         self.lumeScript = lumeScript
         self.showsPalette = showsPalette
         self.router = router
         self.model = model
-        let flow = flow ?? FlowModel(system: model)
+        let plan = plan ?? flow?.plan ?? {
+            let own = PlanUsageModel(system: model)
+            own.start()
+            return own
+        }()
+        self.plan = plan
+        self._sources = State(initialValue: SourcesModel(system: model, plan: plan))
+        let flow = flow ?? FlowModel(system: model, plan: plan)
         self.flow = flow
         self._palette = State(initialValue: CommandPaletteModel(system: model, flow: flow))
         self.providers = providers
@@ -197,6 +203,15 @@ struct AppShell: View {
             DecisionLogScreen(model: log, agents: model.agents)
         case (nil, .modelos):
             ModelsScreen(model: providers, system: model)
+        case (nil, .fontes):
+            SourcesScreen(
+                model: sources,
+                onOpenFlow: {
+                    model.mode = .fluxo
+                    route = .sistema
+                },
+                onOpenConnection: openConfig
+            )
         case (nil, .tarefas):
             TasksScreen(model: tasks, agentName: planet) { task in
                 openLog(agent: task.origin.agents.first, correlation: task.correlationID)
@@ -428,9 +443,7 @@ private struct NavItem: View {
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
         }
         .buttonStyle(.plain)
-        .disabled(!item.isAvailable)
-        .opacity(item.isAvailable ? 1 : Tokens.Opacity.disabled)
-        .help(item.isAvailable ? item.title : "\(item.title) chega numa próxima fase")
+        .help(item.title)
         .accessibilityLabel(badge > 0 ? "\(item.title), \(badge) pendentes" : count > 0 ? "\(item.title), \(count) abertas" : item.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

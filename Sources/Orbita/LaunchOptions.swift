@@ -10,6 +10,7 @@ import OrbitaCore
 ///     Orbita --demo=previa               o mesmo, sem prévia calculada: a configuração do agente abre
 ///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
 ///     Orbita --demo=organiza             o mesmo, com duas decisões do Kepler sem correção no topo do log
+///     Orbita --demo=limites              o mesmo, com o Cassini (vigia do plano) ligado à fonte Claude Code
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
@@ -54,6 +55,8 @@ struct LaunchOptions: Sendable {
     var stalePreview = false
     /// `--demo=organiza`: decisões do Kepler ainda sem correção no log.
     var organizing = false
+    /// `--demo=limites`: um agente ligado à fonte Claude Code.
+    var claudeCodeWatch = false
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
     var plan: DemoSystem.PlanSample?
     var still = false
@@ -111,6 +114,9 @@ struct LaunchOptions: Sendable {
             case ("--demo", "organiza"?):
                 demo = true
                 organizing = true
+            case ("--demo", "limites"?):
+                demo = true
+                claudeCodeWatch = true
             case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
             case ("--still", nil): still = true
             case ("--measure", let seconds?): measure = Double(seconds)
@@ -155,6 +161,7 @@ extension LaunchOptions {
             : crowded ? .crowded : organizing ? .organizing : .design
         if !exhausted, mode != .fluxo { sample.previewCached = !stalePreview }
         if let plan { sample.plan = DemoSystem.plan(plan) }
+        if claudeCodeWatch { sample = sample.withClaudeCodeWatch() }
         return sample
     }
 }

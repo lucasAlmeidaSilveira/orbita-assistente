@@ -155,6 +155,8 @@ public enum Tokens {
         public static let iconArrow = Font.system(size: 11, weight: .semibold)
         public static let iconClose = Font.system(size: 10, weight: .bold)
         public static let iconBar = Font.system(size: 14)
+        /// O cadeado da frase de privacidade de uma fonte.
+        public static let iconLock = Font.system(size: 10, weight: .medium)
         public static let body = Font.system(size: 13)
         public static let bodyMedium = Font.system(size: 13, weight: .medium)
         public static let bodySemibold = Font.system(size: 13, weight: .semibold)
@@ -284,6 +286,12 @@ public enum Tokens {
         public static let planRefresh: CGFloat = 24
         public static let planDot: CGFloat = 6
         public static let planHeader: CGFloat = 20
+        /// A estrela de uma fonte no título do cartão de Fontes (no quadro de `sourceStar`): o anel
+        /// fraco e o disco.
+        public static let sourceGlyphRing: CGFloat = 14
+        public static let sourceGlyphDisc: CGFloat = 6
+        /// Cada preferência de uma fonte em Fontes ("Atualizar a cada", "O anel da barra segue").
+        public static let sourcePreference: CGFloat = 52
         /// O painel ⌥Espaço abre com o topo a esta fração da altura útil da tela, contada de cima.
         public static let commandPanelDrop: CGFloat = 0.22
         /// A menor área em que o Órbitas ainda cabe (janela mínima, com o inspetor aberto): só nas prévias.
@@ -469,6 +477,10 @@ public enum Tokens {
         public static let menuBarRingTrack: Double = 0.3
         /// O segmento aceso só em parte começa nesta opacidade e chega a 1 quando cheio.
         public static let planSegmentFloor: Double = 0.3
+        /// A estrela de uma fonte em Fontes: o anel conectado e, desconectada, o anel e o disco.
+        public static let sourceGlyphRing: Double = 0.3
+        public static let sourceGlyphRingOff: Double = 0.2
+        public static let sourceGlyphDiscOff: Double = 0.55
         /// Véu sobre a janela com o ⌘K aberto.
         public static let scrim: Double = 0.5
         /// Fundo de item selecionado: a cor de destaque a 12%.

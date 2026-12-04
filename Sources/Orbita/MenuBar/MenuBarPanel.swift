@@ -49,7 +49,7 @@ struct MenuBarPanel: View {
         .foregroundStyle(Tokens.Colors.textPrimary)
         .preferredColorScheme(.dark)
         // A janela do painel fica criada e só some: é a visibilidade dela que diz aberto e fechado.
-        .background(PanelVisibility { isOpen in
+        .background(WindowVisibility { isOpen in
             isOpen ? model.plan.panelDidOpen() : model.plan.panelDidClose()
         })
     }
@@ -244,62 +244,6 @@ enum MenuBarItem {
     /// Abre ou fecha o painel, como um clique no item.
     static func toggle() {
         button?.performClick(nil)
-    }
-}
-
-/// Diz quando a janela do painel aparece e some. O `MenuBarExtra` cria a janela uma vez e só a
-/// esconde; o `onAppear` do SwiftUI não acompanha cada abertura.
-struct PanelVisibility: NSViewRepresentable {
-    let onChange: @MainActor (Bool) -> Void
-
-    func makeNSView(context: Context) -> Probe {
-        Probe(onChange: onChange)
-    }
-
-    func updateNSView(_ probe: Probe, context: Context) {
-        probe.onChange = onChange
-    }
-
-    final class Probe: NSView {
-        var onChange: @MainActor (Bool) -> Void
-        private var isOpen = false
-        private var observers: [NSObjectProtocol] = []
-
-        init(onChange: @escaping @MainActor (Bool) -> Void) {
-            self.onChange = onChange
-            super.init(frame: .zero)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            observers.forEach(NotificationCenter.default.removeObserver)
-            observers = []
-            guard let window else {
-                report(false)
-                return
-            }
-            let names: [Notification.Name] = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification]
-            observers = names.map { name in
-                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.update() }
-                }
-            }
-            update()
-        }
-
-        private func update() {
-            guard let window else { return report(false) }
-            report(window.isVisible && window.occlusionState.contains(.visible))
-        }
-
-        private func report(_ open: Bool) {
-            guard open != isOpen else { return }
-            isOpen = open
-            onChange(open)
-        }
     }
 }
 

@@ -312,10 +312,18 @@ struct OrbitLayoutTests {
         #expect(fromCenter(control) > fromCenter(middle))
     }
 
-    @Test("As fontes ficam nos cantos esquerdos")
+    @Test("As fontes ficam nos cantos esquerdos: o Claude Code embaixo, longe do WhatsApp")
     func sources() {
         #expect(layout.sourceAnchor(.whatsapp) == CGPoint(x: 69, y: 101))
+        #expect(layout.sourceAnchor(.claudeCode) == CGPoint(x: 71, y: 759))
         #expect(layout.sourceAnchor(.system) == CGPoint(x: 71, y: 759))
+        // Em qualquer tamanho de janela, as duas estrelas (com o rótulo) não se encostam.
+        for size in [OrbitLayout.designSize, CGSize(width: 900, height: 560), CGSize(width: 1800, height: 1200)] {
+            let sized = OrbitLayout(size: size)
+            let whatsapp = sized.sourceAnchor(.whatsapp)
+            let claude = sized.sourceAnchor(.claudeCode)
+            #expect(claude.y - whatsapp.y > Tokens.Size.sourceStar * 4, "\(size)")
+        }
     }
 }
 
@@ -636,7 +644,10 @@ struct ReduceMotionSourceTests {
         #expect(files.count > 40)
         // Os arquivos dos limites do Claude Code (fase 7) entram na varredura.
         let names = Set(files.map(\.name))
-        for name in ["PlanUsage.swift", "PlanUsagePresentation.swift", "MenuBarGlyph.swift", "PlanUsageModel.swift", "MenuBarPanel.swift"] {
+        for name in [
+            "PlanUsage.swift", "PlanUsagePresentation.swift", "MenuBarGlyph.swift", "PlanUsageModel.swift", "MenuBarPanel.swift",
+            "Sources.swift", "SourcesPresentation.swift", "SourcesModel.swift", "SourcesScreen.swift", "WindowVisibility.swift",
+        ] {
             #expect(names.contains(name), "\(name) ficou fora da varredura")
         }
         for file in files {

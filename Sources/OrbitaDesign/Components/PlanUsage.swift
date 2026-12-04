@@ -85,9 +85,13 @@ struct PlanPercent: View {
 /// Uma linha de limite: nome e severidade, detalhe, porcentagem, barra, tempo até reiniciar e a hora.
 public struct PlanLimitRow: View {
     private let row: PlanLimitPresentation
+    private let isPadded: Bool
 
-    public init(_ row: PlanLimitPresentation) {
+    /// - Parameter isPadded: a margem de cima e de baixo que separa as linhas do painel. Nas
+    ///   colunas de Fontes quem dá o respiro é a faixa.
+    public init(_ row: PlanLimitPresentation, isPadded: Bool = true) {
         self.row = row
+        self.isPadded = isPadded
     }
 
     public var body: some View {
@@ -119,7 +123,7 @@ public struct PlanLimitRow: View {
             .font(Tokens.Fonts.mono11)
             .lineLimit(1)
         }
-        .padding(.vertical, Tokens.Space.s10)
+        .padding(.vertical, isPadded ? Tokens.Space.s10 : 0)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(row.spoken)
     }
@@ -128,6 +132,7 @@ public struct PlanLimitRow: View {
 /// A linha enquanto a primeira leitura não chega: a mesma altura da de verdade, sem brilho correndo.
 struct PlanLimitPlaceholder: View {
     let kind: PlanLimit.Kind
+    var isPadded = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -148,7 +153,7 @@ struct PlanLimitPlaceholder: View {
                 .font(Tokens.Fonts.mono11)
                 .foregroundStyle(Tokens.Colors.textMuted)
         }
-        .padding(.vertical, Tokens.Space.s10)
+        .padding(.vertical, isPadded ? Tokens.Space.s10 : 0)
         .accessibilityHidden(true)
     }
 }
@@ -193,7 +198,7 @@ public struct PlanUsageReadout: View {
             case .reading(let usage, let error):
                 header(plan: PlanUsagePresentation.planTag(usage.plan))
                 if usage.limits.isEmpty {
-                    note("Nenhum limite para mostrar", "Esta conta não informou limites de uso agora.")
+                    PlanUsageNote(title: PlanUsagePresentation.noLimitsTitle, message: PlanUsagePresentation.noLimitsMessage)
                         .padding(.bottom, Tokens.Space.s10)
                 }
                 ForEach(Array(usage.limits.enumerated()), id: \.element.id) { index, limit in
@@ -227,7 +232,7 @@ public struct PlanUsageReadout: View {
             case .failure(let error):
                 header(plan: nil)
                 VStack(alignment: .leading, spacing: 0) {
-                    note(error.title, error.message, symbol: "✕")
+                    PlanUsageNote(title: error.title, message: error.message, symbol: "✕")
                     Button("Tentar de novo", action: refresh)
                         .buttonStyle(OrbitaButtonStyle(.secondary, height: Tokens.Size.fieldSmall, isCompact: true))
                         .disabled(isBusy)
@@ -243,36 +248,12 @@ public struct PlanUsageReadout: View {
         HStack(spacing: Tokens.Space.s8) {
             HUDLabel("Claude Code")
                 .accessibilityAddTraits(.isHeader)
-            if let plan {
-                Text(plan)
-                    .font(Tokens.Fonts.hudLabel)
-                    .tracking(Tokens.Tracking.tag)
-                    .foregroundStyle(Tokens.Colors.codeTagText)
-                    .padding(.horizontal, Tokens.Space.s6)
-                    .frame(height: Tokens.Size.codeTag)
-                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.tag).strokeBorder(Tokens.Colors.codeTagBorder, lineWidth: Tokens.Stroke.hairline))
-                    .accessibilityLabel("Plano \(plan.capitalized)")
-            }
+            if let plan { PlanTag(plan) }
             Spacer(minLength: 0)
             RefreshButton(isBusy: isBusy, action: refresh)
         }
         .frame(height: Tokens.Size.planHeader)
         .padding(.bottom, Tokens.Space.s6)
-    }
-
-    /// Título e texto de um aviso: "✕ Sessão do Claude Code expirada" e o que fazer.
-    private func note(_ title: String, _ message: String, symbol: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s6) {
-                if let symbol { Text(symbol).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.danger) }
-                Text(title).font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.textPrimary)
-            }
-            Text(message)
-                .font(Tokens.Fonts.caption)
-                .foregroundStyle(Tokens.Colors.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func footer<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -287,6 +268,47 @@ public struct PlanUsageReadout: View {
             .fill(Tokens.Colors.borderSubtle)
             .frame(height: Tokens.Stroke.hairline)
             .accessibilityHidden(true)
+    }
+}
+
+/// O plano da conta numa etiqueta: "MAX".
+struct PlanTag: View {
+    let plan: String
+
+    init(_ plan: String) {
+        self.plan = plan
+    }
+
+    var body: some View {
+        Text(plan)
+            .font(Tokens.Fonts.hudLabel)
+            .tracking(Tokens.Tracking.tag)
+            .foregroundStyle(Tokens.Colors.codeTagText)
+            .padding(.horizontal, Tokens.Space.s6)
+            .frame(height: Tokens.Size.codeTag)
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.tag).strokeBorder(Tokens.Colors.codeTagBorder, lineWidth: Tokens.Stroke.hairline))
+            .accessibilityLabel("Plano \(plan.capitalized)")
+    }
+}
+
+/// Título e texto de um aviso: "✕ Sessão do Claude Code expirada" e o que fazer.
+struct PlanUsageNote: View {
+    let title: String
+    let message: String
+    var symbol: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s6) {
+                if let symbol { Text(symbol).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.danger) }
+                Text(title).font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.textPrimary)
+            }
+            Text(message)
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

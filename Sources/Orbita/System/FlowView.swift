@@ -517,8 +517,12 @@ struct TrajectoryInspector: View {
         return false
     }
 
+    /// A fonte Claude Code publica a cada leitura: a ligação dela só aceita as frases de limiar.
+    private var onlyPresets: Bool { trajectory.from == .source(.claudeCode) }
+
     private var presets: [String] {
-        PayloadKind.allCases.filter(trajectory.carries.contains).flatMap(\.conditionPresets)
+        if onlyPresets { return ConditionPreset.presets(for: .metric).map(\.rawValue) }
+        return PayloadKind.allCases.filter(trajectory.carries.contains).flatMap(\.conditionPresets)
     }
 
     var body: some View {
@@ -537,7 +541,7 @@ struct TrajectoryInspector: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             PayloadSection(kinds: trajectory.carries)
-            ConditionPicker(presets: presets, condition: trajectory.condition?.text) { text in
+            ConditionPicker(presets: presets, condition: trajectory.condition?.text, onlyPresets: onlyPresets) { text in
                 Task { await model.setCondition(trajectory.id, text) }
             }
             .id(trajectory.id)

@@ -25,9 +25,30 @@ struct CommandCatalogTests {
     func emptyQuery() {
         let list = CommandCatalog.results(for: "  ", in: CommandCatalog.commands(designInput()))
         #expect(list.count == CommandCatalog.limit)
-        #expect(list.prefix(7).map(\.title) == ["Sistema", "Fluxo", "Tarefas", "Aguardando você", "Modelos", "Log de decisões", "Lançar agente"])
-        #expect(list[7].title == "Aprovar: Mover 2 tarefas para “Loja”")
+        #expect(list.map(\.title) == ["Sistema", "Fluxo", "Tarefas", "Aguardando você", "Fontes", "Modelos", "Log de decisões", "Lançar agente"])
         #expect(!list.contains { $0.kind == .lume })
+        // O pedido não cabe mais na lista vazia, mas a busca acha.
+        #expect(titles("aprovar").first == "Aprovar: Mover 2 tarefas para “Loja”")
+    }
+
+    @Test("Com o Claude Code conectado, o ⌘K oferece a ligação já com Só quando passar de 90%; desconectado e sem ligação, não")
+    func claudeCodeConnection() throws {
+        let watched = DemoSystem.design.withClaudeCodeWatch()
+        let free = watched.trajectories.filter { $0.from != .source(.claudeCode) }
+        let connected = CommandCatalog.commands(CommandCatalog.Input(agents: watched.agents, trajectories: free, sources: [.claudeCode]))
+        let line = try #require(connected.first { $0.id == "ligar:claude-code>cassini" })
+        #expect(line.title == "Claude Code → Cassini")
+        #expect(line.detail == "leva métrica · Só quando passar de 90%")
+        #expect(line.action == .connect(from: .source(.claudeCode), to: AgentID("cassini")))
+        #expect(connected.filter { $0.id.hasPrefix("ligar:claude-code>") }.count == 1, "só o Cassini recebe métrica")
+        #expect(titles("ligar claude", CommandCatalog.Input(agents: watched.agents, trajectories: free, sources: [.claudeCode])).first == "Claude Code → Cassini")
+
+        let disconnected = CommandCatalog.commands(CommandCatalog.Input(agents: watched.agents, trajectories: free))
+        #expect(!disconnected.contains { $0.id.hasPrefix("ligar:claude-code>") })
+        // Já ligado, não repete.
+        let linked = CommandCatalog.commands(CommandCatalog.Input(agents: watched.agents, trajectories: watched.trajectories, sources: [.claudeCode]))
+        #expect(!linked.contains { $0.id == "ligar:claude-code>cassini" })
+        #expect(connected.contains { $0.id == "ir:fontes" && $0.action == .go(.fontes) })
     }
 
     @Test("A busca não liga para acento nem para maiúsculas")
@@ -214,12 +235,13 @@ struct CommandPaletteModelTests {
         let before = client.requests
         await model.run(try command(model, "ir:tarefas"))
         await model.run(try command(model, "ir:aguardando"))
+        await model.run(try command(model, "ir:fontes"))
         await model.run(try command(model, "ir:modelos"))
         await model.run(try command(model, "ir:log"))
         await model.run(try command(model, "agente:kepler:log"))
         await model.run(try command(model, "agente:proxima:configurar"))
-        #expect(trace.destinations == [.route(.tarefas), .route(.aguardando), .route(.modelos), .log(nil), .log(kepler), .config(proxima)])
-        #expect(trace.closes == 6)
+        #expect(trace.destinations == [.route(.tarefas), .route(.aguardando), .route(.fontes), .route(.modelos), .log(nil), .log(kepler), .config(proxima)])
+        #expect(trace.closes == 7)
         #expect(client.requests == before)
 
         #expect(model.system.mode == .orbitas)
@@ -342,6 +364,32 @@ struct CommandPaletteModelTests {
         #expect(refusedTrace.closes == 0)
         #expect(refusedTrace.destinations.isEmpty)
         refused.system.stop()
+    }
+
+    @Test("Ligar o Claude Code pelo ⌘K grava a trajetória com Só quando passar de 90% e abre o Fluxo nela")
+    func connectClaudeCode() async throws {
+        var sample = DemoSystem.design.withClaudeCodeWatch()
+        sample.trajectories.removeAll { $0.from == .source(.claudeCode) }
+        let client = StagedClient(DemoRuntimeClient(sample: sample))
+        let system = SystemModel(client: client, retryDelay: .milliseconds(20))
+        let plan = PlanUsageModel(system: system)
+        plan.start()
+        system.start()
+        await eventually { system.connection == .connected && plan.state.isConnected }
+        let flow = FlowModel(system: system, plan: plan, defaults: UserDefaults(suiteName: "orbita-tests-\(UUID().uuidString)")!)
+        let trace = Trace()
+        let model = CommandPaletteModel(system: system, flow: flow) { trace.destinations.append($0) }
+        await model.opened()
+
+        await model.run(try command(model, "ligar:claude-code>cassini"))
+        let added = try #require(client.sentTrajectories.last?.last)
+        #expect(added.from == .source(.claudeCode) && added.to == AgentID("cassini") && added.carries == [.metric])
+        #expect(added.condition?.text == ConditionPreset.above90.rawValue)
+        #expect(TrajectoryRules.threshold(of: added) == .above90)
+        #expect(model.problem == nil)
+        #expect(system.mode == .fluxo)
+        #expect(trace.destinations == [.route(.sistema)])
+        system.stop()
     }
 
     @Test("Texto que não é comando: Enter pede ao Lume, abrindo o Lançar com o texto")

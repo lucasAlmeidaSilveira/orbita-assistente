@@ -30,6 +30,40 @@ private func link(_ flow: FlowModel, _ from: AgentID, _ to: AgentID) throws -> T
 @MainActor
 @Suite("Fluxo · modelo da tela")
 struct FlowModelTests {
+    @Test("O nó do Claude Code aparece com a fonte conectada; ligar já grava Só quando passar de 90%")
+    func claudeCodeNode() async throws {
+        var sample = DemoSystem.flow.withClaudeCodeWatch()
+        sample.trajectories.removeAll { $0.from == .source(.claudeCode) }
+        let client = StagedClient(DemoRuntimeClient(sample: sample))
+        let system = SystemModel(client: client, retryDelay: .milliseconds(20))
+        let plan = PlanUsageModel(system: system)
+        plan.start()
+        system.start()
+        await eventually { system.connection == .connected && plan.state.isConnected && !system.snapshot.trajectories.isEmpty }
+        let flow = FlowModel(system: system, plan: plan, defaults: UserDefaults(suiteName: "orbita-tests-\(UUID().uuidString)")!)
+
+        #expect(flow.connectedSources == [.claudeCode])
+        let layout = FlowGraphLayout(flow.layoutInput(width: FlowGraphLayout.designWidth))
+        let node = try #require(layout.node(.source(.claudeCode)))
+        let whatsapp = try #require(layout.node(.source(.whatsapp)))
+        #expect(!node.frame.intersects(whatsapp.frame))
+        #expect(flow.compatibleTargets(for: .source(.claudeCode)) == [AgentID("cassini")])
+
+        await flow.connect(.source(.claudeCode), to: AgentID("cassini"))
+        let added = try #require(client.sentTrajectories.last?.last)
+        #expect(added.from == .source(.claudeCode) && added.carries == [.metric])
+        #expect(added.condition?.text == ConditionPreset.above90.rawValue)
+        #expect(flow.refusal == nil)
+
+        // Desconectada e sem ligação, o nó some.
+        await plan.disconnect()
+        await flow.remove(added.id)
+        await eventually { !flow.trajectories.contains { $0.from == .source(.claudeCode) } }
+        #expect(flow.connectedSources.isEmpty)
+        #expect(FlowGraphLayout(flow.layoutInput(width: FlowGraphLayout.designWidth)).node(.source(.claudeCode)) == nil)
+        system.stop()
+    }
+
     @Test("Ligar manda a lista inteira com a trajetória nova; a tela muda depois do ok")
     func connectSendsList() async throws {
         let (flow, client) = await makeFlow()

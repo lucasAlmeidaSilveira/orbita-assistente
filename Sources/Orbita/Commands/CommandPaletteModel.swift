@@ -46,7 +46,7 @@ final class CommandPaletteModel {
     var commands: [Command] {
         CommandCatalog.commands(CommandCatalog.Input(
             agents: system.agents, statuses: system.snapshot.agentStatus, trajectories: system.snapshot.trajectories,
-            approvals: system.snapshot.pendingApprovals, tasks: tasks
+            approvals: system.snapshot.pendingApprovals, tasks: tasks, sources: flow.connectedSources
         ))
     }
 

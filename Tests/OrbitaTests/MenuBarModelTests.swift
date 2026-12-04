@@ -180,9 +180,10 @@ struct AppRouterTests {
         #expect(router.take() == nil)
     }
 
-    @Test("“Aguardando você” é uma tela da navegação; Fontes segue desligada")
+    @Test("A navegação tem as cinco telas, Fontes inclusive (fase 7)")
     func routes() {
-        #expect(Route.aguardando.isAvailable)
-        #expect(Route.allCases.filter { !$0.isAvailable } == [.fontes])
+        #expect(Route.allCases == [.sistema, .tarefas, .aguardando, .fontes, .modelos])
+        #expect(Route.fontes.title == "Fontes")
+        #expect(LaunchOptions(arguments: ["--screen=fontes"]).route == .fontes)
     }
 }

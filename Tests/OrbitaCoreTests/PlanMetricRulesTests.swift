@@ -104,4 +104,20 @@ struct PlanMetricRulesTests {
         #expect(TrajectoryRules.threshold(of: link("Só tarefas com prazo")) == nil)
         #expect(TrajectoryRules.threshold(of: link(nil)) == nil)
     }
+
+    @Test("A ligação nova que sai do Claude Code já nasce com a condição de 90% e passa; a do WhatsApp nasce sem")
+    func newTrajectory() throws {
+        let made = try #require(rules.newTrajectory(from: .source(.claudeCode), to: AgentID("vigia")))
+        #expect(made.carries == [.metric])
+        #expect(made.condition?.text == ConditionPreset.above90.rawValue)
+        #expect(made.condition?.isEnabled == true)
+        #expect(TrajectoryRules.threshold(of: made) == .above90)
+        #expect(rules.refusal(for: [made], current: []) == nil)
+        // Sem tipo em comum, nada a criar.
+        #expect(rules.newTrajectory(from: .source(.claudeCode), to: AgentID("kepler")) == nil)
+
+        let listener = Fixtures.manifest(id: "proxima", planet: "Proxima", trigger: .event(.message), sources: [SourceRef(source: .whatsapp)], filters: [])
+        let whatsapp = try #require(TrajectoryRules(agents: [listener]).newTrajectory(from: .source(.whatsapp), to: AgentID("proxima")))
+        #expect(whatsapp.condition == nil)
+    }
 }

@@ -613,9 +613,11 @@ private struct PayloadChip: View {
 }
 
 /// "CONDIÇÃO": sem condição, frases prontas do tipo ou uma escrita à mão (até 200 caracteres).
+/// Com `onlyPresets`, só as frases prontas: a ligação da fonte Claude Code exige uma delas.
 public struct ConditionPicker: View {
     private let presets: [String]
     private let condition: String?
+    private let onlyPresets: Bool
     private let onChange: (String?) -> Void
 
     @State private var isWriting = false
@@ -624,9 +626,10 @@ public struct ConditionPicker: View {
 
     public static let limit = 200
 
-    public init(presets: [String], condition: String?, onChange: @escaping (String?) -> Void) {
+    public init(presets: [String], condition: String?, onlyPresets: Bool = false, onChange: @escaping (String?) -> Void) {
         self.presets = presets
         self.condition = condition
+        self.onlyPresets = onlyPresets
         self.onChange = onChange
     }
 
@@ -640,16 +643,20 @@ public struct ConditionPicker: View {
     private var menu: some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control)
         return Menu {
-            Button("Sem condição") { onChange(nil) }
-            if !presets.isEmpty { Divider() }
+            if !onlyPresets {
+                Button("Sem condição") { onChange(nil) }
+                if !presets.isEmpty { Divider() }
+            }
             ForEach(presets, id: \.self) { preset in
                 Button(preset) { onChange(preset) }
             }
-            Divider()
-            Button("Escrever condição…") {
-                draft = condition ?? ""
-                isWriting = true
-                isFocused = true
+            if !onlyPresets {
+                Divider()
+                Button("Escrever condição…") {
+                    draft = condition ?? ""
+                    isWriting = true
+                    isFocused = true
+                }
             }
         } label: {
             HStack {

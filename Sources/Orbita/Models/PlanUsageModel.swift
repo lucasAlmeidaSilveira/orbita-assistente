@@ -4,8 +4,9 @@ import OrbitaCore
 
 /// Os limites do Claude Code no app (fase 7): o estado que o Helper lê, a hora que os textos e o
 /// ícone usam e os pedidos da barra e de Fontes. Leve por construção: nenhum relógio roda com o
-/// painel fechado. A hora só anda numa leitura nova, ao abrir o painel, a cada 30 s com ele
-/// aberto e uma vez na hora em que um limite zera (para o anel esvaziar sem esperar a leitura).
+/// painel e Fontes fechados. A hora só anda numa leitura nova, ao abrir um dos dois, a cada 30 s
+/// com um deles aberto e uma vez na hora em que um limite zera (para o anel esvaziar sem esperar
+/// a leitura).
 @Observable
 @MainActor
 final class PlanUsageModel {
@@ -20,7 +21,11 @@ final class PlanUsageModel {
     private(set) var isRequesting = false
     /// O motivo de um pedido recusado pelo Helper.
     private(set) var notice: String?
-    private(set) var isPanelOpen = false
+
+    /// Quem mostra os limites com a hora andando.
+    enum Viewer: Hashable, Sendable { case panel, sources }
+    private(set) var viewers: Set<Viewer> = []
+    var isPanelOpen: Bool { viewers.contains(.panel) }
 
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -72,28 +77,36 @@ final class PlanUsageModel {
         scheduleResetTick()
     }
 
-    // MARK: Painel
+    // MARK: Painel e Fontes
 
     /// O painel da barra abriu: o texto acerta a hora, a leitura velha é refeita e o relógio de
-    /// 30 s anda até ele fechar.
-    func panelDidOpen() {
-        guard !isPanelOpen else { return }
-        isPanelOpen = true
+    /// 30 s anda até ele (e Fontes) fechar.
+    func panelDidOpen() { open(.panel) }
+    func panelDidClose() { close(.panel) }
+    /// O mesmo para a tela Fontes.
+    func sourcesDidOpen() { open(.sources) }
+    func sourcesDidClose() { close(.sources) }
+
+    private func open(_ viewer: Viewer) {
+        guard !viewers.contains(viewer) else { return }
+        viewers.insert(viewer)
         now = clock()
-        ticker?.cancel()
-        ticker = Task { [weak self, sleep] in
-            while !Task.isCancelled {
-                do { try await sleep(Self.panelTick) } catch { return }
-                guard let self, !Task.isCancelled else { return }
-                self.now = self.clock()
-                self.scheduleResetTick()
+        if ticker == nil {
+            ticker = Task { [weak self, sleep] in
+                while !Task.isCancelled {
+                    do { try await sleep(Self.panelTick) } catch { return }
+                    guard let self, !Task.isCancelled else { return }
+                    self.now = self.clock()
+                    self.scheduleResetTick()
+                }
             }
         }
         Task { await refreshIfStale() }
     }
 
-    func panelDidClose() {
-        isPanelOpen = false
+    private func close(_ viewer: Viewer) {
+        viewers.remove(viewer)
+        guard viewers.isEmpty else { return }
         ticker?.cancel()
         ticker = nil
     }

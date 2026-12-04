@@ -55,6 +55,10 @@ public struct PlanLimitPresentation: Hashable, Sendable, Identifiable {
 }
 
 public enum PlanUsagePresentation {
+    /// A leitura veio sem nenhum limite.
+    public static let noLimitsTitle = "Nenhum limite para mostrar"
+    public static let noLimitsMessage = "Esta conta não informou limites de uso agora."
+
     static let locale = Locale(identifier: "pt_BR")
 
     /// O que a seção mostra para um estado.

@@ -354,10 +354,11 @@ public struct OrbitLayout: Sendable, Equatable {
         return result
     }
 
-    /// Estrela fixa de cada fonte: WhatsApp no alto à esquerda, Sistema embaixo.
+    /// Estrela fixa de cada fonte: WhatsApp no alto à esquerda; Claude Code (fase 7) embaixo, no
+    /// canto que era do Sistema (`Orbital.dc.html`), livre desde que essa fonte saiu na fase 5.
     public func sourceAnchor(_ source: SourceID) -> CGPoint {
         switch source {
-        case .system: CGPoint(x: 71, y: size.height - 89)
+        case .claudeCode, .system: CGPoint(x: 71, y: size.height - 89)
         default: CGPoint(x: 69, y: 101)
         }
     }

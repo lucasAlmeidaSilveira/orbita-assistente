@@ -59,6 +59,8 @@ enum CommandCatalog {
         var approvals: [ApprovalRequest] = []
         /// As tarefas abertas.
         var tasks: [TaskItem] = []
+        /// Fontes conectadas além do WhatsApp: o Claude Code, com a fonte ligada.
+        var sources: [SourceID] = []
     }
 
     /// Linhas do painel, contando a do Lume.
@@ -82,6 +84,7 @@ enum CommandCatalog {
                 detail: pending == 0 ? "Nenhum pedido" : plural(pending, "pedido", "pedidos"), keywords: ["aprovações", "pedidos"],
                 action: .go(.aguardando)
             ),
+            Command(id: "ir:fontes", kind: .navigate, title: "Fontes", detail: "Claude Code e WhatsApp", keywords: ["conexão", "plano", "uso"], action: .go(.fontes)),
             Command(id: "ir:modelos", kind: .navigate, title: "Modelos", detail: "Chave, modelo e orçamento de cada agente", keywords: ["provedores", "consumo", "limites", "tokens"], action: .go(.modelos)),
             Command(id: "ir:log", kind: .navigate, title: "Log de decisões", detail: "O que cada agente decidiu, e por quê", keywords: ["raciocínio", "histórico"], action: .log(nil)),
             Command(id: "ir:lancar", kind: .navigate, title: "Lançar agente", detail: "Criar um agente conversando com o Lume", keywords: ["novo", "criar"], action: .launch),
@@ -125,21 +128,34 @@ enum CommandCatalog {
     }
 
     /// "Ligar": só os pares que `TrajectoryRules` aceita agora (tipo em comum, sem repetir uma
-    /// ligação e sem fechar ciclo). É o caminho sem mouse do Fluxo.
+    /// ligação e sem fechar ciclo). É o caminho sem mouse do Fluxo, com as mesmas fontes que ele
+    /// mostra: o WhatsApp sempre; o Claude Code conectado ou já ligado, com a condição de 90%.
     private static func connections(_ input: Input) -> [Command] {
         let rules = TrajectoryRules(agents: input.agents)
-        let origins: [EmitterID] = [.source(.whatsapp)] + input.agents.map { .agent($0.id) }
+        var sources: [SourceID] = [.whatsapp]
+        let linked = input.trajectories.compactMap { trajectory -> SourceID? in
+            if case .source(let source) = trajectory.from { return source }
+            return nil
+        }
+        for source in input.sources + linked where source != .system && !sources.contains(source) { sources.append(source) }
+        let origins: [EmitterID] = sources.map { .source($0) } + input.agents.map { .agent($0.id) }
         var list: [Command] = []
         for origin in origins {
             for target in input.agents {
-                let carries = rules.carries(from: origin, to: target.id)
-                guard !carries.isEmpty else { continue }
-                let candidate = Trajectory(from: origin, to: target.id, carries: carries)
-                guard rules.refusal(for: input.trajectories + [candidate], current: input.trajectories) == nil else { continue }
-                let from: String = if case .agent(let id) = origin { id.rawValue } else { "whatsapp" }
+                guard let candidate = rules.newTrajectory(from: origin, to: target.id),
+                      rules.refusal(for: input.trajectories + [candidate], current: input.trajectories) == nil
+                else { continue }
+                let from: String = switch origin {
+                case .agent(let id): id.rawValue
+                case .source(let source): source.rawValue
+                case .lume: "lume"
+                case .user: "voce"
+                }
+                var detail = "leva \(TrajectoryRules.list(candidate.carries))"
+                if let condition = candidate.condition?.text { detail += " · \(condition)" }
                 list.append(Command(
                     id: "ligar:\(from)>\(target.id.rawValue)", kind: .connect,
-                    title: "\(rules.name(of: origin)) → \(target.planet)", detail: "leva \(TrajectoryRules.list(carries))",
+                    title: "\(rules.name(of: origin)) → \(target.planet)", detail: detail,
                     keywords: ["conectar", "trajetória"], action: .connect(from: origin, to: target.id)
                 ))
             }
