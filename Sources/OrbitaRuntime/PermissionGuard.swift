@@ -37,6 +37,9 @@ public struct PermissionGuard: Sendable {
         guard kind != .message, kind != .tick else {
             return "Saída “\(kind.rawValue)” bloqueada: agentes não emitem esse tipo de evento."
         }
+        if case .action(let action) = event.payload {
+            return Self.denial(of: action, manifest: manifest)
+        }
         guard manifest.outputs.contains(kind) else {
             return "Saída “\(kind.rawValue)” bloqueada: não está nas saídas do manifesto."
         }
@@ -45,4 +48,47 @@ public struct PermissionGuard: Sendable {
         }
         return nil
     }
+
+    /// Uma ação só passa num planeta com ferramentas, com a permissão do tipo dela, numa pasta com
+    /// escrita do manifesto e, ao criar arquivo, com um caminho que não sai da pasta. A execução
+    /// confere de novo, com os links resolvidos (`ActionExecutor`).
+    static func denial(of action: AgentAction, manifest: AgentManifest) -> String? {
+        let label = action.kind == .writeFile ? "Criar arquivo" : "Rodar comando"
+        guard let tools = manifest.tools else {
+            return "\(label) bloqueado: \(manifest.planet) não tem ferramentas."
+        }
+        let required = action.requiredPermission
+        guard manifest.permissions.contains(required) else {
+            return "\(label) bloqueado: falta a permissão “\(required.rawValue)”."
+        }
+        guard tools.writableFolders.contains(where: { $0.path == action.folder }) else {
+            return "\(label) bloqueado: “\(action.folder)” não é uma pasta com escrita do planeta."
+        }
+        switch action.kind {
+        case .writeFile:
+            guard isInside(action.path) else {
+                return "Criar arquivo bloqueado: o caminho “\(action.path)” sai da pasta."
+            }
+            guard action.content.utf8.count <= maxFileBytes else {
+                return "Criar arquivo bloqueado: o conteúdo passa de 1 MB."
+            }
+        case .runCommand:
+            let command = action.command.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !command.isEmpty else { return "Rodar comando bloqueado: o comando veio vazio." }
+            guard command.count <= maxCommandLength else {
+                return "Rodar comando bloqueado: o comando passa de \(maxCommandLength) caracteres."
+            }
+        }
+        return nil
+    }
+
+    /// Caminho relativo que não sai da pasta: sem barra no começo, sem `~` e sem `..`.
+    static func isInside(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.hasPrefix("~"), !parts.isEmpty else { return false }
+        return !parts.contains("..") && !path.contains("\0")
+    }
+
+    static let maxFileBytes = 1_000_000
+    static let maxCommandLength = 4_000
 }

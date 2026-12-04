@@ -231,6 +231,7 @@ extension Verdict {
         case .reclassified: "\(planet) reclassificou uma tarefa"
         case .promptGenerated: "\(planet) gerou um prompt"
         case .failed: "\(planet) não conseguiu decidir"
+        case .acted: "\(planet) agiu"
         }
     }
 }

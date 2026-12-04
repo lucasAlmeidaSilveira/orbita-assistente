@@ -45,6 +45,7 @@ struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     var isEnabled: Bool
     var isNative: Bool                  // veio da carga inicial; ausente no JSON vale false
     var instructions: String?           // fase 9: instruções escritas pelo usuário; nil = as originais; fora do JSON quando nil
+    var tools: AgentTools?              // planeta com ferramentas; nil = uma decisão por evento, sem ferramentas; fora do JSON quando nil
     var version: Int                    // incrementa a cada alteração salva
     var createdAt: Date
     var updatedAt: Date
@@ -93,8 +94,17 @@ enum Permission: String, Codable, Sendable {
     case readMessages, readSystemMetrics, readRepository
     case createTasks, createNotes, notify, createCodePrompt
     case editSystem                     // exclusivo do Lume
+    case useWeb, readFiles, writeFiles, runCommands   // só com `tools` (Permission.tools)
 }
 
+// Planeta com ferramentas: cada disparo é uma execução do Claude Code (seção 7, "Planeta com
+// ferramentas"). Só o usuário liga, no editor; o Lume não cria nem muda este bloco.
+struct AgentTools: Codable, Sendable, Hashable {
+    var folders: [FolderGrant]          // o que ele lê; as com canWrite são as únicas onde cria arquivo e roda comando
+    var sites: [String]                 // domínios que ele abre (WebFetch) e que os comandos alcançam; vazio = só a busca, comandos sem rede
+    var maxMinutes: Int                 // 1 a 30, padrão 10: passou, o processo é encerrado e a decisão falha
+}
+struct FolderGrant: Codable, Sendable, Hashable { var path: String; var canWrite: Bool }  // caminho absoluto, sem `..` nem barra no fim
 ```
 
 ### Custo de uma chamada ao modelo
@@ -171,6 +181,13 @@ Preços do catálogo, lidos em 02/12/2026 (entrada / saída / leitura de cache):
 - Ao criar, o id `lume` é recusado.
 - Os tamanhos do schema abaixo valem para todo manifesto, porque a saída estruturada não os aplica: `planet` de 2 a 24 caracteres, `planetMeaning` até 160, `role` não vazio e até 40, `summary` até 200, texto de regra até 200.
 - `instructions` (fase 9), quando existe, não fica em branco ("Escreva as instruções ou restaure o original.") e tem até 4.000 caracteres.
+- Planeta com ferramentas:
+  - `useWeb`, `readFiles`, `writeFiles` e `runCommands` só com `tools` ("A permissão “readFiles” só vale para planeta com ferramentas.").
+  - Modelo da Anthropic, porque roda pelo Claude Code. Gatilho de agenda, manual ou evento de outro agente: `event(message)` e `continuous` são recusados (cada mensagem viraria uma execução com ferramentas).
+  - `readFiles` pede uma pasta; `writeFiles` e `runCommands`, uma pasta com escrita. Até 10 pastas e 20 sites; `maxMinutes` de 1 a 30.
+  - Pasta é caminho absoluto, sem `..` nem barra no fim, e nunca a pasta pessoal inteira (nem o que a contém), `~/Library` (dados do Órbita, Keychain, Mail), `~/.ssh`, `~/.claude`, `~/.gnupg`, `~/.aws`, `~/.config`, `~/.docker`, `~/.kube`, nem pastas do sistema (`/System`, `/Library`, `/private`, `/etc`, `/usr`, `/bin`, `/sbin`, `/var`, `/Applications`, `/cores`, `/dev`). Pasta repetida é recusada.
+  - Site é só o domínio, em minúsculas: `exemplo.com`, `docs.exemplo.com` ou `*.exemplo.com`.
+  - `action` nunca entra em `outputs`: a ação é executada pelo Órbita e não viaja por trajetória.
 - Erros voltam como lista `[ManifestIssue(field: String, message: String)]`, exibida no manifesto da tela de lançamento.
 
 ### JSON Schema do manifesto (o que o Lume gera)
@@ -335,6 +352,7 @@ A conversa do painel do Lume e a do Lançar são separadas: o tipo nasce com o p
 ```swift
 enum PayloadKind: String, Codable, Sendable, CaseIterable {
     case message, task, alert, metric, summary, codePrompt, tick
+    case action                         // ação de um planeta com ferramentas: o Órbita executa; não viaja por trajetória
 }
 
 struct OrbitEvent: Codable, Sendable, Identifiable {
@@ -354,6 +372,7 @@ enum EventPayload: Codable, Sendable {
     case summary(SummaryPayload)
     case codePrompt(CodePromptPayload)
     case tick(ScheduledTick)
+    case action(AgentAction)
 }
 
 struct IncomingMessage: Codable, Sendable, Hashable {
@@ -387,7 +406,21 @@ struct AlertPayload: Codable, Sendable, Hashable { var title: String; var body: 
 struct MetricSample: Codable, Sendable, Hashable { var name: String; var value: Double; var unit: String; var at: Date }
 struct SummaryPayload: Codable, Sendable, Hashable { var title: String; var bullets: [String]; var periodStart: Date; var periodEnd: Date }
 struct CodePromptPayload: Codable, Sendable, Hashable { var taskID: UUID; var prompt: CodePrompt }
-struct ScheduledTick: Codable, Sendable, Hashable { let firedAt: Date; let label: String }
+struct ScheduledTick: Codable, Sendable, Hashable {
+    let firedAt: Date
+    let label: String
+    let request: String?                // o pedido do "Rodar agora" de um planeta com ferramentas; nil (fora do JSON) na agenda
+}
+
+// O que um planeta com ferramentas propõe e o Órbita executa (seção 4). Campo que a ação não usa vai "".
+struct AgentAction: Codable, Sendable, Hashable {
+    enum Kind: String, Codable, Sendable { case writeFile, runCommand }   // exigem writeFiles e runCommands
+    var kind: Kind
+    var folder: String                  // uma pasta com escrita do manifesto, como está nele
+    var path: String                    // writeFile: relativo à pasta
+    var content: String                 // writeFile: o arquivo inteiro
+    var command: String                 // runCommand: rodado pelo zsh dentro da pasta
+}
 
 struct Trajectory: Codable, Sendable, Identifiable, Hashable {
     let id: UUID
@@ -475,6 +508,7 @@ struct Decision: Codable, Sendable, Identifiable {
 
 enum Verdict: String, Codable, Sendable {
     case task, ignored, alert, summary, metric, needsApproval, reclassified, promptGenerated, failed
+    case acted                          // planeta com ferramentas: agiu ou propôs ações
 }
 enum Confidence: String, Codable, Sendable { case high, medium, low }
 
@@ -556,6 +590,13 @@ A conferência segue esta ordem. Pontuação solta ("?") vai ao modelo: depois d
 O item `codePrompt` é o que o modelo devolve (`CodePromptDraft`); o runtime o completa para formar o `CodePromptPayload`: gera o id de cada lacuna, põe o `taskID` da tarefa aberta da mesma correlação e troca cada tipo de `context` pelo `ContextRef` com o valor que ele próprio forneceu ao modelo. Sem tarefa para receber o prompt, a saída é inválida.
 
 O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `correlationID` da entrada) e passa por `PermissionGuard` e `AutonomyGate`. Veredito `ignored` com `outputs` não vazio é saída inválida e vira decisão `failed`. O mesmo vale para `rulesApplied` com um id que não é de regra ativa do manifesto; a prévia e o teste no histórico aplicam a mesma conferência.
+
+**Planeta com ferramentas.** O schema é o `AgentOutput.toolsJSONSchema`: o de cima, mais o veredito `acted` e o item `{ "kind": "action", "action": { "kind": "writeFile | runCommand", "folder", "path", "content", "command" } }`. O `PermissionGuard` aceita uma ação só se:
+- o manifesto tem `tools` e a permissão do tipo dela (`writeFiles` ou `runCommands`); ela não precisa estar em `outputs`;
+- `folder` é, exatamente, uma pasta com escrita do manifesto;
+- em `writeFile`, `path` é relativo, sem `/` no começo, `~` nem `..`, e o conteúdo tem até 1 MB; em `runCommand`, o comando não é vazio e tem até 4.000 caracteres.
+
+A recusa vem como as outras ("Rodar comando bloqueado: “/Users/…/Dev” não é uma pasta com escrita do planeta."). A execução confere de novo, com os links resolvidos (seção 7).
 
 A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa transação só. Ao aprovar, o `PermissionGuard` confere as saídas de novo contra o manifesto atual: se o agente foi apagado ou perdeu a permissão, o pedido vira `.expired` e nada é publicado. Apagar um agente expira os pedidos pendentes dele. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`. O mesmo vale para qualquer saída `task` com `replaces` preenchido: mover e mesclar tarefas sempre passam por você.
 

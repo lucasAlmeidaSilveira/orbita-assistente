@@ -234,6 +234,7 @@ public struct LaunchPresentation: Sendable {
         case .summary: "resumo"
         case .metric: "métrica"
         case .codePrompt: "prompt de código"
+        case .action: "ação"
         case .message, .tick: kind.rawValue
         }
     }

@@ -29,6 +29,8 @@ public struct AgentOutput: Codable, Sendable, Hashable {
         case summary(SummaryPayload)
         case metric(MetricSample)
         case codePrompt(CodePromptDraft)
+        /// Só de planeta com ferramentas: o que ele propõe e o Órbita executa.
+        case action(AgentAction)
 
         public var kind: PayloadKind {
             switch self {
@@ -37,6 +39,7 @@ public struct AgentOutput: Codable, Sendable, Hashable {
             case .summary: .summary
             case .metric: .metric
             case .codePrompt: .codePrompt
+            case .action: .action
             }
         }
 
@@ -48,6 +51,7 @@ public struct AgentOutput: Codable, Sendable, Hashable {
             case .alert(let value): return .alert(value)
             case .summary(let value): return .summary(value)
             case .metric(let value): return .metric(value)
+            case .action(let value): return .action(value)
             case .codePrompt(let draft):
                 guard let target else { throw AgentOutputError.promptWithoutTask }
                 return .codePrompt(try draft.payload(for: target))
@@ -57,7 +61,7 @@ public struct AgentOutput: Codable, Sendable, Hashable {
 }
 
 extension AgentOutput.Item: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, task, alert, summary, metric, codePrompt }
+    private enum CodingKeys: String, CodingKey { case kind, task, alert, summary, metric, codePrompt, action }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -68,6 +72,7 @@ extension AgentOutput.Item: Codable {
         case .summary: self = .summary(try container.decode(SummaryPayload.self, forKey: .summary))
         case .metric: self = .metric(try container.decode(MetricSample.self, forKey: .metric))
         case .codePrompt: self = .codePrompt(try container.decode(CodePromptDraft.self, forKey: .codePrompt))
+        case .action: self = .action(try container.decode(AgentAction.self, forKey: .action))
         case .message, .tick:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind, in: container,
@@ -85,8 +90,54 @@ extension AgentOutput.Item: Codable {
         case .summary(let value): try container.encode(value, forKey: .summary)
         case .metric(let value): try container.encode(value, forKey: .metric)
         case .codePrompt(let value): try container.encode(value, forKey: .codePrompt)
+        case .action(let value): try container.encode(value, forKey: .action)
         }
     }
+}
+
+extension AgentOutput {
+    /// O schema do planeta com ferramentas: o de sempre, mais o veredito `acted` e o item `action`
+    /// nas saídas. Montado a partir de `jsonSchema`, para os dois não se separarem.
+    public static let toolsJSONSchema: String = {
+        guard var root = (try? JSONSerialization.jsonObject(with: Data(jsonSchema.utf8))) as? [String: Any],
+              var properties = root["properties"] as? [String: Any],
+              var verdict = properties["verdict"] as? [String: Any],
+              var verdicts = verdict["enum"] as? [String],
+              var outputs = properties["outputs"] as? [String: Any],
+              var items = outputs["items"] as? [String: Any],
+              var variants = items["anyOf"] as? [Any]
+        else { return jsonSchema }
+        verdicts.append(Verdict.acted.rawValue)
+        verdict["enum"] = verdicts
+        properties["verdict"] = verdict
+        variants.append([
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "action"],
+            "properties": [
+                "kind": ["const": "action"],
+                "action": [
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "folder", "path", "content", "command"],
+                    "properties": [
+                        "kind": ["enum": AgentAction.Kind.allCases.map(\.rawValue)],
+                        "folder": ["type": "string"],
+                        "path": ["type": "string"],
+                        "content": ["type": "string"],
+                        "command": ["type": "string"],
+                    ] as [String: Any],
+                ] as [String: Any],
+            ] as [String: Any],
+        ] as [String: Any])
+        items["anyOf"] = variants
+        outputs["items"] = items
+        properties["outputs"] = outputs
+        root["properties"] = properties
+        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return jsonSchema }
+        return text
+    }()
 }
 
 extension AgentOutput {

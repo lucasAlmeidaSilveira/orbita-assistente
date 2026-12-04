@@ -9,7 +9,12 @@ public struct ManifestValidator: Sendable {
         case update
     }
 
-    public init() {}
+    /// A pasta pessoal do usuário: as pastas das ferramentas são conferidas contra ela.
+    let home: String
+
+    public init(home: String = NSHomeDirectory()) {
+        self.home = (home as NSString).standardizingPath
+    }
 
     public func validate(
         _ manifest: AgentManifest,
@@ -109,6 +114,8 @@ public struct ManifestValidator: Sendable {
             }
         }
 
+        issues += toolIssues(manifest)
+
         switch manifest.trigger {
         case .schedule(let cron):
             if !CronExpression.isValid(cron) {
@@ -125,8 +132,97 @@ public struct ManifestValidator: Sendable {
         return issues
     }
 
+    /// As regras do planeta com ferramentas (`CONTRACTS.md`, seção 2).
+    private func toolIssues(_ manifest: AgentManifest) -> [ManifestIssue] {
+        var issues: [ManifestIssue] = []
+        if manifest.outputs.contains(.action) {
+            issues.append(ManifestIssue(field: "outputs", message: "Ação não é saída: ela é executada pelo Órbita, não vai a outro agente."))
+        }
+        let toolPermissions = manifest.permissions.intersection(Permission.tools)
+        guard let tools = manifest.tools else {
+            for permission in toolPermissions.sorted(by: { $0.rawValue < $1.rawValue }) {
+                issues.append(ManifestIssue(
+                    field: "permissions",
+                    message: "A permissão “\(permission.rawValue)” só vale para planeta com ferramentas."
+                ))
+            }
+            return issues
+        }
+        if manifest.model.provider != .anthropic {
+            issues.append(ManifestIssue(field: "model", message: "Planeta com ferramentas roda pelo Claude Code: escolha um modelo da Anthropic."))
+        }
+        switch manifest.trigger {
+        case .event(.message):
+            issues.append(ManifestIssue(field: "trigger", message: "Planeta com ferramentas não roda a cada mensagem: use agenda, manual ou o evento de outro agente."))
+        case .continuous:
+            issues.append(ManifestIssue(field: "trigger", message: "Planeta com ferramentas não roda por intervalo: use agenda, manual ou o evento de outro agente."))
+        case .event, .schedule, .manual:
+            break
+        }
+        if !AgentTools.minutes.contains(tools.maxMinutes) {
+            issues.append(ManifestIssue(field: "tools", message: "O tempo de cada execução vai de 1 a 30 minutos."))
+        }
+        if tools.folders.count > Self.limits.folders {
+            issues.append(ManifestIssue(field: "tools", message: "Use no máximo \(Self.limits.folders) pastas."))
+        }
+        if tools.sites.count > Self.limits.sites {
+            issues.append(ManifestIssue(field: "tools", message: "Use no máximo \(Self.limits.sites) sites."))
+        }
+        if toolPermissions.contains(.readFiles), tools.folders.isEmpty {
+            issues.append(ManifestIssue(field: "tools", message: "Escolha pelo menos uma pasta para ele ler."))
+        }
+        if !toolPermissions.isDisjoint(with: [.writeFiles, .runCommands]), tools.writableFolders.isEmpty {
+            issues.append(ManifestIssue(field: "tools", message: "Marque pelo menos uma pasta com escrita para ele criar arquivos ou rodar comandos."))
+        }
+        var seen: Set<String> = []
+        for folder in tools.folders {
+            if let problem = folderProblem(folder.path) {
+                issues.append(ManifestIssue(field: "tools", message: problem))
+            } else if !seen.insert(folder.path).inserted {
+                issues.append(ManifestIssue(field: "tools", message: "A pasta “\(folder.name)” aparece duas vezes."))
+            }
+        }
+        for site in tools.sites where !Self.isSite(site) {
+            issues.append(ManifestIssue(field: "tools", message: "“\(site)” não é um site: use só o domínio, como exemplo.com ou *.exemplo.com."))
+        }
+        return issues
+    }
+
+    /// O que impede uma pasta de ser liberada, ou `nil`. Ficam de fora a pasta pessoal inteira (e o
+    /// que a contém), as pastas do sistema e as que guardam dados do Órbita, chaves e logins.
+    func folderProblem(_ path: String) -> String? {
+        let name = (path as NSString).lastPathComponent
+        guard path.hasPrefix("/"), (path as NSString).standardizingPath == path else {
+            return "A pasta “\(path)” precisa de um caminho completo, sem “..” nem barra no fim."
+        }
+        if path == "/" || Self.contains(path, home) {
+            return "A pasta pessoal inteira não pode ser liberada: escolha uma pasta dentro dela."
+        }
+        let protected = Self.protectedInHome.map { "\(home)/\($0)" } + Self.protectedSystem
+        if protected.contains(where: { Self.contains($0, path) || Self.contains(path, $0) }) {
+            return "A pasta “\(name)” guarda dados do sistema, do Órbita ou logins e não pode ser liberada."
+        }
+        return nil
+    }
+
+    /// Dentro da pasta pessoal: a `Library` (dados do Órbita, Keychain, Mail), chaves e logins.
+    static let protectedInHome = ["Library", ".ssh", ".claude", ".gnupg", ".aws", ".config", ".docker", ".kube"]
+    static let protectedSystem = ["/System", "/Library", "/private", "/etc", "/usr", "/bin", "/sbin", "/var", "/Applications", "/cores", "/dev"]
+
+    /// `outer` é `inner` ou a contém.
+    static func contains(_ outer: String, _ inner: String) -> Bool {
+        inner == outer || inner.hasPrefix(outer.hasSuffix("/") ? outer : outer + "/")
+    }
+
+    /// Só o domínio, em minúsculas: `exemplo.com`, `docs.exemplo.com` ou `*.exemplo.com`.
+    static func isSite(_ site: String) -> Bool {
+        site.wholeMatch(of: /(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+/) != nil
+    }
+
     /// Tamanhos do schema `AgentManifestDraft` (`CONTRACTS.md`, seção 2) e das instruções (fase 9).
-    public static let limits = (planet: 2...24, meaning: 160, role: 40, summary: 200, rule: 200, instructions: 4_000)
+    public static let limits = (
+        planet: 2...24, meaning: 160, role: 40, summary: 200, rule: 200, instructions: 4_000, folders: 10, sites: 20
+    )
 
     /// Comparação de nomes de planeta: sem acento e sem diferenciar maiúsculas.
     static func normalized(_ planet: String) -> String {

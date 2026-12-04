@@ -42,6 +42,8 @@ public struct Decision: Codable, Sendable, Identifiable, Hashable {
 
 public enum Verdict: String, Codable, Sendable, CaseIterable {
     case task, ignored, alert, summary, metric, needsApproval, reclassified, promptGenerated, failed
+    /// Planeta com ferramentas: agiu (criou ou editou arquivo, rodou comando) ou propôs ações.
+    case acted
 }
 
 public enum Confidence: String, Codable, Sendable, CaseIterable {

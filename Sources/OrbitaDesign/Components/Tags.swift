@@ -68,7 +68,7 @@ extension Verdict {
     public func tagStyle(urgency: Urgency? = nil, isCorrected: Bool = false) -> VerdictTag.Style {
         if isCorrected { return .corrected }
         switch self {
-        case .task, .reclassified, .promptGenerated: return .task
+        case .task, .reclassified, .promptGenerated, .acted: return .task
         case .ignored: return .ignored
         case .alert:
             switch urgency {

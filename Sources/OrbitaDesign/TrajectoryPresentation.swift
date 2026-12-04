@@ -15,6 +15,7 @@ extension PayloadKind {
         case .codePrompt: ["o prompt", "as lacunas"]
         case .metric: ["nome", "valor", "unidade"]
         case .tick: ["hora"]
+        case .action: ["a pasta", "o arquivo ou o comando"]
         }
     }
 

@@ -2,6 +2,9 @@ import Foundation
 
 public enum PayloadKind: String, Codable, Sendable, CaseIterable {
     case message, task, alert, metric, summary, codePrompt, tick
+    /// Ação de efeito de um planeta com ferramentas (criar arquivo, rodar comando): o Órbita a
+    /// executa. Não viaja por trajetória e não é gatilho de ninguém.
+    case action
 }
 
 /// O que viaja entre fontes, agentes e saídas.
@@ -62,6 +65,7 @@ public enum EventPayload: Sendable, Hashable {
     case summary(SummaryPayload)
     case codePrompt(CodePromptPayload)
     case tick(ScheduledTick)
+    case action(AgentAction)
 
     public var kind: PayloadKind {
         switch self {
@@ -72,12 +76,13 @@ public enum EventPayload: Sendable, Hashable {
         case .summary: .summary
         case .codePrompt: .codePrompt
         case .tick: .tick
+        case .action: .action
         }
     }
 }
 
 extension EventPayload: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, message, task, alert, metric, summary, codePrompt, tick }
+    private enum CodingKeys: String, CodingKey { case kind, message, task, alert, metric, summary, codePrompt, tick, action }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -89,6 +94,7 @@ extension EventPayload: Codable {
         case .summary: self = .summary(try container.decode(SummaryPayload.self, forKey: .summary))
         case .codePrompt: self = .codePrompt(try container.decode(CodePromptPayload.self, forKey: .codePrompt))
         case .tick: self = .tick(try container.decode(ScheduledTick.self, forKey: .tick))
+        case .action: self = .action(try container.decode(AgentAction.self, forKey: .action))
         }
     }
 
@@ -103,6 +109,7 @@ extension EventPayload: Codable {
         case .summary(let value): try container.encode(value, forKey: .summary)
         case .codePrompt(let value): try container.encode(value, forKey: .codePrompt)
         case .tick(let value): try container.encode(value, forKey: .tick)
+        case .action(let value): try container.encode(value, forKey: .action)
         }
     }
 }
@@ -266,10 +273,47 @@ public struct CodePromptPayload: Codable, Sendable, Hashable {
 public struct ScheduledTick: Codable, Sendable, Hashable {
     public let firedAt: Date
     public let label: String
+    /// O pedido escrito no "Rodar agora" de um planeta com ferramentas. Texto do usuário: vai ao
+    /// prompt como instrução, fora dos dados não confiáveis. `nil` (fora do JSON) nos tiques da agenda.
+    public let request: String?
 
-    public init(firedAt: Date, label: String) {
+    public init(firedAt: Date, label: String, request: String? = nil) {
         self.firedAt = firedAt
         self.label = label
+        self.request = request
+    }
+}
+
+/// Uma ação de efeito proposta por um planeta com ferramentas (`CONTRACTS.md`, seção 4). Quem a
+/// executa é o Órbita, depois do `PermissionGuard` e do `AutonomyGate`, e só dentro de uma pasta
+/// com escrita do manifesto. Campo que a ação não usa vai vazio, como o modelo o devolve.
+public struct AgentAction: Codable, Sendable, Hashable {
+    public enum Kind: String, Codable, Sendable, CaseIterable { case writeFile, runCommand }
+
+    public var kind: Kind
+    /// Uma das pastas com escrita do manifesto, escrita como está nele.
+    public var folder: String
+    /// `writeFile`: o caminho do arquivo, relativo à pasta. `runCommand`: vazio.
+    public var path: String
+    /// `writeFile`: o conteúdo inteiro do arquivo. `runCommand`: vazio.
+    public var content: String
+    /// `runCommand`: o comando, rodado pelo `zsh` dentro da pasta. `writeFile`: vazio.
+    public var command: String
+
+    public init(kind: Kind, folder: String, path: String = "", content: String = "", command: String = "") {
+        self.kind = kind
+        self.folder = folder
+        self.path = path
+        self.content = content
+        self.command = command
+    }
+
+    /// A permissão que a ação exige do manifesto.
+    public var requiredPermission: Permission {
+        switch kind {
+        case .writeFile: .writeFiles
+        case .runCommand: .runCommands
+        }
     }
 }
 

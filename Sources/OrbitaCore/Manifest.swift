@@ -31,6 +31,10 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     /// Instruções escritas pelo usuário (fase 9): entram no SYSTEM no lugar do prompt do agente
     /// (o nativo ou o genérico). `nil` = o original; fora do JSON quando `nil`.
     public var instructions: String?
+    /// Planeta com ferramentas: as pastas, os sites e o tempo de cada execução, que roda pelo
+    /// Claude Code. `nil` = o planeta de sempre, uma decisão por evento sem ferramentas. Fora do
+    /// JSON quando `nil`. Só o usuário liga, no editor: o Lume não cria nem muda.
+    public var tools: AgentTools?
     /// Incrementa a cada alteração salva.
     public var version: Int
     public var createdAt: Date
@@ -57,6 +61,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         isEnabled: Bool = false,
         isNative: Bool = false,
         instructions: String? = nil,
+        tools: AgentTools? = nil,
         version: Int = 1,
         createdAt: Date,
         updatedAt: Date
@@ -81,6 +86,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         self.isEnabled = isEnabled
         self.isNative = isNative
         self.instructions = instructions
+        self.tools = tools
         self.version = version
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -88,7 +94,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
 }
 
 extension AgentManifest {
-    /// Lido à mão só para aceitar o JSON gravado antes de `isNative` e `instructions` existirem.
+    /// Lido à mão só para aceitar o JSON gravado antes de `isNative`, `instructions` e `tools` existirem.
     /// O `budget` do JSON gravado antes de os limites saírem é ignorado.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -112,6 +118,7 @@ extension AgentManifest {
         isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
         isNative = try container.decodeIfPresent(Bool.self, forKey: .isNative) ?? false
         instructions = try container.decodeIfPresent(String.self, forKey: .instructions)
+        tools = try container.decodeIfPresent(AgentTools.self, forKey: .tools)
         version = try container.decode(Int.self, forKey: .version)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
@@ -356,6 +363,60 @@ public enum Permission: String, Codable, Sendable, CaseIterable {
     case createTasks, createNotes, notify, createCodePrompt
     /// Exclusivo do Lume.
     case editSystem
+    /// Planeta com ferramentas: pesquisar na web (e abrir os sites liberados).
+    case useWeb
+    /// Planeta com ferramentas: ler arquivos nas pastas liberadas.
+    case readFiles
+    /// Planeta com ferramentas: criar e editar arquivos nas pastas com escrita.
+    case writeFiles
+    /// Planeta com ferramentas: rodar comandos nas pastas com escrita.
+    case runCommands
+
+    /// As permissões das ferramentas: só valem com `AgentManifest.tools`, e só o usuário as liga.
+    public static let tools: Set<Permission> = [.useWeb, .readFiles, .writeFiles, .runCommands]
+}
+
+/// As ferramentas de um planeta (`AgentManifest.tools`). O que cada uma pode fazer é conferido em
+/// código, na montagem do `claude` e no `PermissionGuard`, nunca só no prompt.
+public struct AgentTools: Codable, Sendable, Hashable {
+    /// Pastas que o planeta lê. As com `canWrite` são as únicas onde ele cria arquivos e roda comandos.
+    public var folders: [FolderGrant]
+    /// Sites que ele pode abrir e que os comandos alcançam (só o domínio: `exemplo.com`, `*.exemplo.com`).
+    /// Vazio: só a busca na web, e comandos sem rede.
+    public var sites: [String]
+    /// Quanto uma execução pode durar, em minutos. Passou, o processo é encerrado e a decisão falha.
+    public var maxMinutes: Int
+
+    public init(folders: [FolderGrant] = [], sites: [String] = [], maxMinutes: Int = AgentTools.defaultMinutes) {
+        self.folders = folders
+        self.sites = sites
+        self.maxMinutes = maxMinutes
+    }
+
+    public static let defaultMinutes = 10
+    public static let minutes = 1...30
+
+    /// As pastas onde o planeta escreve e roda comandos.
+    public var writableFolders: [FolderGrant] { folders.filter(\.canWrite) }
+}
+
+public struct FolderGrant: Codable, Sendable, Hashable {
+    /// Caminho absoluto, sem `..` nem barra no fim.
+    public var path: String
+    public var canWrite: Bool
+
+    public init(path: String, canWrite: Bool = false) {
+        self.path = path
+        self.canWrite = canWrite
+    }
+
+    /// O nome que a tela e o log mostram: a última parte do caminho.
+    public var name: String { (path as NSString).lastPathComponent }
+}
+
+extension AgentManifest {
+    /// Planeta com ferramentas: cada disparo é uma execução do Claude Code (`AgentTools`).
+    public var usesTools: Bool { tools != nil }
 }
 
 extension PayloadKind {
@@ -367,7 +428,8 @@ extension PayloadKind {
         case .alert: .notify
         case .summary: .createNotes
         case .codePrompt: .createCodePrompt
-        case .message, .metric, .tick: nil
+        // A ação pede a permissão do seu tipo (`AgentAction.requiredPermission`).
+        case .message, .metric, .tick, .action: nil
         }
     }
 }

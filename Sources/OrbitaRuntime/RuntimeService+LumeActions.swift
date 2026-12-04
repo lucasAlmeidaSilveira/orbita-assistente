@@ -524,6 +524,7 @@ extension RuntimeService {
         case .summary: "resumos"
         case .codePrompt: "prompts de código"
         case .tick: "tiques"
+        case .action: "ações"
         }
     }
 

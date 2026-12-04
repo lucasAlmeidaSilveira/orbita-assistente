@@ -120,6 +120,7 @@ extension PayloadKind {
         case .summary: "Resumos"
         case .codePrompt: "Prompts de código"
         case .tick: "Tiques"
+        case .action: "Ações"
         }
     }
 
@@ -133,6 +134,7 @@ extension PayloadKind {
         case .summary: "Resumo"
         case .codePrompt: "Prompt de código"
         case .tick: "Tique"
+        case .action: "Ação"
         }
     }
 }
@@ -149,6 +151,10 @@ extension Permission {
         case .notify: "Notificar"
         case .createCodePrompt: "Escrever prompt de código"
         case .editSystem: "Editar o sistema"
+        case .useWeb: "Pesquisar na web"
+        case .readFiles: "Ler arquivos"
+        case .writeFiles: "Criar e editar arquivos"
+        case .runCommands: "Rodar comandos"
         }
     }
 }
@@ -166,6 +172,7 @@ extension Trigger {
             case .summary: return "Novo resumo"
             case .codePrompt: return "Novo prompt"
             case .tick: return "Tique"
+            case .action: return "Ação"
             }
         case .schedule(let cron):
             return Self.describe(cron: cron)
@@ -256,6 +263,7 @@ extension Verdict {
         case .reclassified: "Reclassificada"
         case .promptGenerated: "Prompt gerado"
         case .failed: "Falhou"
+        case .acted: "Agiu"
         }
     }
 }

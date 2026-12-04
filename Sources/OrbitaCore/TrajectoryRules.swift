@@ -301,6 +301,7 @@ extension PayloadKind {
         case .summary: "resumo"
         case .codePrompt: "prompt"
         case .tick: "tique"
+        case .action: "ação"
         }
     }
 }
