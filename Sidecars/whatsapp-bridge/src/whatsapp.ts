@@ -32,6 +32,10 @@ import { Vault } from './vault.ts'
 const RETRY_BASE_MS = 2_000
 const RETRY_MAX_MS = 5 * 60_000
 const PRUNE_EVERY_MS = 60 * 60_000
+/** Quanto esperar, depois de conectar, pelo aviso de que o pendente foi entregue antes de pedir a agenda. */
+const AGENDA_WAIT_MS = 15_000
+/** Prazo do pedido da agenda: sem resposta até lá, fica registrado no log. */
+const AGENDA_DEADLINE_MS = 3 * 60_000
 
 export class WhatsAppBackend implements Backend {
   private readonly key: Buffer | null
@@ -79,6 +83,7 @@ export class WhatsAppBackend implements Backend {
     this.vault = new Vault(sessionDir, this.key)
     await this.vault.open()
     await this.agenda.open(this.vault)
+    log(`agenda: ${this.agenda.savedCount} nomes salvos de ${this.agenda.size} pessoas`)
     this.attempt = 0
     await this.start()
   }
@@ -134,6 +139,12 @@ export class WhatsAppBackend implements Backend {
     // guardada dos contatos sai, para o pedido depois de conectar trazer a cópia inteira.
     let recoverAgenda = !this.agendaRequested && needsAgenda(session, this.agenda)
     if (recoverAgenda) await session.forgetContactsVersion()
+    const askAgenda = () => {
+      if (!recoverAgenda || !current()) return
+      recoverAgenda = false
+      this.agendaRequested = true
+      void this.recoverAgenda(socket, current)
+    }
     const version = await fetchLatestWaWebVersion().then((result) => result.version).catch(() => undefined)
     if (generation !== this.generation || !this.wanted) return
 
@@ -170,13 +181,12 @@ export class WhatsAppBackend implements Backend {
         this.touch()
         this.setState('connected')
         void this.loadGroups(socket, current)
+        // O WhatsApp nem sempre avisa que terminou de entregar o pendente (o Baileys espera 30 s e
+        // desiste): sem o aviso, a agenda é pedida assim mesmo, pouco depois de conectar.
+        if (recoverAgenda) setTimeout(askAgenda, AGENDA_WAIT_MS).unref()
       }
-      if (update.receivedPendingNotifications && recoverAgenda) {
-        // Depois das notificações pendentes, quando o Baileys já está em dia: um pedido só.
-        recoverAgenda = false
-        this.agendaRequested = true
-        void this.recoverAgenda(socket, current)
-      }
+      // Com o aviso, o Baileys já está em dia: é a hora de pedir. Um pedido só, o que vier antes.
+      if (update.receivedPendingNotifications) askAgenda()
       if (update.connection === 'close') {
         const code = statusCode(update.lastDisconnect?.error)
         this.socket = null
@@ -385,15 +395,27 @@ export class WhatsAppBackend implements Backend {
    * É leitura: o mesmo pedido de logo depois do QR, sem mudar nada na conta nem no telefone.
    */
   private async recoverAgenda(socket: WASocket, current: () => boolean): Promise<void> {
+    log('pedindo ao WhatsApp a cópia dos contatos')
+    let timer: NodeJS.Timeout | undefined
+    const deadline = new Promise<'prazo'>((resolve) => {
+      timer = setTimeout(() => resolve('prazo'), AGENDA_DEADLINE_MS)
+      timer.unref()
+    })
     try {
-      await socket.resyncAppState([CONTACTS_COLLECTION], false)
+      const outcome = await Promise.race([socket.resyncAppState([CONTACTS_COLLECTION], false).then(() => 'ok' as const), deadline])
       if (!current()) return
+      if (outcome === 'prazo') {
+        log(`a cópia dos contatos não chegou em ${AGENDA_DEADLINE_MS / 60_000} min`)
+        return
+      }
       const saved = this.agenda.savedCount
       // Sem nenhum: a conta não tem contato salvo, ou o Baileys deixou a coleção esperando a chave
       // (ele a pede de novo quando a chave chega). Na próxima subida do bridge, pede outra vez.
       log(saved > 0 ? `agenda recuperada (${saved} contatos salvos)` : 'a cópia dos contatos veio sem nome salvo')
-    } catch {
-      log('não consegui recuperar a agenda')
+    } catch (error) {
+      log(`não consegui recuperar a agenda (${error instanceof Error ? error.name : typeof error})`)
+    } finally {
+      clearTimeout(timer)
     }
   }
 

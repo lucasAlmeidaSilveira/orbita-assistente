@@ -38,12 +38,18 @@ export function quietLogger(): ILogger {
     const text = typeof message === 'string' ? message : typeof object === 'string' ? object : null
     if (text) log(`baileys ${level}: ${scrub(text.slice(0, 160))}`)
   }
+  // Do nível info só passa o que fala da coleção dos contatos ("resyncing critical_unblock_low
+  // from v0", "restored state of … from snapshot"): texto fixo, e diz se a agenda chegou.
+  const contacts = keep('info')
   const logger: ILogger = {
     level: 'warn',
     child: () => logger,
     trace: drop,
     debug: drop,
-    info: drop,
+    info: (object, message) => {
+      const text = typeof message === 'string' ? message : typeof object === 'string' ? object : ''
+      if (text.includes('critical_unblock_low')) contacts(object, message)
+    },
     warn: keep('aviso'),
     error: keep('erro'),
   }
