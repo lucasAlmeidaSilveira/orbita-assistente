@@ -109,6 +109,8 @@ struct LaunchScreen: View {
             LumeMessageView(message.text, emphasis: emphasis, isError: message.error != nil) {
                 accessory(for: message)
             }
+        case .note(_, let text):
+            LumeNote(text)
         }
     }
 

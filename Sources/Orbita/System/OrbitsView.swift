@@ -8,6 +8,7 @@ struct OrbitsView: View {
     let model: SystemModel
     /// O foco do teclado no Sistema: o céu é a parada do grafo.
     let focus: FocusState<SystemFocus?>.Binding
+    /// Abre a conversa com o Lume com esta mensagem; vazia (o clique na estrela), só abre.
     var onLume: (String) -> Void = { _ in }
 
     /// Setas mudam a seleção, Enter leva ao inspetor, Espaço pausa ou retoma (fase 6, decisão 6).
@@ -50,7 +51,7 @@ struct OrbitsView: View {
                 }
 
                 Corona().position(layout.center)
-                LumeNode().position(x: layout.center.x, y: layout.center.y + LumeNode.centerOffset)
+                LumeNode { onLume("") }.position(x: layout.center.x, y: layout.center.y + LumeNode.centerOffset)
 
                 ForEach(sources, id: \.self) { source in
                     SourceLabel(source: source).anchored(at: layout.sourceAnchor(source), alignment: .leading)
@@ -203,20 +204,29 @@ struct ModePicker: View {
 
 // MARK: Nós do grafo
 
+/// A estrela no centro. Clicar abre a conversa com o Lume.
 private struct LumeNode: View {
     /// A estrela fica no centro; o conjunto estrela + nome é deslocado para compensar o nome.
     static let centerOffset: CGFloat = (Tokens.Space.s6 + Tokens.Size.planetNameLine) / 2
+    let action: () -> Void
 
     var body: some View {
-        VStack(spacing: Tokens.Space.s6) {
-            LumeStar()
-            Text("Lume")
-                .font(Tokens.Fonts.planetName())
-                .foregroundStyle(Tokens.Colors.lumeLabel)
-                .frame(height: Tokens.Size.planetNameLine)
+        Button(action: action) {
+            VStack(spacing: Tokens.Space.s6) {
+                LumeStar()
+                Text("Lume")
+                    .font(Tokens.Fonts.planetName())
+                    .foregroundStyle(Tokens.Colors.lumeLabel)
+                    .frame(height: Tokens.Size.planetNameLine)
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Lume, orquestrador central")
+        .accessibilityHint("Abre a conversa com o Lume")
+        .accessibilityAddTraits(.isButton)
+        .help("Conversar com o Lume")
     }
 }
 
@@ -424,7 +434,7 @@ struct ConnectionBanner: View {
     }
 }
 
-/// Barra de comando do Lume: o que você digitar abre Lançar com essa primeira mensagem.
+/// Barra de comando do Lume: o que você digitar abre a conversa com o Lume com essa primeira mensagem.
 struct CommandBar: View {
     var isEnabled: Bool
     /// O foco do Sistema: a barra é a parada `.lume`.
@@ -437,7 +447,7 @@ struct CommandBar: View {
             LumeStar(size: Tokens.Size.lumeBar)
             TextField(
                 "", text: $text,
-                prompt: Text("Lume, crie um agente que resuma as mensagens da Ana toda sexta…").foregroundStyle(Tokens.Colors.textMuted)
+                prompt: Text("Pergunte ou peça qualquer coisa ao Lume…").foregroundStyle(Tokens.Colors.textMuted)
             )
             .textFieldStyle(.plain)
             .font(Tokens.Fonts.bodyLarge)
@@ -461,7 +471,7 @@ struct CommandBar: View {
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : Tokens.Opacity.disabled)
-        .help(isEnabled ? "Descreva o agente que você quer e tecle Enter" : "O Helper precisa estar no ar para conversar com o Lume")
+        .help(isEnabled ? "Pergunte, peça um agente ou uma mudança e tecle Enter" : "O Helper precisa estar no ar para conversar com o Lume")
     }
 }
 

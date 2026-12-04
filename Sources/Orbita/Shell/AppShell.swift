@@ -34,8 +34,10 @@ enum ShellDetail: Hashable, Sendable {
     /// Configuração de um agente que escuta o WhatsApp.
     case config(AgentID)
     case log
-    /// Lançar agente: a conversa com o Lume.
+    /// Lançar agente: a conversa com o Lume só para criar agente.
     case launch
+    /// A conversa com o Lume, aberta pela estrela: pergunta, cria e muda o sistema por cartões.
+    case lume
 }
 
 /// A janela inteira: cabeçalho de 52 pt, navegação à esquerda e a tela escolhida.
@@ -53,6 +55,8 @@ struct AppShell: View {
     @State private var log: DecisionLogModel
     @State private var config: AgentConfigModel?
     @State private var launch: LaunchModel?
+    /// A conversa da tela do Lume: continua viva quando se navega para outra tela.
+    @State private var lume: LaunchModel?
     @State private var sources: SourcesModel
     /// O ⌘K: a mesma lista do painel ⌥Espaço, por cima da janela.
     @State private var palette: CommandPaletteModel
@@ -102,7 +106,7 @@ struct AppShell: View {
         detail = .config(id)
     }
 
-    /// Sair de Lançar pela navegação descarta a conversa, como o Esc.
+    /// Sair de Lançar pela navegação descarta a conversa, como o Esc. A do Lume fica.
     private func leaveDetail() {
         if detail == .launch { launch?.cancel(); launch = nil }
         detail = nil
@@ -127,6 +131,41 @@ struct AppShell: View {
     private func closeLaunch() {
         launch = nil
         detail = nil
+    }
+
+    /// Abre a conversa com o Lume; a de antes continua, e `script` vai em seguida.
+    private func openLume(_ script: [String]) {
+        if detail == .launch { leaveDetail() }
+        let conversation = lume ?? LaunchModel(client: model.client, hub: model.hub, agents: model.agents, kind: .assistant)
+        lume = conversation
+        route = .sistema
+        detail = .lume
+        conversation.open(script: script)
+    }
+
+    /// Um cartão "Abrir" da conversa com o Lume.
+    private func open(_ destination: LumeDestination) {
+        switch destination {
+        case .sistema:
+            model.mode = .orbitas
+            go(to: .route(.sistema))
+        case .fluxo:
+            model.mode = .fluxo
+            go(to: .route(.sistema))
+        case .aguardando: go(to: .route(.aguardando))
+        case .fontes: go(to: .route(.fontes))
+        case .modelos: go(to: .route(.modelos))
+        case .tarefas(let id?): go(to: .task(id))
+        case .tarefas(nil): go(to: .route(.tarefas))
+        case .log(let agent): go(to: .log(agent))
+        case .config(let id): go(to: .config(id))
+        }
+    }
+
+    /// Lançado na conversa com o Lume: o planeta já aparece novo no Sistema, e a conversa segue.
+    private func launchedFromLume(_ agent: AgentManifest) {
+        let detail = lume?.presentation.launchedDetail(agent) ?? "entrou em órbita"
+        Task { await model.didLaunch(agent, detail: detail) }
     }
 
     /// A janela se apresenta ao roteador, que cuida de sair do Dock quando ela fecha.
@@ -164,6 +203,8 @@ struct AppShell: View {
             openConfig(id)
         case .launch(let script):
             openLaunch(script)
+        case .lume(let script):
+            openLume(script)
         case .task(let id):
             leaveDetail()
             tasks.tab = .open
@@ -182,7 +223,7 @@ struct AppShell: View {
     }
 
     private var system: some View {
-        SystemScreen(model: model, flow: flow, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLaunch([$0]) })
+        SystemScreen(model: model, flow: flow, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLume($0.isEmpty ? [] : [$0]) })
     }
 
     @ViewBuilder private var screen: some View {
@@ -192,6 +233,15 @@ struct AppShell: View {
                 LaunchScreen(model: launch, onCancel: closeLaunch, onLaunched: launched)
             } else {
                 system.task { openLaunch(lumeScript) }
+            }
+        case (.lume, _):
+            if let lume {
+                LumeScreen(
+                    model: lume, modelName: model.snapshot.lumeModel.displayName,
+                    onBack: { detail = nil }, onOpen: open, onLaunched: launchedFromLume
+                )
+            } else {
+                system.task { openLume(lumeScript) }
             }
         case (.config(let id), _):
             if let config, config.saved.id == id {
@@ -245,7 +295,10 @@ struct AppShell: View {
         }
         .onChange(of: model.connection) { old, new in
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
-            if new == .connected, old != .connected { launch?.helperRestarted() }
+            if new == .connected, old != .connected {
+                launch?.helperRestarted()
+                lume?.helperRestarted()
+            }
         }
         .overlay {
             if isPaletteOpen {

@@ -428,6 +428,8 @@ public enum Tokens {
         public static let stepDot: CGFloat = 10
         public static let stepLink: CGFloat = 28
         public static let protoplanet = CGSize(width: 220, height: 120)
+        /// Tela do Lume: a coluna da conversa, centralizada.
+        public static let lumeColumn: CGFloat = 720
         public static let protoplanetCore: CGFloat = 14
         public static let protoplanetHalo: CGFloat = 28
         public static let launchPlanet: CGFloat = 32

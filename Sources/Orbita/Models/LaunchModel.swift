@@ -3,18 +3,23 @@ import Observation
 import OrbitaCore
 import OrbitaDesign
 
-/// Estado da tela Lançar: a conversa com o Lume, o rascunho e o que falta para lançar
-/// (fase 4, decisões 10 a 19). O Lume roda no Helper; aqui só se pede e se mostra.
+/// Estado de uma conversa com o Lume: a do Lançar (só criar agente; fase 4, decisões 10 a 19) ou
+/// a da tela do Lume (`kind: .assistant`), que também mostra os cartões de ação. O Lume roda no
+/// Helper; aqui só se pede e se mostra.
 @Observable
 @MainActor
 final class LaunchModel {
+    enum Kind: Sendable { case launch, assistant }
+
     enum Entry: Identifiable {
         case user(id: UUID, text: String)
         case lume(LumeMessage)
+        /// O que o app escreve na conversa ("✓ Draugr entrou em órbita").
+        case note(id: UUID, text: String)
 
         var id: UUID {
             switch self {
-            case .user(let id, _): id
+            case .user(let id, _), .note(let id, _): id
             case .lume(let message): message.id
             }
         }
@@ -22,6 +27,7 @@ final class LaunchModel {
 
     static let testDays = 7
 
+    let kind: Kind
     private(set) var conversationID = UUID()
     private(set) var entries: [Entry] = []
     private(set) var draft: AgentManifest?
@@ -47,16 +53,21 @@ final class LaunchModel {
     /// O Helper reiniciou e a conversa se perdeu (decisão 2).
     private(set) var isLost = false
     var notice: String?
+    /// Tela do Lume: o estado de agora de cada cartão, pelo id (a mensagem guarda o de quando chegou).
+    private(set) var cards: [UUID: LumeActionCard] = [:]
+    /// Cartões esperando a resposta do Helper ao clique.
+    private(set) var resolving: Set<UUID> = []
 
     @ObservationIgnored private let client: any RuntimeClient
     @ObservationIgnored private let hub: UpdateHub?
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var script: [String] = []
 
-    init(client: any RuntimeClient, hub: UpdateHub? = nil, agents: [AgentManifest] = []) {
+    init(client: any RuntimeClient, hub: UpdateHub? = nil, agents: [AgentManifest] = [], kind: Kind = .launch) {
         self.client = client
         self.hub = hub
         self.agents = agents
+        self.kind = kind
     }
 
     // MARK: Leitura
@@ -135,6 +146,16 @@ final class LaunchModel {
         listener = nil
     }
 
+    /// Tela do Lume: abre de novo com mensagens para mandar; a conversa de antes continua.
+    func open(script more: [String]) {
+        guard listener != nil else {
+            start(script: more)
+            return
+        }
+        script += more
+        sendNextScripted()
+    }
+
     /// Esc: descarta a conversa no Helper, sem perguntar.
     func cancel() {
         stop()
@@ -163,6 +184,7 @@ final class LaunchModel {
     private func receive(_ message: LumeMessage) {
         entries.append(.lume(message))
         isThinking = false
+        for card in message.actions { cards[card.id] = card }
         guard message.error == nil else {
             sendNextScripted()
             return
@@ -197,8 +219,12 @@ final class LaunchModel {
         entries.append(.user(id: UUID(), text: trimmed))
         isThinking = true
         notice = nil
+        let request: RuntimeRequest = switch kind {
+        case .launch: .lumeSend(conversationID: conversationID, text: trimmed)
+        case .assistant: .lumeAsk(conversationID: conversationID, text: trimmed)
+        }
         do {
-            switch try await client.send(.lumeSend(conversationID: conversationID, text: trimmed)) {
+            switch try await client.send(request) {
             case .ok: break
             case .failure(let message): fail(message)
             default: fail(RuntimeClientError.badReply.errorDescription ?? "")
@@ -270,11 +296,84 @@ final class LaunchModel {
     }
 
     /// Recomeça depois de o Helper perder a conversa, com o rascunho atual como primeira mensagem.
+    /// Sem rascunho (só na tela do Lume), começa uma conversa vazia.
     func restart() async {
-        guard let draft, let json = try? OrbitaJSON.encode(AgentManifestDraft(draft)) else { return }
+        guard let draft, let json = try? OrbitaJSON.encode(AgentManifestDraft(draft)) else {
+            reset()
+            return
+        }
         conversationID = UUID()
         isLost = false
         await send("Continue deste rascunho: " + String(decoding: json, as: UTF8.self))
+    }
+
+    /// "Nova conversa" na tela do Lume: descarta a de agora no Helper e começa outra, vazia.
+    func reset() {
+        let old = conversationID
+        let client = client
+        Task { _ = try? await client.send(.lumeCancel(conversationID: old)) }
+        conversationID = UUID()
+        entries = []
+        clearDraft()
+        cards = [:]
+        resolving = []
+        isThinking = false
+        isLost = false
+        notice = nil
+        script = []
+    }
+
+    private func clearDraft() {
+        draft = nil
+        inferred = []
+        questions = []
+        issues = []
+        userDefined = []
+        testResult = nil
+        tested = nil
+        suggested = []
+        accepted = []
+        declined = []
+        answers = [:]
+    }
+
+    // MARK: Cartões
+
+    /// O cartão com o estado de agora.
+    func current(_ card: LumeActionCard) -> LumeActionCard {
+        cards[card.id] ?? card
+    }
+
+    /// O clique num cartão. Devolve o destino de um cartão "Abrir", para a casca navegar.
+    @discardableResult
+    func resolve(_ card: LumeActionCard, approve: Bool) async -> LumeDestination? {
+        guard current(card).state == .pending, !resolving.contains(card.id), !isLost else { return nil }
+        resolving.insert(card.id)
+        defer { resolving.remove(card.id) }
+        notice = nil
+        do {
+            let response = try await client.send(.lumeConfirm(conversationID: conversationID, action: card.id, approve: approve))
+            var settled = current(card)
+            switch response {
+            case .ok:
+                settled.state = approve ? .done : .declined
+                cards[card.id] = settled
+                return approve ? card.destination : nil
+            case .failure(let message):
+                if message.hasPrefix("A conversa com o Lume foi perdida") {
+                    isLost = true
+                    return nil
+                }
+                settled.state = .failed
+                settled.error = message
+                cards[card.id] = settled
+            default:
+                notice = RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            notice = error.localizedDescription
+        }
+        return nil
     }
 
     // MARK: Conexões
@@ -324,17 +423,28 @@ final class LaunchModel {
         }
     }
 
-    /// Lança e devolve o agente lançado. Só sai do botão "Lançar em órbita" (⌘↩).
+    /// Lança e devolve o agente lançado. Só sai do botão "Lançar em órbita" (⌘↩). Na tela do Lume
+    /// o Helper lança o rascunho que guarda na conversa, e a conversa segue.
     func launch() async -> AgentManifest? {
         guard isReadyToLaunch, let draft, !isLaunching else { return nil }
         isLaunching = true
         defer { isLaunching = false }
+        let request: RuntimeRequest = switch kind {
+        case .launch: .launch(draft, trajectories: acceptedTrajectories)
+        case .assistant: .lumeLaunch(conversationID: conversationID, trajectories: acceptedTrajectories)
+        }
         do {
-            switch try await client.send(.launch(draft, trajectories: acceptedTrajectories)) {
+            switch try await client.send(request) {
             case .ok:
-                cancel()
                 var launched = draft
                 launched.isEnabled = true
+                switch kind {
+                case .launch:
+                    cancel()
+                case .assistant:
+                    clearDraft()
+                    entries.append(.note(id: UUID(), text: "✓ \(launched.planet) entrou em órbita."))
+                }
                 return launched
             case .invalid(let found):
                 issues = found

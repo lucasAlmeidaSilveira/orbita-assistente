@@ -185,7 +185,7 @@ enum CommandCatalog {
     }
 
     static func lume(_ text: String) -> Command {
-        Command(id: "lume", kind: .lume, title: "Pedir ao Lume: “\(text)”", detail: "Abre o Lançar com esta mensagem", action: .askLume(text))
+        Command(id: "lume", kind: .lume, title: "Pedir ao Lume: “\(text)”", detail: "Abre a conversa com o Lume com esta mensagem", action: .askLume(text))
     }
 
     /// Palavras para comparar: sem acento, sem maiúsculas, separadas pelo que não é letra nem número.

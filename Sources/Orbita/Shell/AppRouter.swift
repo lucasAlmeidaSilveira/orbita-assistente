@@ -14,6 +14,8 @@ enum AppDestination: Equatable, Sendable {
     case config(AgentID)
     /// Lançar agente, com as mensagens que já vão ao Lume.
     case launch([String])
+    /// A conversa com o Lume (a estrela), com as mensagens que já vão a ele.
+    case lume([String])
     /// Tarefas, com esta tarefa aberta.
     case task(TaskItem.ID)
 }

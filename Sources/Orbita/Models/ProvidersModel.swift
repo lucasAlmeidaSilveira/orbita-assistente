@@ -161,6 +161,20 @@ final class ProvidersModel {
     }
 
     /// Grava o orçamento do Lume. Devolve o motivo quando o Helper recusa.
+    /// O modelo da conversa na tela do Lume. O Helper avisa o novo pelo snapshot; devolve o motivo
+    /// se ele recusou.
+    func setLumeModel(_ ref: ModelRef) async -> String? {
+        do {
+            switch try await client.send(.setLumeModel(ref)) {
+            case .ok: return nil
+            case .failure(let text): return text
+            default: return RuntimeClientError.badReply.errorDescription
+            }
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func setLumeBudget(_ budget: Budget) async -> String? {
         do {
             switch try await client.send(.setLumeBudget(budget)) {
