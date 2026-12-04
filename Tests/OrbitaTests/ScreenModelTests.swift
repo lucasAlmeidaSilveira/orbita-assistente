@@ -307,7 +307,10 @@ struct AgentConfigModelTests {
         await model.load()
         model.start()
         defer { model.stop() }
-        try? await Task.sleep(for: .milliseconds(50))
+        // O `start()` carrega de novo em segundo plano, e a última coisa desse carregamento é conferir
+        // a prévia: só depois desse pedido sair as prévias passam a ser seguradas. Um prazo fixo aqui
+        // falhava com a suíte carregada, e o pedido atrasado entrava na conta das seguradas.
+        await eventually { client.previewRefreshes.count == 2 }
 
         client.holdsPreview = true
         let rule = try #require(model.rules(.ignore).first)

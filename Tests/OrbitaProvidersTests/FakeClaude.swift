@@ -7,7 +7,8 @@ import Testing
 /// processo, grava em `runs/<pid>/` os argumentos, o ambiente, a entrada, o SYSTEM e as permissões do
 /// arquivo e da pasta dele, e anota no `log` quando começou e terminou. Enquanto existir o arquivo
 /// `hold`, espera; depois devolve `response` (se houver), escreve `stderr` na saída de erro e sai com
-/// o código de `exit-code`. Com `ignore-term`, ignora o SIGTERM. Nenhum teste chama o `claude` de
+/// o código de `exit-code`. Com `late-stderr`, deixa um neto que escreve isso na saída de erro 0,3 s
+/// depois de o processo sair. Com `ignore-term`, ignora o SIGTERM. Nenhum teste chama o `claude` de
 /// verdade.
 final class FakeClaude: Sendable {
     let folder: URL
@@ -40,12 +41,13 @@ final class FakeClaude: Sendable {
     : > "$run/ready"
     while [ -f "$dir/hold" ]; do /bin/sleep 0.05; done
     if [ -f "$dir/stderr" ]; then /bin/cat "$dir/stderr" >&2; fi
+    if [ -f "$dir/late-stderr" ]; then (exec 1>&-; /bin/sleep 0.3; /bin/cat "$dir/late-stderr" >&2) & fi
     if [ -f "$dir/response" ]; then /bin/cat "$dir/response"; fi
     echo "end $$" >> "$dir/log"
     exit "$(/bin/cat "$dir/exit-code" 2>/dev/null || echo 0)"
     """#
 
-    init(response: String? = ClaudeCodeFixtures.success, exitCode: Int32 = 0) throws {
+    init(response: String? = ClaudeCodeFixtures.success, exitCode: Int32 = 0) async throws {
         folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("orbita-claude-falso-\(UUID().uuidString)", isDirectory: true)
         workspace = folder.appendingPathComponent("claude-code", isDirectory: true)
@@ -56,13 +58,11 @@ final class FakeClaude: Sendable {
         if exitCode != 0 { try set("exit-code", String(exitCode)) }
         // O macOS confere um executável novo na primeira vez que ele roda (de 0,1 a mais de 1 s com
         // os testes em paralelo); depois, ele sobe em milissegundos. A primeira vez é aqui, fora do
-        // tempo dos testes de prazo.
-        let warmup = Process()
-        warmup.executableURL = executable
-        warmup.arguments = ["--aquecer"]
-        warmup.environment = ["PATH": ClaudeCodeInvocation.path]
-        try warmup.run()
-        warmup.waitUntilExit()
+        // tempo dos testes de prazo, e sem prender thread: esperar parado travaria os outros testes.
+        _ = try await ClaudeCodeProcesses().run(ClaudeCodeInvocation(
+            executable: executable, arguments: ["--aquecer"], environment: ["PATH": ClaudeCodeInvocation.path],
+            workingDirectory: folder, input: Data()
+        ), timeout: 60)
     }
 
     deinit {
@@ -72,7 +72,7 @@ final class FakeClaude: Sendable {
     var executable: URL { folder.appendingPathComponent("claude") }
 
     /// Grava (ou, com `nil`, apaga) um dos arquivos de controle: `hold`, `ignore-term`, `response`,
-    /// `stderr`, `exit-code`.
+    /// `stderr`, `late-stderr`, `exit-code`.
     func set(_ name: String, _ content: String?) throws {
         let file = folder.appendingPathComponent(name)
         if let content {
@@ -160,15 +160,27 @@ final class FakeClaude: Sendable {
     /// O provedor com este `claude`, uma pasta de passagem própria e prazos curtos.
     func provider(
         timeout: TimeInterval = 30, terminateGrace: TimeInterval = 0.2, outputLimit: Int = ClaudeCodeProcesses.outputLimit,
-        user: ClaudeCodeUser = .current
+        user: ClaudeCodeUser = .current, now: @escaping @Sendable () -> Date = { Date() }
     ) -> ClaudeCodeProvider {
         let executable = executable
         let spawned = spawned
         return ClaudeCodeProvider(
             workspace: ClaudeCodeWorkspace(folder: workspace), executable: { executable }, user: { user },
-            timeout: timeout, terminateGrace: terminateGrace, outputLimit: outputLimit, didSpawn: { spawned.add($0) }
+            timeout: timeout, terminateGrace: terminateGrace, outputLimit: outputLimit, now: now,
+            didSpawn: { spawned.add($0) }
         )
     }
+}
+
+/// Relógio que o teste adianta à mão.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Date
+
+    init(_ start: Date) { current = start }
+
+    var now: Date { lock.withLock { current } }
+    func advance(_ seconds: TimeInterval) { lock.withLock { current += seconds } }
 }
 
 final class PIDList: @unchecked Sendable {

@@ -40,6 +40,9 @@ public actor AgentRunner {
     private let admits: Admission
     /// `nil` só em teste que não olha orçamento: no runtime toda chamada passa pelo medidor.
     private let meter: BudgetMeter?
+    /// Parado pelo plano do Claude Code esgotado (fase 8): quantos eventos ficaram sem decisão
+    /// depois do que foi ao log. `nil`: não está parado.
+    private var planMissed: Int?
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "agente")
 
@@ -111,8 +114,24 @@ public actor AgentRunner {
         await recordNotice("\(Self.missedText(missed)) enquanto o orçamento estava esgotado.", manifest: manifest)
     }
 
+    /// Quantos eventos ficaram de fora parado pelo plano; `nil` se não está parado.
+    var planMissedCount: Int? { planMissed }
+
     static func missedText(_ count: Int) -> String {
         count == 1 ? "1 evento ficou sem decisão" : "\(BudgetMeter.grouped(count)) eventos ficaram sem decisão"
+    }
+
+    /// O plano do Claude Code voltou (passou a hora, ou o acesso mudou para a chave): se o agente
+    /// estava parado por ele, o log ganha quantos eventos ficaram de fora. Devolve se estava parado,
+    /// para o runtime tirar o "falhando".
+    @discardableResult
+    public func resumePlan() async -> Bool {
+        guard let missed = planMissed, provider?.pause == nil else { return false }
+        planMissed = nil
+        if missed > 0 {
+            await recordNotice("\(Self.missedText(missed)) enquanto o plano do Claude Code estava esgotado.", manifest: manifest)
+        }
+        return true
     }
 
     /// Troca o manifesto sem fechar a caixa de entrada: o evento em andamento termina com o
@@ -173,6 +192,20 @@ public actor AgentRunner {
                     }
                 }
             }
+            // O plano do Claude Code esgotado, como o orçamento: só o primeiro evento vai ao log, com
+            // o motivo, e deixa o agente "falhando"; os seguintes são contados e saem sem gravar nem
+            // chamar o modelo, até a hora de volta.
+            if let pause = provider?.pause {
+                if let missed = planMissed {
+                    planMissed = missed + 1
+                    await onSkip(event)
+                    return nil
+                }
+                planMissed = 0
+                try await events.append([event])
+                return await recordFailure(pause.error, event: event, manifest: manifest)
+            }
+            await resumePlan()
             try await events.append([event])
             let (decision, outputs) = try await decide(on: event, manifest: manifest, provider: provider, context: context)
             let outcome = gate.release(outputs, decision: decision, manifest: manifest)
@@ -190,6 +223,8 @@ public actor AgentRunner {
             _ = await meter?.gate(manifest.id, budget: manifest.budget)
             return await recordFailure(error, event: event, manifest: manifest, isNotice: true)
         } catch {
+            // Foi esta chamada que achou o plano esgotado: ela é a do log, e as próximas são contadas.
+            if case .planExhausted? = error as? ProviderError, planMissed == nil { planMissed = 0 }
             return await recordFailure(error, event: event, manifest: manifest)
         }
     }

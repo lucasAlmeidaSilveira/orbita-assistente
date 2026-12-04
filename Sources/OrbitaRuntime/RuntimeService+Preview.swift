@@ -96,8 +96,10 @@ extension RuntimeService {
         guard refresh, !jobs.isEmpty else {
             return PreviewResult(items: items.compactMap { $0 }, total: messages.chosen.count, pending: jobs.count)
         }
-        // Com o orçamento do dia esgotado a prévia não roda: responde o motivo, em vez de 20 falhas.
+        // Com o orçamento do dia ou o plano do Claude Code esgotado a prévia não roda: responde o
+        // motivo, em vez de 20 falhas.
         try await meter.ensureOpen(account, budget: budget)
+        if let pause = provider.pause { throw pause.error }
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
         return PreviewResult(items: items.compactMap { $0 }, total: messages.chosen.count)
     }
@@ -150,7 +152,10 @@ extension RuntimeService {
                 ))
             }
         }
-        if !jobs.isEmpty { try await meter.ensureOpen(account, budget: budget) }
+        if !jobs.isEmpty {
+            try await meter.ensureOpen(account, budget: budget)
+            if let pause = provider.pause { throw pause.error }
+        }
         await run(jobs, into: &items, draft: draft, provider: provider, projects: projects, now: moment)
         return items.compactMap { $0 }
     }

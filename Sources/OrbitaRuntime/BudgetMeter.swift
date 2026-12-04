@@ -259,6 +259,8 @@ struct MeteredProvider: LLMProvider {
         base.stream(request)
     }
 
+    var pause: ProviderPause? { base.pause }
+
     func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
         try await meter.admit(account, budget: budget)
         let billed = BilledUsage()

@@ -17,12 +17,31 @@ public protocol LLMProvider: Sendable {
     /// Busca na web feita pelo provedor, restrita a domínios. Devolve o que a busca achou;
     /// quem chama decide o que fazer com isso (`searchPlanetNames`, `CONTRACTS.md` seção 8).
     func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult
+
+    /// Uma parada em curso: até a hora dela, toda chamada daria o mesmo erro, sem chamar nada (o
+    /// plano do Claude Code esgotado, fase 8). Quem chama confere antes, para não montar pedido à
+    /// toa. `nil`: pode chamar.
+    var pause: ProviderPause? { get }
 }
 
 extension LLMProvider {
     /// Provedor sem busca na web: quem chama segue sem ela.
     public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
         throw ProviderError.unavailable(id)
+    }
+
+    /// Provedor que nunca para sozinho.
+    public var pause: ProviderPause? { nil }
+}
+
+/// Até `until`, toda chamada ao provedor dá `error` sem chamar nada.
+public struct ProviderPause: Sendable, Equatable {
+    public let error: ProviderError
+    public let until: Date
+
+    public init(error: ProviderError, until: Date) {
+        self.error = error
+        self.until = until
     }
 }
 
@@ -257,9 +276,14 @@ public enum ProviderError: Error, Sendable, Equatable {
     public static func planExhaustedText(resetsAt: Date?, now: Date = Date(), calendar: Calendar = .current) -> String {
         let prefix = "Limite do plano do Claude Code"
         guard let resetsAt else { return "\(prefix) atingido" }
-        let time = DayLabel.time(resetsAt, calendar: calendar)
-        guard !calendar.isDate(resetsAt, inSameDayAs: now) else { return "\(prefix) até \(time)" }
-        return "\(prefix) até \(DayLabel.text(for: resetsAt, relativeTo: now, calendar: calendar)) às \(time)"
+        return "\(prefix) até \(returnText(resetsAt, now: now, calendar: calendar))"
+    }
+
+    /// A hora de volta como na conversa: "15:00" hoje, "amanhã às 09:00", "terça às 09:00", "11/12 às 09:00".
+    public static func returnText(_ moment: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let time = DayLabel.time(moment, calendar: calendar)
+        guard !calendar.isDate(moment, inSameDayAs: now) else { return time }
+        return "\(DayLabel.text(for: moment, relativeTo: now, calendar: calendar)) às \(time)"
     }
 }
 

@@ -32,6 +32,8 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         case failure(ProviderError)
         /// A resposta chegou e foi cobrada (512 de entrada, 64 de saída), mas terminou em erro.
         case billedFailure(ProviderError)
+        /// O plano esgotado (fase 8): a parada começa nesta chamada, que já dá o erro dela.
+        case exhausted(ProviderPause)
     }
 
     let id: ProviderID
@@ -45,6 +47,8 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
 
     /// Resultado da busca na web; `nil` deixa a busca indisponível, como num provedor sem ela.
     private let search: WebSearchResult?
+    /// A parada em curso: enquanto houver, toda chamada dá o erro dela sem sair (como o plano esgotado).
+    private var currentPause: ProviderPause?
 
     init(
         id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil,
@@ -59,7 +63,14 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
 
     var requests: [CompletionRequest] { lock.withLock { recorded } }
 
+    var pause: ProviderPause? { lock.withLock { currentPause } }
+
+    func setPause(_ pause: ProviderPause?) {
+        lock.withLock { currentPause = pause }
+    }
+
     func complete<Output: Decodable & Sendable>(_ request: CompletionRequest, returning: Output.Type) async throws -> Completion<Output> {
+        if let pause { throw pause.error }
         let reply: Reply = lock.withLock {
             recorded.append(request)
             if let routed = route?(request) { return routed }
@@ -67,6 +78,9 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         }
         await latch?.wait()
         switch reply {
+        case .exhausted(let pause):
+            setPause(pause)
+            throw pause.error
         case .failure(let error):
             throw error
         case .billedFailure(let error):

@@ -120,6 +120,8 @@ extension RuntimeService {
                 return finishLume(id, error: Self.lumeOutOfFormat)
             } catch let error as BudgetError {
                 return finishLume(id, error: "O Lume parou por hoje. \(error.localizedDescription)")
+            } catch ProviderError.planExhausted(let resetsAt) {
+                return finishLume(id, error: lumePlanText(resetsAt))
             } catch {
                 guard !Task.isCancelled else { return }
                 let reason = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

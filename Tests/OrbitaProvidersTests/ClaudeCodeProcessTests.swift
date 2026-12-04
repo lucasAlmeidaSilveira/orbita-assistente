@@ -34,7 +34,7 @@ private func isEmpty(_ folder: URL) throws -> Bool {
 struct ClaudeCodeProcessTests {
     @Test("Critério de aceite: o processo recebe só o ambiente montado, o pedido pela entrada padrão e o SYSTEM num arquivo 0600")
     func receivesOnlyWhatIsSent() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         // A pasta já existia com outra permissão: volta a 0700.
         try FileManager.default.createDirectory(at: fake.workspace, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         let request = request()
@@ -73,7 +73,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Critério de aceite: cancelar a chamada encerra o processo (o PID some) e apaga o arquivo do SYSTEM")
     func cancelKillsProcess() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         try fake.hold()
         let provider = fake.provider()
         let task = Task { try await provider.complete(request(), returning: Reply.self) }
@@ -90,7 +90,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Quem ignora o SIGTERM recebe o SIGKILL depois do prazo")
     func killAfterGrace() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         try fake.hold()
         try fake.set("ignore-term", "")
         let provider = fake.provider(terminateGrace: 0.3)
@@ -108,7 +108,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Critério de aceite: parar encerra os processos que rodam, dispensa a fila e não sobe mais nenhum")
     func shutdownKillsRunning() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         try fake.hold()
         let provider = fake.provider()
         let first = Task { try await provider.complete(request("primeira"), returning: Reply.self) }
@@ -131,7 +131,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("O prazo esgotado encerra o processo e vira erro; o Lume pede o prazo dele no pedido")
     func timeout() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         try fake.hold()
         // O prazo do pedido vale sobre o do provedor.
         await #expect(throws: ProviderError.claudeCodeTimeout(seconds: 1)) {
@@ -148,7 +148,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Nunca mais de 2 processos ao mesmo tempo; os outros esperam a vez e rodam depois")
     func atMostTwoAtOnce() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         try fake.hold()
         let provider = fake.provider()
         let tasks = (0..<5).map { index in
@@ -171,7 +171,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Quem é cancelado enquanto espera na fila sai sem rodar")
     func cancelledWhileWaitingNeverRuns() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         try fake.hold()
         let provider = fake.provider()
         let first = Task { try await provider.complete(request("primeira"), returning: Reply.self) }
@@ -192,7 +192,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("O arquivo do SYSTEM some também quando a chamada falha")
     func systemFileRemovedOnFailure() async throws {
-        let fake = try FakeClaude(response: ClaudeCodeFixtures.signedOut, exitCode: 1)
+        let fake = try await FakeClaude(response: ClaudeCodeFixtures.signedOut, exitCode: 1)
         await #expect(throws: ProviderError.claudeCodeSignedOut) {
             try await fake.provider().complete(request(), returning: Reply.self)
         }
@@ -203,8 +203,8 @@ struct ClaudeCodeProcessTests {
     }
 
     @Test("As sobras com mais de um dia saem da pasta; as recentes ficam")
-    func staleLeftovers() throws {
-        let fake = try FakeClaude()
+    func staleLeftovers() async throws {
+        let fake = try await FakeClaude()
         let workspace = ClaudeCodeWorkspace(folder: fake.workspace)
         let now = Date()
         let old = try workspace.write(Data("velho".utf8), named: "velho.md", mode: 0o600)
@@ -221,7 +221,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("O executável sumido, sem permissão ou que não é um programa vira claudeCodeMissing")
     func missingExecutable() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         let missing = fake.folder.appendingPathComponent("sumiu/claude")
         let provider = ClaudeCodeProvider(
             workspace: ClaudeCodeWorkspace(folder: fake.workspace), executable: { missing }, user: { .current }
@@ -247,16 +247,22 @@ struct ClaudeCodeProcessTests {
 
     @Test("A versão que não conhece um argumento fixo pede atualização; o processo que sai sem resposta diz o código")
     func withoutResult() async throws {
-        let outdated = try FakeClaude(response: nil, exitCode: 1)
+        let outdated = try await FakeClaude(response: nil, exitCode: 1)
         try outdated.set("stderr", "error: unknown option '--safe-mode'\n")
         await #expect(throws: ProviderError.claudeCodeOutdated) {
             try await outdated.provider().complete(request(), returning: Reply.self)
         }
-        let silent = try FakeClaude(response: nil, exitCode: 3)
+        // A saída de erro conta até fechar, mesmo quando chega depois de o processo sair.
+        let late = try await FakeClaude(response: nil, exitCode: 1)
+        try late.set("late-stderr", "error: unknown option '--safe-mode'\n")
+        await #expect(throws: ProviderError.claudeCodeOutdated) {
+            try await late.provider().complete(request(), returning: Reply.self)
+        }
+        let silent = try await FakeClaude(response: nil, exitCode: 3)
         await #expect(throws: ProviderError.claudeCodeFailed("o processo saiu com o código 3, sem resposta")) {
             try await silent.provider().complete(request(), returning: Reply.self)
         }
-        let garbage = try FakeClaude(response: "isto não é JSON", exitCode: 0)
+        let garbage = try await FakeClaude(response: "isto não é JSON", exitCode: 0)
         await #expect(throws: ClaudeCodeResult.unreadable) {
             try await garbage.provider().complete(request(), returning: Reply.self)
         }
@@ -264,7 +270,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Uma saída maior que o limite encerra o processo e vira erro")
     func outputLimit() async throws {
-        let fake = try FakeClaude(response: String(repeating: "x", count: 256 * 1024))
+        let fake = try await FakeClaude(response: String(repeating: "x", count: 256 * 1024))
         await #expect(throws: ProviderError.invalidOutput("a resposta do Claude Code passou do tamanho máximo")) {
             try await fake.provider(outputLimit: 1024).complete(request(), returning: Reply.self)
         }
@@ -274,7 +280,7 @@ struct ClaudeCodeProcessTests {
 
     @Test("Sem stream e sem busca na web pelo Claude Code")
     func streamAndSearchUnavailable() async throws {
-        let fake = try FakeClaude()
+        let fake = try await FakeClaude()
         let provider = fake.provider()
         await #expect(throws: ProviderError.unavailable(.anthropic)) {
             for try await _ in provider.stream(request()) {}

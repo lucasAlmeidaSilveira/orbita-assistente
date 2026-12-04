@@ -2,14 +2,14 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 3 estão feitas.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 4 estão feitas.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Domínio, erros e contrato | Feita (04/12/2026) |
 | 2. A chamada e o resultado | Feita (04/12/2026) |
 | 3. O processo | Feita (04/12/2026) |
-| 4. Plano esgotado | A fazer |
+| 4. Plano esgotado | Feita (04/12/2026) |
 | 5. Achar o `claude` e ler o estado | A fazer |
 | 6. A escolha no runtime | A fazer |
 | 7. Tela Modelos | A fazer |
@@ -203,7 +203,7 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
 - Feita em 04/12/2026:
   - O `Process` da Foundation cria um grupo de processos novo para o filho (o `pgid` é o PID dele), e o `posix_spawn` sem `POSIX_SPAWN_SETPGROUP` deixa o filho no grupo do pai, também com o pai numa sessão própria, como o launchd sobe o Helper. O `claude` sobe por `posix_spawn`.
   - O filho de um processo que ignora o SIGTERM também o ignora, e só sai com SIGKILL (medido). Como o Helper vai tratar o SIGTERM do launchd (etapa 6), o `claude` sobe com todos os sinais no padrão (`POSIX_SPAWN_SETSIGDEF`).
-  - O fim do processo é esperado sem recolher (`waitid` com `WNOWAIT`): enquanto ele é zumbi, o PID não pode ser de outro, e é nesse intervalo que os sinais param. Assim o SIGKILL atrasado nunca acerta outro processo.
+  - O fim do processo é esperado sem recolher: enquanto ele é zumbi, o PID não pode ser de outro, e é nesse intervalo que os sinais param. Assim o SIGKILL atrasado nunca acerta outro processo. (Na etapa 4 a espera passou do `waitid` com `WNOWAIT` para o kqueue, com a mesma garantia.)
   - A saída de erro é lida e descartada; só o começo dela fica em memória, para reconhecer "unknown option". A versão que não conhece um argumento fixo vira `claudeCodeOutdated`, e o processo que sai sem resposta diz o código (três linhas novas na tabela da decisão 5).
   - O executável é conferido de novo depois da fila, e o acesso (o caminho pronto, ou o erro de login) é perguntado antes dela: sem login, ninguém espera vaga para ouvir isso.
   - `CompletionRequest.timeout` existe; o Lume passa a pedir 180 s na etapa 6.
@@ -218,6 +218,15 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
   - o agente grava a falha uma vez e conta o resto, e na volta registra o aviso e sai de `failing`;
   - trocar para a chave antes da hora libera as chamadas;
   - o Lume e o teste no histórico respondem com o motivo.
+- Feita em 04/12/2026:
+  - O `LLMProvider` ganhou `pause` (`ProviderPause`: o erro e até quando), `nil` por padrão. O `MeteredProvider` repassa o do provedor de baixo, e o roteador da etapa 6 vai repassar o do acesso escolhido.
+  - O `ClaudeCodeProvider` confere a parada antes da fila e de novo depois dela: quem esperava vaga quando outra chamada bateu no limite não sobe processo. Uma hora de volta que já passou vale como sem hora (15 minutos), e o erro sai sem ela.
+  - No agente, a parada é conferida depois do orçamento e antes de gravar o evento. A chamada que acha o limite é a do log; dali em diante os eventos são contados. Um despertador no runtime toca um segundo depois da hora de volta; se o bloqueio foi estendido, ele espera a hora nova, e quem chama `planResumed` de fora (a troca de acesso, na etapa 6) cancela a espera pendente.
+  - O texto do Lume usa a hora como a conversa: "15:00" hoje, "amanhã às 09:00" depois (`ProviderError.returnText`).
+  - O teste "trocar para a chave antes da hora libera as chamadas" fica para a etapa 6: a troca só existe com o roteador. Lá, `setAnthropicAccess` chama `planResumed`.
+  - Com os testes novos, a suíte inteira passou a falhar por tempo em testes de outras fases (o prazo do `security` da fase 7 chegou a 5 s). A causa: cada processo do `claude` prendia uma thread da fila global em `waitid`, e o aquecimento do `claude` falso prendia uma thread do Swift Concurrency. A espera do fim passou para o kqueue (`DispatchSource.makeProcessSource`), que avisa com o processo ainda zumbi, e o aquecimento ficou assíncrono. A suíte caiu de 8,5 s para 2,9 s.
+  - Com o fim avisado mais cedo, apareceu uma corrida da etapa 3: o resultado esperava a saída padrão e o fim do processo, mas não a saída de erro, e o "unknown option" às vezes chegava depois. A versão desatualizada virava "saiu com o código 1". Agora a resposta espera as duas saídas fecharem, e o prazo de 2 s depois do fim vale para as duas. O `claude` falso ganhou `late-stderr`, um neto que escreve na saída de erro 0,3 s depois de o processo sair: com o código da etapa 3, esse caso falha sempre.
+  - O teste de tela "Mudança por fora durante a prévia" dormia 50 ms esperando o carregamento que o `start()` dispara em segundo plano. Com a suíte mais rápida, falhava uma vez em cinco: o pedido de prévia desse carregamento caía depois e entrava na conta das prévias seguradas. Agora o teste espera esse pedido sair.
 
 ### 5. Achar o `claude` e ler o estado
 - O localizador, o `--version`, o `auth status --json`, o estado, a confirmação de outro método e as chaves em `settings` (decisões 6 a 8).

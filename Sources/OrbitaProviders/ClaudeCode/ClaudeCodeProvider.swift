@@ -8,10 +8,15 @@ import OrbitaCore
 ///
 /// Não repete chamadas: o Claude Code já repete sozinho os erros da API. `stream` não tem uso e
 /// responde `unavailable`, e não há busca na web (a de `LLMProvider`, que responde `unavailable`).
+///
+/// Com o plano esgotado, nenhuma chamada sai antes da hora de volta (`pause`): todas respondem
+/// `planExhausted` sem subir processo. Sem a hora, o bloqueio dura 15 minutos.
 public final class ClaudeCodeProvider: LLMProvider {
     public let id = ProviderID.anthropic
     /// Chamadas de modelo ao mesmo tempo; as outras esperam na fila, por ordem de chegada.
     public static let concurrency = 2
+    /// Quanto o bloqueio dura quando o Claude Code não diz a hora de volta.
+    public static let unknownReturnBlock: TimeInterval = 15 * 60
 
     let workspace: ClaudeCodeWorkspace
     let processes: ClaudeCodeProcesses
@@ -19,14 +24,17 @@ public final class ClaudeCodeProvider: LLMProvider {
     private let executable: @Sendable () async throws -> URL
     private let user: @Sendable () -> ClaudeCodeUser
     private let timeout: TimeInterval
+    private let now: @Sendable () -> Date
+    private let block = PlanBlock()
 
     /// `executable` devolve o caminho do `claude` pronto para chamar, ou o erro de acesso (não
     /// instalado, sem login, outra credencial ainda não aceita). É perguntado a cada chamada.
     public convenience init(
         workspace: ClaudeCodeWorkspace = ClaudeCodeWorkspace(),
+        now: @escaping @Sendable () -> Date = { Date() },
         executable: @escaping @Sendable () async throws -> URL
     ) {
-        self.init(workspace: workspace, executable: executable, user: { .current })
+        self.init(workspace: workspace, executable: executable, user: { .current }, now: now)
     }
 
     init(
@@ -37,12 +45,14 @@ public final class ClaudeCodeProvider: LLMProvider {
         timeout: TimeInterval = ClaudeCodeTimeouts.call,
         terminateGrace: TimeInterval = ClaudeCodeTimeouts.terminateGrace,
         outputLimit: Int = ClaudeCodeProcesses.outputLimit,
+        now: @escaping @Sendable () -> Date = { Date() },
         didSpawn: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) {
         self.workspace = workspace
         self.executable = executable
         self.user = user
         self.timeout = timeout
+        self.now = now
         slots = ClaudeCodeSlots(capacity: concurrency)
         processes = ClaudeCodeProcesses(outputLimit: outputLimit, terminateGrace: terminateGrace, didSpawn: didSpawn)
     }
@@ -53,11 +63,14 @@ public final class ClaudeCodeProvider: LLMProvider {
         _ request: CompletionRequest,
         returning: Output.Type
     ) async throws -> Completion<Output> {
-        // O acesso antes da fila: sem login, ninguém espera vaga para ouvir isso.
+        // O plano e o acesso antes da fila: ninguém espera vaga para ouvir que não vai rodar.
+        if let pause { throw pause.error }
         let executable = try await executable()
         try await slots.acquire()
         defer { slots.release() }
         try Task.checkCancellation()
+        // Outra chamada pode ter batido no limite enquanto esta esperava a vez.
+        if let pause { throw pause.error }
         // O caminho é conferido de novo na hora: o Claude Code pode ter saído do Mac.
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ProviderError.claudeCodeMissing
@@ -76,7 +89,20 @@ public final class ClaudeCodeProvider: LLMProvider {
         let started = clock.now
         let exit = try await run(invocation, timeout: request.timeout ?? timeout)
         let latencyMs = Int((clock.now - started) / .milliseconds(1))
-        return try Self.result(of: exit).completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
+        do {
+            return try Self.result(of: exit).completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
+        } catch ProviderError.planExhausted(let resetsAt) {
+            // O erro sai como o bloqueio ficou: uma hora de volta que já passou não vai para o texto.
+            let moment = now()
+            block.start(resetsAt: resetsAt, now: moment)
+            throw block.current(now: moment)?.error ?? ProviderError.planExhausted(resetsAt: nil)
+        }
+    }
+
+    /// O plano esgotado: até a hora de volta (ou 15 minutos, sem ela), toda chamada dá o erro sem
+    /// subir processo. Passada a hora, a próxima chamada sai.
+    public var pause: ProviderPause? {
+        block.current(now: now())
     }
 
     public func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
@@ -135,6 +161,36 @@ public final class ClaudeCodeProvider: LLMProvider {
             case .exited:
                 throw error
             }
+        }
+    }
+}
+
+/// O bloqueio do plano esgotado, com a hora de volta que o Claude Code disse (se disse).
+private final class PlanBlock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var until: Date?
+    private var resetsAt: Date?
+
+    func start(resetsAt: Date?, now: Date) {
+        lock.withLock {
+            // Uma hora de volta que já passou não diz nada: vale como sem hora.
+            let known = resetsAt.flatMap { $0 > now ? $0 : nil }
+            let end = known ?? now.addingTimeInterval(ClaudeCodeProvider.unknownReturnBlock)
+            if let until, until >= end { return }
+            until = end
+            self.resetsAt = known
+        }
+    }
+
+    func current(now: Date) -> ProviderPause? {
+        lock.withLock {
+            guard let until else { return nil }
+            guard now < until else {
+                self.until = nil
+                resetsAt = nil
+                return nil
+            }
+            return ProviderPause(error: .planExhausted(resetsAt: resetsAt), until: until)
         }
     }
 }

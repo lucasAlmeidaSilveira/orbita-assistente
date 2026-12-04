@@ -47,6 +47,9 @@ public actor RuntimeService {
     /// O orçamento do Lume, que não tem manifesto. Gravado em `settings`.
     var lumeBudget = Budget.lume
     var budgetTimer: Task<Void, Never>?
+    /// Acorda na hora de volta do plano do Claude Code esgotado (fase 8), e quando.
+    var planTimer: Task<Void, Never>?
+    var planResumeAt: Date?
     private let gate: AutonomyGate
     let scheduler: Scheduler
     /// `nil` quando o bridge não está instalado (ou nos testes que não usam WhatsApp).
@@ -79,7 +82,7 @@ public actor RuntimeService {
     var reprocessing: Task<Void, Never>?
     private var isChanging = false
     private var waitingToChange: [CheckedContinuation<Void, Never>] = []
-    private var lastFailure: [AgentID: String] = [:]
+    var lastFailure: [AgentID: String] = [:]
     /// Quem já decidiu alguma coisa, pelo que este processo viu ou leu do log: nunca mais é "novo".
     private var decided: Set<AgentID> = []
     /// Acorda na próxima entrega agrupada (fase 5, decisão 10). `nil` sem nada à espera.
@@ -197,6 +200,9 @@ public actor RuntimeService {
         maintenance?.cancel()
         budgetTimer?.cancel()
         budgetTimer = nil
+        planTimer?.cancel()
+        planTimer = nil
+        planResumeAt = nil
         await whatsapp?.stop()
         await bus.setTap(nil)
         await bus.setHold(nil)
@@ -340,6 +346,11 @@ public actor RuntimeService {
             lastFailure[decision.agent] = nil
         } else if decision.verdict == .failed {
             lastFailure[decision.agent] = decision.error ?? "Falha ao decidir"
+            // Falhou com o plano esgotado: na hora de volta, o agente sai do "falhando".
+            if let model = agents.first(where: { $0.id == decision.agent })?.model,
+               let until = providers[model.provider]?.pause?.until {
+                schedulePlanResume(at: until)
+            }
         } else if !decision.isFromCode {
             // Só uma resposta do modelo mostra que o agente voltou a funcionar: o que o código
             // decide sozinho não tira ninguém do estado "falhando".

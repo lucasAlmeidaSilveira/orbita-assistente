@@ -33,7 +33,8 @@ enum ClaudeCodeRunFailure: Error, Equatable {
 /// launchd encerra inteiro se o Helper morrer. O `Process` da Foundation põe o filho num grupo
 /// próprio, que sobreviveria (medido na etapa 3). O filho recebe só a entrada, a saída e a saída de
 /// erro, com todos os sinais no padrão: o Helper ignora o SIGTERM para tratá-lo, e o filho herdaria
-/// isso. Encerrar é sempre pelo PID, e só enquanto o processo não foi recolhido.
+/// isso. Encerrar é sempre pelo PID, e só enquanto o processo não foi recolhido. Nenhuma thread fica
+/// presa esperando: a saída chega pelo `DispatchIO` e o fim do processo, pelo kqueue.
 final class ClaudeCodeProcesses: @unchecked Sendable {
     /// Mais que isso na saída padrão é um `claude` com defeito: ele é encerrado.
     static let outputLimit = 10 * 1024 * 1024
@@ -173,7 +174,7 @@ final class ClaudeCodeProcesses: @unchecked Sendable {
 }
 
 /// Uma execução: junta a saída, o fim do processo e o motivo de ter parado, e responde uma vez só,
-/// quando o processo saiu e a saída padrão fechou.
+/// quando o processo saiu e as duas saídas fecharam (a de erro diz se um argumento foi recusado).
 private final class ClaudeCodeExecution: @unchecked Sendable {
     enum Stop {
         case cancelled, timedOut, overflow
@@ -181,8 +182,8 @@ private final class ClaudeCodeExecution: @unchecked Sendable {
 
     /// Da saída de erro, só o começo fica em memória, para reconhecer "unknown option".
     private static let errorSampleLimit = 4 * 1024
-    /// Depois de o processo sair, quanto ainda esperar a saída fechar: um neto que a herdou pode
-    /// segurá-la aberta.
+    /// Depois de o processo sair, quanto ainda esperar as saídas fecharem: um neto que as herdou pode
+    /// segurá-las abertas.
     private static let drainGrace: TimeInterval = 2
 
     let pid: pid_t
@@ -201,7 +202,9 @@ private final class ClaudeCodeExecution: @unchecked Sendable {
     private var overflowed = false
     private var errorSample = Data()
     private var outputClosed = false
+    private var errorsClosed = false
     private var channels: [DispatchIO] = []
+    private var exitSource: (any DispatchSourceProcess)?
     private var continuation: CheckedContinuation<ClaudeCodeExit, any Error>?
 
     init(_ spawned: ClaudeCodeProcesses.Spawned, outputLimit: Int, grace: TimeInterval) {
@@ -262,7 +265,7 @@ private final class ClaudeCodeExecution: @unchecked Sendable {
             }
             guard done else { return }
             channel.close()
-            if isOutput { outputDidClose() }
+            didClose(isOutput: isOutput)
         }
     }
 
@@ -291,27 +294,33 @@ private final class ClaudeCodeExecution: @unchecked Sendable {
         }
     }
 
-    private func outputDidClose() {
-        lock.withLock { outputClosed = true }
+    private func didClose(isOutput: Bool) {
+        lock.withLock {
+            if isOutput { outputClosed = true } else { errorsClosed = true }
+        }
         finishIfReady()
     }
 
-    /// Espera o fim sem recolher (`WNOWAIT`): enquanto o processo é zumbi, o PID não pode ser de
-    /// outro, e é nesse intervalo que os sinais param. Depois recolhe.
+    /// Espera o fim pelo kqueue, sem prender thread nenhuma: o aviso chega quando o processo sai (ou
+    /// na hora, se ele já tinha saído). Nesse momento ele ainda é zumbi, com o PID reservado: os
+    /// sinais param aqui, antes de ele ser recolhido, e nenhum acerta outro processo com o mesmo PID.
     private func waitForExit() {
         let pid = pid
-        DispatchQueue.global(qos: .utility).async { [self] in
-            var info = siginfo_t()
-            while waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == -1, errno == EINTR {}
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+        source.setEventHandler { [self] in
+            source.cancel()
             lock.withLock {
                 hasExited = true
                 killer?.cancel()
                 deadline?.cancel()
+                exitSource = nil
             }
             var raw: Int32 = 0
             while waitpid(pid, &raw, 0) == -1, errno == EINTR {}
             processDidExit(Self.status(raw))
         }
+        lock.withLock { exitSource = source }
+        source.activate()
     }
 
     private static func status(_ raw: Int32) -> ClaudeCodeExit.Status {
@@ -332,7 +341,7 @@ private final class ClaudeCodeExecution: @unchecked Sendable {
 
     private func finishIfReady() {
         let ready = lock.withLock { () -> (CheckedContinuation<ClaudeCodeExit, any Error>, Result<ClaudeCodeExit, any Error>)? in
-            guard outputClosed, let status, let continuation else { return nil }
+            guard outputClosed, errorsClosed, let status, let continuation else { return nil }
             self.continuation = nil
             let result: Result<ClaudeCodeExit, any Error> = switch stop {
             case .cancelled: .failure(CancellationError())
