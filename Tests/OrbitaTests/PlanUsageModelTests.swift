@@ -93,7 +93,9 @@ struct PlanUsageModelTests {
         let model = PlanUsageModel(system: system, clock: { clock.now }, sleep: { try await sleeper.sleep($0) })
         model.start()
         system.start()
-        await eventually { system.connection == .connected && model.state == plan }
+        // Com o estado desligado, o modelo já nasce igual ao esperado: espera também o pedido que a
+        // conexão dispara, senão ele pode sair depois da conferência do teste.
+        await eventually { system.connection == .connected && client.planRequests.contains("status") && model.state == plan }
         return Harness(menu: MenuBarModel(system: system, plan: model), plan: model, client: client, clock: clock, sleeper: sleeper)
     }
 
