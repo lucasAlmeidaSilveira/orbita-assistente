@@ -140,6 +140,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
         }
+        // Aberto pelo login (fase 7, decisão 8): só a barra de menus, sem janela. O evento de
+        // abertura só é o atual aqui dentro.
+        if LoginLaunch.isLoginLaunch() {
+            AppRouter.shared.startHidden()
+        }
     }
 
     /// O app é residente (fase 6): fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e

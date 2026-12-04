@@ -39,6 +39,8 @@ final class AppRouter {
     @ObservationIgnored var openWindow: (() -> Void)?
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var closeObserver: NSObjectProtocol?
+    /// Aberto pelo login: a primeira janela desta execução fecha assim que aparece.
+    @ObservationIgnored private var startsHidden = false
 
     var isWindowVisible: Bool { window?.isVisible ?? false }
 
@@ -57,6 +59,21 @@ final class AppRouter {
                 _ = NSApp.setActivationPolicy(.accessory)
             }
         }
+        if startsHidden { hideAtLaunch(window) }
+    }
+
+    /// Aberto pelo login (fase 7, decisão 8): o app fica só na barra de menus. A janela pode já
+    /// existir ou ainda vir; nos dois casos ela fecha pelo caminho de sempre e o app sai do Dock.
+    func startHidden() {
+        startsHidden = true
+        if let window { hideAtLaunch(window) }
+    }
+
+    private func hideAtLaunch(_ window: NSWindow) {
+        startsHidden = false
+        window.orderOut(nil)
+        // Fora da montagem da janela, como quem fecha no botão vermelho.
+        Task { @MainActor in window.close() }
     }
 
     /// Guarda o pedido para a casca da janela aplicar. O mais novo vale.
