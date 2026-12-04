@@ -114,10 +114,13 @@ public struct CompletionRequest: Sendable, Hashable {
     /// Pede ao provedor para guardar `system` no cache de prompt. Só vale a pena quando outro
     /// pedido igual vem em seguida: gravar custa mais que mandar, ler custa uma fração.
     public var cachesSystem: Bool
+    /// Prazo da chamada, em segundos, para o provedor que roda um processo por chamada (o Claude
+    /// Code, fase 8). `nil` = o prazo do provedor. O `AnthropicProvider` ignora: tem os 300 s dele.
+    public var timeout: TimeInterval?
 
     public init(
         model: String, system: String, systemSuffix: String? = nil, user: String, schema: String? = nil,
-        maxTokens: Int = 16_000, effort: Effort? = nil, cachesSystem: Bool = false
+        maxTokens: Int = 16_000, effort: Effort? = nil, cachesSystem: Bool = false, timeout: TimeInterval? = nil
     ) {
         self.model = model
         self.system = system
@@ -127,6 +130,7 @@ public struct CompletionRequest: Sendable, Hashable {
         self.maxTokens = maxTokens
         self.effort = effort
         self.cachesSystem = cachesSystem
+        self.timeout = timeout
     }
 
     /// O SYSTEM inteiro, como o modelo o lê.

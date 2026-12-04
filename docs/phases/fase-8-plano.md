@@ -2,13 +2,13 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 e 2 estão feitas.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 3 estão feitas.
 
 | Etapa | Estado |
 | --- | --- |
 | 1. Domínio, erros e contrato | Feita (04/12/2026) |
 | 2. A chamada e o resultado | Feita (04/12/2026) |
-| 3. O processo | A fazer |
+| 3. O processo | Feita (04/12/2026) |
 | 4. Plano esgotado | A fazer |
 | 5. Achar o `claude` e ler o estado | A fazer |
 | 6. A escolha no runtime | A fazer |
@@ -117,6 +117,9 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
    | resposta sem `structured_output`, ou que não decodifica | `invalidOutput` (já existe) | o de hoje, sem conserto |
    | saída que não é o JSON do resultado | `invalidOutput` | "a resposta do Claude Code veio fora do formato esperado" |
    | erro sem código e de um tipo desconhecido (um `api_error` novo, `error_max_turns`) | `claudeCodeFailed(texto)` (etapa 2) | "O Claude Code falhou: " e a primeira linha da mensagem dele, com até 200 caracteres |
+   | o `claude` recusa um argumento fixo (`error: unknown option '…'` na saída de erro, saída 1 e nada na padrão: medido na etapa 3) | `claudeCodeOutdated` (etapa 3) | "Atualize o Claude Code (claude update) e tente de novo." |
+   | o processo sai sem resposta, com código diferente de 0 ou por um sinal | `claudeCodeFailed` (etapa 3) | "O Claude Code falhou: o processo saiu com o código 3, sem resposta" |
+   | a saída padrão passa de 10 MB | `invalidOutput` (etapa 3) | "a resposta do Claude Code passou do tamanho máximo" |
 
    - O `stderr` é lido e descartado. Nunca vai ao log, porque pode repetir o pedido.
    - O consumo de uma resposta que terminou em erro entra no orçamento, como no `AnthropicProvider`.
@@ -197,6 +200,15 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
   - o arquivo do SYSTEM é `0600`, numa pasta `0700`, e some depois da chamada, inclusive quando ela falha;
   - as sobras com mais de um dia saem, e as novas ficam;
   - o executável sumido vira `claudeCodeMissing`.
+- Feita em 04/12/2026:
+  - O `Process` da Foundation cria um grupo de processos novo para o filho (o `pgid` é o PID dele), e o `posix_spawn` sem `POSIX_SPAWN_SETPGROUP` deixa o filho no grupo do pai, também com o pai numa sessão própria, como o launchd sobe o Helper. O `claude` sobe por `posix_spawn`.
+  - O filho de um processo que ignora o SIGTERM também o ignora, e só sai com SIGKILL (medido). Como o Helper vai tratar o SIGTERM do launchd (etapa 6), o `claude` sobe com todos os sinais no padrão (`POSIX_SPAWN_SETSIGDEF`).
+  - O fim do processo é esperado sem recolher (`waitid` com `WNOWAIT`): enquanto ele é zumbi, o PID não pode ser de outro, e é nesse intervalo que os sinais param. Assim o SIGKILL atrasado nunca acerta outro processo.
+  - A saída de erro é lida e descartada; só o começo dela fica em memória, para reconhecer "unknown option". A versão que não conhece um argumento fixo vira `claudeCodeOutdated`, e o processo que sai sem resposta diz o código (três linhas novas na tabela da decisão 5).
+  - O executável é conferido de novo depois da fila, e o acesso (o caminho pronto, ou o erro de login) é perguntado antes dela: sem login, ninguém espera vaga para ouvir isso.
+  - `CompletionRequest.timeout` existe; o Lume passa a pedir 180 s na etapa 6.
+  - O `claude` falso dos testes roda uma vez ao ser criado: o macOS confere um executável novo na primeira execução (de 0,1 a mais de 1 s com os testes em paralelo, medido), e sem isso o teste do prazo de 0,3 s matava o script antes de ele começar.
+  - A suíte caiu com sinal 11 depois de o `CompletionRequest` ganhar um campo: objetos do runtime compilados com o layout antigo. `swift package clean` resolveu, como na etapa 2.
 
 ### 4. Plano esgotado
 - O bloqueio no adaptador e o padrão do orçamento no agente, no Lume, na prévia e no teste (decisão 10).
