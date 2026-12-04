@@ -408,6 +408,10 @@ export class WhatsAppBackend implements Backend {
         log(`a cópia dos contatos não chegou em ${AGENDA_DEADLINE_MS / 60_000} min`)
         return
       }
+      // O Baileys entrega os contatos da cópia em lote, ~100 ms depois de o pedido terminar: a conta
+      // feita na hora dava zero.
+      await new Promise((resolve) => setTimeout(resolve, 1_000).unref())
+      if (!current()) return
       const saved = this.agenda.savedCount
       // Sem nenhum: a conta não tem contato salvo, ou o Baileys deixou a coleção esperando a chave
       // (ele a pede de novo quando a chave chega). Na próxima subida do bridge, pede outra vez.
