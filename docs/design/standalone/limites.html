@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<!-- Desenho da fase 7 (etapa 1): o ícone da barra com o anel de uso e a seção "Claude Code" do painel.
+     Feito à mão com os tokens do DESIGN.md; não há .dc.html: este arquivo é a fonte. -->
+<meta charset="utf-8">
+<title>Barra de menus · limites do Claude Code</title>
+<style>
+@font-face{font-family:"Space Grotesk";src:url("../../../Sources/OrbitaDesign/Fonts/SpaceGrotesk.ttf")}
+@font-face{font-family:"JetBrains Mono";src:url("../../../Sources/OrbitaDesign/Fonts/JetBrainsMono.ttf")}
+:root{
+  --bg:#04070C;--bgChrome:#060A10;--surface:#070C12;--surfaceRaised:#0A1017;--surfaceSelected:#0E1822;
+  --borderSubtle:#121B25;--border:#1E2A37;--borderStrong:#2A3A4C;--windowBorder:#1A2430;
+  --textPrimary:#E6EDF3;--textSecondary:#C9D4E0;--textTertiary:#A9B6C6;--textMuted:#8796A8;
+  --accent:#5FD4E6;--onAccent:#031317;--attention:#F2B04C;--onAttention:#1B1203;--attentionBg:#15110A;--attentionBorder:#5C4518;
+  --danger:#FF9B8A;--dangerBorder:#4A2A2A;--success:#7CE3A6;--codeTagBorder:#2A4A55;--codeTagText:#8FE3EF;
+  --mono:"JetBrains Mono",ui-monospace,monospace;--grotesk:"Space Grotesk",sans-serif;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#020407;color:var(--textPrimary);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased}
+.board{width:1440px;padding:40px 32px 56px}
+h1{font-family:var(--grotesk);font-weight:600;font-size:26px;margin:0 0 8px}
+.lede{color:var(--textTertiary);font-size:14px;line-height:1.55;max-width:900px;margin:0 0 32px}
+.hud{font-family:var(--mono);font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--textMuted)}
+.caption{font-size:12px;color:var(--textTertiary);line-height:1.45}
+.note{font-size:12px;color:var(--textTertiary);line-height:1.5;margin-top:10px;max-width:320px}
+.note b{color:var(--textSecondary);font-weight:600}
+.row{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+.block{margin-bottom:44px}
+.block>.hud{display:block;margin-bottom:14px;color:var(--textSecondary)}
+
+/* Ícone da barra */
+.bars{display:flex;gap:24px;flex-wrap:wrap}
+.iconcase{width:200px}
+.big{width:200px;height:120px;border:1px solid var(--borderSubtle);border-radius:12px;background:var(--surface);display:flex;align-items:center;justify-content:center}
+.menubar{height:24px;display:flex;align-items:center;padding:0 10px;gap:4px;font:500 13px var(--sans);border-radius:6px;margin-top:8px}
+.menubar.dark{background:#2B2B2E;color:#fff}
+.menubar.light{background:#E9E9EB;color:#000}
+.menubar svg{display:block}
+.menubar .count{display:flex;align-items:center;gap:2px}
+
+/* Painel */
+.panel{width:320px;background:var(--bgChrome);border:1px solid var(--windowBorder);border-radius:10px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.55)}
+.hair{height:1px;background:var(--borderSubtle)}
+.lume{display:flex;gap:10px;align-items:center;padding:12px 14px}
+.star{width:28px;height:28px;border-radius:50%;background:radial-gradient(circle at 50% 50%,#FFF6DC 0%,#FFD27A 45%,#F29B38 100%);box-shadow:0 0 14px rgba(255,190,90,.55);flex-shrink:0}
+.lume .t{font-size:12px;font-weight:600}
+.state{font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:uppercase}
+.sec{padding:12px 14px}
+.sechead{display:flex;align-items:center;gap:8px;height:20px;margin-bottom:6px}
+.plan{font-family:var(--mono);font-size:10px;letter-spacing:.5px;color:var(--codeTagText);border:1px solid var(--codeTagBorder);border-radius:4px;height:18px;padding:0 6px;display:flex;align-items:center}
+.iconbtn{margin-left:auto;width:24px;height:24px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--textMuted)}
+.iconbtn.hover{background:var(--surfaceSelected);color:var(--textPrimary)}
+.limit{padding:10px 0}
+.limit+.limit{border-top:1px solid var(--borderSubtle)}
+.lhead{display:flex;align-items:flex-end;gap:8px}
+.ltitle{display:flex;align-items:center;gap:8px}
+.ltitle .name{font-family:var(--mono);font-size:10px;letter-spacing:1.2px;color:var(--textSecondary)}
+.sev{font-family:var(--mono);font-size:10px;letter-spacing:1px}
+.detail{font-size:12px;color:var(--textTertiary);margin-top:2px}
+.pct{margin-left:auto;font-family:var(--grotesk);font-weight:600;font-size:22px;line-height:1;display:flex;align-items:baseline;gap:1px}
+.pct small{font-family:var(--sans);font-size:12px;font-weight:500;color:var(--textMuted)}
+.meter{position:relative;height:16px;margin:8px 0 6px;display:flex;gap:2px;align-items:center}
+.seg{flex:1;height:8px;border-radius:1.5px;background:var(--border)}
+.pace{position:absolute;top:0;width:1.5px;height:16px;border-radius:1px;background:var(--textSecondary)}
+.lfoot{display:flex;font-family:var(--mono);font-size:11px;color:var(--textTertiary)}
+.lfoot .at{margin-left:auto;color:var(--textMuted)}
+.fresh{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--textMuted);padding-top:8px;border-top:1px solid var(--borderSubtle)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.err{padding-top:8px;border-top:1px solid var(--borderSubtle)}
+.err .what{font-size:12px;color:var(--danger);font-weight:500}
+.err .why{font-size:11px;color:var(--textMuted);margin-top:2px;line-height:1.45}
+.menurow{height:28px;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:13px}
+.menurow.hover{background:var(--surfaceSelected)}
+.menurow .k{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--textMuted)}
+.footer{padding:6px 0}
+.mini{margin-left:auto;width:28px;height:16px;border-radius:8px;background:var(--accent);position:relative}
+.mini::after{content:"";position:absolute;right:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--bg)}
+.mini.off{background:var(--borderStrong)}
+.mini.off::after{left:2px;right:auto;background:var(--textTertiary)}
+.elided{padding:8px 14px;font-family:var(--mono);font-size:10px;letter-spacing:1px;color:#4E5D6E}
+.sphere{width:12px;height:12px;border-radius:50%;flex-shrink:0}
+.cyan{background:radial-gradient(circle at 35% 30%,#DFFBFF,#5FD4E6 50%,#0E5866)}
+.violet{background:radial-gradient(circle at 35% 30%,#EEE6FF,#B49BFF 50%,#4B3596)}
+.green{background:radial-gradient(circle at 35% 30%,#E6FFF0,#7CE3A6 50%,#1D6B45)}
+.approval{background:var(--attentionBg);border:1px solid var(--attentionBorder);border-radius:10px;padding:12px;margin-top:8px}
+.btn{height:30px;border-radius:8px;padding:0 12px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+.btn.secondary{border:1px solid var(--borderStrong);color:var(--textPrimary);font-weight:500}
+.btn.attention{background:var(--attention);color:var(--onAttention)}
+.btn.primary{background:var(--accent);color:var(--onAccent)}
+.message{padding:4px 0 2px}
+.message .what{font-size:13px;font-weight:600;color:var(--textPrimary);display:flex;gap:6px;align-items:baseline}
+.message .what .x{color:var(--danger);font-family:var(--mono);font-size:11px}
+.message .why{font-size:12px;color:var(--textTertiary);margin:4px 0 10px;line-height:1.45}
+.placeholder .pct{color:var(--textMuted)}
+.placeholder .lfoot{color:var(--textMuted)}
+.discon{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.discon .go{margin-left:auto;color:var(--accent);font-size:12px}
+.ringstar{display:inline-block}
+.spec{margin-top:12px;font-family:var(--mono);font-size:11px;line-height:1.7;color:var(--textMuted)}
+.spec span{color:var(--textSecondary)}
+</style>
+</head>
+<body>
+<div class="board">
+  <h1>Barra de menus · limites do Claude Code</h1>
+  <p class="lede">Fase 7, etapa 1. O ícone da barra passa a ser a estrela do Lume com o anel de uso no lugar da coroa, e o painel ganha a seção “Claude Code” logo depois do Lume. Números de exemplo tirados de uma leitura real (sexta, 14:26). Nada anima em ciclo: o anel muda a cada leitura e o texto do painel a cada 30 s, só com ele aberto.</p>
+
+  <!-- ÍCONE -->
+  <div class="block">
+    <span class="hud">Ícone da barra · imagem de modelo (o sistema pinta) · 18 × 18 pt</span>
+    <div class="bars" id="icons"></div>
+    <div class="spec">
+      disco: raio <span>4,0 pt</span> (0,22 do lado) · anel: raio <span>7,0 pt</span> (0,39), traço <span>2,0 pt</span>, trilho a <span>30%</span>, arco a <span>100%</span> com ponta redonda, do topo no sentido horário<br>
+      sem leitura (desconectado, carregando ou Helper fora do ar): a estrela de hoje, com a coroa de 1,2 pt a 55% no lugar do trilho<br>
+      porcentagem: SF 13 médio, 4 pt depois do ícone · pedidos: “◐ 2”, o símbolo de “pede você”, para o número não se confundir com a porcentagem<br>
+      o anel segue a sessão, a semana ou o mais alto (preferência); sem o escolhido na leitura, o mais alto · VoiceOver: “Órbita, sessão do Claude Code 42 por cento usada, 2 pedidos aguardando você”
+    </div>
+  </div>
+
+  <!-- PAINEL -->
+  <div class="block">
+    <span class="hud">Painel · seção Claude Code no lugar de sempre (depois do Lume)</span>
+    <div class="row">
+      <div>
+        <div class="panel" id="p-normal"></div>
+        <p class="note"><b>Normal.</b> Cabeçalho com o plano e o botão de atualizar (só lê de novo, não chama modelo). Uma linha por limite: nome em mono, detalhe, porcentagem, barra de 40 segmentos com o marcador de quanto da janela já passou, tempo até reiniciar e a hora. No rodapé do painel entra “Abrir ao iniciar sessão”.</p>
+      </div>
+      <div>
+        <div class="panel" id="p-elevated"></div>
+        <p class="note"><b>Elevado (70% ou mais).</b> A barra e o número ficam âmbar e o nome ganha “△ ELEVADO”. A cor nunca vem sozinha.</p>
+        <div class="panel" id="p-critical" style="margin-top:24px"></div>
+        <p class="note"><b>Crítico (90% ou mais).</b> “▲ CRÍTICO” em <code>danger</code>. Cada limite tem a própria severidade.</p>
+      </div>
+      <div>
+        <div class="panel" id="p-error-numbers"></div>
+        <p class="note"><b>Erro com números.</b> Mostra a última leitura boa e, no rodapé da seção, o motivo e a hora dela. A leitura volta sozinha, com espera maior a cada falha (até 15 min).</p>
+        <div class="panel" id="p-error" style="margin-top:24px"></div>
+        <p class="note"><b>Erro sem números.</b> O motivo e o que fazer, com “Tentar de novo”.</p>
+      </div>
+      <div>
+        <div class="panel" id="p-loading"></div>
+        <p class="note"><b>Carregando.</b> As linhas com a mesma altura das de verdade, para o painel não pular quando a leitura chega. Sem brilho correndo.</p>
+        <div class="panel" id="p-disconnected" style="margin-top:24px"></div>
+        <p class="note"><b>Desconectado.</b> Uma linha só, que leva a Fontes. O ícone volta a ser a estrela sem anel.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ACCENT='#5FD4E6',ATT='#F2B04C',DANGER='#FF9B8A';
+function tint(p){return p>=90?DANGER:p>=70?ATT:ACCENT}
+
+// Ícone: estrela com anel (ou sem leitura) em SVG de 18 pt.
+function glyph(p,scale,color){
+  const s=18*scale,C=2*Math.PI*7;
+  if(p==null){
+    return `<svg width="${s}" height="${s}" viewBox="0 0 18 18"><circle cx="9" cy="9" r="4" fill="${color}"/><circle cx="9" cy="9" r="7" fill="none" stroke="${color}" stroke-opacity=".55" stroke-width="1.2"/></svg>`;
+  }
+  const arc=p<=0?'':`<circle cx="9" cy="9" r="7" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-dasharray="${(p/100*C).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 9 9)"/>`;
+  return `<svg width="${s}" height="${s}" viewBox="0 0 18 18"><circle cx="9" cy="9" r="4" fill="${color}"/><circle cx="9" cy="9" r="7" fill="none" stroke="${color}" stroke-opacity=".3" stroke-width="2"/>${arc}</svg>`;
+}
+const icons=[
+  {t:'Sem leitura',p:null},
+  {t:'Normal · 42%',p:42,pct:true},
+  {t:'Elevado · 74%',p:74,pct:true},
+  {t:'Crítico · 93%',p:93,pct:true},
+  {t:'Sem a porcentagem',p:42},
+  {t:'Com pedidos',p:42,pct:true,count:2},
+];
+document.getElementById('icons').innerHTML=icons.map(i=>{
+  const label=(c)=>`${glyph(i.p,1,c)}${i.pct?`<span>${i.p}%</span>`:''}${i.count?`<span class="count" style="margin-left:4px">◐ ${i.count}</span>`:''}`;
+  return `<div class="iconcase"><div class="big">${glyph(i.p,4,'#E6EDF3')}</div>
+  <div class="menubar dark">${label('#fff')}</div><div class="menubar light">${label('#000')}</div>
+  <div class="hud" style="margin-top:8px">${i.t}</div></div>`;
+}).join('');
+
+// Barra segmentada: 40 segmentos, o último aceso na fração; marcador do ritmo.
+function meter(p,pace,placeholder){
+  const n=40,filled=p/100*n,c=tint(p);
+  let segs='';
+  for(let i=0;i<n;i++){
+    const lvl=placeholder?0:Math.min(Math.max(filled-i,0),1);
+    const st=lvl>0?`background:${c};opacity:${(0.3+0.7*lvl).toFixed(2)};box-shadow:0 0 3px ${c}8C`:'';
+    segs+=`<div class="seg" style="${st}"></div>`;
+  }
+  const mark=pace==null?'':`<div class="pace" style="left:calc(${(pace*100).toFixed(1)}% - .75px)"></div>`;
+  return `<div class="meter">${segs}${mark}</div>`;
+}
+function limit(l){
+  const c=tint(l.p);
+  const sev=l.p>=90?`<span class="sev" style="color:${DANGER}">▲ CRÍTICO</span>`:l.p>=70?`<span class="sev" style="color:${ATT}">△ ELEVADO</span>`:'';
+  const color=l.placeholder?'':l.p>=70?`color:${c}`:'';
+  return `<div class="limit ${l.placeholder?'placeholder':''}">
+    <div class="lhead"><div><div class="ltitle"><span class="name">${l.name}</span>${sev}</div><div class="detail">${l.detail}</div></div>
+    <div class="pct" style="${color}">${l.placeholder?'—':l.p}<small>%</small></div></div>
+    ${meter(l.p,l.placeholder?null:l.pace,l.placeholder)}
+    <div class="lfoot"><span>${l.left}</span>${l.at?`<span class="at">${l.at}</span>`:''}</div></div>`;
+}
+const S=(p)=>({name:'SESSÃO',detail:'Janela de 5 horas',p,pace:.553,left:'Reinicia em 2 h 14 min',at:'16:40'});
+const W=(p)=>({name:'SEMANA',detail:'Todos os modelos',p,pace:.651,left:'Reinicia em 2 d 10 h',at:'seg. 01:00'});
+const F=(p)=>({name:'SEMANA',detail:'Somente Fable',p,pace:.651,left:'Reinicia em 2 d 10 h',at:'seg. 01:00'});
+const refresh=`<div class="iconbtn" title="Atualizar agora"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.6 2.2v3.3h-3.3"/></svg></div>`;
+function head(plan){return `<div class="sechead"><span class="hud">Claude Code</span>${plan?'<span class="plan">MAX</span>':''}${refresh}</div>`}
+const lume=`<div class="lume"><div class="star"></div><div><div style="display:flex;gap:8px;align-items:center"><span class="t">Lume</span><span class="state" style="color:var(--success)">● Online</span></div><div class="caption">3 em órbita · 1 em eclipse</div></div></div>`;
+const agents=`<div class="sec" style="padding:10px 0"><div class="hud" style="padding:0 14px 4px">Agentes</div>
+  <div class="menurow"><div style="width:20px;display:flex;justify-content:center"><div class="sphere violet" style="box-shadow:0 0 0 2px #15110A,0 0 0 3px #F2B04C"></div></div><span>Kepler</span><span class="state" style="margin-left:auto;color:var(--attention)">◐ Pede você</span></div>
+  <div class="menurow"><div style="width:20px;display:flex;justify-content:center"><div class="sphere cyan"></div></div><span>Proxima</span><span class="state" style="margin-left:auto;color:var(--accent)">● Em órbita</span></div>
+  <div class="menurow"><div style="width:20px;display:flex;justify-content:center"><div class="sphere green"></div></div><span>Draugr</span><span class="state" style="margin-left:auto;color:var(--success)">● Em órbita</span></div></div>`;
+const approvals=`<div class="sec"><div class="hud" style="color:var(--attention)">Aguardando você · 1</div>
+  <div class="approval"><div style="display:flex"><span class="state" style="color:var(--attention)">◐ Kepler pede</span><span class="state" style="margin-left:auto;color:var(--textMuted)">14:20</span></div>
+  <div style="font-size:13px;margin:6px 0 10px">Mover “Corrigir o frete” para o projeto Loja</div>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><span class="btn secondary">Recusar</span><span class="btn attention">Aprovar</span></div></div>
+  <div style="font-size:12px;color:var(--attention);margin-top:8px">Ver todos</div></div>`;
+const footer=`<div class="footer"><div class="menurow">Abrir Órbita</div><div class="menurow">Painel de comando<span class="k">⌥Espaço</span></div>
+  <div class="menurow">Abrir ao iniciar sessão<span class="mini"></span></div><div class="menurow">Encerrar<span class="k">⌘Q</span></div></div>`;
+const elided=`<div class="elided">··· agentes, pedidos e rodapé como no painel ao lado</div>`;
+const fresh=`<div class="fresh"><span class="dot"></span>Atualizado há 1 min</div>`;
+function panel(id,section,full){
+  document.getElementById(id).innerHTML=lume+'<div class="hair"></div><div class="sec">'+section+'</div><div class="hair"></div>'+(full?agents+'<div class="hair"></div>'+approvals+'<div class="hair"></div>'+footer:elided);
+}
+panel('p-normal',head(true)+limit(S(42))+limit(W(25))+limit(F(46))+fresh,true);
+panel('p-elevated',head(true)+limit(S(74))+limit(W(25))+limit(F(46))+fresh);
+panel('p-critical',head(true)+limit(S(93))+limit(W(71))+limit(F(46))+fresh);
+panel('p-error-numbers',head(true)+limit(S(42))+limit(W(25))+limit(F(46))+`<div class="err"><div class="what">✕ Sem conexão com a Anthropic</div><div class="why">Mostrando a leitura das 14:02. O Órbita tenta de novo sozinho.</div></div>`);
+panel('p-error',head(false)+`<div class="message"><div class="what"><span class="x">✕</span>Sessão do Claude Code expirada</div><div class="why">Abra o Claude Code uma vez para renovar o login. O Órbita percebe sozinho.</div><span class="btn secondary">Tentar de novo</span></div>`);
+panel('p-loading',head(false)+limit({name:'SESSÃO',detail:'Janela de 5 horas',p:0,placeholder:true,left:'Lendo o uso…'})+limit({name:'SEMANA',detail:'Todos os modelos',p:0,placeholder:true,left:'Lendo o uso…'}));
+panel('p-disconnected',`<div class="discon"><span class="hud">Claude Code</span><span class="state" style="color:var(--textMuted)">○ Desconectado</span><span class="go">Fontes ›</span></div>`);
+</script>
+</body>
+</html>

@@ -18,7 +18,9 @@ Três formatos de cada tela, todos com o mesmo conteúdo:
 | Configuração do Proxima | `proxima.png` (página inteira) | `standalone/proxima.html` | `source/Proxima.dc.html` |
 | Log de decisões | `log.png` | `standalone/log.html` | `source/Log.dc.html` |
 | Tarefas | `tarefa.png` | `standalone/tarefa.html` | `source/Tarefa.dc.html` |
+| Barra de menus · limites do Claude Code (fase 7) | `limites.png` | `standalone/limites.html` | — (feito à mão com os tokens; o standalone é a fonte) |
+| Fontes (fase 7) | `fontes.png` | `standalone/fontes.html` | — (feito à mão com os tokens; o standalone é a fonte) |
 
-As fontes (Inter, Space Grotesk, JetBrains Mono) carregam do Google Fonts no standalone; no app, o texto corrido usa SF Pro (ver `DESIGN.md`).
+As fontes (Inter, Space Grotesk, JetBrains Mono) carregam do Google Fonts no standalone (os dois da fase 7 usam a Space Grotesk e a JetBrains Mono embutidas em `Sources/OrbitaDesign/Fonts` e o SF Pro do sistema); no app, o texto corrido usa SF Pro (ver `DESIGN.md`).
 
 Ao construir uma tela: leia a imagem, use o `.dc.html` para os valores e, ao terminar, compare uma captura da tela SwiftUI com a imagem.

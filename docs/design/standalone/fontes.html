@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<!-- Desenho da fase 7 (etapa 1): a tela Fontes, o aviso do Orbita antigo e a confirmação de aposentá-lo.
+     Feito à mão com os tokens do DESIGN.md; não há .dc.html: este arquivo é a fonte. -->
+<meta charset="utf-8">
+<title>Fontes · Claude Code e WhatsApp</title>
+<style>
+@font-face{font-family:"Space Grotesk";src:url("../../../Sources/OrbitaDesign/Fonts/SpaceGrotesk.ttf")}
+@font-face{font-family:"JetBrains Mono";src:url("../../../Sources/OrbitaDesign/Fonts/JetBrainsMono.ttf")}
+:root{
+  --bg:#04070C;--bgChrome:#060A10;--bgSidebar:#05090E;--surface:#070C12;--surfaceRaised:#0A1017;--surfaceSelected:#0E1822;--segmentActive:#15212D;
+  --borderSubtle:#121B25;--border:#1E2A37;--borderStrong:#2A3A4C;--windowBorder:#1A2430;
+  --textPrimary:#E6EDF3;--textSecondary:#C9D4E0;--textTertiary:#A9B6C6;--textMuted:#8796A8;
+  --accent:#5FD4E6;--onAccent:#031317;--attention:#F2B04C;--onAttention:#1B1203;--attentionBg:#15110A;--attentionBorder:#5C4518;
+  --danger:#FF9B8A;--dangerBorder:#4A2A2A;--success:#7CE3A6;--codeTagBorder:#2A4A55;--codeTagText:#8FE3EF;--sourceStar:#E6EDF3;
+  --mono:"JetBrains Mono",ui-monospace,monospace;--grotesk:"Space Grotesk",sans-serif;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#020407;color:var(--textPrimary);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased}
+.hud{font-family:var(--mono);font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--textMuted)}
+.state{font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:uppercase}
+.window{width:1440px;background:var(--bg);border:1px solid var(--windowBorder);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+header{height:52px;display:flex;align-items:center;gap:16px;padding:0 16px;border-bottom:1px solid var(--borderSubtle);background:var(--bgChrome)}
+.lights{display:flex;gap:8px}.lights span{width:12px;height:12px;border-radius:50%}
+.brand{display:flex;align-items:center;gap:10px;margin-left:12px;font-family:var(--grotesk);font-weight:700;font-size:16px}
+.status{font-family:var(--mono);font-size:11px;letter-spacing:.88px;color:var(--textMuted)}
+.search{margin-left:auto;width:260px;height:32px;border:1px solid var(--border);background:var(--surfaceRaised);border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--textMuted)}
+.search .k{margin-left:auto;font-family:var(--mono);font-size:11px}
+.btn{height:30px;border-radius:8px;padding:0 12px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.btn.bar{height:32px;font-size:13px;padding:0 14px}
+.btn.primary{background:var(--accent);color:var(--onAccent)}
+.btn.secondary{border:1px solid var(--borderStrong);color:var(--textPrimary);font-weight:500}
+.btn.attention{background:var(--attention);color:var(--onAttention)}
+.btn.danger{border:1px solid var(--dangerBorder);color:var(--danger);font-weight:500}
+.btn.text{color:var(--textTertiary);font-weight:500;padding:0 6px}
+.main{display:flex;min-height:848px}
+aside{width:244px;background:var(--bgSidebar);border-right:1px solid var(--borderSubtle);padding:16px 12px;display:flex;flex-direction:column;gap:4px}
+.nav{height:36px;border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 12px;color:var(--textTertiary)}
+.nav.sel{background:var(--surfaceSelected);color:var(--textPrimary);font-weight:500}
+.nav .badge{margin-left:auto;min-width:20px;height:18px;border-radius:9px;background:var(--attention);color:var(--onAttention);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;padding:0 6px}
+.nav .count{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--textMuted)}
+.content{flex:1;padding:32px}
+.column{max-width:760px;display:flex;flex-direction:column;gap:24px}
+h1{font-family:var(--grotesk);font-weight:600;font-size:22px;margin:0 0 8px}
+.lede{color:var(--textTertiary);font-size:13px;line-height:1.5;margin:0}
+.card{background:var(--surface);border:1px solid var(--borderSubtle);border-radius:12px;padding:16px}
+.cardhead{display:flex;align-items:center;gap:10px}
+.cardhead h2{font-family:var(--grotesk);font-weight:600;font-size:16px;margin:0}
+.plan{font-family:var(--mono);font-size:10px;letter-spacing:.5px;color:var(--codeTagText);border:1px solid var(--codeTagBorder);border-radius:4px;height:18px;padding:0 6px;display:flex;align-items:center}
+.right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.sub{font-size:12px;color:var(--textTertiary);line-height:1.5;margin:6px 0 0}
+.lock{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--textTertiary);margin-top:8px}
+.limits{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:16px;padding:14px 0;border-top:1px solid var(--borderSubtle);border-bottom:1px solid var(--borderSubtle)}
+.ltitle{display:flex;align-items:center;gap:8px}
+.ltitle .name{font-family:var(--mono);font-size:10px;letter-spacing:1.2px;color:var(--textSecondary)}
+.sev{font-family:var(--mono);font-size:10px;letter-spacing:1px}
+.detail{font-size:12px;color:var(--textTertiary);margin-top:2px}
+.lhead{display:flex;align-items:flex-end;gap:8px}
+.pct{margin-left:auto;font-family:var(--grotesk);font-weight:600;font-size:22px;line-height:1;display:flex;align-items:baseline;gap:1px}
+.pct small{font-family:var(--sans);font-size:12px;font-weight:500;color:var(--textMuted)}
+.meter{position:relative;height:16px;margin:8px 0 6px;display:flex;gap:2px;align-items:center}
+.seg{flex:1;height:8px;border-radius:1.5px;background:var(--border)}
+.pace{position:absolute;top:0;width:1.5px;height:16px;border-radius:1px;background:var(--textSecondary)}
+.lfoot{display:flex;font-family:var(--mono);font-size:11px;color:var(--textTertiary)}
+.lfoot .at{margin-left:auto;color:var(--textMuted)}
+.freshrow{display:flex;align-items:center;gap:8px;margin-top:12px}
+.fresh{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--textMuted)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.prefs{margin-top:4px}
+.pref{height:52px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--borderSubtle)}
+.pref:last-child{border-bottom:0}
+.pref .label{font-size:13px}
+.pref .hint{font-size:11px;color:var(--textMuted);margin-top:2px}
+.segmented{margin-left:auto;display:flex;background:var(--surfaceRaised);border:1px solid var(--border);border-radius:8px;padding:2px;gap:2px}
+.segmented span{height:26px;padding:0 12px;border-radius:6px;display:flex;align-items:center;font-size:12px;color:var(--textTertiary)}
+.segmented span.on{background:var(--segmentActive);color:var(--textPrimary);font-weight:500}
+.toggle{margin-left:auto;width:44px;height:26px;border-radius:13px;background:var(--accent);position:relative;flex-shrink:0}
+.toggle::after{content:"";position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:50%;background:var(--bg)}
+.toggle.off{background:var(--borderStrong)}
+.toggle.off::after{left:3px;right:auto;background:var(--textTertiary)}
+.routes{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--textTertiary);line-height:1.5}
+.routes a{color:var(--accent);text-decoration:none;white-space:nowrap;margin-left:auto}
+.notice{background:var(--attentionBg);border:1px solid var(--attentionBorder);border-radius:12px;padding:16px}
+.notice p{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--textSecondary)}
+.notice .login{display:flex;align-items:center;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid var(--attentionBorder);border-radius:10px}
+.notice .login .t{font-size:13px}
+.notice .login .h{font-size:11px;color:var(--textMuted);margin-top:2px}
+.actions{display:flex;gap:8px;margin-top:12px;align-items:center}
+.sourcestar{width:18px;height:18px;flex-shrink:0}
+.board{width:1440px;padding:40px 32px 56px}
+.board h3{font-family:var(--grotesk);font-weight:600;font-size:20px;margin:0 0 6px}
+.board .lede2{color:var(--textTertiary);font-size:13px;line-height:1.5;margin:0 0 24px;max-width:900px}
+.grid{display:grid;grid-template-columns:760px 1fr;gap:32px;align-items:start}
+.note{font-size:12px;color:var(--textTertiary);line-height:1.5;margin:8px 0 24px}
+.note b{color:var(--textSecondary)}
+.alert{width:300px;background:#1F2023;border:1px solid #3A3B3F;border-radius:14px;padding:18px 16px 16px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.alert .icon{width:56px;height:56px;margin:0 auto 10px;border-radius:13px;background:radial-gradient(circle at 50% 40%,#16222E,#04070C);display:flex;align-items:center;justify-content:center;border:1px solid #2A3A4C}
+.alert .title{font-size:13px;font-weight:700;line-height:1.35}
+.alert .body{font-size:11px;line-height:1.45;color:#D0D0D4;margin-top:8px}
+.alert .buttons{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.alert .buttons span{height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px}
+.alert .def{background:#3478F6;color:#fff;font-weight:500}
+.alert .can{background:#45464A;color:#fff}
+.fail{margin-top:10px;font-size:12px;color:var(--danger);line-height:1.45}
+.message .what{font-size:13px;font-weight:600;display:flex;gap:6px;align-items:baseline;margin-top:14px}
+.message .what .x{color:var(--danger);font-family:var(--mono);font-size:11px}
+.message .why{font-size:12px;color:var(--textTertiary);margin:4px 0 10px;line-height:1.45}
+</style>
+</head>
+<body>
+<div class="window">
+  <header>
+    <div class="lights"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></div>
+    <div class="brand"><svg width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"/><circle cx="11" cy="11" r="4" fill="#FFD27A"/><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"/></svg>Órbita</div>
+    <span class="status">LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE</span>
+    <div class="search"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>Buscar ou comandar<span class="k">⌘K</span></div>
+    <span class="btn primary bar">+ Lançar agente</span>
+  </header>
+  <div class="main">
+    <aside>
+      <div class="nav"><svg width="16" height="16" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#A9B6C6" stroke-width="1.4" transform="rotate(-20 11 11)"/><circle cx="11" cy="11" r="4" fill="#5FD4E6"/></svg>Sistema</div>
+      <div class="nav">☑︎ Tarefas<span class="count">4</span></div>
+      <div class="nav">☀︎ Aguardando você<span class="badge">1</span></div>
+      <div class="nav sel">☆ Fontes</div>
+      <div class="nav">▢ Modelos</div>
+    </aside>
+    <div class="content">
+      <div class="column">
+        <div>
+          <h1>Fontes</h1>
+          <p class="lede">De onde vem o que os agentes recebem. As fontes só leem: o Órbita não manda nada por elas.</p>
+        </div>
+
+        <!-- Aviso do Orbita antigo: fica no alto enquanto ele existir -->
+        <div class="notice">
+          <span class="state" style="color:var(--attention)">◐ Orbita antigo</span>
+          <p>O Orbita antigo continua instalado e com o próprio item na barra de menus. Os limites dele agora aparecem aqui, com as mesmas preferências.</p>
+          <div class="login">
+            <div><div class="t">Abrir o Órbita ao iniciar sessão</div><div class="h">Para o anel aparecer na barra depois de reiniciar o Mac, sem você abrir o app.</div></div>
+            <span class="toggle off" style="margin-left:auto"></span>
+          </div>
+          <div class="actions"><span class="btn attention">Encerrar e mover para o Lixo…</span><span class="btn text">Agora não</span></div>
+        </div>
+
+        <!-- Claude Code conectado -->
+        <div class="card">
+          <div class="cardhead">
+            <svg class="sourcestar" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3" fill="#E6EDF3"/><circle cx="9" cy="9" r="7" fill="none" stroke="#E6EDF3" stroke-opacity=".3" stroke-width="1"/></svg>
+            <h2>Claude Code</h2><span class="plan">MAX</span>
+            <div class="right"><span class="state" style="color:var(--success)">● Conectado</span><span class="btn danger">Desconectar</span></div>
+          </div>
+          <p class="sub">Os limites do seu plano, lidos com o login que o Claude Code já salvou neste Mac.</p>
+          <div class="limits" id="limits"></div>
+          <div class="freshrow"><div class="fresh"><span class="dot"></span>Atualizado há 1 min · a próxima leitura é às 14:28</div><span class="btn secondary" style="margin-left:auto">Atualizar agora</span></div>
+          <div class="prefs" style="margin-top:8px">
+            <div class="pref"><div><div class="label">Atualizar a cada</div></div><div class="segmented"><span>1 min</span><span class="on">2 min</span><span>5 min</span><span>15 min</span></div></div>
+            <div class="pref"><div><div class="label">O anel da barra segue</div><div class="hint">Sem esse limite na leitura, o anel segue o mais alto.</div></div><div class="segmented"><span class="on">Sessão</span><span>Semana</span><span>O mais alto</span></div></div>
+            <div class="pref"><div><div class="label">Porcentagem na barra de menus</div></div><span class="toggle"></span></div>
+          </div>
+          <div class="routes"><span>Nenhum agente recebe os limites. Um agente ligado a esta fonte só recebe a leitura que passar de 70% ou de 90%.</span><a>Abrir o Fluxo ›</a></div>
+          <div class="lock"><svg width="11" height="11" viewBox="0 0 16 16" fill="#A9B6C6"><rect x="3" y="7" width="10" height="8" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="#A9B6C6" stroke-width="1.6"/></svg>Só leitura. O token vai só para api.anthropic.com e nunca sai da memória do Helper.</div>
+        </div>
+
+        <!-- WhatsApp -->
+        <div class="card">
+          <div class="cardhead">
+            <svg class="sourcestar" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3" fill="#E6EDF3"/><circle cx="9" cy="9" r="7" fill="none" stroke="#E6EDF3" stroke-opacity=".3" stroke-width="1"/></svg>
+            <h2>WhatsApp</h2>
+            <div class="right"><span class="state" style="color:var(--success)">● Conectado</span><span class="btn secondary">Abrir a conexão do Proxima</span></div>
+          </div>
+          <p class="sub">As mensagens das pessoas e dos grupos que o Proxima escuta. A conexão, o QR code e quem escutar ficam na configuração do Proxima.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="board">
+  <h3>Outros estados</h3>
+  <p class="lede2">O cartão do Claude Code desconectado e com erro, o que acontece depois de “Encerrar e mover para o Lixo…” e a confirmação, que é o alerta do sistema.</p>
+  <div class="grid">
+    <div>
+      <div class="card">
+        <div class="cardhead">
+          <svg class="sourcestar" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3" fill="#E6EDF3" fill-opacity=".55"/><circle cx="9" cy="9" r="7" fill="none" stroke="#E6EDF3" stroke-opacity=".2" stroke-width="1"/></svg>
+          <h2>Claude Code</h2>
+          <div class="right"><span class="state" style="color:var(--textMuted)">○ Desconectado</span><span class="btn primary">Conectar ao Claude Code</span></div>
+        </div>
+        <p class="sub">Veja na barra de menus quanto da sessão e da semana do seu plano já foi usado. O Órbita usa o login que o Claude Code já salvou neste Mac para consultar o uso na Anthropic.</p>
+        <div class="lock"><svg width="11" height="11" viewBox="0 0 16 16" fill="#A9B6C6"><rect x="3" y="7" width="10" height="8" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="#A9B6C6" stroke-width="1.6"/></svg>Só leitura. O token vai só para api.anthropic.com e nunca sai da memória do Helper.</div>
+      </div>
+      <p class="note"><b>Desconectado.</b> Nada é lido nem agendado. Conectar lê na hora.</p>
+
+      <div class="card">
+        <div class="cardhead">
+          <svg class="sourcestar" viewBox="0 0 18 18"><circle cx="9" cy="9" r="3" fill="#E6EDF3"/><circle cx="9" cy="9" r="7" fill="none" stroke="#E6EDF3" stroke-opacity=".3" stroke-width="1"/></svg>
+          <h2>Claude Code</h2>
+          <div class="right"><span class="state" style="color:var(--danger)">✕ Sem leitura</span><span class="btn danger">Desconectar</span></div>
+        </div>
+        <div class="message"><div class="what"><span class="x">✕</span>Login do Claude Code não encontrado</div><div class="why">Rode <code>claude</code> no terminal e entre com a sua assinatura. Depois tente de novo.</div><span class="btn secondary">Tentar de novo</span></div>
+      </div>
+      <p class="note"><b>Erro sem números.</b> Os outros motivos: “Não foi possível ler o login do Claude Code”, “Sessão do Claude Code expirada”, “Esta conta não pode consultar o uso”, “Muitas consultas”, “Sem conexão com a Anthropic”, “Resposta inesperada da Anthropic”. Com números, as linhas continuam e o motivo vai no lugar de “Atualizado há”.</p>
+
+      <div class="notice">
+        <span class="state" style="color:var(--attention)">◐ Orbita antigo</span>
+        <p>O Orbita antigo continua instalado e com o próprio item na barra de menus. Os limites dele agora aparecem aqui, com as mesmas preferências.</p>
+        <div class="actions"><span class="btn attention">Encerrar e mover para o Lixo…</span><span class="btn text">Agora não</span></div>
+        <div class="fail">✕ O Orbita antigo não encerrou em 5 segundos, e nada foi para o Lixo. Encerre pelo menu dele e tente de novo.</div>
+      </div>
+      <p class="note"><b>Quando ele não encerra.</b> Depois de “Agora não”, o aviso sai do alto e não abre mais a janela; fica uma linha no fim da tela com o mesmo botão. Depois de ir para o Lixo, o aviso some: “O Orbita antigo foi para o Lixo. Se ele ainda aparecer em Itens de Início, tire por Ajustes do Sistema › Geral.”</p>
+    </div>
+    <div>
+      <div class="alert">
+        <div class="icon"><svg width="36" height="36" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"/><circle cx="11" cy="11" r="4" fill="#FFD27A"/><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"/></svg></div>
+        <div class="title">Encerrar o Orbita antigo e mover para o Lixo?</div>
+        <div class="body">O Órbita pede ao antigo que encerre, como o ⌘Q dele, e move /Applications/Orbita.app para o Lixo, de onde dá para tirar. O item de início dele pode continuar em Itens de Início até o macOS perceber.</div>
+        <div class="buttons"><span class="def">Encerrar e mover</span><span class="can">Cancelar</span></div>
+      </div>
+      <p class="note" style="max-width:300px"><b>Confirmação.</b> Alerta do sistema, com Cancelar no Esc. Só encerra pelo identificador do app antigo, nunca pelo nome do processo; se ele não sair em 5 s, nada vai para o Lixo.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+const ACCENT='#5FD4E6',ATT='#F2B04C',DANGER='#FF9B8A';
+function tint(p){return p>=90?DANGER:p>=70?ATT:ACCENT}
+function meter(p,pace){
+  const n=40,filled=p/100*n,c=tint(p);let segs='';
+  for(let i=0;i<n;i++){const lvl=Math.min(Math.max(filled-i,0),1);segs+=`<div class="seg" style="${lvl>0?`background:${c};opacity:${(0.3+0.7*lvl).toFixed(2)};box-shadow:0 0 3px ${c}8C`:''}"></div>`}
+  return `<div class="meter">${segs}<div class="pace" style="left:calc(${(pace*100).toFixed(1)}% - .75px)"></div></div>`;
+}
+function limit(l){
+  const sev=l.p>=90?`<span class="sev" style="color:${DANGER}">▲ CRÍTICO</span>`:l.p>=70?`<span class="sev" style="color:${ATT}">△ ELEVADO</span>`:'';
+  return `<div><div class="lhead"><div><div class="ltitle"><span class="name">${l.name}</span>${sev}</div><div class="detail">${l.detail}</div></div>
+  <div class="pct" style="${l.p>=70?`color:${tint(l.p)}`:''}">${l.p}<small>%</small></div></div>${meter(l.p,l.pace)}
+  <div class="lfoot"><span>${l.left}</span><span class="at">${l.at}</span></div></div>`;
+}
+document.getElementById('limits').innerHTML=[
+  {name:'SESSÃO',detail:'Janela de 5 horas',p:74,pace:.553,left:'Reinicia em 2 h 14 min',at:'16:40'},
+  {name:'SEMANA',detail:'Todos os modelos',p:25,pace:.651,left:'Reinicia em 2 d 10 h',at:'seg. 01:00'},
+  {name:'SEMANA',detail:'Somente Fable',p:46,pace:.651,left:'Reinicia em 2 d 10 h',at:'seg. 01:00'},
+].map(limit).join('');
+</script>
+</body>
+</html>
