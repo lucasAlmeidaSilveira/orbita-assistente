@@ -349,3 +349,4 @@ Detalhes e critérios de aceite em `phases/`.
 6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente, acessibilidade revisada.
 7. **Um Órbita só.** Incorporar o Orbita atual (`../orbita`, limites do Claude Code na barra de menus): fonte `claude-code` no Helper (a primeira de métricas), anel e painel de limites no menu bar, migração das preferências e aposentadoria do app antigo.
 8. **Acesso pelo Claude Code.** Escolher em Modelos entre a chave de API e o Claude Code logado (plano Pro/Max), pelo `claude -p`, sem tocar na credencial dele.
+9. **Planetas editáveis.** A tela Planetas com Editar e Apagar para todos, os predefinidos também; o editor do manifesto inteiro, com as instruções no lugar do prompt do agente e as ligações que acompanham o manifesto; o modelo e o esforço direto no inspetor do Sistema.

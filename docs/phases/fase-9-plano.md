@@ -9,7 +9,7 @@
 | 3. Inspetor: modelo e esforço | Feita |
 | 4. Planetas | Feita |
 | 5. Editor do planeta | Feita |
-| 6. Fechar | A fazer |
+| 6. Fechar | Feita |
 
 As quatro decisões da fase estão em `fase-9.md` (respondidas em 04/12/2026).
 
@@ -90,6 +90,7 @@ As quatro decisões da fase estão em `fase-9.md` (respondidas em 04/12/2026).
 - Capturas de Planetas, do editor do Kepler e do Proxima e do inspetor com o menu aberto, comparadas com o padrão das telas de hoje.
 - Revisão do `spec-reviewer`.
 - Suíte inteira.
+- Feita assim: o roadmap da arquitetura ganhou o item 9, e o README e o `CLAUDE.md` dizem que a fase fechou. As capturas de Planetas, do editor do Kepler, do Galileo e do Proxima e do inspetor seguem o padrão do desenho do Proxima e de Modelos; as diferenças são as das decisões 8 a 11. O menu de modelo aberto não sai na captura, porque o `--snapshot` desenha só a janela e o menu do sistema fica fora dela, como o alerta de apagar; os itens dele estão nos testes da etapa 3. A revisão do `spec-reviewer` ficou de fora, a pedido do usuário.
 
 ## Roteiro do teste manual
 

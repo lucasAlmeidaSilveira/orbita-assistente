@@ -2,7 +2,7 @@
 
 App macOS em que agentes de IA ("planetas") orbitam um orquestrador ("Lume"): escutam o WhatsApp, criam tarefas, organizam por projeto e geram prompts para o Claude Code. Os modelos da Anthropic são chamados pela chave de API ou, desde a fase 8, pelo Claude Code logado no Mac, no limite do plano.
 
-O app foi construído fase a fase com o Claude Code, a partir da especificação em `docs/` (o histórico das fases fica em `docs/phases/`). Ele está pronto: tirando a fase 9, que já estava em andamento e fecha como fase, o trabalho daqui em diante são ajustes e implementações pedidos direto, sem fases novas.
+O app foi construído fase a fase com o Claude Code, a partir da especificação em `docs/` (o histórico das fases fica em `docs/phases/`). Ele está pronto: a fase 9 (planetas editáveis), a última, fechou em 04/12/2026, e o trabalho daqui em diante são ajustes e implementações pedidos direto, sem fases novas.
 
 ## Como mudar com o Claude Code
 

@@ -4,7 +4,7 @@ App macOS nativo (SwiftUI) em que agentes de IA ("planetas") orbitam um orquestr
 ("Lume"). Uso pessoal. Interface em pt-BR.
 
 ## Como o trabalho anda
-O app está pronto. Não há fases novas: o trabalho agora são ajustes e implementações pedidos direto pelo usuário, sem spec nem plano de fase. A única exceção é a fase 9 (`docs/phases/fase-9.md` e `fase-9-plano.md`), que já estava em andamento e segue como fase até fechar. Fora ela, `docs/phases/` é só o histórico de como o app foi construído.
+O app está pronto. Não há fases novas: o trabalho agora são ajustes e implementações pedidos direto pelo usuário, sem spec nem plano de fase. A fase 9 (`docs/phases/fase-9.md` e `fase-9-plano.md`), a última, fechou em 04/12/2026: `docs/phases/` é só o histórico de como o app foi construído.
 
 ## Documentação (como o app funciona hoje; leia a parte que a mudança toca)
 - Arquitetura: `docs/ARCHITECTURE.md`
