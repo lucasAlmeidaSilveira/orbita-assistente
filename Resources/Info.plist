@@ -8,6 +8,8 @@
     <string>Órbita</string>
     <key>CFBundleExecutable</key>
     <string>Orbita</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.orbita.assistente</string>
     <key>CFBundleInfoDictionaryVersion</key>

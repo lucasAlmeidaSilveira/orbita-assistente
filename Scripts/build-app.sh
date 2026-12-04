@@ -69,6 +69,8 @@ cp -R "$ROOT/Sources/OrbitaDesign/Fonts" "$APP/Contents/Resources/Fonts"
 cp -R "$ROOT/Sources/OrbitaRuntime/Prompts" "$APP/Contents/Resources/Prompts"
 cp -R "$ROOT/Resources/sample-manifests" "$APP/Contents/Resources/sample-manifests"
 cp "$ROOT/Resources/sample-trajectories.json" "$APP/Contents/Resources/sample-trajectories.json"
+# Ícone do app, gerado por Scripts/make-icon.swift (rode de novo só quando a marca ou os tokens mudarem).
+cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
 # O conector vai com o código compilado e só as dependências de produção, copiadas para
 # dentro do pacote (sem atalhos para o cache do pnpm).

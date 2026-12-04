@@ -150,6 +150,10 @@ Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
 | Fontes | `fontes.png` (`standalone/fontes.html`, fase 7) | Coluna de 760 pt com o cartão do Claude Code (conectado, com erro, desconectado) e o do WhatsApp. No alto, enquanto o Orbita antigo estiver instalado, fica o `LegacyAppNotice`. "Encerrar e mover para o Lixo…" abre a confirmação do sistema. |
 | Notificações | do macOS (fase 6) | **Pedido**: título "Kepler pede", corpo com o título do pedido e, na linha de baixo, o aviso do que sai junto; botões Aprovar e Recusar; sem som; com o app na frente vai só para a Central, sem faixa. Clicar no corpo abre "Aguardando você". **Alerta urgente**: título "Draugr · urgente", corpo só com o título do alerta (nunca o corpo dele, que pode trazer a mensagem), com o som padrão. Clicar abre o log na decisão. Alerta de nível ATENÇÃO não notifica. |
 
+## Ícone do app
+
+A marca do cabeçalho (`OrbitaGlyph`: anel `accent` de 20 × 9 inclinado -20°, sol de raio 4 e planeta de raio 1.6, num gabarito de 22) sobre o céu do app, no gabarito de ícone do macOS: tela de 1024, corpo de 824 com cantos contínuos de 185.4 e nada fora dele (sem sombra, para o macOS 26 não pôr o ícone dentro de outro quadrado). Cada unidade da marca vale 30. O sol é pintado como o `LumeStar` (gradiente `star` e os dois brilhos) e o planeta como uma esfera ciano. O fundo vai de `surfaceRaised` a `bg` com borda de `borderStrong` a `borderSubtle`. A poeira do céu (`starDust`) tem 4× o raio do app. Abaixo de 64 px saem a poeira e a borda, e o anel tem pelo menos 1 px. `Scripts/make-icon.swift` gera `Resources/AppIcon.icns` e o `build-app.sh` só copia o arquivo.
+
 ## Acessibilidade
 
 - Contraste mínimo 4.5:1 para texto (3:1 a partir de 24 pt).
