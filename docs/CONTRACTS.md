@@ -689,6 +689,12 @@ enum RuntimeRequest: Codable, Sendable {
     case setProviderKey(ProviderID, key: String?)   // grava no Keychain do Helper; nil remove
     case usage                          // consumo de hoje de cada agente e do Lume
     case setLumeBudget(Budget)          // o orçamento do Lume; o dos agentes vai no manifesto
+    // Claude Code (fase 7)
+    case planUsageStatus                // só lê
+    case planUsageConnect               // grava, lê na hora e agenda; a leitura chega por .planUsage
+    case planUsageDisconnect            // cancela a leitura agendada e esquece a última
+    case planUsageRefresh(maxAge: TimeInterval)   // lê se a última passou de maxAge s ou falhou; a agendada seguinte conta dela
+    case setPlanUsagePreferences(PlanUsagePreferences)   // intervalo fora da lista volta ao padrão; reagenda
 }
 
 enum RuntimeResponse: Codable, Sendable {
@@ -712,6 +718,7 @@ enum RuntimeResponse: Codable, Sendable {
     case trajectoryActivity([TrajectoryPassage])
     case usage(UsageReport)
     case transcription(TranscriptionStatus)
+    case planUsage(PlanUsageState)      // fase 7: resposta de todos os pedidos da fonte Claude Code
     case failure(message: String)
 }
 
@@ -742,6 +749,7 @@ enum RuntimeUpdate: Codable, Sendable {
     case lumeMessage(conversationID: UUID, LumeMessage)
     case whatsapp(WhatsAppStatus)
     case alertRaised(AlertNotice)            // fase 6: um agente publicou um alerta
+    case planUsage(PlanUsageState)           // fase 7: uma leitura terminou, ou a fonte foi ligada, desligada ou ajustada
 }
 
 struct AlertNotice: Codable, Sendable, Hashable, Identifiable {
@@ -804,7 +812,37 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
 struct ProviderStatus: Codable, Sendable, Hashable { let provider: ProviderID; let isAvailable: Bool; let hasKey: Bool }   // isAvailable: há adaptador nesta versão
+
+// Limites do plano do Claude Code (fase 7). Nenhum destes tipos leva o token.
+struct PlanLimit: Codable, Sendable, Hashable, Identifiable {
+    let id: String; let kind: Kind
+    let usedPercent: Double             // entre 0 e 100
+    let resetsAt: Date?                 // nil sem janela aberta; passada a hora, o limite vale como vazio até a próxima leitura
+    enum Kind { case session, weekly, weeklyModel(String), other(String) }   // 5 horas, 7 dias, 7 dias de um modelo, desconhecido
+    enum Severity { case normal, elevated, critical }                        // a partir de 70 e de 90
+}
+struct PlanUsage: Codable, Sendable, Hashable { let limits: [PlanLimit]; let plan: String?; let fetchedAt: Date }   // plan: "max", "pro"
+enum PlanUsageError: Error, Codable, Sendable, Hashable {
+    case credentialsNotFound, credentialsUnreadable, sessionExpired, unauthorized
+    case rateLimited(retryAfter: TimeInterval?), network, server(status: Int), invalidResponse
+}   // cada caso tem título e o que fazer (`title`, `message`)
+enum PlanRingMetric: String, Codable, Sendable { case session, weekly, highest }
+struct PlanUsagePreferences: Codable, Sendable, Hashable {
+    var refreshSeconds: Int             // 60, 120, 300 ou 900; padrão 120
+    var ringMetric: PlanRingMetric      // o limite que o anel da barra segue; padrão session
+    var showsPercent: Bool              // a porcentagem ao lado do anel; padrão true
+}
+struct PlanUsageState: Codable, Sendable, Hashable {
+    var isConnected: Bool
+    var preferences: PlanUsagePreferences
+    var usage: PlanUsage?               // a última leitura boa; some ao desconectar
+    var error: PlanUsageError?          // o erro da última tentativa; nil se ela deu certo
+    var isRefreshing: Bool
+    var nextReadAt: Date?               // a próxima leitura agendada; nil desconectado
+}
 ```
+
+**Limites do Claude Code (fase 7).** O Helper lê os limites do plano com o login que o Claude Code salvou no Mac: o item `Claude Code-credentials` do Keychain, só pelo `/usr/bin/security find-generic-password` (a ferramenta com que o Claude Code grava o item), com `~/.claude/.credentials.json` de reserva. Do JSON saem o token, a validade e o plano; o token fica em memória só durante o pedido e nunca vai para disco, log ou XPC. Nada grava no Keychain do Claude Code nem renova o token. O pedido é um `GET https://api.anthropic.com/api/oauth/usage` (não documentado) com `Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20` e `User-Agent: Orbita/<versão> (macOS)`; token vencido não gera pedido. A resposta aceita a lista `limits` e a forma antiga (`five_hour`, `seven_day`…), pula o item que não entende e mostra o tipo desconhecido pelo nome cru. 401 vira `sessionExpired`, 403 `unauthorized`, 429 `rateLimited` com o `Retry-After`, outro código `server`, falha de rede `network` e corpo ilegível `invalidResponse`. Desconectada, a fonte não agenda nem lê nada. Conectada, lê ao subir o Helper, ao conectar e a cada `refreshSeconds`; com falhas seguidas a espera dobra a cada uma, até 15 minutos (ou o intervalo, se maior), nunca abaixo do `Retry-After`. Com erro, `usage` continua a última leitura boa. A conexão e as preferências ficam em `settings`; a última leitura, só em memória.
 
 **Transcrição de áudio (fase 6).** Roda no Helper, pelo framework Speech, só com reconhecimento local (`requiresOnDeviceRecognition`): o áudio não sai do Mac. `transcription` devolve o estado sem perguntar nada: `ready` (pt-BR local disponível e permissão dada), `needsPermission` (o macOS ainda não perguntou), `denied` (negada ou restrita) ou `unavailable` (sem pt-BR local, ou cópia sem o conector). `setPrivacy` com `transcribeAudio: true` pede a permissão de fala se ela ainda não foi perguntada e espera a resposta (até 60 s); se o estado não chegar a `ready`, responde `.failure` com o motivo e não grava nada do pedido, nem a retenção. Com a transcrição já ligada, o pedido não pergunta nada e grava o resto (a retenção) mesmo com o reconhecimento parado. Ao subir, o Helper só religa a transcrição gravada se o estado for `ready`, sem perguntar. Com ela ligada, o áudio sem texto de uma mensagem que passou no `ListenFilter` é pedido ao bridge (`audio`, seção 9), transcrito e apagado, um por vez; o texto entra em `IncomingMessage.text` como `[áudio] …` e o anexo de áudio continua na mensagem. Áudio com mais de 10 minutos, sem fala, que o bridge não tem mais ou cuja transcrição passa de 5 minutos fica sem texto e segue como "Áudio sem transcrição" (seção 4). Enquanto um áudio é transcrito, as mensagens seguintes da mesma conversa esperam, para a conversa sair em ordem; o filtro é conferido de novo no fim. Um áudio pode esperar minutos na fila: quando chega a vez dele, antes de baixar, o Helper confere de novo se a conversa ainda é escutada e se a transcrição continua ligada, e não baixa nada se não. Desligada no meio de uma transcrição, o texto que sair dela é descartado. O arquivo fica em `~/Library/Application Support/Orbita/audio/` só durante a transcrição; o que sobrar ali sai quando o Helper sobe.
 
@@ -862,6 +900,7 @@ Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimi
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
 | `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
 | `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
+| `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) |
 
 Datas em ISO 8601 com fuso. Chaves ordenadas.
 

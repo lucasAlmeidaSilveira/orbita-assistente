@@ -9,7 +9,7 @@ Decisões em aberto respondidas e plano escrito; nada implementado. O desenho (e
 | 1. Desenho para aprovação | Feita (`docs/design/limites.png` e `fontes.png`), esperando a sua aprovação |
 | 2. Domínio | Feita |
 | 3. Conector | Feita |
-| 4. Leitura no Helper e contrato | A fazer |
+| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, é conferida com a interface (etapa 6) |
 | 5. Métricas no barramento | A fazer |
 | 6. Barra de menus | A fazer, depois do desenho aprovado |
 | 7. Fontes, Órbitas e Fluxo | A fazer, depois do desenho aprovado |

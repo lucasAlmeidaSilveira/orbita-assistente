@@ -48,11 +48,15 @@ public actor RuntimeService {
     var lumeBudget = Budget.lume
     var budgetTimer: Task<Void, Never>?
     private let gate: AutonomyGate
-    private let scheduler: Scheduler
+    let scheduler: Scheduler
     /// `nil` quando o bridge não está instalado (ou nos testes que não usam WhatsApp).
     let whatsapp: WhatsAppSource?
     let handoff: ClaudeCodeHandoff
     let terminal: any TerminalLauncher
+    /// A leitura dos limites do plano do Claude Code (fase 7); `nil` nos testes que não a usam.
+    let planSource: (any PlanUsageFetching)?
+    /// O estado da fonte Claude Code e o que a leitura agendada precisa lembrar.
+    var plan = PlanUsageRuntime()
 
     var agents: [AgentManifest] = []
     var trajectories: [Trajectory] = []
@@ -98,8 +102,10 @@ public actor RuntimeService {
         whatsapp: WhatsAppSource? = nil,
         handoff: ClaudeCodeHandoff = ClaudeCodeHandoff(),
         terminal: any TerminalLauncher = SystemTerminal(),
+        planUsage: (any PlanUsageFetching)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = assembler.timeZone
@@ -111,12 +117,18 @@ public actor RuntimeService {
         self.keyring = keyring
         self.assembler = assembler
         self.whatsapp = whatsapp
+        self.planSource = planUsage
         self.now = now
         self.gate = AutonomyGate(now: now)
         let bus = self.bus
-        self.scheduler = Scheduler(now: now) { agent, tick in
+        let fire: Scheduler.Fire = { agent, tick in
             let event = OrbitEvent(emitter: .source(.system), payload: .tick(tick), createdAt: tick.firedAt)
             await bus.deliver(event, to: agent)
+        }
+        if let schedulerSleep {
+            self.scheduler = Scheduler(now: now, sleep: schedulerSleep, fire: fire)
+        } else {
+            self.scheduler = Scheduler(now: now, fire: fire)
         }
     }
 
@@ -163,6 +175,7 @@ public actor RuntimeService {
                 await self?.runRetention()
             }
         }
+        await startPlanUsage()
         if let whatsapp {
             await refreshListeners()
             // Ligada no banco só vale com o reconhecimento pronto agora (a permissão pode ter sido tirada).
@@ -562,6 +575,9 @@ public actor RuntimeService {
 
         case .setLumeBudget(let budget):
             return try await setLumeBudget(budget)
+
+        case .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
+            return try await respondToPlanUsage(request)
         }
     }
 

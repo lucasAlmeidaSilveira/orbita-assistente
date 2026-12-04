@@ -110,3 +110,10 @@ public struct PlanUsageClient: Sendable {
         return "Orbita/\(safe ? version : "dev") (macOS)"
     }
 }
+
+/// Quem lê o uso do plano. No Helper, o `PlanUsageClient`; nos testes, uma leitura de mentira.
+public protocol PlanUsageFetching: Sendable {
+    func fetch() async throws(PlanUsageError) -> PlanUsage
+}
+
+extension PlanUsageClient: PlanUsageFetching {}

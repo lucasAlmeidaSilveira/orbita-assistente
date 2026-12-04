@@ -28,6 +28,8 @@ actor DemoRuntimeClient: RuntimeClient {
     /// Consumo de hoje por conta, e quem parou pelo orçamento.
     private let usage: [AgentID: DemoSystem.UsageSample]
     private var lumeBudget = Budget.lume
+    /// A fonte Claude Code de mentira (fase 7): os números não mudam sozinhos.
+    private var plan: PlanUsageState
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
     /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
     private var lumeTurns: [UUID: Int] = [:]
@@ -73,6 +75,7 @@ actor DemoRuntimeClient: RuntimeClient {
         proposal = sample.proposal
         flow = sample.flow
         usage = sample.usage
+        plan = sample.plan
     }
 
     func subscribe() -> AsyncStream<RuntimeUpdate> {
@@ -538,7 +541,37 @@ actor DemoRuntimeClient: RuntimeClient {
             if let problem = budget.problem { return .failure(message: problem) }
             lumeBudget = budget
             return .ok
+
+        case .planUsageStatus:
+            return .planUsage(plan)
+
+        case .planUsageConnect:
+            if !plan.isConnected {
+                let preferences = plan.preferences
+                plan = DemoSystem.plan(.normal)
+                plan.preferences = preferences
+                broadcastPlan()
+            }
+            return .planUsage(plan)
+
+        case .planUsageDisconnect:
+            plan = PlanUsageState(isConnected: false, preferences: plan.preferences)
+            broadcastPlan()
+            return .planUsage(plan)
+
+        case .planUsageRefresh:
+            return .planUsage(plan)
+
+        case .setPlanUsagePreferences(let preferences):
+            plan.preferences = preferences.normalized()
+            broadcastPlan()
+            return .planUsage(plan)
         }
+    }
+
+    private func broadcastPlan() {
+        let update = RuntimeUpdate.planUsage(plan)
+        subscribers.values.forEach { $0.yield(update) }
     }
 
     private func usageLine(_ account: AgentID, budget: Budget) -> UsageReport.Line {
@@ -701,6 +734,46 @@ struct DemoSystem: Sendable {
     var flow = FlowActivitySample()
     /// Consumo de hoje por conta (`AgentID.lume` para o Lume).
     var usage: [AgentID: UsageSample] = [:]
+    /// Os limites do Claude Code (fase 7).
+    var plan = DemoSystem.plan(.normal)
+
+    /// Os estados da fonte Claude Code que as prévias e as capturas mostram.
+    enum PlanSample: String, CaseIterable, Sendable {
+        case normal, elevated, critical, errorWithNumbers, error, loading, disconnected
+    }
+
+    /// Uma leitura como a do desenho (`docs/design/limites.png`): sessão a 2 h 14 min de reiniciar,
+    /// semana a 2 d 10 h. Os números mudam com o estado.
+    static func plan(_ sample: PlanSample, now: Date = Date()) -> PlanUsageState {
+        func reading(session: Double, weekly: Double, fable: Double, age: TimeInterval = 60) -> PlanUsage {
+            let week = now.addingTimeInterval(2 * 86_400 + 10 * 3600 + 34 * 60)
+            return PlanUsage(limits: [
+                PlanLimit(id: "session", kind: .session, usedPercent: session, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
+                PlanLimit(id: "weekly", kind: .weekly, usedPercent: weekly, resetsAt: week),
+                PlanLimit(id: "weekly:fable", kind: .weeklyModel("Fable"), usedPercent: fable, resetsAt: week),
+            ], plan: "max", fetchedAt: now.addingTimeInterval(-age))
+        }
+        let next = now.addingTimeInterval(60)
+        switch sample {
+        case .normal:
+            return PlanUsageState(isConnected: true, usage: reading(session: 42, weekly: 25, fable: 46), nextReadAt: next)
+        case .elevated:
+            return PlanUsageState(isConnected: true, usage: reading(session: 74, weekly: 25, fable: 46), nextReadAt: next)
+        case .critical:
+            return PlanUsageState(isConnected: true, usage: reading(session: 93, weekly: 71, fable: 46), nextReadAt: next)
+        case .errorWithNumbers:
+            return PlanUsageState(
+                isConnected: true, usage: reading(session: 42, weekly: 25, fable: 46, age: 24 * 60), error: .network,
+                nextReadAt: now.addingTimeInterval(240)
+            )
+        case .error:
+            return PlanUsageState(isConnected: true, error: .sessionExpired, nextReadAt: now.addingTimeInterval(120))
+        case .loading:
+            return PlanUsageState(isConnected: true, isRefreshing: true, nextReadAt: now)
+        case .disconnected:
+            return .disconnected
+        }
+    }
 
     struct UsageSample: Sendable {
         var tokens = 0

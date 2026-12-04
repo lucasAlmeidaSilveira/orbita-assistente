@@ -236,9 +236,9 @@ final class SystemModel {
             newAgents.remove(decision.agent)
             guard decision.agent == selection else { return }
             recentDecisions = Array(([decision] + recentDecisions).prefix(Self.recentLimit))
-        case .approvalChanged, .taskChanged, .taskRemoved, .projectsChanged, .lumeMessage, .whatsapp, .alertRaised:
+        case .approvalChanged, .taskChanged, .taskRemoved, .projectsChanged, .lumeMessage, .whatsapp, .alertRaised, .planUsage:
             // Aprovações chegam dentro do snapshot; o resto é de quem cuida de cada assunto
-            // (as telas e, para os alertas, as notificações).
+            // (as telas, as notificações e, para os limites do Claude Code, o modelo deles).
             break
         }
     }

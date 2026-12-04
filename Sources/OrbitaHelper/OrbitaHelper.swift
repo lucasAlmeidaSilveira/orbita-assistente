@@ -33,7 +33,8 @@ enum OrbitaHelper {
         let keyring = ProviderKeyring(store: secrets)
         let anthropic = AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) })
         let runtime = RuntimeService(
-            database: database, providers: [anthropic], keyring: keyring, whatsapp: whatsapp(secrets: secrets)
+            database: database, providers: [anthropic], keyring: keyring, whatsapp: whatsapp(secrets: secrets),
+            planUsage: planUsage()
         )
         try await runtime.start(seed: seed())
 
@@ -50,6 +51,17 @@ enum OrbitaHelper {
             return nil
         }
         return WhatsAppBoot.source(installation, secrets: secrets)
+    }
+
+    /// Os limites do plano do Claude Code (fase 7): o login salvo é lido só na hora de cada leitura,
+    /// e nada é lido enquanto a fonte está desligada.
+    private static func planUsage() -> PlanUsageClient {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        return PlanUsageClient(
+            credentials: ClaudeCodeCredentials(),
+            configuration: .init(userAgent: PlanUsageClient.userAgent(version: version)),
+            send: PlanUsageClient.ephemeralSend()
+        )
     }
 
     /// Planetas de exemplo, gravados só na primeira execução.

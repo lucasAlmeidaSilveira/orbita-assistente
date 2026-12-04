@@ -73,6 +73,18 @@ public enum RuntimeRequest: Codable, Sendable {
     case usage
     /// O orçamento do Lume, que não tem manifesto. O dos agentes vai no manifesto.
     case setLumeBudget(Budget)
+    // Claude Code (fase 7)
+    /// O estado da fonte Claude Code. Só lê.
+    case planUsageStatus
+    /// Liga a fonte: grava, lê na hora e agenda. A leitura chega por `RuntimeUpdate.planUsage`.
+    case planUsageConnect
+    /// Desliga a fonte: cancela a leitura agendada, esquece a última e grava.
+    case planUsageDisconnect
+    /// Lê agora se a última leitura passou de `maxAge` segundos ou falhou; senão só devolve o estado.
+    /// A leitura agendada seguinte conta a partir desta.
+    case planUsageRefresh(maxAge: TimeInterval)
+    /// Grava as preferências (intervalo fora da lista volta ao padrão) e reagenda a leitura.
+    case setPlanUsagePreferences(PlanUsagePreferences)
 }
 
 public enum RuntimeResponse: Codable, Sendable {
@@ -96,6 +108,8 @@ public enum RuntimeResponse: Codable, Sendable {
     case trajectoryActivity([TrajectoryPassage])
     case usage(UsageReport)
     case transcription(TranscriptionStatus)
+    /// Resposta de todos os pedidos da fonte Claude Code (fase 7).
+    case planUsage(PlanUsageState)
     case failure(message: String)
 }
 
@@ -111,6 +125,9 @@ public enum RuntimeUpdate: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     /// Um agente publicou um alerta (fase 6). O app notifica só os urgentes.
     case alertRaised(AlertNotice)
+    /// A fonte Claude Code mudou: uma leitura terminou, ela foi ligada ou desligada, ou as
+    /// preferências mudaram (fase 7). Nunca leva o token.
+    case planUsage(PlanUsageState)
 }
 
 /// Um alerta publicado: já passou pelas permissões e pela autonomia (ou foi aprovado em
