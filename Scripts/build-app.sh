@@ -53,7 +53,7 @@ BIN="$(swift build --package-path "$ROOT" -c release --show-bin-path)"
 
 # Encerra só as cópias deste pacote, para o launchd subir o Helper novo na próxima conexão:
 # o app pelo caminho completo do binário e o Helper pelo rótulo do LaunchAgent.
-# Nunca pelo nome: o outro app "Orbita" (/Applications/Orbita.app) tem o mesmo nome de processo.
+# Nunca pelo nome: a cópia instalada (/Applications/Orbita.app) tem o mesmo nome de processo.
 pkill -f "^$APP/Contents/MacOS/Orbita( |$)" 2>/dev/null || true
 launchctl kill SIGTERM "gui/$(id -u)/dev.orbita.assistente.helper" 2>/dev/null || true
 

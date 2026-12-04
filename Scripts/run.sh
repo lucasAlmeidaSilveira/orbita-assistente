@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Monta o Órbita com o código atual e abre. A cópia anterior deste projeto (app e Helper)
-# é encerrada pelo build-app.sh; o outro app "Orbita" (/Applications/Orbita.app) não é tocado.
+# é encerrada pelo build-app.sh; a cópia instalada (/Applications/Orbita.app) não é tocada, mas o
+# Helper passa a ser o desta cópia até a instalada ser aberta de novo.
 #
 #   Scripts/run.sh                         monta e abre
 #   Scripts/run.sh --no-bridge             monta sem o conector do WhatsApp
@@ -25,7 +26,7 @@ done
 "$ROOT/Scripts/build-app.sh" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}
 
 echo "==> Abrindo $APP"
-# Pelo caminho, nunca pelo nome: o outro app instalado também se chama Orbita.
+# Pelo caminho, nunca pelo nome: a cópia instalada também se chama Orbita e tem o mesmo bundle id.
 if [[ ${#APP_ARGS[@]} -gt 0 ]]; then
   open "$APP" --args "${APP_ARGS[@]}"
 else
