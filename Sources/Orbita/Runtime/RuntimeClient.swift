@@ -71,8 +71,9 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
         case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
         // Atualizar os limites lê o login e pede o uso pela rede, com folga sobre os dois prazos.
         case .planUsageRefresh: .seconds(PlanUsageTimeouts.read + 10)
-        // Ler o estado do Claude Code roda o `claude` duas vezes (e às vezes o shell de login) dentro do pedido.
-        case .refreshClaudeCode, .setAnthropicAccess(.claudeCode): .seconds(ClaudeCodeTimeouts.read + 10)
+        // Ler o estado do Claude Code roda o `claude` duas vezes (e às vezes o shell de login) dentro do pedido;
+        // o login lê de novo quando o caminho guardado não serve mais.
+        case .refreshClaudeCode, .setAnthropicAccess(.claudeCode), .claudeCodeLogin: .seconds(ClaudeCodeTimeouts.read + 10)
         // Ligar a transcrição pode esperar a pessoa responder ao pedido de permissão do macOS.
         case .setPrivacy(let settings) where settings.transcribeAudio: .seconds(90)
         default: nil

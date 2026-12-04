@@ -47,6 +47,11 @@ final class StagedClient: RuntimeClient {
     private(set) var requests = 0
     /// Os pedidos da fonte Claude Code, na ordem: "status", "refresh 30", "connect"…
     private(set) var planRequests: [String] = []
+    /// Os pedidos do acesso da Anthropic (fase 8), na ordem: "access claudeCode", "refresh", "confirm", "login".
+    private(set) var accessRequests: [String] = []
+    /// Segura a resposta da troca de acesso e da leitura do Claude Code, que no Helper rodam o `claude`.
+    var holdsAccess = false
+    private var heldAccess: [CheckedContinuation<Void, Never>] = []
     private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ base: DemoRuntimeClient) {
@@ -61,6 +66,13 @@ final class StagedClient: RuntimeClient {
         holdsEnabled = false
         let waiting = heldEnabled
         heldEnabled = []
+        waiting.forEach { $0.resume() }
+    }
+
+    func releaseAccess() {
+        holdsAccess = false
+        let waiting = heldAccess
+        heldAccess = []
         waiting.forEach { $0.resume() }
     }
 
@@ -100,6 +112,16 @@ final class StagedClient: RuntimeClient {
             planRequests.append("disconnect")
         case .setPlanUsagePreferences:
             planRequests.append("preferences")
+        case .setAnthropicAccess(let access):
+            accessRequests.append("access \(access.rawValue)")
+            if holdsAccess { await withCheckedContinuation { heldAccess.append($0) } }
+        case .refreshClaudeCode:
+            accessRequests.append("refresh")
+            if holdsAccess { await withCheckedContinuation { heldAccess.append($0) } }
+        case .confirmClaudeCodeAuth:
+            accessRequests.append("confirm")
+        case .claudeCodeLogin:
+            accessRequests.append("login")
         case .deleteProject:
             writes.append("apagar projeto")
         case .upsertProject:

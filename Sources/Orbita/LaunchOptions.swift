@@ -14,6 +14,9 @@ import OrbitaDesign
 ///     Orbita --demo=limites              o mesmo, com o Cassini (vigia do plano) ligado à fonte Claude Code
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
+///     Orbita --claude-code=<estado>      na demonstração, as chamadas da Anthropic pelo Claude Code, nesse
+///                                        estado: conectado, sem-login, vencido, nao-instalado,
+///                                        outra-credencial, aceita ou limite
 ///     Orbita --antigo=<estado>           na demonstração, um Orbita antigo de mentira: aviso, dispensado
 ///                                        (depois de "Agora não"), falha (não encerrou) ou lixo
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
@@ -63,6 +66,8 @@ struct LaunchOptions: Sendable {
     var claudeCodeWatch = false
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
     var plan: DemoSystem.PlanSample?
+    /// `--claude-code=<estado>`: o acesso pelo Claude Code na demonstração (fase 8).
+    var claudeCode: DemoSystem.ClaudeCodeSample?
     /// `--antigo=<estado>`: o Orbita antigo de mentira na demonstração.
     var legacy: LegacySample?
 
@@ -129,6 +134,7 @@ struct LaunchOptions: Sendable {
                 demo = true
                 claudeCodeWatch = true
             case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
+            case ("--claude-code", let name?): claudeCode = DemoSystem.ClaudeCodeSample(option: name)
             case ("--antigo", let name?): legacy = LegacySample(rawValue: name)
             case ("--still", nil): still = true
             case ("--measure", let seconds?): measure = Double(seconds)
@@ -173,6 +179,10 @@ extension LaunchOptions {
             : crowded ? .crowded : organizing ? .organizing : .design
         if !exhausted, mode != .fluxo { sample.previewCached = !stalePreview }
         if let plan { sample.plan = DemoSystem.plan(plan) }
+        if let claudeCode {
+            sample.anthropicAccess = .claudeCode
+            sample.claudeCode = DemoSystem.claudeCode(claudeCode)
+        }
         if claudeCodeWatch { sample = sample.withClaudeCodeWatch() }
         return sample
     }

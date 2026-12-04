@@ -220,4 +220,14 @@ struct XPCRoundTripTests {
         #expect(XPCRuntimeClient.patience(for: .planUsageStatus) == nil)
         #expect(XPCRuntimeClient.patience(for: .planUsageDisconnect) == nil)
     }
+
+    @Test("Os pedidos que leem o Claude Code esperam a leitura mais lenta; voltar à chave e aceitar o método respondem na hora")
+    func claudeCodePatience() throws {
+        for request in [RuntimeRequest.refreshClaudeCode, .setAnthropicAccess(.claudeCode), .claudeCodeLogin] {
+            let patience = try #require(XPCRuntimeClient.patience(for: request))
+            #expect(patience > .seconds(ClaudeCodeTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
+        }
+        #expect(XPCRuntimeClient.patience(for: .setAnthropicAccess(.apiKey)) == nil)
+        #expect(XPCRuntimeClient.patience(for: .confirmClaudeCodeAuth) == nil)
+    }
 }

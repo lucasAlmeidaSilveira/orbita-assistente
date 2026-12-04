@@ -2,7 +2,7 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 6 estão feitas.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 7 estão feitas.
 
 | Etapa | Estado |
 | --- | --- |
@@ -12,7 +12,7 @@ Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/1
 | 4. Plano esgotado | Feita (04/12/2026) |
 | 5. Achar o `claude` e ler o estado | Feita (04/12/2026) |
 | 6. A escolha no runtime | Feita (04/12/2026) |
-| 7. Tela Modelos | A fazer |
+| 7. Tela Modelos | Feita (04/12/2026) |
 | 8. Fechar | A fazer |
 
 ## Decisões (04/12/2026)
@@ -277,6 +277,29 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
 - O seletor, o painel do Claude Code nos estados da spec, os botões, o aviso do limite do plano, "Usar assim mesmo", a nota dos preços, o aviso do menu de modelo e o texto do inspetor (decisão 13). A demonstração ganha os estados do Claude Code.
 - Testes: o modelo da tela manda os pedidos certos e lê o estado depois de "Verificar de novo"; os textos de cada estado.
 - Prévias de cada estado e capturas comparadas com a tela de hoje.
+- Feita em 04/12/2026:
+  - Os textos moram em `OrbitaDesign/AccessPresentation.swift`: o selo do cartão, o painel, o aviso do menu de modelo e a nota dos preços. Os testes leem o mesmo que a tela mostra.
+  - O seletor é o `Segmented` compacto, embaixo do nome.
+    - Enquanto o Helper grava a troca e lê o Claude Code, o seletor já mostra a escolha e fica desligado, e o selo diz "◐ Verificando o Claude Code".
+    - Um "Verificar de novo" nesse meio-tempo não pede nada, porque a troca já lê.
+    - Abrir Modelos com o Claude Code escolhido pede `refreshClaudeCode` (decisão 6). Com a chave escolhida, nada roda o `claude`.
+  - O painel mostra o estado, a versão e até quando vale o login, o que fazer, o erro da última chamada, os botões e o aviso do limite compartilhado. O botão principal muda com o estado:
+    - sem login e com login vencido, "Entrar no Claude Code";
+    - com outra credencial, "Entrar no Claude Code" e "Usar assim mesmo" ficam lado a lado, sem principal;
+    - sem o `claude` no Mac, "Verificar de novo".
+  - "Entrar no Claude Code" responde que o Terminal abriu, e o texto sai quando a leitura seguinte chega. No app, o pedido ganhou o prazo da leitura, porque o Helper procura o `claude` de novo quando o caminho guardado não serve.
+  - A demonstração responde aos quatro pedidos como o Helper:
+    - a chave é o padrão;
+    - o Claude Code só é lido ao trocar para ele;
+    - o login aparece feito na leitura seguinte a "Entrar".
+  - `--claude-code=<estado>` põe a demonstração no Claude Code: conectado, sem-login, vencido, nao-instalado, outra-credencial, aceita ou limite. As prévias de Modelos têm um estado do Claude Code cada.
+  - O inspetor não mudou: a falha do agente (`failing`) e o erro guardado no painel vêm do mesmo `errorDescription` do `ProviderError`.
+  - O prompt do Lume sem modelo pronto diz "nenhum provedor com o acesso pronto", e `AGENTS.md` diz o mesmo de `<modelos>`.
+  - Comparação das capturas com a tela de hoje (Modelos não tem `.dc.html`):
+    - o cartão da Anthropic ganha o seletor entre o nome e o campo, uns 60 pt a mais com a chave;
+    - com o Claude Code, o painel toma o lugar do campo;
+    - o selo, o aviso do menu de modelo e a nota dos preços seguem o acesso;
+    - o resto da tela não mudou.
 
 ### 8. Fechar
 - Documentos: `CONTRACTS.md` (seção 2), `ARCHITECTURE.md`, `DESIGN.md`, `AGENTS.md`, `README.md`, `fase-8.md` (as decisões respondidas e o ambiente que a etapa 0 mudou) e a situação neste arquivo.

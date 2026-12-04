@@ -87,7 +87,7 @@ public struct ClaudeCodeStatus: Codable, Sendable, Hashable {
     }
 
     /// Como aparece o login por um método que não é o do plano.
-    static func methodText(_ method: String?) -> String {
+    public static func methodText(_ method: String?) -> String {
         switch method {
         case "api_key", "api_key_helper": "Entrando com chave de API"
         case "oauth_token": "Entrando com um token de acesso"

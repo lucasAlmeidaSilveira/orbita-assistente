@@ -1,5 +1,6 @@
 import Foundation
 import OrbitaCore
+import OrbitaDesign
 
 /// Runtime de mentira, em memória, com o sistema desenhado em `Orbital.dc.html`.
 /// Serve às prévias, aos testes dos modelos de tela e ao modo `--demo` (comparar com o design).
@@ -30,6 +31,13 @@ actor DemoRuntimeClient: RuntimeClient {
     private var lumeBudget = Budget.lume
     /// A fonte Claude Code de mentira (fase 7): os números não mudam sozinhos.
     private var plan: PlanUsageState
+    /// Por onde as chamadas da Anthropic sairiam (fase 8) e o Claude Code do Mac de mentira.
+    private var access: AnthropicAccess
+    private var claudeCode: ClaudeCodeStatus
+    /// O "Helper" já leu o Claude Code: com a chave escolhida, só ao trocar ou em "Verificar de novo".
+    private var hasReadClaudeCode: Bool
+    /// "Entrar no Claude Code" abriu o Terminal: a próxima leitura acha o login feito.
+    private var loginOpened = false
     private var subscribers: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
     /// Conversas com o Lume roteirizado: quantas mensagens cada uma já recebeu e o rascunho dela.
     private var lumeTurns: [UUID: Int] = [:]
@@ -76,6 +84,9 @@ actor DemoRuntimeClient: RuntimeClient {
         flow = sample.flow
         usage = sample.usage
         plan = sample.plan
+        access = sample.anthropicAccess
+        claudeCode = sample.claudeCode
+        hasReadClaudeCode = sample.anthropicAccess == .claudeCode
     }
 
     func subscribe() -> AsyncStream<RuntimeUpdate> {
@@ -123,12 +134,7 @@ actor DemoRuntimeClient: RuntimeClient {
             return .ok
 
         case .providerStatus:
-            return .providers(ProviderID.allCases.map {
-                ProviderStatus(
-                    provider: $0, isAvailable: $0 == .anthropic, hasKey: keys.contains($0),
-                    access: $0 == .anthropic ? .standard : nil
-                )
-            })
+            return .providers(providerStatuses)
 
         case .setProviderKey(let provider, let key):
             guard provider == .anthropic else {
@@ -569,10 +575,42 @@ actor DemoRuntimeClient: RuntimeClient {
             broadcastPlan()
             return .planUsage(plan)
 
-        case .setAnthropicAccess, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin:
-            // Os estados do Claude Code entram na demonstração com a tela Modelos (fase 8, etapa 7).
-            return .failure(message: "O acesso pelo Claude Code ainda não está disponível nesta versão.")
+        case .setAnthropicAccess(let chosen):
+            access = chosen
+            if chosen == .claudeCode { readClaudeCode() }
+            return .providers(providerStatuses)
+
+        case .refreshClaudeCode:
+            readClaudeCode()
+            return .providers(providerStatuses)
+
+        case .confirmClaudeCodeAuth:
+            if claudeCode.state == .otherCredential { claudeCode.isOtherCredentialAccepted = true }
+            return .providers(providerStatuses)
+
+        case .claudeCodeLogin:
+            guard claudeCode.isInstalled else { return .failure(message: DemoSystem.claudeCodeMissing) }
+            loginOpened = true
+            return .ok
         }
+    }
+
+    private var providerStatuses: [ProviderStatus] {
+        ProviderID.allCases.map {
+            ProviderStatus(
+                provider: $0, isAvailable: $0 == .anthropic, hasKey: keys.contains($0),
+                access: $0 == .anthropic ? access : nil,
+                claudeCode: $0 == .anthropic && hasReadClaudeCode ? claudeCode : nil
+            )
+        }
+    }
+
+    /// A leitura do Claude Code de mentira: depois de "Entrar no Claude Code", o login está feito.
+    private func readClaudeCode() {
+        hasReadClaudeCode = true
+        guard loginOpened, claudeCode.offersLogin else { return }
+        loginOpened = false
+        claudeCode = DemoSystem.claudeCode(.connected)
     }
 
     private func broadcastPlan() {
@@ -742,6 +780,61 @@ struct DemoSystem: Sendable {
     var usage: [AgentID: UsageSample] = [:]
     /// Os limites do Claude Code (fase 7).
     var plan = DemoSystem.plan(.normal)
+    /// Por onde as chamadas da Anthropic saem e o Claude Code do Mac (fase 8).
+    var anthropicAccess = AnthropicAccess.standard
+    var claudeCode = DemoSystem.claudeCode(.connected)
+
+    /// O texto do Helper quando o `claude` não está no Mac (`ProviderError.claudeCodeMissing`).
+    static let claudeCodeMissing = "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos."
+
+    /// Os estados do Claude Code que as prévias e as capturas mostram.
+    enum ClaudeCodeSample: String, CaseIterable, Sendable {
+        case connected, signedOut, loginExpired, notInstalled, otherCredential, accepted, planLimit
+
+        /// O nome em `--claude-code=`: "conectado", "sem-login", "vencido", "nao-instalado",
+        /// "outra-credencial", "aceita", "limite".
+        init?(option: String) {
+            let names: [String: ClaudeCodeSample] = [
+                "conectado": .connected, "sem-login": .signedOut, "vencido": .loginExpired, "nao-instalado": .notInstalled,
+                "outra-credencial": .otherCredential, "aceita": .accepted, "limite": .planLimit,
+            ]
+            guard let sample = names[option] else { return nil }
+            self = sample
+        }
+    }
+
+    /// O Claude Code 2.1.336, com o login do plano Max válido por mais duas semanas e meia, em
+    /// cada estado. No limite do plano, a volta é daqui a 2 h 14 min, com o texto do Helper
+    /// (`ProviderError.planExhaustedText`): "até 19:07" hoje, "até amanhã às 01:07" depois da meia-noite.
+    static func claudeCode(_ sample: ClaudeCodeSample, now: Date = Date(), calendar: Calendar = .current) -> ClaudeCodeStatus {
+        let version = "2.1.336"
+        let expires = now.addingTimeInterval(17 * 86_400)
+        switch sample {
+        case .connected:
+            return ClaudeCodeStatus(state: .connected, version: version, authMethod: "claude.ai", plan: "max", loginExpiresAt: expires)
+        case .signedOut:
+            return ClaudeCodeStatus(state: .signedOut, version: version)
+        case .loginExpired:
+            return ClaudeCodeStatus(
+                state: .loginExpired, version: version, authMethod: "claude.ai", plan: "max",
+                loginExpiresAt: now.addingTimeInterval(-86_400)
+            )
+        case .notInstalled:
+            return ClaudeCodeStatus(state: .notInstalled)
+        case .otherCredential, .accepted:
+            return ClaudeCodeStatus(
+                state: .otherCredential, version: version, authMethod: "api_key", isOtherCredentialAccepted: sample == .accepted
+            )
+        case .planLimit:
+            var status = claudeCode(.connected, now: now, calendar: calendar)
+            let back = now.addingTimeInterval(2 * 3600 + 14 * 60)
+            let time = DayLabel.time(back, calendar: calendar)
+            let when = calendar.isDate(back, inSameDayAs: now)
+                ? time : "\(DayLabel.text(for: back, relativeTo: now, calendar: calendar)) às \(time)"
+            status.lastError = "Limite do plano do Claude Code até \(when)"
+            return status
+        }
+    }
 
     /// Os estados da fonte Claude Code que as prévias e as capturas mostram.
     enum PlanSample: String, CaseIterable, Sendable {

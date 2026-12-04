@@ -2,9 +2,9 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Modelos: os provedores de LLM e a chave de cada um, o modelo e o esforço de cada agente
-/// (fase 5, decisão 16) e o consumo de hoje com os limites (fase 6, etapa 2).
-/// Só a Anthropic tem adaptador.
+/// Modelos: os provedores de LLM e a chave de cada um, o acesso da Anthropic pela chave ou pelo
+/// Claude Code (fase 8), o modelo e o esforço de cada agente (fase 5, decisão 16) e o consumo de
+/// hoje com os limites (fase 6, etapa 2). Só a Anthropic tem adaptador.
 struct ModelsScreen: View {
     @Bindable var model: ProvidersModel
     let system: SystemModel
@@ -30,7 +30,7 @@ struct ModelsScreen: View {
                 }
 
                 ForEach(model.providers) { provider in
-                    ProviderCard(model: model, provider: provider)
+                    ProviderCard(model: model, provider: model.shown(provider))
                 }
 
                 AgentModelSection(model: model, system: system)
@@ -55,34 +55,33 @@ private struct ProviderCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(provider.provider.screenName).font(Tokens.Fonts.title())
                 Spacer()
-                HUDLabel(stateText, color: stateColor, tracking: Tokens.Tracking.legend)
+                HUDLabel(provider.badge.text, color: provider.badge.tone.color, tracking: Tokens.Tracking.legend)
             }
 
             if provider.isAvailable {
-                HStack(spacing: Tokens.Space.s8) {
-                    SecureField("Chave de API", text: $model.draftKey, prompt: Text(provider.hasKey ? "Cole uma chave nova para trocar" : "Cole a chave de API"))
-                        .textFieldStyle(.plain)
-                        .font(Tokens.Fonts.body)
-                        .padding(.horizontal, Tokens.Space.s12)
-                        .frame(height: Tokens.Size.button)
-                        .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
-                        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-                        .onSubmit { save() }
-                    Button("Salvar chave") { save() }
-                        .buttonStyle(.orbita(.primary))
-                        .disabled(!model.canSave)
-                    if provider.hasKey {
-                        Button("Remover") {
-                            Task { await model.removeKey(for: provider.provider) }
-                        }
-                        .buttonStyle(.orbita(.danger))
-                        .disabled(model.isSaving)
-                    }
+                // Só a Anthropic chega pelo Claude Code; os outros, quando tiverem adaptador, pela chave.
+                if provider.provider == .anthropic {
+                    SegmentedControl(
+                        "Acesso aos modelos da Anthropic",
+                        options: [.init(AnthropicAccess.apiKey, AccessTexts.apiKey), .init(.claudeCode, AccessTexts.claudeCode)],
+                        selection: Binding(
+                            get: { model.shownAccess },
+                            set: { access in Task { await model.setAccess(access) } }
+                        ),
+                        fillsWidth: false
+                    )
+                    .disabled(model.pendingAccess != nil)
+                }
+                if provider.access == .claudeCode {
+                    ClaudeCodePanel(model: model, status: provider.claudeCode)
+                } else {
+                    keyRow
                 }
                 if let message = model.message {
                     Text(message)
                         .font(Tokens.Fonts.caption)
                         .foregroundStyle(model.failed ? Tokens.Colors.danger : Tokens.Colors.orbitMaquina)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 Text("Chega numa próxima fase.")
@@ -95,18 +94,102 @@ private struct ProviderCard: View {
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
     }
 
+    /// A chave de API: o campo, salvar e remover.
+    private var keyRow: some View {
+        HStack(spacing: Tokens.Space.s8) {
+            SecureField("Chave de API", text: $model.draftKey, prompt: Text(provider.hasKey ? "Cole uma chave nova para trocar" : "Cole a chave de API"))
+                .textFieldStyle(.plain)
+                .font(Tokens.Fonts.body)
+                .padding(.horizontal, Tokens.Space.s12)
+                .frame(height: Tokens.Size.button)
+                .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+                .onSubmit { save() }
+            Button("Salvar chave") { save() }
+                .buttonStyle(.orbita(.primary))
+                .disabled(!model.canSave)
+            if provider.hasKey {
+                Button("Remover") {
+                    Task { await model.removeKey(for: provider.provider) }
+                }
+                .buttonStyle(.orbita(.danger))
+                .disabled(model.isSaving)
+            }
+        }
+    }
+
     private func save() {
         Task { await model.saveKey(for: provider.provider) }
     }
+}
 
-    private var stateText: String {
-        if !provider.isAvailable { return "○ Indisponível" }
-        return provider.hasKey ? "● Chave no Keychain" : "◐ Sem chave"
+/// O Claude Code do Mac (fase 8): o estado em texto, a versão, o que fazer, o erro da última
+/// chamada, os botões e o aviso de que a cota é a mesma do seu uso.
+private struct ClaudeCodePanel: View {
+    let model: ProvidersModel
+    /// `nil` enquanto o Helper lê.
+    let status: ClaudeCodeStatus?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s10) {
+            if let status {
+                VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                    Text(status.text)
+                        .font(Tokens.Fonts.bodySemibold)
+                        .foregroundStyle(Tokens.Colors.textPrimary)
+                    if let line = status.versionLine() {
+                        Text(line)
+                            .font(Tokens.Fonts.caption)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Text(status.detail)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let lastError = status.lastError {
+                    Text("✕ \(lastError)")
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(Tokens.Colors.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text("Lendo o Claude Code deste Mac…")
+                    .font(Tokens.Fonts.body)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+            }
+            HStack(spacing: Tokens.Space.s8) {
+                if status?.offersLogin == true {
+                    Button("Entrar no Claude Code") { Task { await model.claudeCodeLogin() } }
+                        .buttonStyle(.orbita(status?.state == .otherCredential ? .secondary : .primary))
+                        .help("Abre o Terminal com claude auth login. O login acontece no próprio Claude Code.")
+                }
+                if status?.asksConfirmation == true {
+                    Button("Usar assim mesmo") { Task { await model.confirmClaudeCodeAuth() } }
+                        .buttonStyle(.orbita(.secondary))
+                }
+                Button(model.isReadingClaudeCode ? "Verificando…" : "Verificar de novo") {
+                    Task { await model.refreshClaudeCode() }
+                }
+                .buttonStyle(.orbita(status?.state == .notInstalled ? .primary : .secondary))
+                .disabled(model.isReadingClaudeCode)
+            }
+            Text(AccessTexts.sharedLimit)
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
+}
 
-    private var stateColor: Color {
-        if !provider.isAvailable { return Tokens.Colors.textMuted }
-        return provider.hasKey ? Tokens.Colors.orbitMaquina : Tokens.Colors.attention
+private extension AccessTone {
+    var color: Color {
+        switch self {
+        case .ready: Tokens.Colors.orbitMaquina
+        case .attention: Tokens.Colors.attention
+        case .muted: Tokens.Colors.textMuted
+        }
     }
 }
 
@@ -170,19 +253,12 @@ private struct AgentModelSection: View {
                     .foregroundStyle(Tokens.Colors.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(Self.priceNote)
+            Text(AccessTexts.priceNote(access: model.anthropic?.access ?? .standard))
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
-
-    /// Os preços de tabela e o aviso de que o custo é estimativa.
-    static let priceNote: String = {
-        let prices = ModelCatalog.entries.map { "\($0.label) \(UsagePresentation.price($0.price, unit: false))" }
-        return "Preço por milhão de tokens, entrada / saída: \(prices.joined(separator: " · ")). "
-            + "O custo mostrado é uma estimativa por esses preços; o que vale é a fatura do provedor."
-    }()
 }
 
 /// O Lume: modelo fixo (o mais capaz) e orçamento próprio, que paga a conversa, a busca de nomes
@@ -229,10 +305,10 @@ private struct AgentModelRow: View {
         ModelCatalog.entries.filter { system.isProviderAvailable($0.model.provider) }
     }
 
-    /// "Falta a chave da Anthropic", quando o provedor do modelo atual está sem chave.
+    /// "Falta a chave da Anthropic" ou "O Claude Code não está pronto": o acesso escolhido para o
+    /// provedor do modelo atual não está pronto.
     private var warning: String? {
-        guard let status = model.providers.first(where: { $0.provider == agent.model.provider }), !status.hasKey else { return nil }
-        return agent.model.provider.missingKeyText
+        model.providers.first { $0.provider == agent.model.provider }?.accessWarning
     }
 
     private var isLocked: Bool {
@@ -446,9 +522,15 @@ private struct BudgetEditor: View {
 #if DEBUG
 struct ModelsScreen_Previews: PreviewProvider {
     @MainActor
-    private static func screen(keys: Set<ProviderID>, exhausted: Bool = false) -> some View {
+    private static func screen(
+        keys: Set<ProviderID>, exhausted: Bool = false, claudeCode: DemoSystem.ClaudeCodeSample? = nil
+    ) -> some View {
         var sample = exhausted ? DemoSystem.budgetExhausted : DemoSystem.design
         sample.keys = keys
+        if let claudeCode {
+            sample.anthropicAccess = .claudeCode
+            sample.claudeCode = DemoSystem.claudeCode(claudeCode)
+        }
         let client = DemoRuntimeClient(sample: sample)
         let system = SystemModel(client: client)
         system.start()
@@ -460,6 +542,10 @@ struct ModelsScreen_Previews: PreviewProvider {
         screen(keys: []).previewDisplayName("Modelos · sem chave")
         screen(keys: [.anthropic]).previewDisplayName("Modelos · chave salva")
         screen(keys: [.anthropic], exhausted: true).previewDisplayName("Modelos · orçamento esgotado")
+        // O acesso pelo Claude Code (fase 8), um estado por prévia.
+        ForEach(DemoSystem.ClaudeCodeSample.allCases, id: \.self) { state in
+            screen(keys: [.anthropic], claudeCode: state).previewDisplayName("Modelos · Claude Code · \(state.rawValue)")
+        }
         BudgetEditor(owner: "Proxima", budget: Budget(), save: { _ in "O Helper não respondeu." }, close: {})
             .background(Tokens.Colors.surface)
             .previewDisplayName("Modelos · editor de limites")

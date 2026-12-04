@@ -66,7 +66,7 @@ SYSTEM
   [Prompts/lume.md]
   <nomes_em_uso> planetas dos agentes que existem </nomes_em_uso>
   <nomes_sugeridos> lista de partida menos os nomes em uso, com o sentido </nomes_sugeridos>
-  <modelos> os do catálogo cujo provedor tem adaptador e chave, com quando usar </modelos>
+  <modelos> os do catálogo cujo provedor tem adaptador e o acesso pronto (a chave ou, na Anthropic, o Claude Code), com quando usar </modelos>
   <agentes> id, planeta, função, gatilho e saídas de cada agente, para sugerir conexão </agentes>
 
 USER

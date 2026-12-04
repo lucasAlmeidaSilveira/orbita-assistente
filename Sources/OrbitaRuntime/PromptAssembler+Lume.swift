@@ -65,7 +65,7 @@ extension PromptAssembler {
             library.lume,
             tag("nomes_em_uso", input.namesInUse.isEmpty ? "(nenhum)" : input.namesInUse.joined(separator: ", ")),
             tag("nomes_sugeridos", suggested.isEmpty ? "(a lista de partida está toda em uso)" : suggested.joined(separator: "\n")),
-            tag("modelos", models.isEmpty ? "(nenhum provedor com chave: use anthropic e avise o usuário)" : models.joined(separator: "\n")),
+            tag("modelos", models.isEmpty ? "(nenhum provedor com o acesso pronto: use anthropic e avise o usuário)" : models.joined(separator: "\n")),
             tag("agentes", agents.isEmpty ? "(nenhum)" : agents.joined(separator: "\n")),
         ].joined(separator: "\n\n")
     }
