@@ -6,7 +6,10 @@ import OrbitaCore
 @MainActor
 @Suite("MenuBarModel · o painel da barra de menus")
 struct MenuBarModelTests {
-    private func connected(_ sample: DemoSystem = .design) async -> (menu: MenuBarModel, client: StagedClient) {
+    /// A fonte Claude Code fica desligada, a não ser que o teste peça: o anel não entra no rótulo falado.
+    private func connected(_ sample: DemoSystem = .design, plan: PlanUsageState = .disconnected) async -> (menu: MenuBarModel, client: StagedClient) {
+        var sample = sample
+        sample.plan = plan
         let client = StagedClient(DemoRuntimeClient(sample: sample))
         let system = SystemModel(client: client, retryDelay: .milliseconds(20))
         system.start()
@@ -27,16 +30,16 @@ struct MenuBarModelTests {
         return sample
     }
 
-    @Test("Seções: Lume, agentes e “Aguardando você”; sem pedido a fila some; sem agente sobra o Lume")
+    @Test("Seções: Lume, Claude Code, agentes e “Aguardando você”; sem pedido a fila some; sem agente sobram o Lume e o Claude Code")
     func sections() async {
         let (menu, _) = await connected()
-        #expect(menu.sections == [.lume, .agents, .approvals])
+        #expect(menu.sections == [.lume, .claudeCode, .agents, .approvals])
         #expect(menu.lume == .online)
         #expect(menu.lumeDetail == "3 em órbita · 1 em eclipse")
         menu.system.stop()
 
         let (quiet, _) = await connected(sample(approvals: 0))
-        #expect(quiet.sections == [.lume, .agents])
+        #expect(quiet.sections == [.lume, .claudeCode, .agents])
         quiet.system.stop()
 
         var nobody = DemoSystem.design
@@ -44,7 +47,7 @@ struct MenuBarModelTests {
         nobody.trajectories = []
         nobody.approvals = []
         let (empty, _) = await connected(nobody)
-        #expect(empty.sections == [.lume])
+        #expect(empty.sections == [.lume, .claudeCode])
         #expect(empty.lumeDetail == "0 em órbita")
         empty.system.stop()
     }
@@ -76,7 +79,7 @@ struct MenuBarModelTests {
     @Test("Contagem: o ícone leva o total; o painel mostra 3 pedidos e diz quantos ficaram atrás de “Ver todos”")
     func count() async {
         let (one, _) = await connected()
-        #expect(one.badge == "1")
+        #expect(one.badge == "◐ 1")
         #expect(one.pendingCount == 1)
         #expect(one.approvals.map(\.title) == ["Mover 2 tarefas para “Loja”"])
         #expect(one.hiddenApprovals == 0)
@@ -85,7 +88,7 @@ struct MenuBarModelTests {
         one.system.stop()
 
         let (five, _) = await connected(sample(approvals: 5))
-        #expect(five.badge == "5")
+        #expect(five.badge == "◐ 5")
         #expect(five.approvals.map(\.title) == ["Pedido 1", "Pedido 2", "Pedido 3"])
         #expect(five.hiddenApprovals == 2)
         #expect(five.spokenStatus == "Órbita, 5 pedidos aguardando você")
@@ -108,7 +111,7 @@ struct MenuBarModelTests {
         #expect(client.resolved.map(\.id) == [first.id])
         #expect(client.resolved.map(\.approve) == [true])
         await eventually { menu.pendingCount == 1 }
-        #expect(menu.badge == "1")
+        #expect(menu.badge == "◐ 1")
         #expect(menu.approvals.map(\.title) == ["Pedido 2"])
 
         // Recusar é o mesmo pedido, com `approve: false`.
@@ -116,7 +119,7 @@ struct MenuBarModelTests {
         await menu.resolve(second, approve: false)
         #expect(client.resolved.map(\.approve) == [true, false])
         await eventually { menu.pendingCount == 0 }
-        #expect(menu.sections == [.lume, .agents])
+        #expect(menu.sections == [.lume, .claudeCode, .agents])
         #expect(menu.badge == nil)
         #expect(menu.system.status(of: kepler) == .orbiting)
 

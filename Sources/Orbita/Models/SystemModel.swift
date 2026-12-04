@@ -86,6 +86,9 @@ final class SystemModel {
     @ObservationIgnored private var didRepair = false
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// Quem precisa pedir o próprio estado a cada conexão com o Helper (o que não vem no
+    /// snapshot, como os limites do Claude Code). Roda sem segurar os avisos.
+    @ObservationIgnored private var connectHandlers: [@MainActor () async -> Void] = []
 
     static let recentLimit = 5
 
@@ -174,6 +177,12 @@ final class SystemModel {
         loop = nil
     }
 
+    /// Roda `handler` a cada conexão com o Helper, e já agora se estiver conectado.
+    func onConnect(_ handler: @escaping @MainActor () async -> Void) {
+        connectHandlers.append(handler)
+        if connection == .connected { Task { await handler() } }
+    }
+
     /// Uma conexão do começo ao fim. Devolve se chegou a conectar.
     private func session() async -> Bool {
         if let problem = await registerHelper() {
@@ -186,6 +195,7 @@ final class SystemModel {
             try await refresh()
             connection = .connected
             didRepair = false
+            for handler in connectHandlers { Task { await handler() } }
             await loadProviders()
             await loadDecisions()
             for await update in updates {

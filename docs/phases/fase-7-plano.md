@@ -2,17 +2,17 @@
 
 ## Situação (04/12/2026)
 
-Decisões em aberto respondidas e plano escrito; nada implementado. O desenho (etapa 1) precisa da sua aprovação antes das etapas 6 e 7, que constroem a interface. As etapas 2 a 5 não dependem dele e andam enquanto isso.
+Etapas 1 a 6 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` está autorizado a rodar uma vez na etapa 10.
 
 | Etapa | Estado |
 | --- | --- |
-| 1. Desenho para aprovação | Feita (`docs/design/limites.png` e `fontes.png`), esperando a sua aprovação |
+| 1. Desenho para aprovação | Feita (`docs/design/limites.png` e `fontes.png`) e aprovada em 04/12/2026 |
 | 2. Domínio | Feita |
 | 3. Conector | Feita |
-| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, é conferida com a interface (etapa 6) |
+| 4. Leitura no Helper e contrato | Feita. A primeira leitura de verdade, no Helper empacotado, fica para quando o app puder ligar a fonte (Fontes, etapa 7) |
 | 5. Métricas no barramento | Feita |
-| 6. Barra de menus | A fazer, depois do desenho aprovado |
-| 7. Fontes, Órbitas e Fluxo | A fazer, depois do desenho aprovado |
+| 6. Barra de menus | Feita. Diferenças do desenho: o erro com números mostra a mensagem de cada erro (a de rede é "Verifique sua internet. O Órbita continua tentando em segundo plano."); lendo, o botão de atualizar fica apagado; a linha "desconectado" leva a Fontes, que abre na etapa 7 |
+| 7. Fontes, Órbitas e Fluxo | A fazer |
 | 8. Migração e abrir ao iniciar sessão | A fazer |
 | 9. Aposentar o app antigo | A fazer |
 | 10. O Lume e a fonte | A fazer |
@@ -218,7 +218,7 @@ Decisões em aberto respondidas e plano escrito; nada implementado. O desenho (e
 ### 10. O Lume e a fonte
 - A regra no prompt, o enum do schema e a trajetória criada no lançamento (decisão 10).
 - Testes: lançar um agente com a fonte cria a trajetória com a condição de 90 %, e o schema aceita `claude-code`.
-- `Scripts/check-schemas.sh` uma vez, com a sua autorização: ele gasta da chave.
+- `Scripts/check-schemas.sh` uma vez (autorizado em 04/12/2026): ele gasta da chave.
 
 ### 11. Fechar
 - `CONTRACTS.md`, `ARCHITECTURE.md`, `DESIGN.md`, `AGENTS.md`, `docs/design/README.md`, `README.md`, `CLAUDE.md` (a armadilha do app antigo muda depois de ele ir para o Lixo), `fase-7.md` e a situação neste arquivo.

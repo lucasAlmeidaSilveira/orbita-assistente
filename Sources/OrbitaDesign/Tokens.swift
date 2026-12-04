@@ -145,6 +145,8 @@ public enum Tokens {
         public static let sectionTitle = Font.custom(grotesk, fixedSize: 17).weight(.semibold)
         /// Número grande do widget de métrica.
         public static let widgetValue = Font.custom(grotesk, fixedSize: 28).weight(.semibold)
+        /// A porcentagem de cada limite do Claude Code (fase 7).
+        public static let planPercent = Font.custom(grotesk, fixedSize: 22).weight(.semibold)
         /// Texto dos botões preenchidos.
         public static let button = Font.system(size: 13, weight: .semibold)
         /// Ícones (SF Symbols).
@@ -229,6 +231,9 @@ public enum Tokens {
         /// Balão da mensagem do usuário: cantos de 16 e a ponta (embaixo à direita) de 4.
         public static let bubble: CGFloat = 16
         public static let bubbleTail: CGFloat = 4
+        /// Segmento e marcador de ritmo da barra de um limite do Claude Code.
+        public static let planSegment: CGFloat = 1.5
+        public static let planPace: CGFloat = 1
     }
 
     public enum Size {
@@ -267,6 +272,18 @@ public enum Tokens {
         /// A estrela do ícone, em fração do lado: o raio do disco e o da coroa.
         public static let menuBarDiscRatio: CGFloat = 0.26
         public static let menuBarCoronaRatio: CGFloat = 0.42
+        /// Com leitura do Claude Code (fase 7): o disco menor e o anel de uso no lugar da coroa.
+        public static let menuBarRingDiscRatio: CGFloat = 0.22
+        public static let menuBarRingRatio: CGFloat = 0.39
+        /// A linha de limite do Claude Code: a altura da barra (e do marcador de ritmo), a do
+        /// segmento, a largura do marcador, o botão de atualizar, o ponto de "Atualizado há" e o
+        /// cabeçalho da seção.
+        public static let planMeter: CGFloat = 16
+        public static let planSegment: CGFloat = 8
+        public static let planPace: CGFloat = 1.5
+        public static let planRefresh: CGFloat = 24
+        public static let planDot: CGFloat = 6
+        public static let planHeader: CGFloat = 20
         /// O painel ⌥Espaço abre com o topo a esta fração da altura útil da tela, contada de cima.
         public static let commandPanelDrop: CGFloat = 0.22
         /// A menor área em que o Órbitas ainda cabe (janela mínima, com o inspetor aberto): só nas prévias.
@@ -415,6 +432,8 @@ public enum Tokens {
         public static let hairline: CGFloat = 1
         /// A coroa da estrela no ícone da barra de menus.
         public static let menuBarCorona: CGFloat = 1.2
+        /// O anel de uso do Claude Code no ícone da barra de menus.
+        public static let menuBarRing: CGFloat = 2
         public static let reticle: CGFloat = 1.4
         public static let beam: CGFloat = 1.6
         public static let beamDash: [CGFloat] = [6, 14]
@@ -446,6 +465,10 @@ public enum Tokens {
         public static let disabled: Double = 0.55
         /// A coroa da estrela no ícone da barra de menus, mais fraca que o disco.
         public static let menuBarCorona: Double = 0.55
+        /// O trilho do anel de uso, sob o arco.
+        public static let menuBarRingTrack: Double = 0.3
+        /// O segmento aceso só em parte começa nesta opacidade e chega a 1 quando cheio.
+        public static let planSegmentFloor: Double = 0.3
         /// Véu sobre a janela com o ⌘K aberto.
         public static let scrim: Double = 0.5
         /// Fundo de item selecionado: a cor de destaque a 12%.
@@ -487,6 +510,8 @@ public enum Tokens {
         public static let lumeSmall: (radius: CGFloat, opacity: Double) = (7, 0.55)
         /// Passo atual do andamento da tarefa.
         public static let step: (radius: CGFloat, opacity: Double) = (5, 0.5)
+        /// Os segmentos acesos da barra de um limite: `0 0 3px` a 55%.
+        public static let planSegment: (radius: CGFloat, opacity: Double) = (1.5, 0.55)
         /// Sombra do aviso flutuante: `0 10px 30px rgba(0,0,0,.5)`.
         public static let toast: (radius: CGFloat, y: CGFloat, opacity: Double) = (15, 10, 0.5)
         /// Alcance dos dois brilhos do fundo, em fração da área (28% e 35% do canto mais distante no CSS).

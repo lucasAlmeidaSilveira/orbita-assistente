@@ -10,6 +10,8 @@ struct OrbitaApp: App {
     @State private var flow: FlowModel
     @State private var providers: ProvidersModel
     @State private var menuBar: MenuBarModel
+    /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
+    @State private var plan: PlanUsageModel
     private let router = AppRouter.shared
     private let options = LaunchOptions.current
     /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
@@ -35,7 +37,10 @@ struct OrbitaApp: App {
         let flow = FlowModel(system: system, defaults: isDemo ? Self.demoDefaults() : .standard)
         _flow = State(initialValue: flow)
         _providers = State(initialValue: ProvidersModel(client: client))
-        let menuBar = MenuBarModel(system: system)
+        let plan = PlanUsageModel(system: system)
+        plan.start()
+        _plan = State(initialValue: plan)
+        let menuBar = MenuBarModel(system: system, plan: plan)
         _menuBar = State(initialValue: menuBar)
 
         let panel = CommandPanelController(model: CommandPaletteModel(system: system, flow: flow) { AppRouter.shared.open($0) })

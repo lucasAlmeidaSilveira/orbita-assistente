@@ -45,6 +45,8 @@ final class StagedClient: RuntimeClient {
     private(set) var enabled: [(agent: AgentID, isEnabled: Bool)] = []
     /// Quantos pedidos chegaram ao todo, para ver que uma ação não pediu nada.
     private(set) var requests = 0
+    /// Os pedidos da fonte Claude Code, na ordem: "status", "refresh 30", "connect"…
+    private(set) var planRequests: [String] = []
     private var held: [CheckedContinuation<Void, Never>] = []
 
     init(_ base: DemoRuntimeClient) {
@@ -88,6 +90,16 @@ final class StagedClient: RuntimeClient {
         case .setEnabled(let agent, let isEnabled):
             enabled.append((agent, isEnabled))
             if holdsEnabled { await withCheckedContinuation { heldEnabled.append($0) } }
+        case .planUsageStatus:
+            planRequests.append("status")
+        case .planUsageRefresh(let maxAge):
+            planRequests.append("refresh \(Int(maxAge))")
+        case .planUsageConnect:
+            planRequests.append("connect")
+        case .planUsageDisconnect:
+            planRequests.append("disconnect")
+        case .setPlanUsagePreferences:
+            planRequests.append("preferences")
         case .deleteProject:
             writes.append("apagar projeto")
         case .upsertProject:

@@ -1,16 +1,17 @@
 import Foundation
 import Observation
 import OrbitaCore
+import OrbitaDesign
 
-/// O painel da barra de menus (fase 6, decisão 2): o estado do Lume, os agentes e os pedidos que
-/// esperam você. Tudo sai do `SystemModel`: não há outra assinatura nem outro pedido ao Helper.
+/// O painel da barra de menus (fase 6, decisão 2): o estado do Lume, os limites do Claude Code
+/// (fase 7), os agentes e os pedidos que esperam você. O sistema sai do `SystemModel` e os
+/// limites do `PlanUsageModel`, os mesmos da janela.
 @Observable
 @MainActor
 final class MenuBarModel {
-    /// As seções do painel. A fase 7 acrescenta a dos limites do Claude Code: por isso é uma
-    /// lista, e não um layout fixo.
+    /// As seções do painel, na ordem.
     enum Section: Hashable, Sendable {
-        case lume, agents, approvals
+        case lume, claudeCode, agents, approvals
     }
 
     enum LumeState: Equatable, Sendable {
@@ -30,12 +31,21 @@ final class MenuBarModel {
     static let agentLimit = 10
 
     @ObservationIgnored let system: SystemModel
+    @ObservationIgnored let plan: PlanUsageModel
     /// `true` quando o sistema recusou o registro do ⌥Espaço: o painel de comando segue abrindo
     /// por aqui, e a linha do rodapé avisa.
     var shortcutUnavailable = false
 
-    init(system: SystemModel) {
+    /// Sem `plan`, cria um e já o põe para ouvir (os testes e as prévias).
+    init(system: SystemModel, plan: PlanUsageModel? = nil) {
         self.system = system
+        if let plan {
+            self.plan = plan
+        } else {
+            let own = PlanUsageModel(system: system)
+            own.start()
+            self.plan = own
+        }
     }
 
     var lume: LumeState {
@@ -66,7 +76,7 @@ final class MenuBarModel {
 
     var sections: [Section] {
         guard isOnline else { return [.lume] }
-        var list: [Section] = [.lume]
+        var list: [Section] = [.lume, .claudeCode]
         if !system.agents.isEmpty { list.append(.agents) }
         if pendingCount > 0 { list.append(.approvals) }
         return list
@@ -103,17 +113,36 @@ final class MenuBarModel {
     var approvals: [ApprovalRequest] { Array(system.snapshot.pendingApprovals.prefix(Self.approvalLimit)) }
     var hiddenApprovals: Int { max(0, pendingCount - Self.approvalLimit) }
 
-    /// O número ao lado do ícone da barra; `nil` sem pedidos.
-    var badge: String? { pendingCount > 0 ? "\(pendingCount)" : nil }
+    /// Os pedidos ao lado do ícone da barra: "◐ 2", o símbolo de "pede você", para o número não
+    /// se confundir com a porcentagem do anel. `nil` sem pedidos.
+    var badge: String? { pendingCount > 0 ? "◐ \(pendingCount)" : nil }
 
-    /// O que o VoiceOver lê no ícone da barra.
+    // MARK: Anel do Claude Code
+
+    /// O limite que o anel do ícone segue; `nil` mostra a estrela sem anel.
+    var ringLimit: PlanLimit? { isOnline ? plan.ringLimit : nil }
+
+    /// De 0 a 1; `nil` sem leitura.
+    var ringFraction: Double? { ringLimit.map { min(max($0.fraction, 0), 1) } }
+
+    /// "42%" ao lado do anel, se a preferência pede.
+    var ringText: String? {
+        guard let ringLimit, plan.state.preferences.showsPercent else { return nil }
+        return PlanUsagePresentation.ringText(ringLimit)
+    }
+
+    /// O que o VoiceOver lê no ícone da barra: "Órbita, sessão do Claude Code 42 por cento usada,
+    /// 2 pedidos aguardando você".
     var spokenStatus: String {
         switch lume {
-        case .connecting: "Órbita, conectando"
-        case .offline: "Órbita, Helper fora do ar"
+        case .connecting: return "Órbita, conectando"
+        case .offline: return "Órbita, Helper fora do ar"
         case .online:
-            pendingCount == 0 ? "Órbita, \(lumeDetail)"
-                : "Órbita, \(pendingCount) \(pendingCount == 1 ? "pedido aguardando" : "pedidos aguardando") você"
+            var parts = ["Órbita"]
+            if let ringLimit { parts.append(PlanUsagePresentation.spokenRing(ringLimit)) }
+            parts.append(pendingCount == 0 ? lumeDetail
+                : "\(pendingCount) \(pendingCount == 1 ? "pedido aguardando" : "pedidos aguardando") você")
+            return parts.joined(separator: ", ")
         }
     }
 

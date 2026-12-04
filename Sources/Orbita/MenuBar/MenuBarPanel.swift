@@ -3,43 +3,25 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// O ícone do Órbita na barra de menus: a estrela do Lume em uma cor só (o sistema pinta conforme
-/// a barra) e, quando há pedidos esperando, o número ao lado.
+/// O ícone do Órbita na barra de menus, em uma cor só (o sistema pinta conforme a barra): a estrela
+/// do Lume ou, com leitura do Claude Code, o anel de uso; ao lado, a porcentagem (se ligada) e os
+/// pedidos que esperam você.
 struct MenuBarLabel: View {
     let model: MenuBarModel
 
     var body: some View {
         HStack(spacing: Tokens.Space.s4) {
-            Image(nsImage: Self.glyph)
+            Image(nsImage: model.ringFraction.map(MenuBarGlyph.ring) ?? MenuBarGlyph.star)
+            if let ring = model.ringText { Text(ring).font(Tokens.Fonts.bodyMedium).monospacedDigit() }
             if let badge = model.badge { Text(badge) }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.spokenStatus)
     }
-
-    /// A estrela do Lume como imagem de modelo: o disco e a coroa em volta, mais fraca.
-    /// (O Orbita antigo, que convive com este até a fase 7, é um anel: os dois não se confundem.)
-    static let glyph: NSImage = {
-        let side = Tokens.Size.menuBarIcon
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            func disc(_ radius: CGFloat) -> NSBezierPath {
-                NSBezierPath(ovalIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-            }
-            NSColor.black.setFill()
-            disc(side * Tokens.Size.menuBarDiscRatio).fill()
-            NSColor.black.withAlphaComponent(Tokens.Opacity.menuBarCorona).setStroke()
-            let corona = disc(side * Tokens.Size.menuBarCoronaRatio)
-            corona.lineWidth = Tokens.Stroke.menuBarCorona
-            corona.stroke()
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }()
 }
 
-/// O painel que abre do ícone da barra de menus: Lume, agentes, "Aguardando você" e o rodapé.
-/// As seções vêm de `MenuBarModel.sections`, para a fase 7 acrescentar a dos limites.
+/// O painel que abre do ícone da barra de menus: Lume, Claude Code, agentes, "Aguardando você" e o
+/// rodapé, na ordem de `MenuBarModel.sections`.
 struct MenuBarPanel: View {
     let model: MenuBarModel
     /// Abre a janela, numa tela se pedido.
@@ -54,6 +36,7 @@ struct MenuBarPanel: View {
                 if index > 0 { Hairline(axis: .horizontal) }
                 switch section {
                 case .lume: lume
+                case .claudeCode: claudeCode
                 case .agents: agents
                 case .approvals: approvals
                 }
@@ -65,6 +48,28 @@ struct MenuBarPanel: View {
         .background(Tokens.Colors.bgChrome)
         .foregroundStyle(Tokens.Colors.textPrimary)
         .preferredColorScheme(.dark)
+        // A janela do painel fica criada e só some: é a visibilidade dela que diz aberto e fechado.
+        .background(PanelVisibility { isOpen in
+            isOpen ? model.plan.panelDidOpen() : model.plan.panelDidClose()
+        })
+    }
+
+    // MARK: Claude Code
+
+    @ViewBuilder
+    private var claudeCode: some View {
+        let plan = model.plan
+        if plan.state.isConnected {
+            PlanUsageReadout(state: plan.state, now: plan.now, isRequesting: plan.isRequesting) {
+                Task { await plan.refreshNow() }
+            }
+            .padding(.horizontal, Tokens.Space.s14)
+            .padding(.vertical, Tokens.Space.s12)
+        } else {
+            PlanUsageDisconnectedRow { open(.route(.fontes)) }
+                .padding(.horizontal, Tokens.Space.s14)
+                .padding(.vertical, Tokens.Space.s12)
+        }
     }
 
     // MARK: Lume
@@ -242,6 +247,62 @@ enum MenuBarItem {
     }
 }
 
+/// Diz quando a janela do painel aparece e some. O `MenuBarExtra` cria a janela uma vez e só a
+/// esconde; o `onAppear` do SwiftUI não acompanha cada abertura.
+struct PanelVisibility: NSViewRepresentable {
+    let onChange: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> Probe {
+        Probe(onChange: onChange)
+    }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.onChange = onChange
+    }
+
+    final class Probe: NSView {
+        var onChange: @MainActor (Bool) -> Void
+        private var isOpen = false
+        private var observers: [NSObjectProtocol] = []
+
+        init(onChange: @escaping @MainActor (Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else {
+                report(false)
+                return
+            }
+            let names: [Notification.Name] = [NSWindow.didChangeOcclusionStateNotification, NSWindow.didBecomeKeyNotification]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.update() }
+                }
+            }
+            update()
+        }
+
+        private func update() {
+            guard let window else { return report(false) }
+            report(window.isVisible && window.occlusionState.contains(.visible))
+        }
+
+        private func report(_ open: Bool) {
+            guard open != isOpen else { return }
+            isOpen = open
+            onChange(open)
+        }
+    }
+}
+
 /// Fecha o painel da barra de menus depois de uma ação que leva à janela.
 struct MenuBarDismisser: NSViewRepresentable {
     final class Holder {
@@ -269,7 +330,9 @@ struct MenuBarDismisser: NSViewRepresentable {
 #if DEBUG
 struct MenuBarPanel_Previews: PreviewProvider {
     @MainActor
-    private static func panel(_ sample: DemoSystem = .design, helperProblem: String? = nil) -> some View {
+    private static func panel(_ sample: DemoSystem = .design, plan: DemoSystem.PlanSample? = nil, helperProblem: String? = nil) -> some View {
+        var sample = sample
+        if let plan { sample.plan = DemoSystem.plan(plan) }
         let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
         system.start()
         return MenuBarPanel(model: MenuBarModel(system: system))
@@ -280,6 +343,12 @@ struct MenuBarPanel_Previews: PreviewProvider {
         panel(.budgetExhausted).previewDisplayName("Barra de menus · agente sem orçamento")
         panel(.crowded).previewDisplayName("Barra de menus · muitos agentes")
         panel(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Barra de menus · Helper fora do ar")
+        panel(plan: .elevated).previewDisplayName("Barra de menus · Claude Code elevado")
+        panel(plan: .critical).previewDisplayName("Barra de menus · Claude Code crítico")
+        panel(plan: .errorWithNumbers).previewDisplayName("Barra de menus · Claude Code com erro e números")
+        panel(plan: .error).previewDisplayName("Barra de menus · Claude Code com erro")
+        panel(plan: .loading).previewDisplayName("Barra de menus · Claude Code lendo")
+        panel(plan: .disconnected).previewDisplayName("Barra de menus · Claude Code desconectado")
     }
 }
 #endif

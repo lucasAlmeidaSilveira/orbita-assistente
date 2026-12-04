@@ -10,6 +10,8 @@ import OrbitaCore
 ///     Orbita --demo=previa               o mesmo, sem prévia calculada: a configuração do agente abre
 ///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
 ///     Orbita --demo=organiza             o mesmo, com duas decisões do Kepler sem correção no topo do log
+///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
+///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
 ///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
@@ -52,6 +54,8 @@ struct LaunchOptions: Sendable {
     var stalePreview = false
     /// `--demo=organiza`: decisões do Kepler ainda sem correção no log.
     var organizing = false
+    /// `--plano=<estado>`: os limites do Claude Code na demonstração.
+    var plan: DemoSystem.PlanSample?
     var still = false
     var snapshot: URL?
     var select: AgentID?
@@ -107,6 +111,7 @@ struct LaunchOptions: Sendable {
             case ("--demo", "organiza"?):
                 demo = true
                 organizing = true
+            case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
             case ("--still", nil): still = true
             case ("--measure", let seconds?): measure = Double(seconds)
             case ("--atalho", nil): forcesHotKey = true
@@ -146,10 +151,10 @@ struct LaunchOptions: Sendable {
 extension LaunchOptions {
     /// A carga fictícia que o `--demo` pediu.
     var demoSample: DemoSystem {
-        if exhausted { return .budgetExhausted }
-        if mode == .fluxo { return .flow }
-        var sample: DemoSystem = crowded ? .crowded : organizing ? .organizing : .design
-        sample.previewCached = !stalePreview
+        var sample: DemoSystem = exhausted ? .budgetExhausted : mode == .fluxo ? .flow
+            : crowded ? .crowded : organizing ? .organizing : .design
+        if !exhausted, mode != .fluxo { sample.previewCached = !stalePreview }
+        if let plan { sample.plan = DemoSystem.plan(plan) }
         return sample
     }
 }

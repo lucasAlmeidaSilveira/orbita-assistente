@@ -634,6 +634,11 @@ struct ReduceMotionSourceTests {
     func noCyclicSwiftUIAnimation() throws {
         let files = try Self.swiftFiles()
         #expect(files.count > 40)
+        // Os arquivos dos limites do Claude Code (fase 7) entram na varredura.
+        let names = Set(files.map(\.name))
+        for name in ["PlanUsage.swift", "PlanUsagePresentation.swift", "MenuBarGlyph.swift", "PlanUsageModel.swift", "MenuBarPanel.swift"] {
+            #expect(names.contains(name), "\(name) ficou fora da varredura")
+        }
         for file in files {
             let code = Self.code(file.text)
             #expect(!code.contains("repeatForever"), "\(file.name) usa repeatForever")

@@ -740,6 +740,17 @@ struct DemoSystem: Sendable {
     /// Os estados da fonte Claude Code que as prévias e as capturas mostram.
     enum PlanSample: String, CaseIterable, Sendable {
         case normal, elevated, critical, errorWithNumbers, error, loading, disconnected
+
+        /// O nome em `--plano=`: "normal", "elevado", "critico", "erro-numeros", "erro",
+        /// "carregando", "desconectado".
+        init?(option: String) {
+            let names: [String: PlanSample] = [
+                "normal": .normal, "elevado": .elevated, "critico": .critical, "erro-numeros": .errorWithNumbers,
+                "erro": .error, "carregando": .loading, "desconectado": .disconnected,
+            ]
+            guard let sample = names[option] else { return nil }
+            self = sample
+        }
     }
 
     /// Uma leitura como a do desenho (`docs/design/limites.png`): sessão a 2 h 14 min de reiniciar,
