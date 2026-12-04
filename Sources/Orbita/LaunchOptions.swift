@@ -29,7 +29,7 @@ import OrbitaDesign
 ///     Orbita --screen=modelos            abre em outra tela (planetas, tarefas, modelos, log, config:<id do agente>)
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --screen=lancar             abre Lançar agente
-///     Orbita --screen=lume               abre a conversa com o Lume (a da estrela)
+///     Orbita --screen=lume               abre o painel da conversa com o Lume (o da estrela) por cima do Sistema
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
 ///                                        os cliques de --click caem no painel
 ///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
@@ -102,6 +102,8 @@ struct LaunchOptions: Sendable {
     var showsCommandPanel = false
     /// `--screen=comandos`: o ⌘K aberto dentro da janela.
     var showsPalette = false
+    /// Abre o painel do Lume ao abrir a janela (`--screen=lume`).
+    var showsLume = false
     /// `--type=<texto>`: o que digitar no campo com o foco.
     var typed: String?
     /// `--key=<tecla>`: teclas depois do texto, na ordem.
@@ -151,7 +153,7 @@ struct LaunchOptions: Sendable {
                 if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
             case ("--screen", "log"?): detail = .log
             case ("--screen", "lancar"?): detail = .launch
-            case ("--screen", "lume"?): detail = .lume
+            case ("--screen", "lume"?): showsLume = true
             case ("--screen", "fluxo"?): mode = .fluxo
             case ("--screen", "barra"?): showsMenuBarPanel = true
             case ("--screen", "painel"?): showsCommandPanel = true

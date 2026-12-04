@@ -23,7 +23,7 @@ extension LumeTurn {
     }
     """
 
-    /// As propriedades de criar agente que o turno do Lançar e o da tela do Lume dividem
+    /// As propriedades de criar agente que o turno do Lançar e o do painel do Lume dividem
     /// (depois de `draft`).
     static let creationProperties = """
         "connections": {
@@ -59,7 +59,7 @@ extension LumeTurn {
 }
 
 extension LumeAssistantTurn {
-    /// JSON Schema da conversa na tela do Lume: o do Lançar mais `read` e `actions`, com as mesmas
+    /// JSON Schema da conversa no painel do Lume: o do Lançar mais `read` e `actions`, com as mesmas
     /// restrições (plano, uma escolha só, a do rascunho). Ação sem um campo vem com "", 0 ou false;
     /// o que cada tipo exige é conferido em código.
     public static let jsonSchema: String = """

@@ -161,7 +161,7 @@ final class ProvidersModel {
     }
 
     /// Grava o orçamento do Lume. Devolve o motivo quando o Helper recusa.
-    /// O modelo da conversa na tela do Lume. O Helper avisa o novo pelo snapshot; devolve o motivo
+    /// O modelo da conversa no painel do Lume. O Helper avisa o novo pelo snapshot; devolve o motivo
     /// se ele recusou.
     func setLumeModel(_ ref: ModelRef) async -> String? {
         do {

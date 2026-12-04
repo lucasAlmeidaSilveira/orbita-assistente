@@ -30,8 +30,8 @@ public enum RuntimeRequest: Codable, Sendable {
     case testOnHistory(AgentManifest, days: Int)
     /// Só sai do botão "Lançar em órbita". Exige o teste deste exato manifesto.
     case launch(AgentManifest, trajectories: [Trajectory])
-    // Tela do Lume (a conversa geral)
-    /// Uma mensagem na conversa da tela do Lume. Responde `.ok`; o Lume responde por
+    // Painel do Lume (a conversa geral)
+    /// Uma mensagem na conversa do painel do Lume. Responde `.ok`; o Lume responde por
     /// `RuntimeUpdate.lumeMessage`, com as ações propostas em cartões.
     case lumeAsk(conversationID: UUID, text: String)
     /// O clique num cartão: `approve: true` executa a ação guardada no Helper, `false` recusa.
@@ -40,7 +40,7 @@ public enum RuntimeRequest: Codable, Sendable {
     /// "Lançar em órbita" dentro da conversa: lança o rascunho que o Helper guarda nela, com as
     /// ligações aceitas. As mesmas regras de `launch`.
     case lumeLaunch(conversationID: UUID, trajectories: [Trajectory])
-    /// O modelo da conversa da tela do Lume (o Lançar usa sempre `ModelCatalog.lume`).
+    /// O modelo da conversa do painel do Lume (o Lançar usa sempre `ModelCatalog.lume`).
     case setLumeModel(ModelRef)
     // Log e aprovações
     case decisions(DecisionQuery)
@@ -198,7 +198,7 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public let budgetPauses: [AgentID: BudgetPause]
     /// Quem é `● NOVO`: agente lançado (não nativo) que ainda não tem nenhuma decisão no log.
     public let fresh: Set<AgentID>
-    /// O modelo da conversa na tela do Lume.
+    /// O modelo da conversa no painel do Lume.
     public let lumeModel: ModelRef
 
     public init(
@@ -220,7 +220,7 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
         case agents, trajectories, agentStatus, pendingApprovals, budgetPauses, fresh, lumeModel
     }
 
-    /// `lumeModel` pode faltar: um Helper de antes da tela do Lume ainda responde até ser trocado.
+    /// `lumeModel` pode faltar: um Helper de antes do painel do Lume ainda responde até ser trocado.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         agents = try container.decode([AgentManifest].self, forKey: .agents)
@@ -551,7 +551,7 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
     public let testResult: [PreviewItem]?
     /// O turno falhou (rede, formato): o texto explica e o rascunho continua o anterior.
     public let error: String?
-    /// Tela do Lume: as mudanças propostas nesta fala, cada uma esperando o seu clique.
+    /// Painel do Lume: as mudanças propostas nesta fala, cada uma esperando o seu clique.
     public let actions: [LumeActionCard]
 
     public init(
@@ -582,7 +582,7 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
         case testResult, error, actions
     }
 
-    /// `actions` pode faltar: um Helper de antes da tela do Lume ainda responde até ser trocado.
+    /// `actions` pode faltar: um Helper de antes do painel do Lume ainda responde até ser trocado.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)

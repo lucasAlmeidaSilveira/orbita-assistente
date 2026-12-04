@@ -10,7 +10,7 @@ public struct PromptLibrary: Sendable {
     public let native: [String: String]
     /// O Lume não é agente com manifesto: o prompt dele fica à parte.
     public let lume: String
-    /// O Lume na conversa da tela do Lume. A parte de criar agente vem de `lume`.
+    /// O Lume na conversa do painel do Lume. A parte de criar agente vem de `lume`.
     public let lumeAssistant: String
 
     public init(base: String, generic: String, native: [String: String] = [:], lume: String = "", lumeAssistant: String = "") {

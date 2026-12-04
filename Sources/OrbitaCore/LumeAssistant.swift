@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: Conversa com o Lume (a tela do Lume)
+// MARK: Conversa com o Lume (o painel do Lume)
 
 /// Uma mudança que o Lume propõe na conversa. Ela só roda quando você clica em Confirmar no
 /// cartão (`RuntimeRequest.lumeConfirm`): o modelo propõe, o código confere e executa pelo mesmo
@@ -104,7 +104,7 @@ public struct LumeActionCard: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// O que o Lume devolve a cada rodada na conversa da tela do Lume. A parte de criar agente é a
+/// O que o Lume devolve a cada rodada na conversa do painel do Lume. A parte de criar agente é a
 /// mesma do Lançar (`LumeTurn`); a mais, a leitura pedida e as ações propostas.
 public struct LumeAssistantTurn: Codable, Sendable, Hashable {
     public var text: String
@@ -179,6 +179,6 @@ public struct LumeAssistantTurn: Codable, Sendable, Hashable {
 }
 
 extension ModelCatalog {
-    /// O modelo da conversa na tela do Lume quando você não escolheu outro em Modelos.
+    /// O modelo da conversa no painel do Lume quando você não escolheu outro em Modelos.
     public static let lumeConversation = ModelRef(provider: .anthropic, model: "claude-sonnet-5-5")
 }

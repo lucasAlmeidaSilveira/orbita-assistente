@@ -5,7 +5,7 @@ import OrbitaProviders
 
 /// Uma conversa com o Lume (fase 4, decisões 2 a 6). Só na memória do Helper.
 struct LumeConversation: Sendable {
-    /// No Lançar ele só cria agentes; na tela do Lume ele também lê o sistema e propõe mudanças.
+    /// No Lançar ele só cria agentes; no painel do Lume ele também lê o sistema e propõe mudanças.
     enum Kind: Sendable { case launch, assistant }
 
     var kind: Kind = .launch
@@ -23,7 +23,7 @@ struct LumeConversation: Sendable {
     var lastActive: Date
     /// A resposta em andamento; com ela, a conversa não aceita outra mensagem nem correção.
     var task: Task<Void, Never>?
-    /// Tela do Lume: as ações propostas, pelo id do cartão. Só o clique em Confirmar as executa.
+    /// Painel do Lume: as ações propostas, pelo id do cartão. Só o clique em Confirmar as executa.
     var actions: [UUID: LumeProposal] = [:]
 
     var questionsLeft: Int { max(0, LumeLimits.questions - asked.count) }
@@ -78,7 +78,7 @@ extension RuntimeService {
     }
 
     /// Guarda a mensagem do usuário e põe o Lume para responder. A conversa nasce com o tipo do
-    /// primeiro pedido e não troca: o Lançar e a tela do Lume não dividem conversa.
+    /// primeiro pedido e não troca: o Lançar e o painel do Lume não dividem conversa.
     private func startLume(_ id: UUID, text: String, kind: LumeConversation.Kind) -> RuntimeResponse {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {

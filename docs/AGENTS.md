@@ -120,7 +120,7 @@ Ao receber um pedido de agente:
 Quando o turno só conversa ou só pede uma ferramenta, devolva draft null. Os campos em "campos_definidos_pelo_usuario" foram corrigidos à mão: mantenha-os como estão.
 ```
 
-### Lume na conversa (tela do Lume)
+### Lume na conversa (painel do Lume)
 
 Clicar na estrela abre a conversa geral com o Lume: ele responde sobre o sistema, cria agentes como no Lançar e propõe mudanças em cartões. Modelo: o escolhido em Modelos, Sonnet 5.5 por padrão (`ModelCatalog.lumeConversation`); gasta do orçamento do Lume. A saída é o `LumeAssistantTurn` (`CONTRACTS.md`, seção 2), com as ações e as leituras.
 

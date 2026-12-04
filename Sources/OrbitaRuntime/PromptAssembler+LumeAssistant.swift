@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-/// O que entra no prompt do Lume na conversa da tela do Lume (`docs/AGENTS.md`, Lume na conversa).
+/// O que entra no prompt do Lume na conversa do painel do Lume (`docs/AGENTS.md`, Lume na conversa).
 /// A parte de criar agente é a mesma do Lançar (`creation`); o resto é o estado do sistema, lido
 /// em código a cada rodada, e o resultado da leitura que o Lume pediu na rodada anterior.
 struct LumeAssistantInput: Sendable {

@@ -4,7 +4,7 @@ import OrbitaCore
 import OrbitaDesign
 
 /// Estado de uma conversa com o Lume: a do Lançar (só criar agente; fase 4, decisões 10 a 19) ou
-/// a da tela do Lume (`kind: .assistant`), que também mostra os cartões de ação. O Lume roda no
+/// a do painel do Lume (`kind: .assistant`), que também mostra os cartões de ação. O Lume roda no
 /// Helper; aqui só se pede e se mostra.
 @Observable
 @MainActor
@@ -53,7 +53,7 @@ final class LaunchModel {
     /// O Helper reiniciou e a conversa se perdeu (decisão 2).
     private(set) var isLost = false
     var notice: String?
-    /// Tela do Lume: o estado de agora de cada cartão, pelo id (a mensagem guarda o de quando chegou).
+    /// Painel do Lume: o estado de agora de cada cartão, pelo id (a mensagem guarda o de quando chegou).
     private(set) var cards: [UUID: LumeActionCard] = [:]
     /// Cartões esperando a resposta do Helper ao clique.
     private(set) var resolving: Set<UUID> = []
@@ -146,7 +146,7 @@ final class LaunchModel {
         listener = nil
     }
 
-    /// Tela do Lume: abre de novo com mensagens para mandar; a conversa de antes continua.
+    /// Painel do Lume: abre de novo com mensagens para mandar; a conversa de antes continua.
     func open(script more: [String]) {
         guard listener != nil else {
             start(script: more)
@@ -296,7 +296,7 @@ final class LaunchModel {
     }
 
     /// Recomeça depois de o Helper perder a conversa, com o rascunho atual como primeira mensagem.
-    /// Sem rascunho (só na tela do Lume), começa uma conversa vazia.
+    /// Sem rascunho (só no painel do Lume), começa uma conversa vazia.
     func restart() async {
         guard let draft, let json = try? OrbitaJSON.encode(AgentManifestDraft(draft)) else {
             reset()
@@ -307,7 +307,7 @@ final class LaunchModel {
         await send("Continue deste rascunho: " + String(decoding: json, as: UTF8.self))
     }
 
-    /// "Nova conversa" na tela do Lume: descarta a de agora no Helper e começa outra, vazia.
+    /// "Nova conversa" no painel do Lume: descarta a de agora no Helper e começa outra, vazia.
     func reset() {
         let old = conversationID
         let client = client
@@ -423,7 +423,7 @@ final class LaunchModel {
         }
     }
 
-    /// Lança e devolve o agente lançado. Só sai do botão "Lançar em órbita" (⌘↩). Na tela do Lume
+    /// Lança e devolve o agente lançado. Só sai do botão "Lançar em órbita" (⌘↩). No painel do Lume
     /// o Helper lança o rascunho que guarda na conversa, e a conversa segue.
     func launch() async -> AgentManifest? {
         guard isReadyToLaunch, let draft, !isLaunching else { return nil }

@@ -291,9 +291,9 @@ Todos os campos vêm sempre. `idea` vazio quer dizer "sem ideia" (o schema envia
 
 O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
 
-### Turno da conversa na tela do Lume (`LumeAssistantTurn`)
+### Turno da conversa no painel do Lume (`LumeAssistantTurn`)
 
-Na tela do Lume ele responde com o turno do Lançar e mais dois campos (`LumeAssistantTurn.jsonSchema`, plano, com a mesma escolha só no `draft`):
+No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeAssistantTurn.jsonSchema`, plano, com a mesma escolha só no `draft`):
 
 ```json
 {
@@ -337,7 +337,7 @@ O texto de cada cartão (`LumeActionCard`) é escrito em código, nunca pelo mod
 
 O que aconteceu volta para a conversa como fala do usuário ("Confirmei: Pausar Kepler. Feito.", "Recusei: Excluir Kepler.", "Confirmei: … Não deu: motivo"), e a fala do Lume guardada leva a lista dos cartões que ele propôs ("[cartões: Pausar Kepler (esperando o clique)]"). Lançar na conversa (`lumeLaunch`) acrescenta "Lancei Draugr em órbita." e tira o rascunho, as perguntas e os campos definidos dela.
 
-A conversa da tela do Lume e a do Lançar são separadas: o tipo nasce com o primeiro pedido (`lumeAsk` ou `lumeSend`) e o outro pedido na mesma conversa responde "Essa conversa é de outra tela.". O modelo é o escolhido em Modelos (`setLumeModel`, chave `lumeModel` em `settings`, padrão Sonnet 5.5, `ModelCatalog.lumeConversation`); o Lançar fica no `ModelCatalog.lume`. As duas gastam do orçamento do Lume.
+A conversa do painel do Lume e a do Lançar são separadas: o tipo nasce com o primeiro pedido (`lumeAsk` ou `lumeSend`) e o outro pedido na mesma conversa responde "Essa conversa é de outra tela.". O modelo é o escolhido em Modelos (`setLumeModel`, chave `lumeModel` em `settings`, padrão Sonnet 5.5, `ModelCatalog.lumeConversation`); o Lançar fica no `ModelCatalog.lume`. As duas gastam do orçamento do Lume.
 
 ## 3. Eventos e trajetórias
 
@@ -719,7 +719,7 @@ enum RuntimeRequest: Codable, Sendable {
     case lumeCancel(conversationID: UUID)   // Esc: descarta a conversa no Helper, mesmo com resposta em andamento
     case testOnHistory(AgentManifest, days: Int)   // 1 a 7 dias; responde .testResult; não grava nada
     case launch(AgentManifest, trajectories: [Trajectory])   // só do botão “Lançar em órbita”
-    // Tela do Lume (a conversa geral; seção 2, "Turno da conversa na tela do Lume")
+    // Painel do Lume (a conversa geral; seção 2, "Turno da conversa no painel do Lume")
     case lumeAsk(conversationID: UUID, text: String)   // responde .ok; o Lume responde por lumeMessage, com os cartões
     case lumeConfirm(conversationID: UUID, action: UUID, approve: Bool)   // o clique no cartão: executa ou recusa; .ok ou .failure
     case lumeLaunch(conversationID: UUID, trajectories: [Trajectory])   // lança o rascunho da conversa; as regras de launch
@@ -847,7 +847,7 @@ struct SystemSnapshot: Codable, Sendable {
     let pendingApprovals: [ApprovalRequest]
     let budgetPauses: [AgentID: BudgetPause]    // só quem está em budgetExceeded
     let fresh: Set<AgentID>                     // quem é ● NOVO: agente não nativo sem nenhuma decisão no log (fase 6)
-    let lumeModel: ModelRef                     // o modelo da conversa na tela do Lume; falta num Helper antigo e vale o padrão
+    let lumeModel: ModelRef                     // o modelo da conversa no painel do Lume; falta num Helper antigo e vale o padrão
 }
 struct BudgetPause: Codable, Sendable, Hashable { let resumesAt: Date; let missed: Int }   // a próxima meia-noite no fuso do Mac; eventos sem decisão desde que o orçamento acabou
 struct UsageReport: Codable, Sendable, Hashable {
@@ -888,7 +888,7 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
     let replies: [String]                     // respostas prontas que viram botões
     let testResult: [PreviewItem]?            // quando o Lume acabou de testar no histórico
     let error: String?                        // o turno falhou; o rascunho continua o anterior
-    let actions: [LumeActionCard]             // tela do Lume: as mudanças propostas; falta num Helper antigo e vale []
+    let actions: [LumeActionCard]             // painel do Lume: as mudanças propostas; falta num Helper antigo e vale []
     enum Role: String, Codable, Sendable { case user, lume } }
 struct LumeActionCard: Codable, Sendable, Hashable { let id: UUID; let kind: LumeAction.Kind
     let title: String; let detail: String     // escritos em código

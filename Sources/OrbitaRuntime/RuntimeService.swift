@@ -48,7 +48,7 @@ public actor RuntimeService {
     let meter: BudgetMeter
     /// O orçamento do Lume, que não tem manifesto. Gravado em `settings`.
     var lumeBudget = Budget.lume
-    /// O modelo da conversa na tela do Lume. Gravado em `settings`.
+    /// O modelo da conversa no painel do Lume. Gravado em `settings`.
     var lumeModel = ModelCatalog.lumeConversation
     var budgetTimer: Task<Void, Never>?
     /// Acorda na hora de volta do plano do Claude Code esgotado (fase 8), e quando.

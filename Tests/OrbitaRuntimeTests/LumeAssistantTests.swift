@@ -5,7 +5,7 @@ import OrbitaProviders
 import OrbitaStore
 @testable import OrbitaRuntime
 
-/// Um turno da conversa da tela do Lume, no formato que o modelo devolve.
+/// Um turno da conversa do painel do Lume, no formato que o modelo devolve.
 func assistantTurn(
     _ text: String, read: LumeAssistantTurn.Read = .none, actions: [LumeAction] = [], draft: AgentManifestDraft? = nil,
     tool: LumeTurn.Tool = .none, replies: [String] = []
@@ -15,7 +15,7 @@ func assistantTurn(
 }
 
 extension LumeHarness {
-    /// Manda uma mensagem na conversa da tela do Lume e espera a resposta.
+    /// Manda uma mensagem na conversa do painel do Lume e espera a resposta.
     func ask(_ text: String) async throws -> LumeMessage {
         #expect(isOK(await service.handle(.lumeAsk(conversationID: conversation, text: text))))
         let id = conversation
@@ -40,7 +40,7 @@ private func failure(_ response: RuntimeResponse) -> String? {
     return nil
 }
 
-@Suite("Lume · conversa na tela do Lume")
+@Suite("Lume · conversa no painel do Lume")
 struct LumeAssistantTests {
     @Test("Pergunta: uma rodada no modelo da conversa, no orçamento do Lume, com o estado no prompt")
     func question() async throws {
@@ -301,7 +301,7 @@ struct LumeAssistantTests {
         #expect(ModelCatalog.lume.model == "claude-fable-5-2")
     }
 
-    @Test("O Lançar e a tela do Lume não dividem conversa")
+    @Test("O Lançar e o painel do Lume não dividem conversa")
     func kinds() async throws {
         let harness = try await LumeHarness([lumeTurn("Oi.")])
         _ = try await harness.send("Quero um agente")

@@ -44,9 +44,9 @@ actor DemoRuntimeClient: RuntimeClient {
     /// O texto de cada versão guardada do prompt, por tarefa (as 10 últimas).
     private var promptHistory: [UUID: [Int: CodePrompt]] = [:]
     private var lumeDrafts: [UUID: AgentManifest] = [:]
-    /// Tela do Lume: os cartões propostos, pelo id, e de qual agente cada um fala.
+    /// Painel do Lume: os cartões propostos, pelo id, e de qual agente cada um fala.
     private var lumeCards: [UUID: (card: LumeActionCard, agent: AgentID?)] = [:]
-    /// Tela do Lume: as conversas que estão criando um agente (seguem o roteiro do Lançar).
+    /// Painel do Lume: as conversas que estão criando um agente (seguem o roteiro do Lançar).
     private var lumeCreating: Set<UUID> = []
     private var lumeModel = ModelCatalog.lumeConversation
     /// Rascunhos cuja prévia "já foi calculada" (o cache do Helper, de mentira).
@@ -804,7 +804,7 @@ actor DemoRuntimeClient: RuntimeClient {
         }
     }
 
-    /// O roteiro de criar agente do Lançar, que a tela do Lume também segue.
+    /// O roteiro de criar agente do Lançar, que o painel do Lume também segue.
     private func scriptedLume(_ id: UUID, text: String) -> [LumeMessage] {
         let turn = lumeTurns[id, default: 0]
         lumeTurns[id] = turn + 1

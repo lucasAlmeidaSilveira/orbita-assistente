@@ -94,10 +94,10 @@ enum DemoLume {
     }()
 }
 
-// MARK: Conversa na tela do Lume
+// MARK: Conversa no painel do Lume
 
 extension DemoLume {
-    /// O que o Lume responde na conversa da tela do Lume, sem modelo: criar agente segue o roteiro
+    /// O que o Lume responde na conversa do painel do Lume, sem modelo: criar agente segue o roteiro
     /// do Lançar; pausar, retomar e excluir viram cartão; o resto é um resumo do sistema.
     enum AssistantReply {
         /// Segue o roteiro de criar agente.

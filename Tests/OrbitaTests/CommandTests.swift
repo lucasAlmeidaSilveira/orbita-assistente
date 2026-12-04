@@ -405,7 +405,7 @@ struct CommandPaletteModelTests {
         await model.run()
         #expect(trace.destinations == [.lume(["resuma as mensagens da Ana toda sexta"])])
         #expect(trace.closes == 1)
-        // Quem fala com o Lume é a tela dele: o painel não pediu nada.
+        // Quem fala com o Lume é o painel dele: o painel não pediu nada.
         #expect(client.requests == before)
 
         await model.run(try command(model, "ir:lancar"))

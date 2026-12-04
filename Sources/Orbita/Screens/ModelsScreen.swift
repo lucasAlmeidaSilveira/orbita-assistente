@@ -263,7 +263,7 @@ private struct AgentModelSection: View {
 
 /// O Lume: modelo fixo (o mais capaz) e orçamento próprio, que paga a conversa, a busca de nomes
 /// e o teste de um rascunho.
-/// O Lume: o modelo da conversa na tela dele (escolhido aqui) e o limite do dia, que vale para a
+/// O Lume: o modelo da conversa no painel dele (escolhido aqui) e o limite do dia, que vale para a
 /// conversa e para o Lançar. O Lançar fica sempre no modelo mais capaz.
 private struct LumeModelRow: View {
     let model: ProvidersModel

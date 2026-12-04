@@ -2,7 +2,7 @@ import Foundation
 import OrbitaCore
 import OrbitaProviders
 
-/// A conversa da tela do Lume: ele lê o sistema, responde, cria agentes como no Lançar e propõe
+/// A conversa do painel do Lume: ele lê o sistema, responde, cria agentes como no Lançar e propõe
 /// mudanças em cartões. Nada muda sem o clique em Confirmar (`RuntimeService+LumeActions`).
 extension RuntimeService {
     static let lumeModelKey = "lumeModel"
@@ -290,7 +290,7 @@ extension RuntimeService {
 
     // MARK: Lançar na conversa
 
-    /// "Lançar em órbita" na tela do Lume: lança o rascunho que a conversa guarda, pelo mesmo
+    /// "Lançar em órbita" no painel do Lume: lança o rascunho que a conversa guarda, pelo mesmo
     /// pedido do Lançar (teste exigido, validação, ligações). Lançado, a conversa segue sem rascunho.
     func launchFromLume(_ id: UUID, trajectories proposed: [Trajectory]) async -> RuntimeResponse {
         guard let conversation = lumeConversations[id], conversation.kind == .assistant else {

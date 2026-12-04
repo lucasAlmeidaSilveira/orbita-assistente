@@ -44,8 +44,6 @@ enum ShellDetail: Hashable, Sendable {
     case log
     /// Lançar agente: a conversa com o Lume só para criar agente.
     case launch
-    /// A conversa com o Lume, aberta pela estrela: pergunta, cria e muda o sistema por cartões.
-    case lume
 }
 
 /// A janela inteira: cabeçalho de 52 pt, navegação à esquerda e a tela escolhida.
@@ -63,24 +61,28 @@ struct AppShell: View {
     @State private var log: DecisionLogModel
     @State private var config: AgentConfigModel?
     @State private var launch: LaunchModel?
-    /// A conversa da tela do Lume: continua viva quando se navega para outra tela.
+    /// A conversa do painel do Lume: continua viva quando o painel fecha ou se navega.
     @State private var lume: LaunchModel?
+    @State private var isLumeOpen = false
     @State private var sources: SourcesModel
     /// O ⌘K: a mesma lista do painel ⌥Espaço, por cima da janela.
     @State private var palette: CommandPaletteModel
     @State private var isPaletteOpen = false
     private let lumeScript: [String]
     private let showsPalette: Bool
+    private let showsLume: Bool
 
     /// Sem `plan`, usa o do Fluxo ou cria um (as prévias e os testes). Sem `legacy`, não há Orbita
     /// antigo; sem `loginItem`, o item de início fica na memória.
     init(
         model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
         legacy: LegacyAppModel? = nil, loginItem: LoginItemModel? = nil,
-        route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false
+        route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false,
+        showsLume: Bool = false
     ) {
         self.lumeScript = lumeScript
         self.showsPalette = showsPalette
+        self.showsLume = showsLume
         self.router = router
         self.model = model
         let plan = plan ?? flow?.plan ?? {
@@ -149,18 +151,19 @@ struct AppShell: View {
         detail = nil
     }
 
-    /// Abre a conversa com o Lume; a de antes continua, e `script` vai em seguida.
+    /// Abre o painel do Lume por cima da tela em que se está; a conversa de antes continua, e
+    /// `script` vai em seguida. O Lançar aberto atrás é descartado, como na navegação.
     private func openLume(_ script: [String]) {
         if detail == .launch { leaveDetail() }
         let conversation = lume ?? LaunchModel(client: model.client, hub: model.hub, agents: model.agents, kind: .assistant)
         lume = conversation
-        route = .sistema
-        detail = .lume
+        isLumeOpen = true
         conversation.open(script: script)
     }
 
-    /// Um cartão "Abrir" da conversa com o Lume.
+    /// Um cartão "Abrir" da conversa com o Lume: o painel fecha e a tela abre.
     private func open(_ destination: LumeDestination) {
+        isLumeOpen = false
         switch destination {
         case .sistema:
             model.mode = .orbitas
@@ -250,15 +253,6 @@ struct AppShell: View {
             } else {
                 system.task { openLaunch(lumeScript) }
             }
-        case (.lume, _):
-            if let lume {
-                LumeScreen(
-                    model: lume, modelName: model.snapshot.lumeModel.displayName,
-                    onBack: { detail = nil }, onOpen: open, onLaunched: launchedFromLume
-                )
-            } else {
-                system.task { openLume(lumeScript) }
-            }
         case (.config(let id), _):
             if let config, config.saved.id == id {
                 AgentConfigScreen(model: config, origin: route, onBack: { detail = nil }, onLog: { openLog(agent: id) })
@@ -311,12 +305,32 @@ struct AppShell: View {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        // Com o painel do Lume aberto, a janela atrás não recebe clique nem atalho (Esc, ⌘↩).
+        .disabled(isLumeOpen)
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
         .onChange(of: model.connection) { old, new in
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
             if new == .connected, old != .connected {
                 launch?.helperRestarted()
                 lume?.helperRestarted()
+            }
+        }
+        .overlay {
+            if isLumeOpen, let lume {
+                ZStack {
+                    // Clicar fora fecha, como o Esc; a conversa fica.
+                    Color.black.opacity(Tokens.Opacity.scrim)
+                        .contentShape(Rectangle())
+                        .onTapGesture { isLumeOpen = false }
+                        .accessibilityHidden(true)
+                    LumePanel(
+                        model: lume, modelName: model.snapshot.lumeModel.displayName,
+                        onClose: { isLumeOpen = false }, onOpen: open, onLaunched: launchedFromLume
+                    )
+                    .shadow(color: .black.opacity(Tokens.Glow.toast.opacity), radius: Tokens.Glow.toast.radius, y: Tokens.Glow.toast.y)
+                    .padding(Tokens.Space.s32)
+                    .accessibilityAddTraits(.isModal)
+                }
             }
         }
         .overlay {
@@ -334,7 +348,10 @@ struct AppShell: View {
                 }
             }
         }
-        .task { if showsPalette { openPalette() } }
+        .task {
+            if showsPalette { openPalette() }
+            if showsLume { openLume(lumeScript) }
+        }
         // O pedido pode chegar com a janela aberta (muda) ou antes de ela existir (já está lá ao montar).
         .onChange(of: router?.pending, initial: true) { follow() }
         .frame(minWidth: Tokens.Size.windowMin.width, minHeight: Tokens.Size.windowMin.height)

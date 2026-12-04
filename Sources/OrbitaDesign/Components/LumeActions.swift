@@ -1,7 +1,7 @@
 import SwiftUI
 import OrbitaCore
 
-// MARK: Tela do Lume
+// MARK: Painel do Lume
 
 /// Uma mudança que o Lume propõe na conversa: o que muda e, em uma frase, o que acontece. Nada
 /// muda sem o clique em Confirmar. O estado vai em texto além da cor ("◐ ESPERA VOCÊ", "● FEITO").

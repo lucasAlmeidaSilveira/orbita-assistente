@@ -2,15 +2,15 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// A conversa com o Lume, aberta pela estrela no Sistema: por cima do Sistema, como o Lançar, com
-/// a conversa no centro. O Lume responde sobre o sistema, cria agentes na própria conversa e propõe
-/// mudanças em cartões, que só valem com o clique em Confirmar. Esc volta ao Sistema sem perder a
-/// conversa; "Nova conversa" começa outra.
-struct LumeScreen: View {
+/// A conversa com o Lume num painel por cima da tela em que se está, aberto pela estrela, pela
+/// barra do Lume e pelo ⌘K. O Lume responde sobre o sistema, cria agentes na própria conversa e
+/// propõe mudanças em cartões, que só valem com o clique em Confirmar. Esc, ✕ ou clicar fora fecham
+/// sem perder a conversa; "Nova conversa" começa outra.
+struct LumePanel: View {
     let model: LaunchModel
     /// O modelo da conversa, o escolhido em Modelos.
     var modelName: String
-    var onBack: () -> Void = {}
+    var onClose: () -> Void = {}
     /// Um cartão "Abrir" foi clicado: a casca navega.
     var onOpen: (LumeDestination) -> Void = { _ in }
     var onLaunched: (AgentManifest) -> Void = { _ in }
@@ -48,42 +48,48 @@ struct LumeScreen: View {
             .accessibilityHidden(true)
         }
         .background(Tokens.Colors.bg)
+        .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+        .frame(width: Tokens.Size.lumePanel.width)
+        .frame(maxHeight: Tokens.Size.lumePanel.height)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Conversa com o Lume")
         .onAppear { isInputFocused = true }
     }
 
     // MARK: Cabeçalho
 
     private var header: some View {
-        ZStack {
+        HStack(spacing: Tokens.Space.s10) {
             HStack(spacing: Tokens.Space.s10) {
                 LumeStar(size: Tokens.Size.lumeBar)
-                Text("Lume").font(Tokens.Fonts.launchTitle)
+                Text("Lume").font(Tokens.Fonts.bodySemibold)
                 Text(modelName).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textMuted)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Lume, conversa no \(modelName)")
             .accessibilityAddTraits(.isHeader)
-
-            HStack(spacing: Tokens.Space.s12) {
-                Button(action: onBack) {
-                    HStack(spacing: Tokens.Space.s6) {
-                        Image(systemName: "chevron.left").font(Tokens.Fonts.iconClose)
-                        Text("Sistema")
-                        Text("esc").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
-                    }
-                }
-                .buttonStyle(.orbita(.secondary))
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Voltar ao Sistema")
-                Spacer(minLength: Tokens.Space.s16)
-                Button("Nova conversa") { model.reset() }
-                    .buttonStyle(.orbita(.secondary))
-                    .disabled(model.entries.isEmpty && !model.isThinking)
-                    .help("Começa outra conversa. Esta se perde, e o que já foi confirmado continua feito.")
+            Spacer(minLength: Tokens.Space.s12)
+            Button("Nova conversa") { model.reset() }
+                .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                .disabled(model.entries.isEmpty && !model.isThinking)
+                .help("Começa outra conversa. Esta se perde, e o que já foi confirmado continua feito.")
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(Tokens.Fonts.iconClose)
+                    .foregroundStyle(Tokens.Colors.textSecondary)
+                    .frame(width: Tokens.Size.reply, height: Tokens.Size.reply)
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .help("Fechar (esc). A conversa continua aqui na próxima vez.")
+            .accessibilityLabel("Fechar a conversa com o Lume")
         }
-        .padding(.horizontal, Tokens.Space.s32)
-        .frame(height: Tokens.Size.launchHeader)
+        .padding(.leading, Tokens.Space.s20)
+        .padding(.trailing, Tokens.Space.s12)
+        .frame(height: Tokens.Size.commandBar)
         .overlay(alignment: .bottom) { Hairline(axis: .horizontal) }
     }
 
@@ -91,7 +97,7 @@ struct LumeScreen: View {
 
     private var welcome: some View {
         VStack(spacing: Tokens.Space.s16) {
-            Spacer(minLength: Tokens.Space.s24)
+            Spacer(minLength: Tokens.Space.s20)
             LumeStar()
             Text("O que você quer saber ou mudar?")
                 .font(Tokens.Fonts.launchTitle)
@@ -108,10 +114,9 @@ struct LumeScreen: View {
             }
             .padding(.top, Tokens.Space.s4)
             if model.isLost { lostBanner }
-            Spacer(minLength: Tokens.Space.s24)
+            Spacer(minLength: Tokens.Space.s20)
         }
-        .frame(maxWidth: Tokens.Size.lumeColumn)
-        .padding(.horizontal, Tokens.Space.s32)
+        .padding(.horizontal, Tokens.Space.s24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -134,10 +139,8 @@ struct LumeScreen: View {
                     }
                     if model.isLost { lostBanner }
                 }
-                .frame(maxWidth: Tokens.Size.lumeColumn)
-                .padding(.vertical, Tokens.Space.s24 + Tokens.Space.s4)
-                .padding(.horizontal, Tokens.Space.s32)
-                .frame(maxWidth: .infinity)
+                .padding(.vertical, Tokens.Space.s20)
+                .padding(.horizontal, Tokens.Space.s20)
             }
             .onChange(of: model.entries.count) {
                 withAnimation(scrollAnimation) {
@@ -386,11 +389,9 @@ struct LumeScreen: View {
             .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
         }
-        .frame(maxWidth: Tokens.Size.lumeColumn)
-        .padding(.top, Tokens.Space.s16)
-        .padding(.horizontal, Tokens.Space.s32)
-        .padding(.bottom, Tokens.Space.s24)
-        .frame(maxWidth: .infinity)
+        .padding(.top, Tokens.Space.s12)
+        .padding(.horizontal, Tokens.Space.s16)
+        .padding(.bottom, Tokens.Space.s16)
     }
 
     private func submit() {
@@ -403,17 +404,13 @@ struct LumeScreen: View {
 }
 
 #if DEBUG
-struct LumeScreen_Previews: PreviewProvider {
-    static let size = CGSize(
-        width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar,
-        height: Tokens.Size.windowDefault.height - Tokens.Size.header
-    )
-
+struct LumePanel_Previews: PreviewProvider {
     static func conversation(_ script: [String]) -> some View {
         let model = LaunchModel(client: DemoRuntimeClient(lumeDelay: .zero), kind: .assistant)
-        return LumeScreen(model: model, modelName: "Sonnet 5.5")
+        return LumePanel(model: model, modelName: "Claude Sonnet")
             .task { model.start(script: script) }
-            .frame(width: size.width, height: size.height)
+            .padding(Tokens.Space.s24)
+            .background(Tokens.Colors.bg)
     }
 
     static var previews: some View {
@@ -423,13 +420,14 @@ struct LumeScreen_Previews: PreviewProvider {
         conversation(["Exclua o Draugr"]).previewDisplayName("Cartão de excluir")
         conversation(["Quero um radar de atrasos do grupo Produção."]).previewDisplayName("Criar agente na conversa")
         let lost = LaunchModel(client: DemoRuntimeClient(lumeDelay: .zero), kind: .assistant)
-        LumeScreen(model: lost, modelName: "Sonnet 5.5")
+        LumePanel(model: lost, modelName: "Claude Sonnet")
             .task {
                 lost.start(script: ["Como está o sistema hoje?"])
                 try? await Task.sleep(for: .milliseconds(200))
                 lost.helperRestarted()
             }
-            .frame(width: size.width, height: size.height)
+            .padding(Tokens.Space.s24)
+            .background(Tokens.Colors.bg)
             .previewDisplayName("Conversa perdida")
     }
 }

@@ -4,7 +4,7 @@ import OrbitaCore
 import OrbitaDesign
 @testable import Orbita
 
-/// A conversa da tela do Lume (`LaunchModel` com `kind: .assistant`) ligada ao runtime de demonstração.
+/// A conversa do painel do Lume (`LaunchModel` com `kind: .assistant`) ligada ao runtime de demonstração.
 @MainActor
 private func conversation(_ client: DemoRuntimeClient = DemoRuntimeClient(lumeDelay: .zero)) async -> (LaunchModel, DemoRuntimeClient) {
     let hub = UpdateHub()

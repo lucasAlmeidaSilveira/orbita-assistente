@@ -11,7 +11,7 @@ struct LumeProposal: Sendable {
     let baseVersion: Int?
 }
 
-/// As ações da tela do Lume: conferidas em código quando o Lume propõe (o texto do cartão também
+/// As ações do painel do Lume: conferidas em código quando o Lume propõe (o texto do cartão também
 /// sai daqui, nunca do modelo) e executadas só no Confirmar, pelo mesmo `handle` das telas: as
 /// regras de cada pedido valem igual.
 extension RuntimeService {

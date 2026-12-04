@@ -147,7 +147,7 @@ extension PromptAssembler {
 enum LumeLimits {
     /// Rodadas por mensagem do usuário: a primeira e mais uma depois da busca de nomes.
     static let rounds = 2
-    /// Na tela do Lume: até 3 leituras (ou a busca de nomes) e a resposta.
+    /// No painel do Lume: até 3 leituras (ou a busca de nomes) e a resposta.
     static let assistantRounds = 4
     /// Ações propostas numa resposta.
     static let actions = 5
