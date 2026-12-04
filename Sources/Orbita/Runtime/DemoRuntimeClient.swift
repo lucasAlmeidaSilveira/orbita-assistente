@@ -492,9 +492,8 @@ actor DemoRuntimeClient: RuntimeClient {
             manifest.isEnabled = true
             agents.append(manifest)
             launched.insert(manifest.id)
-            if manifest.sources.contains(where: { $0.source == .whatsapp }) {
-                trajectories.append(Trajectory(from: .source(.whatsapp), to: manifest.id, carries: [.message]))
-            }
+            // Como o Helper: uma ligação por fonte, a do Claude Code já com "Só quando passar de 90%".
+            trajectories += TrajectoryRules(agents: agents).sourceTrajectories(for: manifest)
             trajectories += proposed
             broadcast()
             return .ok

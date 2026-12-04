@@ -143,4 +143,22 @@ struct DemoParityTests {
         #expect(message(await client.send(.correct(Correction(decision: entry.id, expected: .task), rule: nil))) == refusal)
         #expect(isOK(await client.send(.correct(Correction(decision: entry.id, expected: .needsApproval), rule: nil))))
     }
+
+    @Test("Lançar um agente com a fonte Claude Code cria a ligação com “Só quando passar de 90%”, como o Helper")
+    func launchLinksClaudeCode() async throws {
+        let client = DemoRuntimeClient()
+        let now = Date()
+        let vigia = AgentManifest(
+            id: AgentID("vigia"), planet: "Vigia", planetMeaning: "Fica de olho nos limites.", role: "Vigia dos limites",
+            summary: "Avisa quando um limite passa de 90%.", orbit: .maquina, trigger: .event(.metric),
+            sources: [SourceRef(source: .claudeCode)], model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"),
+            autonomy: .suggest, permissions: [.notify], outputs: [.alert], createdAt: now, updatedAt: now
+        )
+        #expect(isOK(await client.send(.launch(vigia, trajectories: []))))
+        guard case .snapshot(let snapshot) = await client.send(.snapshot) else { Issue.record("sem snapshot"); return }
+        let links = snapshot.trajectories.filter { $0.to == vigia.id }
+        #expect(links.map(\.from) == [.source(.claudeCode)])
+        #expect(links.first?.carries == [.metric])
+        #expect(links.first.flatMap(TrajectoryRules.threshold(of:)) == .above90)
+    }
 }

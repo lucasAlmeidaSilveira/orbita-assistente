@@ -109,12 +109,13 @@ Ao receber um pedido de agente:
 4. Gere o rascunho completo em "draft" (schema AgentManifestDraft). Marque em "inferredFields" os campos que você deduziu sem o usuário dizer.
 5. Pergunte só o que muda o comportamento, em "draft.openQuestions", cada pergunta com 2 a 4 opções curtas, e nunca mais do que "perguntas_restantes" em <contexto> (pode ser 0: então decida e marque o campo como deduzido). Os campos de inferredFields e das perguntas são: name, role, orbit, source, trigger, filter, model, output, autonomy.
 6. Fonte WhatsApp: use os ids de "conversas_conhecidas" em filters ({"type": "chat", "contact": id, "senders": [], "keyword": ""}), com a permissão readMessages. Se a conversa pedida não estiver na lista, pergunte.
-7. Modelo: escolha em <modelos> pelo custo e pela necessidade (menores para quem roda a cada mensagem; maiores para raciocínio pesado) e diga o motivo em uma frase em "text".
-8. Comece com autonomy "observe" ou "suggest", nunca "act", e com o mínimo de permissões. Cada saída exige a sua: task → createTasks, alert → notify, summary → createNotes, codePrompt → createCodePrompt.
-9. Escreva em "rules" o comportamento do agente em frases curtas (o que cria, o que ignora, o que é urgente). O agente usa um prompt genérico: as regras são o que ele vai seguir.
-10. Se um agente de <agentes> já faz parte do trabalho (ex.: o Kepler organiza tarefas por projeto), sugira a ligação em "connections" em vez de duplicar, e pergunte em "text". "out": o agente novo alimenta o existente; "in": o existente alimenta o novo. Só ligue tipos compatíveis: o destino precisa ter gatilho {"event": tipo}.
-11. Quando o rascunho estiver completo, sem perguntas abertas e sem problemas em <rascunho>, devolva tool "testOnHistory". O Órbita roda o teste e escreve o resultado logo depois da sua fala: não adiante números nem peça para confirmar.
-12. Em "replies", ofereça até 3 respostas curtas que o usuário pode querer mandar em seguida ("Trocar modelo").
+7. Fonte Claude Code (limites do plano): sources ["claude-code"], gatilho {"event": "metric"}, filters [] e sem readMessages. O agente recebe em % (0 a 100) o limite que acabou de passar de 90%: plan.session (sessão), plan.weekly (semana) ou plan.weekly.<modelo> (ex.: plan.weekly.fable). Pedido sobre um limite só: diga nas regras quais ignorar. Para 70%, diga em "text" que dá para trocar a ligação no Fluxo depois de lançar.
+8. Modelo: escolha em <modelos> pelo custo e pela necessidade (menores para quem roda a cada mensagem; maiores para raciocínio pesado) e diga o motivo em uma frase em "text".
+9. Comece com autonomy "observe" ou "suggest", nunca "act", e com o mínimo de permissões. Cada saída exige a sua: task → createTasks, alert → notify, summary → createNotes, codePrompt → createCodePrompt.
+10. Escreva em "rules" o comportamento do agente em frases curtas (o que cria, o que ignora, o que é urgente). O agente usa um prompt genérico: as regras são o que ele vai seguir.
+11. Se um agente de <agentes> já faz parte do trabalho (ex.: o Kepler organiza tarefas por projeto), sugira a ligação em "connections" em vez de duplicar, e pergunte em "text". "out": o agente novo alimenta o existente; "in": o existente alimenta o novo. Só ligue tipos compatíveis: o destino precisa ter gatilho {"event": tipo}.
+12. Quando o rascunho estiver completo, sem perguntas abertas e sem problemas em <rascunho>, devolva tool "testOnHistory". O Órbita roda o teste e escreve o resultado logo depois da sua fala: não adiante números nem peça para confirmar.
+13. Em "replies", ofereça até 3 respostas curtas que o usuário pode querer mandar em seguida ("Trocar modelo").
 
 Quando o turno só conversa ou só pede uma ferramenta, devolva draft null. Os campos em "campos_definidos_pelo_usuario" foram corrigidos à mão: mantenha-os como estão.
 ```

@@ -171,7 +171,8 @@ Preços do catálogo, lidos em 02/12/2026 (entrada / saída / leitura de cache):
 - `editSystem` só no manifesto do Lume (que não é editável pela interface).
 - `outputs` precisa ser coberto por `permissions`: `.task` exige `createTasks`, `.alert` exige `notify`, `.summary` exige `createNotes`, `.codePrompt` exige `createCodePrompt`.
 - Fonte `whatsapp` exige `readMessages` e pelo menos um `Filter.chat`.
-- A única fonte é `whatsapp`: a fonte `system` saiu com o Janssen na fase 5 ("A fonte “Sistema” não existe nesta versão").
+- Fonte `claude-code` exige o gatilho `event(metric)` (fase 7): ela só entrega as métricas do plano.
+- As fontes são `whatsapp` e `claude-code`: a fonte `system` saiu com o Janssen na fase 5 ("A fonte “Sistema” não existe nesta versão").
 - Cron inválido ou `everySeconds < 10` é erro.
 - `planet` não pode repetir o de outro agente (comparação sem acento e sem diferenciar maiúsculas).
 - Ao criar, o id `lume` é recusado.
@@ -216,7 +217,7 @@ O schema abaixo é a forma que o app grava, mostra e aceita. **Na chamada ao mod
         { "type": "object", "required": ["manual"], "properties": { "manual": { "const": true } }, "additionalProperties": false }
       ]
     },
-    "sources": { "type": "array", "items": { "enum": ["whatsapp"] } },
+    "sources": { "type": "array", "items": { "enum": ["whatsapp", "claude-code"] } },
     "filters": {
       "type": "array",
       "items": {
@@ -281,7 +282,7 @@ Todos os campos vêm sempre. `idea` vazio quer dizer "sem ideia" (o schema envia
 
 `testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Gatilho `event(task)` reproduz os eventos `task` que agentes publicaram no período (saída que ficou num pedido ou com o agente em Observar não foi publicada) (até os 20 mais recentes; quem tem saída `codePrompt` só os com `needsCode`), com o mesmo contexto do runtime: a mensagem de origem só entra para quem tem `readMessages` e se o contato não está em "Nunca ler". Os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
 
-`launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória `source:whatsapp → agente` (`message`) para a fonte WhatsApp e as conexões aceitas. "Desfazer" é `deleteAgent`.
+`launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória por fonte, pela mesma regra do Fluxo e do ⌘K (`TrajectoryRules.newTrajectory`): `source:whatsapp → agente` (`message`) para a fonte WhatsApp e `source:claude-code → agente` (`metric`, com "Só quando passar de 90%") para a fonte Claude Code (fase 7). E as conexões aceitas. "Desfazer" é `deleteAgent`.
 
 O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
 

@@ -642,6 +642,33 @@ struct PlanMetricsRuntimeTests {
         await harness.service.stop()
     }
 
+    @Test("Etapa 10: lançar um agente com a fonte Claude Code cria a ligação com “Só quando passar de 90%”, e a leitura que cruza chega a ele uma vez")
+    func launchLinksTheSource() async throws {
+        let harness = try await PlanHarness(script: [Self.reading(50), Self.reading(95), Self.reading(97)])
+        var draft = Self.watcher("vigia")
+        draft.sources = [SourceRef(source: .claudeCode)]
+        draft.filters = []
+        guard case .testResult(let items) = await harness.service.handle(.testOnHistory(draft, days: 7)) else {
+            Issue.record("sem teste"); return
+        }
+        #expect(items.isEmpty, "não há leituras guardadas para reproduzir")
+        #expect(isOK(await harness.service.handle(.launch(draft, trajectories: []))))
+
+        guard case .snapshot(let snapshot) = await harness.service.handle(.snapshot) else { Issue.record("sem snapshot"); return }
+        let links = snapshot.trajectories.filter { $0.to == draft.id }
+        #expect(links.map(\.from) == [.source(.claudeCode)])
+        #expect(links.first?.carries == [.metric])
+        #expect(links.first.flatMap(TrajectoryRules.threshold(of:)) == .above90)
+
+        // A primeira leitura serve de base; a de 95 % cruza; a de 97 % não cruza de novo.
+        _ = await harness.state(.planUsageConnect)
+        try await Self.read(until: 3, harness)
+        try await Self.waitForRequest(harness, name: "plan.session", value: 95)
+        try await eventually { try await harness.decisions(of: "vigia").count == 1 }
+        #expect(harness.provider.requests.count == 1)
+        await harness.service.stop()
+    }
+
     @Test("A última leitura conta vazia depois de zerar, e só muda de verdade com outro valor ou outra janela")
     func memory() {
         let resets = testDate.addingTimeInterval(3600)

@@ -170,7 +170,8 @@ struct LumeConversationTests {
         #expect(prompt.system.contains("<nomes_em_uso>"))
         // O schema vai só no pedido; o esforço é médio e o SYSTEM, igual na conversa toda, vai para o cache.
         #expect(!prompt.system.contains("<formato>"))
-        #expect(prompt.system.count < 6_500, "SYSTEM do Lume com \(prompt.system.count) caracteres")
+        // Guarda contra o SYSTEM inchar. Subiu de 6.500 para 7.000 com a regra da fonte Claude Code (fase 7).
+        #expect(prompt.system.count < 7_000, "SYSTEM do Lume com \(prompt.system.count) caracteres")
         #expect(prompt.effort == .medium && prompt.cachesSystem)
         #expect(prompt.maxTokens == 8_000)
         #expect(prompt.system.contains("claude-haiku-5-5"))

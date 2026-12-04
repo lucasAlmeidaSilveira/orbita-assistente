@@ -63,4 +63,27 @@ struct SchemaShapeTests {
             try entry.schema.write(to: folder.appendingPathComponent("\(entry.name).\(entry.model).json"), atomically: true, encoding: .utf8)
         }
     }
+
+    @Test("Etapa 10: o rascunho aceita a fonte Claude Code, e o rascunho com ela decodifica")
+    func claudeCodeSource() throws {
+        let schema = try #require(try JSONSerialization.jsonObject(with: Data(AgentManifestDraft.jsonSchema.utf8)) as? [String: Any])
+        let properties = try #require(schema["properties"] as? [String: Any])
+        let sources = try #require(properties["sources"] as? [String: Any])
+        let items = try #require(sources["items"] as? [String: Any])
+        #expect(items["enum"] as? [String] == ["whatsapp", "claude-code"])
+        #expect(LumeTurn.jsonSchema.contains(#""enum": ["whatsapp", "claude-code"]"#))
+
+        let json = """
+        { "planet": "Vigia", "planetMeaning": "Fica de olho.", "planetSource": "", "role": "Vigia dos limites", "summary": "Avisa.",
+          "orbit": "maquina", "trigger": { "kind": "event", "event": "metric", "cron": "", "seconds": 0 },
+          "sources": ["claude-code"], "filters": [],
+          "rules": [], "sensitivity": "balanced", "model": { "provider": "anthropic", "model": "claude-haiku-5-5" },
+          "autonomy": "suggest", "permissions": ["notify"], "outputs": ["alert"],
+          "inferredFields": [], "openQuestions": [] }
+        """
+        let draft = try OrbitaJSON.decode(AgentManifestDraft.self, from: json)
+        #expect(draft.sources == [.claudeCode])
+        #expect(draft.trigger == .event(.metric))
+        #expect(draft.manifest(now: testDate).sources.map(\.source) == [.claudeCode])
+    }
 }

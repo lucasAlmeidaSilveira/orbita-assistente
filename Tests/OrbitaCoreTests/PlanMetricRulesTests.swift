@@ -120,4 +120,31 @@ struct PlanMetricRulesTests {
         let whatsapp = try #require(TrajectoryRules(agents: [listener]).newTrajectory(from: .source(.whatsapp), to: AgentID("proxima")))
         #expect(whatsapp.condition == nil)
     }
+
+    @Test("Etapa 10: o lançamento liga cada fonte do agente novo pela regra do Fluxo: o Claude Code com 90%, o WhatsApp sem condição, uma vez cada")
+    func sourceTrajectoriesOnLaunch() throws {
+        let farol = Fixtures.manifest(
+            id: "farol", planet: "Farol", trigger: .event(.metric),
+            sources: [SourceRef(source: .claudeCode), SourceRef(source: .claudeCode)], filters: [],
+            permissions: [.notify], outputs: [.alert]
+        )
+        let listener = Fixtures.manifest()
+        let rules = TrajectoryRules(agents: [vigia, kepler, farol, listener])
+        let links = rules.sourceTrajectories(for: farol)
+        #expect(links.count == 1, "a fonte repetida no rascunho liga uma vez só")
+        let link = try #require(links.first)
+        #expect(link.from == .source(.claudeCode) && link.to == farol.id && link.carries == [.metric])
+        #expect(TrajectoryRules.threshold(of: link) == .above90)
+        #expect(rules.refusal(for: [link], current: []) == nil)
+
+        let whatsapp = rules.sourceTrajectories(for: listener)
+        #expect(whatsapp.map(\.from) == [.source(.whatsapp)])
+        #expect(whatsapp.first?.carries == [.message])
+        #expect(whatsapp.first?.condition == nil)
+
+        // Sem o gatilho de métrica, a fonte não tem o que entregar: nenhuma ligação (o validador já recusa).
+        var wrong = farol
+        wrong.trigger = .event(.task)
+        #expect(TrajectoryRules(agents: [wrong]).sourceTrajectories(for: wrong).isEmpty)
+    }
 }

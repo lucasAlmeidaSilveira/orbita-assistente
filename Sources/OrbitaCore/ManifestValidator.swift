@@ -72,9 +72,14 @@ public struct ManifestValidator: Sendable {
         }
 
         // A fonte `system` saiu com o Janssen (fase 5, D1): `source:system` é só o emissor do tique.
-        for source in Set(manifest.sources.map(\.source)) where source != .whatsapp {
+        for source in Set(manifest.sources.map(\.source)) where source != .whatsapp && source != .claudeCode {
             let name = source == .system ? "Sistema" : source.rawValue
-            issues.append(ManifestIssue(field: "sources", message: "A fonte “\(name)” não existe nesta versão. Hoje só há o WhatsApp."))
+            issues.append(ManifestIssue(field: "sources", message: "A fonte “\(name)” não existe nesta versão. Hoje há o WhatsApp e o Claude Code."))
+        }
+
+        // O Claude Code só entrega as métricas do plano (fase 7): a fonte serve a quem dispara por métrica.
+        if manifest.sources.contains(where: { $0.source == .claudeCode }), manifest.trigger != .event(.metric) {
+            issues.append(ManifestIssue(field: "trigger", message: "A fonte Claude Code exige o gatilho “Nova métrica”."))
         }
 
         if manifest.sources.contains(where: { $0.source == .whatsapp }) {

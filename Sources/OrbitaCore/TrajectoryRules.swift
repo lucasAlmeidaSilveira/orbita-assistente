@@ -69,6 +69,16 @@ public struct TrajectoryRules: Sendable {
         return Trajectory(from: emitter, to: id, carries: kinds, condition: condition)
     }
 
+    /// As trajetórias que o lançamento cria das fontes de um agente novo, uma por fonte e pela mesma
+    /// regra do Fluxo (`newTrajectory`): do WhatsApp, as mensagens; do Claude Code, as métricas, já
+    /// com "Só quando passar de 90%". Fonte sem nada a entregar ao agente fica de fora. `agents`
+    /// precisa incluir o agente novo.
+    public func sourceTrajectories(for manifest: AgentManifest) -> [Trajectory] {
+        var sources: [SourceID] = []
+        for ref in manifest.sources where !sources.contains(ref.source) { sources.append(ref.source) }
+        return sources.compactMap { newTrajectory(from: .source($0), to: manifest.id) }
+    }
+
     // MARK: Conferência
 
     /// Motivo para recusar a lista de trajetórias, ou `nil` se ela vale.

@@ -77,7 +77,7 @@ extension AgentManifestDraft {
             "seconds": { "type": "integer" }
           }
         },
-        "sources": { "type": "array", "items": { "enum": ["whatsapp"] } },
+        "sources": { "type": "array", "items": { "enum": ["whatsapp", "claude-code"] } },
         "filters": {
           "type": "array",
           "items": {

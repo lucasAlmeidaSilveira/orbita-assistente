@@ -75,10 +75,22 @@ struct ManifestValidatorTests {
         #expect(fields(Fixtures.manifest(sources: [], filters: [])) == [])
     }
 
-    @Test("A fonte Sistema saiu com o Janssen: só o WhatsApp é fonte")
+    @Test("A fonte Sistema saiu com o Janssen: as fontes são o WhatsApp e o Claude Code")
     func systemSourceIsGone() {
         let issues = ManifestValidator().validate(Fixtures.manifest(sources: [SourceRef(source: .system)], filters: []), existing: [])
-        #expect(issues == [ManifestIssue(field: "sources", message: "A fonte “Sistema” não existe nesta versão. Hoje só há o WhatsApp.")])
+        #expect(issues == [ManifestIssue(field: "sources", message: "A fonte “Sistema” não existe nesta versão. Hoje há o WhatsApp e o Claude Code.")])
+    }
+
+    @Test("Fonte Claude Code: vale com o gatilho de métrica, sem conversa nem readMessages; com outro gatilho, não")
+    func claudeCodeSource() {
+        let vigia = Fixtures.manifest(
+            id: "vigia", planet: "Vigia", trigger: .event(.metric), sources: [SourceRef(source: .claudeCode)], filters: [],
+            permissions: [.notify], outputs: [.alert]
+        )
+        #expect(validator.validate(vigia, existing: [], mode: .create).isEmpty)
+        var wrong = vigia
+        wrong.trigger = .event(.message)
+        #expect(validator.validate(wrong, existing: []) == [ManifestIssue(field: "trigger", message: "A fonte Claude Code exige o gatilho “Nova métrica”.")])
     }
 
     @Test("Cron inválido é recusado", arguments: ["", "0 18 * *", "60 18 * * 5", "0 18 * * 8", "a b c d e", "0 18 * * 5 2026"])
