@@ -74,7 +74,7 @@ struct OrbitaApp: App {
     }
 
     var body: some Scene {
-        Window("Órbita", id: AppRouter.windowID) {
+        Window(AppRouter.windowTitle, id: AppRouter.windowID) {
             AppShell(
                 model: model, flow: flow, providers: providers, plan: plan, router: router,
                 route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette
@@ -144,6 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // abertura só é o atual aqui dentro.
         if LoginLaunch.isLoginLaunch() {
             AppRouter.shared.startHidden()
+        } else if !LaunchOptions.current.startsClosed {
+            AppRouter.shared.showAtLaunch()
         }
     }
 

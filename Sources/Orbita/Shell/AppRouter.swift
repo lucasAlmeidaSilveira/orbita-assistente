@@ -29,6 +29,8 @@ enum AppDestination: Equatable, Sendable {
 final class AppRouter {
     static let shared = AppRouter()
     static let windowID = "main"
+    /// O título da janela, que é também o do item dela no menu Janela.
+    static let windowTitle = "Órbita"
 
     init() {}
 
@@ -71,6 +73,26 @@ final class AppRouter {
         if let window, hiding.shouldHide() { hideAtLaunch(window) }
     }
 
+    /// Aberto sem ser pelo login (Finder, Dock, `open`, uma captura): a janela aparece. O SwiftUI
+    /// restaura as janelas como estavam quando o app saiu; se a janela estava fechada, ele não a
+    /// cria, e o app ficaria no Dock sem janela.
+    func showAtLaunch() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            if !isWindowVisible { open() }
+        }
+    }
+
+    /// Abre a janela pelo item dela no menu Janela, que o SwiftUI cria para a cena `Window` e que
+    /// existe desde a abertura do app. A ação do `openWindow` só nasce dentro de uma view (a janela
+    /// ou o painel da barra), e logo depois da abertura pode não haver nenhuma.
+    private func openFromWindowMenu() {
+        guard let menu = NSApp.windowsMenu,
+              let index = menu.items.firstIndex(where: { $0.title == Self.windowTitle && $0.submenu == nil })
+        else { return }
+        menu.performActionForItem(at: index)
+    }
+
     private func hideAtLaunch(_ window: NSWindow) {
         window.orderOut(nil)
         // Fora da montagem da janela, como quem fecha no botão vermelho.
@@ -92,8 +114,10 @@ final class AppRouter {
             window.makeKeyAndOrderFront(nil)
         } else if let openWindow {
             openWindow()
+        } else if let window {
+            window.makeKeyAndOrderFront(nil)
         } else {
-            window?.makeKeyAndOrderFront(nil)
+            openFromWindowMenu()
         }
         NSApp.activate(ignoringOtherApps: true)
     }
