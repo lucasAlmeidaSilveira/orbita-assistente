@@ -92,14 +92,8 @@ public enum Tokens {
         public static let nebula = Color(red: 120 / 255, green: 90 / 255, blue: 220 / 255)
         public static let eclipseBorder = Color(hex: 0x6B7B8E)
 
-        // Fluxo
-        /// Nome do agente no cartão do Fluxo.
-        public static let cardName = Color(hex: 0xF2F6FA)
-        /// Fundo do rótulo da trajetória selecionada.
-        public static let flowLabelSelected = Color(hex: 0x0B1D24)
-        /// Ponto da saída fixa: acesa (`moon`) ou sem nada chegando.
-        public static let outputIdle = Color(hex: 0x3A4A5C)
-        /// Balão do arraste.
+        // Ligações no Sistema
+        /// Balão do arraste de ligar.
         public static let hintBg = Color(hex: 0x07121A, opacity: 0.96)
     }
 
@@ -315,9 +309,6 @@ public enum Tokens {
         public static let commandFooter: CGFloat = 32
         /// Linha "TECLADO · …" que aparece com o foco no grafo.
         public static let keyboardHint: CGFloat = 24
-        /// "Ligar a…" do Fluxo, aberto pelo teclado.
-        public static let flowLinkMenu: CGFloat = 264
-        public static let flowLinkRow: CGFloat = 34
         /// Coluna do assunto de cada linha ("IR PARA", "AGENTE").
         public static let commandKind: CGFloat = 60
         /// Distância do ⌘K até o topo da janela.
@@ -392,30 +383,26 @@ public enum Tokens {
         public static let coronaInner: CGFloat = 68
         public static let sourceStar: CGFloat = 18
 
-        // Fluxo (`Fluxo.dc.html`)
-        public static let flowCard = CGSize(width: 200, height: 64)
-        public static let flowSphere: CGFloat = 26
-        public static let flowSource = CGSize(width: 120, height: 48)
-        public static let flowOutput = CGSize(width: 140, height: 44)
-        public static let flowPort: CGFloat = 10
-        /// Área de clique da porta de saída (de onde se arrasta para ligar) e da linha.
-        public static let flowPortHit: CGFloat = 22
-        public static let flowLineHit: CGFloat = 12
+        /// Esfera das linhas de Planetas e de Modelos.
+        public static let rowSphere: CGFloat = 26
+
+        // Ligações no Sistema
+        /// Faixa em volta de uma ligação no céu onde o clique a pega.
+        public static let linkHit: CGFloat = 12
+        /// Anel do planeta que aceita a ligação durante o arraste (o quadro do botão do planeta).
+        public static let linkRing: CGFloat = 44
+        /// Até onde, do centro de um planeta, soltar o arraste cai nele.
+        public static let linkDropReach: CGFloat = 30
         /// Widgets (CONTRACTS 6): altura do gráfico de linha e da barra da métrica com limite.
         public static let widgetChart: CGFloat = 88
         public static let widgetBar: CGFloat = 6
         /// Largura da barra de consumo do dia em Modelos.
         public static let usageBar: CGFloat = 120
-        public static let flowLabel: CGFloat = 22
-        /// Faixa de órbita sem nenhum nó: só o nome.
-        public static let flowLaneCollapsed: CGFloat = 32
         /// Esferas do cabeçalho do inspetor da trajetória.
-        public static let flowHeaderSphere: CGFloat = 24
-        public static let flowArrow = CGSize(width: 40, height: 10)
-        /// Menu da condição.
-        public static let flowField: CGFloat = 34
-        public static let zoomStep: CGFloat = 30
-        public static let zoomValue: CGFloat = 40
+        public static let trajectoryHeaderSphere: CGFloat = 24
+        public static let trajectoryArrow = CGSize(width: 40, height: 10)
+        /// Menu da condição no inspetor da trajetória.
+        public static let conditionField: CGFloat = 34
         public static let flare = CGSize(width: 72, height: 18)
         public static let searchField: CGFloat = 260
         /// Posição dos botões de janela dentro do cabeçalho.
@@ -466,16 +453,15 @@ public enum Tokens {
         /// Anel do passo atual do andamento.
         public static let stepCurrent: CGFloat = 2
 
-        // Fluxo
-        public static let flowSelected: CGFloat = 2.2
-        public static let flowHalo: CGFloat = 6
-        public static let flowBeamDash: [CGFloat] = [6, 10]
-        public static let flowSelectedDash: [CGFloat] = [6, 8]
-        public static let flowPausedDash: [CGFloat] = [3, 5]
+        // Ligações no Sistema
+        /// A ligação selecionada: o feixe mais grosso e o halo largo por baixo dele.
+        public static let beamSelected: CGFloat = 2.2
+        public static let beamHalo: CGFloat = 6
         /// Linha que acompanha o cursor enquanto se arrasta para ligar.
-        public static let flowDragDash: [CGFloat] = [2, 5]
-        public static let port: CGFloat = 2
-        public static let cardSelected: CGFloat = 1.5
+        public static let linkDragDash: [CGFloat] = [2, 5]
+        /// Anel do planeta que aceita a ligação; o que está sob o cursor fica mais grosso.
+        public static let linkRing: CGFloat = 1.5
+        public static let linkRingHovered: CGFloat = 2
     }
 
     /// Opacidades com nome: o que está apagado e as linhas do céu.
@@ -515,13 +501,11 @@ public enum Tokens {
         /// Luz quente do Lume no alto da conversa (`radial-gradient … rgba(255,190,90,.06)`).
         public static let lumeWash: Double = 0.06
 
-        // Fluxo
-        public static let flowLine: Double = 0.6
-        public static let flowBeam: Double = 0.75
-        public static let flowHalo: Double = 0.18
-        /// Fundo da faixa de órbita e a borda de cima dela.
-        public static let laneFill: Double = 0.025
-        public static let laneEdge: Double = 0.55
+        // Ligações no Sistema
+        /// Halo da ligação selecionada.
+        public static let beamHalo: Double = 0.18
+        /// Anel dos planetas que aceitam a ligação, menos o que está sob o cursor.
+        public static let linkRing: Double = 0.55
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.
@@ -537,6 +521,8 @@ public enum Tokens {
         public static let planSegment: (radius: CGFloat, opacity: Double) = (1.5, 0.55)
         /// Sombra do aviso flutuante: `0 10px 30px rgba(0,0,0,.5)`.
         public static let toast: (radius: CGFloat, y: CGFloat, opacity: Double) = (15, 10, 0.5)
+        /// Brilho do anel do planeta sob o cursor no arraste de ligar.
+        public static let linkRing: CGFloat = 5
         /// Alcance dos dois brilhos do fundo, em fração da área (28% e 35% do canto mais distante no CSS).
         public static let lumeHalo: CGFloat = 0.2
         public static let nebulaHalo: CGFloat = 0.42

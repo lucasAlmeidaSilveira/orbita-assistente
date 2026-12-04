@@ -6,8 +6,6 @@ import OrbitaDesign
 /// leva um texto para a conversa do Lançar, que é onde o Lume já trabalha.
 enum CommandAction: Hashable, Sendable {
     case go(Route)
-    /// O Sistema no modo Fluxo.
-    case flow
     /// O log de decisões; com um agente, já filtrado nele.
     case log(AgentID?)
     case launch
@@ -76,8 +74,7 @@ enum CommandCatalog {
     private static func navigation(_ input: Input) -> [Command] {
         let pending = input.approvals.count
         return [
-            Command(id: "ir:sistema", kind: .navigate, title: "Sistema", detail: "Os planetas em volta do Lume", keywords: ["órbitas", "planetas"], action: .go(.sistema)),
-            Command(id: "ir:fluxo", kind: .navigate, title: "Fluxo", detail: "Quem alimenta quem", keywords: ["trajetórias", "grafo"], action: .flow),
+            Command(id: "ir:sistema", kind: .navigate, title: "Sistema", detail: "Os planetas em volta do Lume", keywords: ["órbitas", "planetas", "ligações", "trajetórias", "grafo"], action: .go(.sistema)),
             Command(id: "ir:planetas", kind: .navigate, title: "Planetas", detail: "Editar e apagar cada planeta", keywords: ["agentes", "lista", "manifesto"], action: .go(.planetas)),
             Command(id: "ir:tarefas", kind: .navigate, title: "Tarefas", detail: plural(input.tasks.count, "aberta", "abertas"), action: .go(.tarefas)),
             Command(
@@ -126,8 +123,9 @@ enum CommandCatalog {
     }
 
     /// "Ligar": só os pares que `TrajectoryRules` aceita agora (tipo em comum, sem repetir uma
-    /// ligação e sem fechar ciclo). É o caminho sem mouse do Fluxo, com as mesmas fontes que ele
-    /// mostra: o WhatsApp sempre; o Claude Code conectado ou já ligado, com a condição de 90%.
+    /// ligação e sem fechar ciclo). É o caminho sem mouse do arraste no Sistema, e o único por aqui
+    /// para ligar uma fonte: o WhatsApp sempre; o Claude Code conectado ou já ligado, com a
+    /// condição de 90%.
     private static func connections(_ input: Input) -> [Command] {
         let rules = TrajectoryRules(agents: input.agents)
         var sources: [SourceID] = [.whatsapp]

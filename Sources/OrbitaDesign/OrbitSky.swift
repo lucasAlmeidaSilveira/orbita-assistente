@@ -101,26 +101,114 @@ public struct Beam: View {
     private let control: CGPoint
     private let isFlowing: Bool
     private let isNew: Bool
+    private let isSelected: Bool
 
     /// - Parameters:
     ///   - isFlowing: `false` deixa o feixe parado e cinza (trajetória pausada).
     ///   - isNew: trajetória de entrada de um agente recém-lançado, em âmbar.
-    public init(start: CGPoint, end: CGPoint, control: CGPoint, isFlowing: Bool = true, isNew: Bool = false) {
+    ///   - isSelected: a ligação aberta no inspetor: mais grossa, com halo.
+    public init(start: CGPoint, end: CGPoint, control: CGPoint, isFlowing: Bool = true, isNew: Bool = false, isSelected: Bool = false) {
         self.start = start
         self.end = end
         self.control = control
         self.isFlowing = isFlowing
         self.isNew = isNew
+        self.isSelected = isSelected
     }
 
     public var body: some View {
-        if isFlowing {
-            SkyLayer(animation: .beam(start: start, end: end, control: control, isNew: isNew))
-        } else {
-            BeamShape(start: start, end: end, control: control)
-                .fill(Tokens.Colors.pausedLine.opacity(Tokens.Opacity.pausedBeam))
-                .accessibilityHidden(true)
+        ZStack {
+            if isSelected { LinkHalo(start: start, end: end, control: control) }
+            if isFlowing {
+                SkyLayer(animation: .beam(start: start, end: end, control: control, isNew: isNew, isSelected: isSelected))
+            } else {
+                BeamShape(start: start, end: end, control: control)
+                    .fill(Tokens.Colors.pausedLine.opacity(Tokens.Opacity.pausedBeam))
+                    .accessibilityHidden(true)
+            }
         }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A curva de uma ligação no céu (feixe ou linha de fonte), em coordenadas da área toda.
+public struct SkyCurve: Shape {
+    private let start: CGPoint
+    private let end: CGPoint
+    private let control: CGPoint
+
+    public init(start: CGPoint, end: CGPoint, control: CGPoint) {
+        self.start = start
+        self.end = end
+        self.control = control
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: start)
+        path.addQuadCurve(to: end, control: control)
+        return path
+    }
+}
+
+/// Halo largo na cor de destaque por baixo da ligação selecionada.
+public struct LinkHalo: View {
+    private let start: CGPoint
+    private let end: CGPoint
+    private let control: CGPoint
+
+    public init(start: CGPoint, end: CGPoint, control: CGPoint) {
+        self.start = start
+        self.end = end
+        self.control = control
+    }
+
+    public var body: some View {
+        SkyCurve(start: start, end: end, control: control)
+            .stroke(Tokens.Colors.accent.opacity(Tokens.Opacity.beamHalo), style: StrokeStyle(lineWidth: Tokens.Stroke.beamHalo, lineCap: .round))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A linha de uma fonte quando a ligação dela está selecionada: o halo e o pontilhado na cor de
+/// destaque, por cima da linha parada do céu.
+public struct SelectedSourceLink: View {
+    private let link: SkyLink
+
+    public init(_ link: SkyLink) {
+        self.link = link
+    }
+
+    public var body: some View {
+        ZStack {
+            LinkHalo(start: link.start, end: link.end, control: link.control)
+            SkyCurve(start: link.start, end: link.end, control: link.control)
+                .stroke(Tokens.Colors.accent, style: StrokeStyle(lineWidth: Tokens.Stroke.beam, dash: Tokens.Stroke.sourceDash))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// O arraste de ligar: a linha tracejada do planeta de origem até o cursor (ou até o planeta que
+/// aceita a ligação, quando o cursor está nele).
+public struct LinkDragLine: View {
+    private let start: CGPoint
+    private let end: CGPoint
+    private let control: CGPoint
+
+    public init(start: CGPoint, end: CGPoint, control: CGPoint) {
+        self.start = start
+        self.end = end
+        self.control = control
+    }
+
+    public var body: some View {
+        SkyCurve(start: start, end: end, control: control)
+            .stroke(Tokens.Colors.accent, style: StrokeStyle(lineWidth: Tokens.Stroke.beam, lineCap: .round, dash: Tokens.Stroke.linkDragDash))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -154,6 +242,19 @@ struct OrbitSky_Previews: PreviewProvider {
         }
         .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
         .previewDisplayName("Céu com anéis e feixe")
+
+        ZStack {
+            OrbitSky(layout: layout, links: [
+                SkyLink(start: whatsapp, end: proxima, control: layout.control(from: whatsapp, to: proxima, bend: 0.12), kind: .source(.comunicacao)),
+            ])
+            SelectedSourceLink(SkyLink(start: whatsapp, end: proxima, control: layout.control(from: whatsapp, to: proxima, bend: 0.12), kind: .source(.comunicacao)))
+            Beam(start: proxima, end: kepler, control: layout.control(from: proxima, to: kepler, bend: 0.3), isSelected: true)
+            LinkDragLine(start: kepler, end: CGPoint(x: 700, y: 640), control: layout.control(from: kepler, to: CGPoint(x: 700, y: 640), bend: 0.3))
+            ZStack { Corona(); LumeStar() }.position(layout.center)
+        }
+        .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
+        .environment(\.orbitaMotionDisabled, true)
+        .previewDisplayName("Ligações selecionadas e arraste de ligar")
     }
 }
 #endif

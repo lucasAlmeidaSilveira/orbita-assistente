@@ -121,7 +121,7 @@ struct PlanMetricRulesTests {
         #expect(whatsapp.condition == nil)
     }
 
-    @Test("Etapa 10: o lançamento liga cada fonte do agente novo pela regra do Fluxo: o Claude Code com 90%, o WhatsApp sem condição, uma vez cada")
+    @Test("Etapa 10: o lançamento liga cada fonte do agente novo pela regra de ligar: o Claude Code com 90%, o WhatsApp sem condição, uma vez cada")
     func sourceTrajectoriesOnLaunch() throws {
         let farol = Fixtures.manifest(
             id: "farol", planet: "Farol", trigger: .event(.metric),

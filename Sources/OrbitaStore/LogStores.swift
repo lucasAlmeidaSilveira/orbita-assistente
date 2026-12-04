@@ -289,7 +289,7 @@ public struct DecisionStore: Sendable {
     }
 }
 
-// MARK: Atividade do dia no Fluxo
+// MARK: Atividade do dia nas ligações
 
 extension DecisionStore {
     /// Decisões do agente, desde `start`, cuja entrada veio do emissor com um destes tipos: é o que

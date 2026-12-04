@@ -128,87 +128,26 @@ struct OrbitNavigationTests {
     }
 }
 
-@Suite("Teclado no grafo · Fluxo")
-struct FlowNavigationTests {
-    /// Comunicação: Proxima, Hypatia e Draugr empilhados na primeira coluna. Projetos: Kepler na
-    /// segunda coluna e Galileo na terceira. Máquina: Vega na primeira coluna, embaixo.
-    private let layout = FlowGraphLayout(.init(agents: agents, trajectories: [
-        Trajectory(from: .source(.whatsapp), to: id("proxima"), carries: [.message]),
-        Trajectory(from: .agent(id("proxima")), to: id("kepler"), carries: [.task]),
-        Trajectory(from: .agent(id("kepler")), to: id("galileo"), carries: [.task]),
-        Trajectory(from: .source(.whatsapp), to: id("hypatia"), carries: [.message]),
-        Trajectory(from: .source(.whatsapp), to: id("draugr"), carries: [.message]),
-    ]))
+@Suite("Arraste de ligar · planeta sob o cursor")
+struct PlanetHitTests {
+    private let positions = OrbitLayout(size: OrbitLayout.designSize).positions(for: agents)
 
-    private func go(_ from: String?, _ direction: GraphDirection) -> String? {
-        layout.neighbor(of: from.map(id), toward: direction)?.rawValue
+    @Test("Perto do centro de um planeta, é ele; longe de todos, nenhum")
+    func nearestWithinReach() throws {
+        let kepler = try #require(positions[id("kepler")])
+        #expect(OrbitLayout.planet(at: kepler, in: positions) == id("kepler"))
+        #expect(OrbitLayout.planet(at: CGPoint(x: kepler.x + 20, y: kepler.y - 18), in: positions) == id("kepler"))
+        #expect(OrbitLayout.planet(at: CGPoint(x: kepler.x + Tokens.Size.linkDropReach + 1, y: kepler.y), in: positions) == nil)
+        #expect(OrbitLayout.planet(at: .zero, in: positions) == nil)
+        #expect(OrbitLayout.planet(at: kepler, in: [:]) == nil)
     }
 
-    @Test("Os cartões saem de cima para baixo e da esquerda para a direita; fonte e saída não são cartão")
-    func cardsInReadingOrder() {
-        #expect(layout.cards.map(\.id.rawValue) == ["proxima", "hypatia", "draugr", "kepler", "galileo", "vega"])
-    }
-
-    @Test("Sem seleção, qualquer seta escolhe o primeiro cartão", arguments: GraphDirection.allCases)
-    func firstCard(direction: GraphDirection) {
-        #expect(go(nil, direction) == "proxima")
-        #expect(go("sumiu", direction) == "proxima")
-        #expect(FlowGraphLayout(.init(agents: [], trajectories: [])).neighbor(of: nil, toward: direction) == nil)
-    }
-
-    @Test("↑ ↓ andam na coluna antes de trocar de coluna")
-    func alongTheColumn() {
-        #expect(go("proxima", .down) == "hypatia")
-        #expect(go("hypatia", .down) == "draugr")
-        #expect(go("draugr", .down) == "vega")
-        #expect(go("vega", .up) == "draugr")
-        #expect(go("draugr", .up) == "hypatia")
-        #expect(go("hypatia", .up) == "proxima")
-    }
-
-    @Test("← → levam ao cartão mais perto naquele sentido")
-    func acrossColumns() {
-        #expect(go("proxima", .right) == "kepler")
-        #expect(go("draugr", .right) == "kepler")
-        #expect(go("vega", .right) == "kepler")
-        #expect(go("kepler", .right) == "galileo")
-        #expect(go("galileo", .left) == "kepler")
-        #expect(go("kepler", .left) == "draugr")
-        #expect(go("kepler", .up) == "draugr")
-        #expect(go("kepler", .down) == "vega")
-    }
-
-    @Test("Sem cartão naquele sentido, a seleção fica onde está")
-    func staysAtTheEdge() {
-        #expect(go("proxima", .up) == "proxima")
-        #expect(go("proxima", .left) == "proxima")
-        #expect(go("galileo", .right) == "galileo")
-        #expect(go("vega", .down) == "vega")
-        // Kepler e Galileo estão na mesma linha: um não fica "acima" do outro.
-        #expect(go("galileo", .up) != "kepler")
-    }
-
-    @Test("De qualquer cartão se chega a todos os outros só com as setas")
-    func everyCardIsReachable() {
-        for card in layout.cards {
-            let found = reachable(from: card.id) { layout.neighbor(of: $0, toward: $1) }
-            #expect(found == Set(agents.map(\.id)))
-        }
-    }
-
-    @Test("Cartão mudado de lugar: a seta segue a posição nova")
-    func followsPinnedPosition() {
-        // O Vega arrastado para a direita do Galileo.
-        let moved = FlowGraphLayout(.init(agents: agents, trajectories: [], pinned: [id("vega"): CGPoint(x: 980, y: 362)]))
-        let galileo = moved.cards.first { $0.id == id("galileo") }
-        let vega = moved.cards.first { $0.id == id("vega") }
-        if let galileo, let vega, vega.frame.minX > galileo.frame.maxX, abs(vega.frame.midY - galileo.frame.midY) < 1 {
-            #expect(moved.neighbor(of: id("galileo"), toward: .right) == id("vega"))
-            #expect(moved.neighbor(of: id("vega"), toward: .left) == id("galileo"))
-        }
-        for card in moved.cards {
-            let found = reachable(from: card.id) { moved.neighbor(of: $0, toward: $1) }
-            #expect(found.count == moved.cards.count)
-        }
+    @Test("Entre dois planetas ao alcance, fica o mais perto")
+    func closestWins() {
+        let close: [AgentID: CGPoint] = [id("a"): CGPoint(x: 100, y: 100), id("b"): CGPoint(x: 130, y: 100)]
+        #expect(OrbitLayout.planet(at: CGPoint(x: 112, y: 100), in: close) == id("a"))
+        #expect(OrbitLayout.planet(at: CGPoint(x: 118, y: 100), in: close) == id("b"))
+        // Empate: a ordem do id decide, e a resposta não muda de uma chamada para outra.
+        #expect(OrbitLayout.planet(at: CGPoint(x: 115, y: 100), in: close) == id("a"))
     }
 }

@@ -93,7 +93,7 @@ private func batched(_ seconds: Int = 900) -> Trajectory {
     Trajectory(from: .source(.whatsapp), to: draugr.id, carries: [.message], delivery: .batched(everySeconds: seconds))
 }
 
-@Suite("Fluxo no runtime: condição, entrega agrupada e atividade do dia")
+@Suite("Ligações no runtime: condição, entrega agrupada e atividade do dia")
 struct FlowRuntimeTests {
     // MARK: Condição
 

@@ -8,7 +8,8 @@ import OrbitaDesign
 /// dele fica no alto (ou, depois de "Agora não", numa linha no fim).
 struct SourcesScreen: View {
     let model: SourcesModel
-    var onOpenFlow: () -> Void = {}
+    /// Abre o Sistema, onde as ligações da fonte Claude Code aparecem e mudam.
+    var onOpenSystem: () -> Void = {}
     var onOpenConnection: (AgentID) -> Void = { _ in }
     @State private var confirmsRetire = false
     private static let end = "fim"
@@ -48,7 +49,7 @@ struct SourcesScreen: View {
                             disconnect: { Task { await model.disconnect() } },
                             refresh: { Task { await model.refreshNow() } },
                             preferences: { preferences in Task { await model.setPreferences(preferences) } },
-                            openFlow: onOpenFlow
+                            openSystem: onOpenSystem
                         )
                     )
                     .disabled(model.system.connection != .connected)

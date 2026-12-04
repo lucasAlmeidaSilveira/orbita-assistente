@@ -7,7 +7,8 @@ import OrbitaDesign
 struct OrbitaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model: SystemModel
-    @State private var flow: FlowModel
+    /// As ligações entre planetas no Sistema: arrastar, o inspetor da trajetória e o "Ligar" do ⌘K.
+    @State private var links: TrajectoryModel
     @State private var providers: ProvidersModel
     @State private var menuBar: MenuBarModel
     /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
@@ -21,6 +22,8 @@ struct OrbitaApp: App {
     private let hotKey: GlobalHotKey
     /// As notificações. `nil` sem pacote `.app` e na demonstração.
     private let notifier: Notifier?
+    /// Onde o app guarda as preferências da janela; a demonstração usa um domínio só dela.
+    private let defaults: UserDefaults
 
     init() {
         FontRegistry.registerBundledFonts()
@@ -33,14 +36,13 @@ struct OrbitaApp: App {
         let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
         let repair = isDemo ? nil : repairRegistration
         let system = SystemModel(client: client, registerHelper: register, repairHelper: repair)
-        system.mode = options.mode
         _model = State(initialValue: system)
         let plan = PlanUsageModel(system: system)
         plan.start()
         _plan = State(initialValue: plan)
-        // A demonstração não mexe nas posições que você arrumou no Fluxo de verdade.
-        let flow = FlowModel(system: system, plan: plan, defaults: isDemo ? Self.demoDefaults() : .standard)
-        _flow = State(initialValue: flow)
+        let links = TrajectoryModel(system: system, plan: plan)
+        _links = State(initialValue: links)
+        defaults = isDemo ? Self.demoDefaults() : .standard
         _providers = State(initialValue: ProvidersModel(client: client))
         // A demonstração não mexe nos itens de início do Mac.
         let menuBar = MenuBarModel(system: system, plan: plan, loginItem: isDemo ? .inMemory() : .system())
@@ -59,7 +61,7 @@ struct OrbitaApp: App {
             }
         }
 
-        let panel = CommandPanelController(model: CommandPaletteModel(system: system, flow: flow) { AppRouter.shared.open($0) })
+        let panel = CommandPanelController(model: CommandPaletteModel(system: system, links: links) { AppRouter.shared.open($0) })
         commandPanel = panel
         let hotKey = GlobalHotKey { panel.toggle() }
         self.hotKey = hotKey
@@ -91,12 +93,12 @@ struct OrbitaApp: App {
     var body: some Scene {
         Window(AppRouter.windowTitle, id: AppRouter.windowID) {
             AppShell(
-                model: model, flow: flow, providers: providers, plan: plan, router: router,
+                model: model, links: links, providers: providers, plan: plan, router: router, defaults: defaults,
                 legacy: legacy, loginItem: menuBar.loginItem, route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette,
                 showsLume: options.showsLume
             )
             .environment(\.orbitaMotionDisabled, options.still)
-            .task { await SnapshotRunner.run(options, model: model, flow: flow, router: router, commandPanel: commandPanel) }
+            .task { await SnapshotRunner.run(options, model: model, links: links, router: router, commandPanel: commandPanel) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
@@ -140,7 +142,7 @@ private struct MenuBarContent: View {
 }
 
 extension OrbitaApp {
-    /// Posições do Fluxo só desta sessão de demonstração.
+    /// Preferências só desta sessão de demonstração (as sugestões dispensadas no editor do planeta).
     private static func demoDefaults() -> UserDefaults {
         let name = "orbita-assistente.demo"
         let defaults = UserDefaults(suiteName: name) ?? .standard

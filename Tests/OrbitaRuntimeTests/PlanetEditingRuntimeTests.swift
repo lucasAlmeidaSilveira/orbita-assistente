@@ -127,7 +127,7 @@ struct PlanetEditingRuntimeTests {
         }
         #expect(try #require(seen).trajectories == after)
 
-        // A saída volta, mas a ligação não volta sozinha: ligar é no Fluxo.
+        // A saída volta, mas a ligação não volta sozinha: ligar é no Sistema ou no ⌘K.
         changed.outputs = [.task]
         changed.permissions = [.readMessages, .createTasks]
         #expect(isOK(await harness.service.handle(.upsertManifest(changed))))

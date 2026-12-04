@@ -1,7 +1,8 @@
 import Foundation
 import OrbitaCore
 
-// Textos do modo Fluxo (fase 5, decisões 4, 5, 8, 9 e 15). Puros, para teste.
+// Textos das ligações entre planetas no Sistema: o arraste de ligar e o inspetor da trajetória
+// (fase 5, decisões 5, 8, 9 e 15). Puros, para teste.
 
 extension PayloadKind {
     /// "CARGA · O QUE VIAJA": os campos que um evento deste tipo leva.
@@ -29,23 +30,7 @@ extension PayloadKind {
     }
 }
 
-extension ModelRef {
-    /// Modelo em caixa alta para o cartão do Fluxo: "HAIKU", "SONNET".
-    public var shortTag: String {
-        guard provider == .anthropic else { return familyTag }
-        return model.split(separator: "-").dropFirst().first.map { $0.uppercased() } ?? familyTag
-    }
-}
-
-public enum FlowText {
-    /// Linha de estado do cartão: "● EM ÓRBITA · HAIKU", "○ ECLIPSE · HAIKU", "◐ PEDE VOCÊ".
-    public static func cardState(_ manifest: AgentManifest, status: AgentStatus) -> String {
-        switch status {
-        case .orbiting, .eclipse: "\(status.symbol) \(status.label) · \(manifest.model.shortTag)"
-        case .waitingForYou, .failing, .budgetExceeded: "\(status.symbol) \(status.label)"
-        }
-    }
-
+public enum TrajectoryText {
     /// Frase do cabeçalho do inspetor: "Cada tarefa de Draugr chega a Kepler." Sem artigo, porque o
     /// nome do planeta não diz o gênero. Linha que só leva dado diz quando ele é lido.
     public static func sentence(from origin: String, to destination: AgentManifest?, destinationName: String, kinds: Set<PayloadKind>) -> String {
@@ -56,18 +41,10 @@ public enum FlowText {
         return "Cada \(list) de \(origin) chega a \(destinationName)."
     }
 
-    /// Rótulo do VoiceOver: "Trajetória de Draugr para Kepler, tarefa, 2 hoje, pausada".
-    public static func spokenEdge(from origin: String, to destination: String, kinds: Set<PayloadKind>, count: Int?, isPaused: Bool) -> String {
+    /// Rótulo do VoiceOver de uma ligação no céu: "Trajetória de Draugr para Kepler, tarefa, pausada".
+    public static func spokenEdge(from origin: String, to destination: String, kinds: Set<PayloadKind>, isPaused: Bool) -> String {
         var parts = ["Trajetória de \(origin) para \(destination)", TrajectoryRules.list(kinds)]
-        if let count { parts.append("\(count) hoje") }
         if isPaused { parts.append("pausada") }
-        return parts.joined(separator: ", ")
-    }
-
-    /// Ligação fixa a uma saída: "Saída de Galileo para Tarefas, prompt, 3 hoje".
-    public static func spokenOutput(from origin: String, to output: FlowOutput, kinds: Set<PayloadKind>, count: Int?) -> String {
-        var parts = ["Saída de \(origin) para \(output.title)", TrajectoryRules.list(kinds)]
-        if let count { parts.append("\(count) hoje") }
         return parts.joined(separator: ", ")
     }
 
@@ -78,13 +55,14 @@ public enum FlowText {
         return "\(pending.count) esperando a entrega das \(time)"
     }
 
-    /// Balão do arraste: "Solte numa entrada para conectar" e o que o destino em foco aceita.
+    /// Balão do arraste: "Solte num planeta para ligar" e o que o planeta sob o cursor aceita.
     public static func dropHint(destination: String?, accepts: Set<PayloadKind>) -> (title: String, detail: String?) {
-        guard let destination else { return ("Solte numa entrada para conectar", nil) }
+        let title = "Solte num planeta para ligar"
+        guard let destination else { return (title, nil) }
         let detail = accepts.isEmpty
             ? "\(destination) não recebe eventos por trajetória"
             : "\(destination) aceita: \(PayloadKind.allCases.filter(accepts.contains).map(\.singularName).joined(separator: ", "))"
-        return ("Solte numa entrada para conectar", detail)
+        return (title, detail)
     }
 }
 

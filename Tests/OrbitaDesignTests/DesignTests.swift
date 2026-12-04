@@ -398,13 +398,8 @@ struct FontRegistryTests {
 private let allSkyAnimations: [SkyAnimation] = [
     .reticle, .corona, .flare(scale: 1),
     .beam(start: CGPoint(x: 10, y: 10), end: CGPoint(x: 180, y: 90), control: CGPoint(x: 60, y: 140)),
+    .beam(start: CGPoint(x: 10, y: 10), end: CGPoint(x: 180, y: 90), control: CGPoint(x: 60, y: 140), isSelected: true),
     .disk,
-    .flowBeam(
-        FlowGraphLayout.Curve(
-            start: CGPoint(x: 10, y: 10), control1: CGPoint(x: 80, y: 10), control2: CGPoint(x: 110, y: 90), end: CGPoint(x: 180, y: 90)
-        ),
-        color: Tokens.Colors.accent, isSelected: false
-    ),
 ]
 
 @MainActor

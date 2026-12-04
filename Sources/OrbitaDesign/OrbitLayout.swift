@@ -304,6 +304,18 @@ public struct OrbitLayout: Sendable, Equatable {
         return result
     }
 
+    /// O planeta sob o ponto: o de centro mais perto, até `reach` de distância. É onde cai o
+    /// arraste de ligar (`OrbitsView`); fora do alcance de todos, nenhum.
+    public static func planet(
+        at point: CGPoint, in positions: [AgentID: CGPoint], reach: CGFloat = Tokens.Size.linkDropReach
+    ) -> AgentID? {
+        let distance = { (center: CGPoint) in hypot(center.x - point.x, center.y - point.y) }
+        return positions
+            .filter { distance($0.value) <= reach }
+            .min { (distance($0.value), $0.key.rawValue) < (distance($1.value), $1.key.rawValue) }?
+            .key
+    }
+
     /// Estrela fixa de cada fonte: WhatsApp no alto à esquerda; Claude Code (fase 7) embaixo, no
     /// canto que era do Sistema (`Orbital.dc.html`), livre desde que essa fonte saiu na fase 5.
     public func sourceAnchor(_ source: SourceID) -> CGPoint {

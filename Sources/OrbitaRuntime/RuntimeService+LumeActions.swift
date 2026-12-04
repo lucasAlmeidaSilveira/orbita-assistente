@@ -319,7 +319,6 @@ extension RuntimeService {
         }
         switch action.target {
         case "sistema": return .valid(title: "Abrir o Sistema", detail: "", destination: .sistema)
-        case "fluxo": return .valid(title: "Abrir o Fluxo", detail: "", destination: .fluxo)
         case "aguardando": return .valid(title: "Abrir Aguardando você", detail: "", destination: .aguardando)
         case "fontes": return .valid(title: "Abrir Fontes", detail: "", destination: .fontes)
         case "modelos": return .valid(title: "Abrir Modelos", detail: "", destination: .modelos)

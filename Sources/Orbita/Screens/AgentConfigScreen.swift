@@ -355,7 +355,7 @@ private struct PlanetSection: View {
             ForEach(Array(model.currentLinks.enumerated()), id: \.offset) { _, line in
                 Text(line).font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textSecondary)
             }
-            Text("As ligações mudam no Fluxo. Ao salvar, a que não valer mais com o manifesto novo sai, e o aviso vem antes, junto do Salvar.")
+            Text("As ligações mudam no Sistema: arraste um planeta até outro para ligar, ou clique numa ligação para mudar ou remover. Ao salvar, a que não valer mais com o manifesto novo sai, e o aviso vem antes, junto do Salvar.")
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

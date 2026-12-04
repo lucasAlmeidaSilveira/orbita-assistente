@@ -16,7 +16,8 @@ public enum RuntimeRequest: Codable, Sendable {
     /// nome dele ou o genérico (fase 9). Responde `.instructions`. Só lê: não chama o modelo.
     case originalInstructions(AgentManifest)
     case setTrajectories([Trajectory])
-    /// Contagem do dia por trajetória e por agente e tipo, e o que espera entrega agrupada (Fluxo).
+    /// Contagem do dia por trajetória e por agente e tipo, e o que espera entrega agrupada (a fila
+    /// aparece no inspetor da trajetória).
     case flowActivity
     /// O que passou hoje por uma trajetória, da mais recente para a mais antiga (até 20).
     case trajectoryActivity(Trajectory.ID)
@@ -284,7 +285,7 @@ extension AgentStatus: Codable {
     }
 }
 
-/// Atividade do dia no Fluxo (fase 5, decisões 4 e 5). "Hoje" começa à meia-noite do fuso do Mac.
+/// Atividade do dia nas ligações (fase 5, decisões 4 e 5). "Hoje" começa à meia-noite do fuso do Mac.
 public struct FlowActivity: Codable, Sendable, Hashable {
     /// Decisões do destino que entraram por cada trajetória.
     public var trajectories: [Trajectory.ID: Int]

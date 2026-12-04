@@ -289,7 +289,7 @@ Todos os campos vêm sempre. `idea` é o texto da ferramenta: a ideia de `search
 
 `testOnHistory` roda o rascunho como a prévia ao vivo, mas sobre os últimos dias (1 a 7): as mensagens das conversas que ele escuta, do banco e do bridge, até as 20 mais recentes, 4 chamadas por vez, com o mesmo cache. Gatilho `event(task)` reproduz os eventos `task` que agentes publicaram no período (saída que ficou num pedido ou com o agente em Observar não foi publicada) (até os 20 mais recentes; quem tem saída `codePrompt` só os com `needsCode`), com o mesmo contexto do runtime: a mensagem de origem só entra para quem tem `readMessages` e se o contato não está em "Nunca ler". Os outros gatilhos devolvem a lista vazia e contam como testados. O Helper guarda o comportamento testado (o rascunho no formato `AgentManifestDraft`, sem datas, versão nem `isEnabled`), a não ser que todos os itens tenham falhado.
 
-`launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória por fonte, pela mesma regra do Fluxo e do ⌘K (`TrajectoryRules.newTrajectory`): `source:whatsapp → agente` (`message`) para a fonte WhatsApp e `source:claude-code → agente` (`metric`, com "Só quando passar de 90%") para a fonte Claude Code (fase 7). E as conexões aceitas. "Desfazer" é `deleteAgent`.
+`launch` refaz a conversão do rascunho (id pelo nome, sem `isNative`), recusa provedor sem adaptador, valida em modo `create` (responde `.invalid`) e recusa com "Teste no histórico antes de lançar." o comportamento que não foi testado. Cada trajetória proposta precisa ligar o agente novo a um que existe, com um tipo só, que a origem produz e o destino recebe; junto com as que já existem, ela segue as regras de ligação da seção 3 (sem repetir nem fechar ciclo). O agente é gravado ativo, com uma trajetória por fonte, pela mesma regra do arraste de ligar e do ⌘K (`TrajectoryRules.newTrajectory`): `source:whatsapp → agente` (`message`) para a fonte WhatsApp e `source:claude-code → agente` (`metric`, com "Só quando passar de 90%") para a fonte Claude Code (fase 7). E as conexões aceitas. "Desfazer" é `deleteAgent`.
 
 O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; `searchChats` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
 
@@ -327,7 +327,7 @@ No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeA
 | `setLumeModel` | `text` (id de modelo do `ModelCatalog`) | `setLumeModel` |
 | `setRetention`, `setTranscription` | `number` (1, 3, 7, 14 ou 30), `flag` | `setPrivacy` |
 | `disconnectWhatsApp` | nada | `whatsappDisconnect` |
-| `open` | `target` (`sistema`, `fluxo`, `tarefas`, `aguardando`, `fontes`, `modelos`, `log`, `config`), `agent`, `text` (id da tarefa) | nenhum: o app abre a tela |
+| `open` | `target` (`sistema`, `tarefas`, `aguardando`, `fontes`, `modelos`, `log`, `config`), `agent`, `text` (id da tarefa) | nenhum: o app abre a tela |
 
 Fora das ações, de propósito: chave de API, acesso pelo Claude Code, leitura dos limites do plano, conectar o WhatsApp pelo QR, corrigir decisão, entrega e condição de ligação, lacuna e prompt de tarefa. Para esses o Lume propõe `open` da tela.
 
@@ -432,14 +432,14 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 
 - A fonte tirada leva a ligação que sai dela para o agente.
 - A ligação que entra no agente ou sai dele fica só com os tipos que a origem produz e o destino recebem agora; sem tipo, sai.
-- A fonte nova ganha a ligação do lançamento (`newTrajectory`; a do Claude Code com "Só quando passar de 90%"), se ainda não houver uma dela para o agente. Uma saída que volta não religa nada: ligar é no Fluxo.
+- A fonte nova ganha a ligação do lançamento (`newTrajectory`; a do Claude Code com "Só quando passar de 90%"), se ainda não houver uma dela para o agente. Uma saída que volta não religa nada: ligar é no Sistema (arrastando um planeta até outro) ou no ⌘K.
 - A lista que resulta passa pela conferência acima antes de gravar. Recusada, o Helper responde `.failure` com o motivo e não grava nem o manifesto.
 - O editor calcula o mesmo, com o mesmo código, e avisa antes de salvar (`TrajectoryRules.changes` e `text(for:)`): "Entra a ligação WhatsApp → Kepler · mensagem", "Sai a ligação Kepler → Galileo · tarefa", "A ligação Kepler → Galileo deixa de levar alerta".
 
 ### Condição e entrega
 
 - **Condição**: o runtime acha a trajetória pelo emissor do evento (uma origem por destino) e passa a condição ao prompt do destino. O id dela vale em `rulesApplied` só para o evento que chegou por essa trajetória; citado em outro, é saída inválida (`failed`).
-- **Condição pronta** (`ConditionPreset`): as frases do menu do Fluxo são conferidas em código, pelo texto (sem contar maiúsculas, acentos e espaços nas pontas), e não vão ao modelo:
+- **Condição pronta** (`ConditionPreset`): as frases do menu Condição do inspetor da trajetória são conferidas em código, pelo texto (sem contar maiúsculas, acentos e espaços nas pontas), e não vão ao modelo:
 
   | Frase | Tipo | Vale quando |
   | --- | --- | --- |
@@ -811,6 +811,8 @@ struct PreviewResult: Codable, Sendable, Hashable {
 
 /// "Hoje" começa à meia-noite do fuso do Mac. Uma decisão do destino conta para a trajetória
 /// quando a entrada dela veio do emissor da trajetória com um dos tipos que ela leva.
+/// O app lê a fila agrupada (`pending`) no inspetor da trajetória; as contagens eram da tela
+/// Fluxo, que saiu, e continuam no contrato sem tela que as mostre.
 struct FlowActivity: Codable, Sendable, Hashable {
     var trajectories: [Trajectory.ID: Int]          // decisões que entraram por cada trajetória
     var outputs: [AgentID: [PayloadKind: Int]]      // eventos que cada agente publicou (as saídas fixas); o que ficou num pedido ou em Observar não conta
@@ -896,7 +898,7 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
 struct LumeActionCard: Codable, Sendable, Hashable { let id: UUID; let kind: LumeAction.Kind
     let title: String; let detail: String     // escritos em código
     let isDestructive: Bool                   // excluir, desconectar, passar para Agir
-    let destination: LumeDestination?         // só em open: sistema | fluxo | aguardando | fontes | modelos | tarefas(UUID?) | log(AgentID?) | config(AgentID)
+    let destination: LumeDestination?         // só em open: sistema | aguardando | fontes | modelos | tarefas(UUID?) | log(AgentID?) | config(AgentID)
     var state: State; var error: String?      // pending | done | declined | failed (error diz o motivo)
 }
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }

@@ -11,7 +11,7 @@ Três formatos de cada tela, todos com o mesmo conteúdo:
 | Tela | Imagem | Standalone | Fonte |
 | --- | --- | --- | --- |
 | Sistema · Órbitas | `orbital.png` | `standalone/orbital.html` | `source/Orbital.dc.html` |
-| Sistema · Fluxo | `fluxo.png` | `standalone/fluxo.html` | `source/Fluxo.dc.html` |
+| Sistema · Fluxo (a tela saiu; o inspetor da trajetória e o arraste de ligar foram para o Órbitas) | `fluxo.png` | `standalone/fluxo.html` | `source/Fluxo.dc.html` |
 | Lançar · 1 Descrever | `lancar-1.png` | `standalone/lancar-1.html` | `source/Lancar1.dc.html` |
 | Lançar · 2 Ajustar | `lancar-2.png` | `standalone/lancar-2.html` | `source/Lancar2.dc.html` |
 | Lançar · 3 Em órbita | `lancar-3.png` | `standalone/lancar-3.html` | `source/Lancar3.dc.html` |

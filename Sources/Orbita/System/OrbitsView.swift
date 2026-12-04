@@ -2,24 +2,45 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Sistema · Órbitas: o Lume no centro, os anéis e um planeta por agente.
-/// O céu é um `Canvas` parado; planetas e controles são Views de verdade por cima.
+/// Sistema · Órbitas: o Lume no centro, os anéis, um planeta por agente e as ligações entre eles.
+/// O céu é um `Canvas` parado; planetas, ligações e controles são Views de verdade por cima.
+/// Arrastar um planeta até outro liga os dois; clicar numa ligação a seleciona, e o inspetor da
+/// direita passa a ser o dela.
 struct OrbitsView: View {
     let model: SystemModel
+    /// As ligações: o arraste, a selecionada e o Desfazer da removida.
+    let links: TrajectoryModel
     /// O foco do teclado no Sistema: o céu é a parada do grafo.
     let focus: FocusState<SystemFocus?>.Binding
     /// Abre a conversa com o Lume com esta mensagem; vazia (o clique na estrela), só abre.
     var onLume: (String) -> Void = { _ in }
 
+    /// As ações "Ligar a…" de cada planeta só são montadas com o VoiceOver ligado.
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    private static let space = "céu"
+
     /// Setas mudam a seleção, Enter leva ao inspetor, Espaço pausa ou retoma (fase 6, decisão 6).
+    /// T passa pelas ligações do planeta selecionado, ⌫ remove a selecionada e Esc volta ao planeta.
     private var keys: GraphKeyActions {
         GraphKeyActions(
-            move: { model.move(toward: $0) },
+            move: { links.move(toward: $0) },
             open: {
-                // Sem planeta selecionado não há inspetor: o primeiro Enter escolhe um.
-                if model.selectedAgent == nil { model.move(toward: .right) } else { focus.wrappedValue = .inspector }
+                // Sem nada selecionado não há inspetor: o primeiro Enter escolhe um planeta.
+                if links.selected == nil, model.selectedAgent == nil { links.move(toward: .right) } else { focus.wrappedValue = .inspector }
             },
-            toggle: { Task { await model.toggleSelected() } }
+            toggle: { Task { await links.toggleSelected() } },
+            letter: { letter in
+                guard letter == "t" else { return false }
+                links.cycleTrajectory()
+                return true
+            },
+            delete: {
+                guard links.selected != nil else { return false }
+                Task { await links.removeSelected() }
+                return true
+            },
+            escape: { links.cancelKeyboard() }
         )
     }
 
@@ -27,25 +48,40 @@ struct OrbitsView: View {
         GeometryReader { proxy in
             let layout = OrbitLayout(size: proxy.size)
             let positions = layout.positions(for: model.agents)
+            // Com uma ligação selecionada, nenhum planeta fica com a mira: o destaque é dela.
+            let selectedPlanet = links.selected == nil ? model.selection : nil
+            let paths = trajectoryPaths(layout, positions)
             let labelSides = layout.labelSides(
                 for: positions,
                 sizes: Dictionary(uniqueKeysWithValues: model.agents.map { agent in
                     (agent.id, PlanetLabelMetrics.size(
-                        of: agent, status: model.status(of: agent.id), isSelected: model.selection == agent.id
+                        of: agent, status: model.status(of: agent.id), isSelected: selectedPlanet == agent.id
                     ))
                 }),
-                selected: model.selection,
+                selected: selectedPlanet,
                 waiting: Set(model.agents.map(\.id).filter { model.status(of: $0) == .waitingForYou })
             )
+            let canLink = model.connection == .connected
 
             ZStack(alignment: .topLeading) {
                 // As teclas ficam nesta camada, e não na tela inteira: assim o que se digita na
                 // barra do Lume não vira comando do grafo.
-                OrbitSky(layout: layout, links: sourceLinks(layout, positions))
+                OrbitSky(layout: layout, links: paths.compactMap(\.skyLink))
                     .graphKeyboard(focus, keys)
+                    // O clique no céu vazio solta a ligação selecionada e volta ao planeta.
+                    .simultaneousGesture(TapGesture().onEnded {
+                        if links.selectedTrajectory != nil { links.selectedTrajectory = nil }
+                    })
 
-                ForEach(beams(layout, positions)) { beam in
-                    Beam(start: beam.start, end: beam.end, control: beam.control, isFlowing: beam.isFlowing, isNew: beam.isNew)
+                ForEach(paths) { path in
+                    if path.isSelected, let link = path.skyLink { SelectedSourceLink(link) }
+                    if path.skyLink == nil {
+                        Beam(
+                            start: path.start, end: path.end, control: path.control,
+                            isFlowing: path.isFlowing, isNew: path.isNew, isSelected: path.isSelected
+                        )
+                    }
+                    hitArea(path)
                 }
 
                 Corona().position(layout.center)
@@ -58,11 +94,13 @@ struct OrbitsView: View {
                 ForEach(model.agents) { agent in
                     if let point = positions[agent.id] {
                         let status = model.status(of: agent.id)
-                        let isSelected = model.selection == agent.id
+                        let isSelected = selectedPlanet == agent.id
                         let isNew = model.isNew(agent.id)
                         PlanetNode(manifest: agent, status: status, isSelected: isSelected, isNew: isNew) {
-                            model.selection = agent.id
+                            links.select(agent: agent.id)
                         }
+                        .simultaneousGesture(linkGesture(agent.id, positions), including: canLink ? .all : .subviews)
+                        .accessibilityActions { linkActions(agent.id, at: point, isOffered: canLink) }
                         .arrival(isNew)
                         .position(point)
                         PlanetLabel(manifest: agent, status: status, isSelected: isSelected)
@@ -70,10 +108,69 @@ struct OrbitsView: View {
                     }
                 }
 
+                LinkLayer(links: links, layout: layout, positions: positions)
+
                 chrome(layout)
             }
+            .coordinateSpace(name: Self.space)
         }
         .clipped()
+        // Fora do Sistema, nenhuma ligação fica selecionada e o arraste termina sem ligar.
+        .onDisappear { links.leave() }
+    }
+
+    // MARK: Ligar
+
+    /// Arrastar um planeta até outro liga os dois; solto fora de um planeta (ou nele mesmo), nada
+    /// muda. A ligação nova fica selecionada, com o foco no grafo: ⌫ a desfaz na hora.
+    private func linkGesture(_ id: AgentID, _ positions: [AgentID: CGPoint]) -> some Gesture {
+        DragGesture(minimumDistance: Tokens.Space.s6, coordinateSpace: .named(Self.space))
+            .onChanged { value in
+                links.drag(from: id, to: value.location, over: OrbitLayout.planet(at: value.location, in: positions))
+            }
+            .onEnded { value in
+                let target = OrbitLayout.planet(at: value.location, in: positions)
+                Task {
+                    await links.drop(at: value.location, on: target)
+                    if links.selected != nil { focus.wrappedValue = .graph }
+                }
+            }
+    }
+
+    /// Uma ação por planeta que aceita a ligação ("Ligar a Kepler"): o caminho do VoiceOver para
+    /// ligar sem arrastar. A recusa do Helper aparece no balão, ao lado do planeta.
+    @ViewBuilder
+    private func linkActions(_ id: AgentID, at point: CGPoint, isOffered: Bool) -> some View {
+        if voiceOver, isOffered {
+            ForEach(links.linkTargets(for: .agent(id))) { target in
+                Button("Ligar a \(target.planet)") {
+                    Task { await links.connect(.agent(id), to: target.id, at: point) }
+                }
+            }
+        }
+    }
+
+    private func select(_ id: Trajectory.ID) {
+        links.select(trajectory: id)
+        focus.wrappedValue = .graph
+    }
+
+    /// A faixa em volta da curva pega o clique; o VoiceOver acha a ligação no meio dela.
+    @ViewBuilder
+    private func hitArea(_ path: TrajectoryPath) -> some View {
+        Color.clear
+            .contentShape(CurveHit(start: path.start, end: path.end, control: path.control))
+            .onTapGesture { select(path.id) }
+            .accessibilityHidden(true)
+        Color.clear
+            .frame(width: Tokens.Size.linkHit * 2, height: Tokens.Size.linkHit * 2)
+            .position(path.middle)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel(path.spoken)
+            .accessibilityHint("Abre o inspetor da ligação")
+            .accessibilityAddTraits(path.isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { select(path.id) }
     }
 
     // MARK: Camadas fixas
@@ -83,28 +180,30 @@ struct OrbitsView: View {
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
             Legend()
             // Só com o foco no grafo: é o indicador de foco dele, em texto.
-            if focus.wrappedValue == .graph { KeyboardHint(keys: KeyboardHint.orbits) }
+            if focus.wrappedValue == .graph {
+                KeyboardHint(keys: links.selected == nil ? KeyboardHint.orbits : KeyboardHint.trajectory)
+            }
         }
         .padding(.leading, Tokens.Space.s24)
         .padding(.top, Tokens.Space.s18)
 
-        ModePicker(model: model)
-            .focused(focus, equals: .mode)
-        .padding(.trailing, Tokens.Space.s24)
-        .padding(.top, Tokens.Space.s12)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-
-        if let offer = model.undo {
-            UndoToast(name: offer.planet, detail: offer.detail) {
-                Task { await model.undoLaunch() }
+        Group {
+            if let offer = model.undo {
+                UndoToast(name: offer.planet, detail: offer.detail) {
+                    Task { await model.undoLaunch() }
+                }
+            } else if links.removal != nil {
+                UndoToast(name: "Ligação", detail: "removida") { Task { await links.undoRemoval() } }
+                    // ⌘Z desfaz enquanto o foco está no grafo; na barra do Lume, ⌘Z continua do texto.
+                    .background { if focus.wrappedValue == .graph { undoShortcut } }
+            } else if let banner = connectionBanner {
+                ConnectionBanner(title: banner.title, detail: banner.detail)
             }
-            .padding(.top, Tokens.Size.header + Tokens.Space.s8)
-            .frame(maxWidth: .infinity, alignment: .center)
-        } else if let banner = connectionBanner {
-            ConnectionBanner(title: banner.title, detail: banner.detail)
-                .padding(.top, Tokens.Size.header + Tokens.Space.s8)
-                .frame(maxWidth: .infinity, alignment: .center)
-        } else if model.agents.isEmpty {
+        }
+        .padding(.top, Tokens.Size.header + Tokens.Space.s8)
+        .frame(maxWidth: .infinity, alignment: .center)
+
+        if model.agents.isEmpty, connectionBanner == nil {
             Text("Nenhum agente em órbita ainda.")
                 .font(Tokens.Fonts.body)
                 .foregroundStyle(Tokens.Colors.textMuted)
@@ -127,6 +226,14 @@ struct OrbitsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
+    private var undoShortcut: some View {
+        Button("") { Task { await links.undoRemoval() } }
+            .keyboardShortcut("z", modifiers: .command)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var connectionBanner: (title: String, detail: String)? {
         switch model.connection {
         case .connected: nil
@@ -145,55 +252,124 @@ struct OrbitsView: View {
         return seen
     }
 
-    private func sourceLinks(_ layout: OrbitLayout, _ positions: [AgentID: CGPoint]) -> [SkyLink] {
-        model.snapshot.trajectories.compactMap { trajectory in
-            guard case .source(let source) = trajectory.from, let end = positions[trajectory.to],
-                  let agent = model.agents.first(where: { $0.id == trajectory.to })
-            else { return nil }
-            let anchor = layout.sourceAnchor(source)
-            let start = CGPoint(x: anchor.x + Tokens.Size.sourceStar + Tokens.Space.s3, y: anchor.y + Tokens.Space.s8 + 1)
-            let isPaused = trajectory.isPaused || !agent.isEnabled
-            return SkyLink(
-                start: start, end: end, control: layout.control(from: start, to: end, bend: OrbitLayout.sourceBend),
-                kind: isPaused ? .paused : .source(agent.orbit)
+    /// Uma ligação no céu: o feixe entre dois planetas ou a linha pontilhada de uma fonte.
+    private struct TrajectoryPath: Identifiable {
+        let id: Trajectory.ID
+        let start: CGPoint
+        let end: CGPoint
+        let control: CGPoint
+        /// De uma fonte: a linha parada do céu. Entre planetas, `nil`: o feixe.
+        let skyLink: SkyLink?
+        let isFlowing: Bool
+        let isNew: Bool
+        let isSelected: Bool
+        let spoken: String
+
+        /// O meio da curva (t = 0,5).
+        var middle: CGPoint {
+            CGPoint(
+                x: 0.25 * start.x + 0.5 * control.x + 0.25 * end.x,
+                y: 0.25 * start.y + 0.5 * control.y + 0.25 * end.y
             )
         }
     }
 
-    private struct BeamPath: Identifiable {
-        let id: UUID
-        let start: CGPoint
-        let end: CGPoint
-        let control: CGPoint
-        let isFlowing: Bool
-        let isNew: Bool
-    }
-
-    /// Trajetórias entre agentes viram feixes; correm só quando os dois lados estão em órbita.
-    private func beams(_ layout: OrbitLayout, _ positions: [AgentID: CGPoint]) -> [BeamPath] {
-        model.snapshot.trajectories.compactMap { trajectory in
-            guard case .agent(let origin) = trajectory.from, let start = positions[origin], let end = positions[trajectory.to]
-            else { return nil }
-            let enabled = Set(model.agents.filter(\.isEnabled).map(\.id))
-            return BeamPath(
-                id: trajectory.id, start: start, end: end, control: layout.control(from: start, to: end, bend: OrbitLayout.trajectoryBend),
-                isFlowing: !trajectory.isPaused && enabled.contains(origin) && enabled.contains(trajectory.to),
-                isNew: model.isNew(origin) || model.isNew(trajectory.to)
+    /// Trajetórias entre agentes viram feixes, que correm só quando os dois lados estão em órbita;
+    /// as de uma fonte, linhas pontilhadas desde a estrela dela.
+    private func trajectoryPaths(_ layout: OrbitLayout, _ positions: [AgentID: CGPoint]) -> [TrajectoryPath] {
+        let agents = Dictionary(uniqueKeysWithValues: model.agents.map { ($0.id, $0) })
+        let selected = links.selected?.id
+        return model.snapshot.trajectories.compactMap { trajectory in
+            guard let end = positions[trajectory.to], let destination = agents[trajectory.to] else { return nil }
+            let spoken = TrajectoryText.spokenEdge(
+                from: links.name(of: trajectory.from), to: destination.planet, kinds: trajectory.carries, isPaused: trajectory.isPaused
             )
+            switch trajectory.from {
+            case .source(let source):
+                let anchor = layout.sourceAnchor(source)
+                let start = CGPoint(x: anchor.x + Tokens.Size.sourceStar + Tokens.Space.s3, y: anchor.y + Tokens.Space.s8 + 1)
+                let control = layout.control(from: start, to: end, bend: OrbitLayout.sourceBend)
+                let isPaused = trajectory.isPaused || !destination.isEnabled
+                return TrajectoryPath(
+                    id: trajectory.id, start: start, end: end, control: control,
+                    skyLink: SkyLink(start: start, end: end, control: control, kind: isPaused ? .paused : .source(destination.orbit)),
+                    isFlowing: !isPaused, isNew: false, isSelected: trajectory.id == selected, spoken: spoken
+                )
+            case .agent(let origin):
+                guard let start = positions[origin] else { return nil }
+                return TrajectoryPath(
+                    id: trajectory.id, start: start, end: end,
+                    control: layout.control(from: start, to: end, bend: OrbitLayout.trajectoryBend), skyLink: nil,
+                    isFlowing: !trajectory.isPaused && agents[origin]?.isEnabled == true && destination.isEnabled,
+                    isNew: model.isNew(origin) || model.isNew(trajectory.to),
+                    isSelected: trajectory.id == selected, spoken: spoken
+                )
+            case .lume, .user:
+                return nil
+            }
         }
     }
 }
 
-/// Órbitas ou Fluxo. A seleção do agente vale nos dois.
-struct ModePicker: View {
-    let model: SystemModel
+/// A faixa em volta de uma ligação onde o clique a pega.
+private struct CurveHit: Shape {
+    let start: CGPoint
+    let end: CGPoint
+    let control: CGPoint
+
+    func path(in rect: CGRect) -> Path {
+        SkyCurve(start: start, end: end, control: control).path(in: rect)
+            .strokedPath(StrokeStyle(lineWidth: Tokens.Size.linkHit, lineCap: .round))
+    }
+}
+
+/// O que o arraste de ligar desenha por cima do céu: o anel de cada planeta que aceita a ligação, a
+/// linha até o cursor e o balão; e, depois de soltar, o balão da recusa. Fica numa view só dela: o
+/// arraste muda a cada movimento do mouse, e só esta parte é refeita.
+private struct LinkLayer: View {
+    let links: TrajectoryModel
+    let layout: OrbitLayout
+    let positions: [AgentID: CGPoint]
 
     var body: some View {
-        SegmentedControl(
-            "Visualização",
-            options: [.init(SystemMode.orbitas, "Órbitas"), .init(SystemMode.fluxo, "Fluxo")],
-            selection: Binding(get: { model.mode }, set: { model.mode = $0 }), fillsWidth: false
-        )
+        ZStack(alignment: .topLeading) {
+            if let connection = links.connection, let start = positions[connection.origin] {
+                ForEach(links.litTargets.sorted { $0.rawValue < $1.rawValue }, id: \.self) { id in
+                    if let point = positions[id] {
+                        LinkTargetRing(isHovered: connection.target == id).position(point)
+                    }
+                }
+                // Sobre um planeta que aceita, a linha já chega nele.
+                let end = connection.target.flatMap { links.litTargets.contains($0) ? positions[$0] : nil } ?? connection.point
+                LinkDragLine(start: start, end: end, control: layout.control(from: start, to: end, bend: OrbitLayout.trajectoryBend))
+                if let hint = links.connectionHint {
+                    LinkHint(title: hint.title, detail: hint.detail)
+                        .bubble(at: connection.point, in: layout.size)
+                        .allowsHitTesting(false)
+                }
+            } else if let refusal = links.refusal {
+                LinkHint(title: "Não dá para ligar", detail: refusal.text, isRefusal: true)
+                    .bubble(at: refusal.point, in: layout.size)
+                    .onTapGesture { links.dismissRefusal() }
+            }
+        }
+    }
+}
+
+extension View {
+    /// O balão ao lado do cursor: acima e à direita; perto da borda direita ou de cima, do outro lado.
+    fileprivate func bubble(at point: CGPoint, in size: CGSize) -> some View {
+        let opensLeft = point.x > size.width * 0.6
+        let opensDown = point.y < Tokens.Size.header + Tokens.Space.s32
+        let x = point.x + (opensLeft ? -Tokens.Space.s24 : Tokens.Space.s24)
+        let y = point.y + (opensDown ? Tokens.Space.s24 : -Tokens.Space.s16)
+        let alignment: Alignment = switch (opensLeft, opensDown) {
+        case (false, false): .bottomLeading
+        case (true, false): .bottomTrailing
+        case (false, true): .topLeading
+        case (true, true): .topTrailing
+        }
+        return anchored(at: CGPoint(x: x, y: y), alignment: alignment)
     }
 }
 
@@ -253,7 +429,7 @@ private struct PlanetNode: View {
         .buttonStyle(.plain)
         .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected, isNew: isNew))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help(manifest.summary)
+        .help("\(manifest.summary)\nArraste até outro planeta para ligar os dois.")
     }
 
     /// Uma lua por tipo de saída, no canto de cima à direita da mira.
@@ -530,21 +706,35 @@ struct OrbitsView_Previews: PreviewProvider {
         return model
     }
 
+    @MainActor
+    private static func orbits(_ model: SystemModel, size: CGSize = OrbitLayout.designSize) -> some View {
+        SystemFocusHost { OrbitsView(model: model, links: TrajectoryModel(system: model), focus: $0) }
+            .frame(width: size.width, height: size.height)
+    }
+
+    /// A ligação Draugr → Kepler selecionada: o feixe com halo e nenhum planeta com a mira.
+    @MainActor
+    private static func linked() -> some View {
+        let model = model(.linked)
+        let links = TrajectoryModel(system: model)
+        return SystemFocusHost { OrbitsView(model: model, links: links, focus: $0) }
+            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
+            .task {
+                while model.snapshot.trajectories.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
+                if let id = model.snapshot.trajectories.first(where: { $0.from == .agent(AgentID("draugr")) })?.id {
+                    links.select(trajectory: id)
+                }
+            }
+    }
+
     static var previews: some View {
-        SystemFocusHost { OrbitsView(model: model(), focus: $0) }
-            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
-            .previewDisplayName("Órbitas · Proxima selecionado")
-        SystemFocusHost { OrbitsView(model: model(select: "hypatia"), focus: $0) }
-            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
-            .previewDisplayName("Órbitas · eclipse selecionado")
-        SystemFocusHost { OrbitsView(model: model(.crowded), focus: $0) }
-            .frame(width: OrbitLayout.designSize.width, height: OrbitLayout.designSize.height)
-            .previewDisplayName("Órbitas · Projetos cheio")
-        SystemFocusHost { OrbitsView(model: model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])), focus: $0) }
-            .frame(width: Tokens.Size.orbitsMin.width, height: Tokens.Size.orbitsMin.height)
+        orbits(model()).previewDisplayName("Órbitas · Proxima selecionado")
+        orbits(model(select: "hypatia")).previewDisplayName("Órbitas · eclipse selecionado")
+        orbits(model(.crowded)).previewDisplayName("Órbitas · Projetos cheio")
+        linked().previewDisplayName("Órbitas · ligação Draugr → Kepler selecionada")
+        orbits(model(DemoSystem(agents: [], trajectories: [], approvals: [], decisions: [])), size: Tokens.Size.orbitsMin)
             .previewDisplayName("Órbitas · sem agentes, janela mínima")
-        SystemFocusHost { OrbitsView(model: model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."), focus: $0) }
-            .frame(width: Tokens.Size.orbitsMin.width, height: Tokens.Size.orbitsMin.height)
+        orbits(model(helperProblem: "Permita o Órbita em Ajustes do Sistema › Geral › Itens de Início."), size: Tokens.Size.orbitsMin)
             .previewDisplayName("Órbitas · Helper indisponível")
         VStack(spacing: Tokens.Space.s12) {
             ApprovalCard(approval: approval(), planet: "Kepler", isBusy: false) { _ in }

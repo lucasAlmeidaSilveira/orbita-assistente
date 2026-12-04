@@ -163,7 +163,7 @@ struct JSONCodingTests {
         }
     }
 
-    @Test("A atividade do Fluxo vai e volta pelo XPC")
+    @Test("A atividade do dia das ligações vai e volta pelo XPC")
     func flowActivity() throws {
         let trajectory = UUID()
         let activity = FlowActivity(

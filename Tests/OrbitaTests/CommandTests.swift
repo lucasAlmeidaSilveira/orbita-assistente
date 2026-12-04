@@ -25,9 +25,9 @@ struct CommandCatalogTests {
     func emptyQuery() {
         let list = CommandCatalog.results(for: "  ", in: CommandCatalog.commands(designInput()))
         #expect(list.count == CommandCatalog.limit)
-        #expect(list.map(\.title) == ["Sistema", "Fluxo", "Planetas", "Tarefas", "Aguardando você", "Fontes", "Modelos", "Log de decisões"])
+        #expect(list.map(\.title) == ["Sistema", "Planetas", "Tarefas", "Aguardando você", "Fontes", "Modelos", "Log de decisões", "Lançar agente"])
         #expect(!list.contains { $0.kind == .lume })
-        // O pedido e o Lançar (que tem o botão do cabeçalho) não cabem mais na lista vazia, mas a busca acha.
+        // O pedido não cabe na lista vazia, mas a busca acha.
         #expect(titles("aprovar").first == "Aprovar: Mover 2 tarefas para “Loja”")
         #expect(titles("lancar").first == "Lançar agente")
     }
@@ -134,7 +134,7 @@ struct CommandCatalogTests {
 
     @Test("“Ligar” só oferece pares que as regras aceitam: tipo em comum, sem repetir e sem fechar ciclo")
     func connectionsFollowTheRules() {
-        let sample = DemoSystem.flow
+        let sample = DemoSystem.linked
         let rules = TrajectoryRules(agents: sample.agents)
         let commands = CommandCatalog.commands(CommandCatalog.Input(agents: sample.agents, trajectories: sample.trajectories))
         let offered = commands.compactMap { command -> (EmitterID, AgentID)? in
@@ -186,7 +186,7 @@ struct CommandCatalogTests {
     func noCycles() {
         // A produz tarefa e recebe tarefa; B também. Com A → B gravada, B → A fecharia o ciclo.
         func agent(_ id: String) -> AgentManifest {
-            var manifest = DemoSystem.flow.agents.first { $0.id == kepler }!
+            var manifest = DemoSystem.linked.agents.first { $0.id == kepler }!
             manifest = AgentManifest(
                 id: AgentID(id), planet: id.capitalized, planetMeaning: manifest.planetMeaning, role: manifest.role,
                 summary: manifest.summary, orbit: manifest.orbit, trigger: .event(.task), sources: [], filters: [],
@@ -219,10 +219,8 @@ struct CommandPaletteModelTests {
         let system = SystemModel(client: client, retryDelay: .milliseconds(20))
         system.start()
         await eventually { system.connection == .connected }
-        let store = UserDefaults(suiteName: "orbita-tests-\(UUID().uuidString)")!
-        let flow = FlowModel(system: system, defaults: store)
         let trace = Trace()
-        let model = CommandPaletteModel(system: system, flow: flow) { trace.destinations.append($0) }
+        let model = CommandPaletteModel(system: system, links: TrajectoryModel(system: system)) { trace.destinations.append($0) }
         model.close = { trace.closes += 1 }
         await model.opened()
         return (model, client, trace)
@@ -247,11 +245,6 @@ struct CommandPaletteModelTests {
         #expect(trace.destinations == [.route(.planetas), .route(.tarefas), .route(.aguardando), .route(.fontes), .route(.modelos), .log(nil), .log(kepler), .config(proxima)])
         #expect(trace.closes == 8)
         #expect(client.requests == before)
-
-        #expect(model.system.mode == .orbitas)
-        await model.run(try command(model, "ir:fluxo"))
-        #expect(model.system.mode == .fluxo)
-        #expect(trace.destinations.last == .route(.sistema))
 
         await model.run(try command(model, "agente:kepler:abrir"))
         #expect(model.system.selection == kepler)
@@ -344,9 +337,9 @@ struct CommandPaletteModelTests {
         other.system.stop()
     }
 
-    @Test("Ligar manda `setTrajectories` com a ligação nova e abre o Fluxo nela; recusa do Helper fica no painel")
+    @Test("Ligar manda `setTrajectories` com a ligação nova e abre o Sistema com ela selecionada; recusa do Helper fica no painel")
     func connect() async throws {
-        let (model, client, trace) = await palette(.flow)
+        let (model, client, trace) = await palette(.linked)
         let before = model.system.snapshot.trajectories
         await model.run(try command(model, "ligar:draugr>galileo"))
         let sent = try #require(client.sentTrajectories.last)
@@ -354,23 +347,25 @@ struct CommandPaletteModelTests {
         #expect(Array(sent.prefix(before.count)) == before)
         let added = try #require(sent.last)
         #expect(added.from == .agent(draugr) && added.to == galileo && added.carries == [.task])
-        #expect(model.system.mode == .fluxo)
+        #expect(model.links.selected?.id == added.id)
+        #expect(model.system.selection == draugr)
         #expect(trace.destinations == [.route(.sistema)])
         #expect(trace.closes == 1)
         // Feita a ligação, o comando some: repetir seria duplicata.
         #expect(!model.commands.contains { $0.id == "ligar:draugr>galileo" })
         model.system.stop()
 
-        let (refused, refusing, refusedTrace) = await palette(.flow)
+        let (refused, refusing, refusedTrace) = await palette(.linked)
         refusing.refusesTrajectories = true
         await refused.run(try command(refused, "ligar:draugr>galileo"))
         #expect(refused.problem == "Trajetórias recusadas no teste.")
         #expect(refusedTrace.closes == 0)
         #expect(refusedTrace.destinations.isEmpty)
+        #expect(refused.links.selectedTrajectory == nil)
         refused.system.stop()
     }
 
-    @Test("Ligar o Claude Code pelo ⌘K grava a trajetória com Só quando passar de 90% e abre o Fluxo nela")
+    @Test("Ligar o Claude Code pelo ⌘K grava a trajetória com Só quando passar de 90% e abre o Sistema com ela selecionada")
     func connectClaudeCode() async throws {
         var sample = DemoSystem.design.withClaudeCodeWatch()
         sample.trajectories.removeAll { $0.from == .source(.claudeCode) }
@@ -380,9 +375,8 @@ struct CommandPaletteModelTests {
         plan.start()
         system.start()
         await eventually { system.connection == .connected && plan.state.isConnected }
-        let flow = FlowModel(system: system, plan: plan, defaults: UserDefaults(suiteName: "orbita-tests-\(UUID().uuidString)")!)
         let trace = Trace()
-        let model = CommandPaletteModel(system: system, flow: flow) { trace.destinations.append($0) }
+        let model = CommandPaletteModel(system: system, links: TrajectoryModel(system: system, plan: plan)) { trace.destinations.append($0) }
         await model.opened()
 
         await model.run(try command(model, "ligar:claude-code>cassini"))
@@ -391,7 +385,8 @@ struct CommandPaletteModelTests {
         #expect(added.condition?.text == ConditionPreset.above90.rawValue)
         #expect(TrajectoryRules.threshold(of: added) == .above90)
         #expect(model.problem == nil)
-        #expect(system.mode == .fluxo)
+        #expect(model.links.selected?.id == added.id)
+        #expect(system.selection == AgentID("cassini"))
         #expect(trace.destinations == [.route(.sistema)])
         system.stop()
     }
@@ -417,11 +412,10 @@ struct CommandPaletteModelTests {
     func offline() async throws {
         let system = SystemModel(client: DeadRuntimeClient(), retryDelay: .seconds(60))
         let trace = Trace()
-        let flow = FlowModel(system: system, defaults: UserDefaults(suiteName: "orbita-tests-\(UUID().uuidString)")!)
-        let model = CommandPaletteModel(system: system, flow: flow) { trace.destinations.append($0) }
+        let model = CommandPaletteModel(system: system, links: TrajectoryModel(system: system)) { trace.destinations.append($0) }
         model.close = { trace.closes += 1 }
         await model.opened()
-        #expect(model.results.map(\.title).prefix(3) == ["Sistema", "Fluxo", "Planetas"])
+        #expect(model.results.map(\.title).prefix(3) == ["Sistema", "Planetas", "Tarefas"])
 
         model.query = "crie um agente"
         await model.run()
@@ -440,7 +434,7 @@ struct CommandPaletteModelTests {
         let (model, _, _) = await palette()
         #expect(model.selected?.title == "Sistema")
         model.move(1)
-        #expect(model.selected?.title == "Fluxo")
+        #expect(model.selected?.title == "Planetas")
         model.move(-1)
         model.move(-1)
         #expect(model.selected == model.results.last)

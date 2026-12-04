@@ -3,8 +3,8 @@ import OrbitaConnectors
 import OrbitaCore
 import OrbitaStore
 
-/// O que o modo Fluxo pede ao runtime: condição no prompt, entrega agrupada e atividade do dia
-/// (fase 5, D3 e decisões 4, 5 e 10).
+/// O que as ligações entre planetas pedem ao runtime: condição no prompt, entrega agrupada e
+/// atividade do dia (fase 5, D3 e decisões 4, 5 e 10).
 extension RuntimeService {
     // MARK: Condição
 

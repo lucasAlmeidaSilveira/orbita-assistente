@@ -284,7 +284,7 @@ private struct LumeModelRow: View {
         let line = model.usage.line(for: .lume)
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
             HStack(spacing: Tokens.Space.s12) {
-                LumeStar(size: Tokens.Size.flowSphere)
+                LumeStar(size: Tokens.Size.rowSphere)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                     Text("Lume").font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.textPrimary)
@@ -360,7 +360,7 @@ private struct AgentModelRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s10) {
             HStack(spacing: Tokens.Space.s12) {
-                PlanetSphere(orbit: agent.orbit, status: system.status(of: agent.id).withoutFlare, size: Tokens.Size.flowSphere)
+                PlanetSphere(orbit: agent.orbit, status: system.status(of: agent.id).withoutFlare, size: Tokens.Size.rowSphere)
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                     Text(agent.planet).font(Tokens.Fonts.bodySemibold).foregroundStyle(Tokens.Colors.textPrimary).lineLimit(1)
                     // Função e estado em texto: a esfera sozinha só diria o estado pela cor.

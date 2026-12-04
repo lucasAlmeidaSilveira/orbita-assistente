@@ -203,7 +203,7 @@ struct DictationTests {
     func whoUsesTheMicrophone() {
         #expect(Dictation.usesMicrophone(LaunchOptions(arguments: [])))
         #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--demo"])))
-        #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--demo=cheio", "--screen=fluxo"])))
+        #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--demo=ligacoes", "--select=draugr>kepler"])))
         // A captura sem `--demo` fala com o Helper de verdade, mas não abre o microfone.
         #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--snapshot=/tmp/orbita.png"])))
         #expect(!Dictation.usesMicrophone(LaunchOptions(arguments: ["--snapshot=/tmp/orbita.png", "--screen=painel"])))

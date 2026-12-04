@@ -49,7 +49,8 @@ enum ShellDetail: Hashable, Sendable {
 /// A janela inteira: cabeçalho de 52 pt, navegação à esquerda e a tela escolhida.
 struct AppShell: View {
     let model: SystemModel
-    let flow: FlowModel
+    /// As ligações entre planetas: o arraste nas Órbitas, o inspetor da trajetória e o "Ligar" do ⌘K.
+    let links: TrajectoryModel
     let providers: ProvidersModel
     /// Os limites do Claude Code: os mesmos da barra de menus.
     let plan: PlanUsageModel
@@ -71,12 +72,14 @@ struct AppShell: View {
     private let lumeScript: [String]
     private let showsPalette: Bool
     private let showsLume: Bool
+    /// Onde ficam as sugestões dispensadas no editor do planeta; a demonstração usa um domínio só dela.
+    private let defaults: UserDefaults
 
-    /// Sem `plan`, usa o do Fluxo ou cria um (as prévias e os testes). Sem `legacy`, não há Orbita
-    /// antigo; sem `loginItem`, o item de início fica na memória.
+    /// Sem `plan`, usa o das ligações ou cria um (as prévias e os testes). Sem `legacy`, não há
+    /// Orbita antigo; sem `loginItem`, o item de início fica na memória.
     init(
-        model: SystemModel, flow: FlowModel? = nil, providers: ProvidersModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
-        legacy: LegacyAppModel? = nil, loginItem: LoginItemModel? = nil,
+        model: SystemModel, links: TrajectoryModel? = nil, providers: ProvidersModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
+        defaults: UserDefaults = .standard, legacy: LegacyAppModel? = nil, loginItem: LoginItemModel? = nil,
         route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false,
         showsLume: Bool = false
     ) {
@@ -85,16 +88,17 @@ struct AppShell: View {
         self.showsLume = showsLume
         self.router = router
         self.model = model
-        let plan = plan ?? flow?.plan ?? {
+        self.defaults = defaults
+        let plan = plan ?? links?.plan ?? {
             let own = PlanUsageModel(system: model)
             own.start()
             return own
         }()
         self.plan = plan
         self._sources = State(initialValue: SourcesModel(system: model, plan: plan, legacy: legacy, loginItem: loginItem))
-        let flow = flow ?? FlowModel(system: model, plan: plan)
-        self.flow = flow
-        self._palette = State(initialValue: CommandPaletteModel(system: model, flow: flow))
+        let links = links ?? TrajectoryModel(system: model, plan: plan)
+        self.links = links
+        self._palette = State(initialValue: CommandPaletteModel(system: model, links: links))
         self.providers = providers
         self._route = State(initialValue: detail == nil ? route : .sistema)
         self._detail = State(initialValue: detail)
@@ -110,7 +114,7 @@ struct AppShell: View {
         guard let agent = model.agents.first(where: { $0.id == id }) else { return }
         if config?.saved.id != id {
             config?.stop()
-            config = AgentConfigModel(agent: agent, client: model.client, hub: model.hub, dismissals: SuggestionDismissals(defaults: flow.defaults))
+            config = AgentConfigModel(agent: agent, client: model.client, hub: model.hub, dismissals: SuggestionDismissals(defaults: defaults))
         }
         // Abre por cima da tela em que se está; o voltar leva a ela.
         detail = .config(id)
@@ -165,12 +169,7 @@ struct AppShell: View {
     private func open(_ destination: LumeDestination) {
         isLumeOpen = false
         switch destination {
-        case .sistema:
-            model.mode = .orbitas
-            go(to: .route(.sistema))
-        case .fluxo:
-            model.mode = .fluxo
-            go(to: .route(.sistema))
+        case .sistema: go(to: .route(.sistema))
         case .aguardando: go(to: .route(.aguardando))
         case .fontes: go(to: .route(.fontes))
         case .modelos: go(to: .route(.modelos))
@@ -242,7 +241,7 @@ struct AppShell: View {
     }
 
     private var system: some View {
-        SystemScreen(model: model, flow: flow, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLume($0.isEmpty ? [] : [$0]) })
+        SystemScreen(model: model, links: links, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLume($0.isEmpty ? [] : [$0]) })
     }
 
     @ViewBuilder private var screen: some View {
@@ -274,10 +273,7 @@ struct AppShell: View {
         case (nil, .fontes):
             SourcesScreen(
                 model: sources,
-                onOpenFlow: {
-                    model.mode = .fluxo
-                    route = .sistema
-                },
+                onOpenSystem: { route = .sistema },
                 onOpenConnection: openConfig
             )
         case (nil, .tarefas):

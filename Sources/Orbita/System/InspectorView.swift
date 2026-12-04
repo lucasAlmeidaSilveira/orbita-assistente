@@ -2,10 +2,11 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Sistema: o grafo de órbitas e, à direita, o inspetor do planeta selecionado.
+/// Sistema: o grafo de órbitas e, à direita, o inspetor do planeta selecionado ou, com uma ligação
+/// selecionada, o inspetor dela.
 struct SystemScreen: View {
     let model: SystemModel
-    let flow: FlowModel
+    let links: TrajectoryModel
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
     /// O que você digitou na barra do Lume: abre Lançar com essa mensagem.
@@ -13,23 +14,13 @@ struct SystemScreen: View {
 
     /// Grafo ou inspetor: o Enter do grafo leva ao inspetor, e o Esc do inspetor volta.
     @FocusState private var focus: SystemFocus?
-    /// A última parada que a pessoa escolheu, para devolver o foco a ela depois de trocar de modo.
-    @State private var lastFocus = SystemFocus.lume
-    /// O modo em que o foco já assentou; `nil` enquanto a janela abre.
-    @State private var settledMode: SystemMode?
 
     var body: some View {
         HStack(spacing: 0) {
-            switch model.mode {
-            case .orbitas:
-                OrbitsView(model: model, focus: $focus, onLume: onLume)
-            case .fluxo:
-                FlowView(model: flow, focus: $focus, onLume: onLume)
-                    .onDisappear { flow.selectedTrajectory = nil }
-            }
+            OrbitsView(model: model, links: links, focus: $focus, onLume: onLume)
             Group {
-                if model.mode == .fluxo, let trajectory = flow.selected {
-                    TrajectoryInspector(model: flow, trajectory: trajectory, focus: $focus)
+                if let trajectory = links.selected {
+                    TrajectoryInspector(model: links, trajectory: trajectory, focus: $focus)
                 } else if let agent = model.selectedAgent {
                     InspectorView(model: model, agent: agent, focus: $focus, onConfigure: onConfigure, onLog: onLog)
                 } else {
@@ -38,6 +29,10 @@ struct SystemScreen: View {
                         Text("Selecione um planeta para ver o que ele escuta, decide e produz.")
                             .font(Tokens.Fonts.body)
                             .foregroundStyle(Tokens.Colors.textTertiary)
+                        Text("Arraste um planeta até outro para ligar os dois; clique numa ligação para mudar ou remover.")
+                            .font(Tokens.Fonts.caption)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(Tokens.Space.s20)
@@ -50,30 +45,16 @@ struct SystemScreen: View {
         // A chave e o acesso mudam em Modelos, e o Helper não avisa a outra tela: o aviso do menu
         // de modelo do inspetor lê o estado de novo ao abrir o Sistema. Só lê, não chama o modelo.
         .task { await model.loadProviders() }
-        // Com o modo recém-trocado, quem mexeu no foco foi a troca de tela, não a pessoa: não conta.
-        .onChange(of: focus) { if let focus, model.mode == settledMode { lastFocus = focus } }
         // Ao abrir: o grafo é a primeira parada da tela e o macOS dá o foco a ele. O foco começa
         // na barra do Lume, como sempre: quem abre o app e digita continua falando com o Lume, e
-        // um espaço ou um L digitado sem querer não pausa nem liga ninguém. A escolha do macOS
-        // pode vir depois da primeira tentativa: confere por meio segundo. Foco fora daqui (o ⌘K
-        // aberto) não é tirado.
-        // Ao trocar de modo: a tela é outra, e o foco iria sozinho para a parada seguinte (o
-        // inspetor, onde uma seta e um Espaço mudariam a autonomia). Volta para onde estava: o
-        // seletor, para quem trocou pelo teclado.
-        .task(id: model.mode) {
-            let isOpening = settledMode == nil
-            let target = isOpening ? SystemFocus.lume : lastFocus
+        // um espaço ou um T digitado sem querer não pausa nem mexe em ligação nenhuma. A escolha
+        // do macOS pode vir depois da primeira tentativa: confere por meio segundo. Foco fora
+        // daqui (o ⌘K aberto) não é tirado.
+        .task {
             for _ in 0..<5 {
-                if isOpening {
-                    if focus == .graph { focus = target }
-                } else if focus == target {
-                    break
-                } else {
-                    focus = target
-                }
+                if focus == .graph { focus = .lume }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            settledMode = model.mode
         }
     }
 }
@@ -329,7 +310,7 @@ struct InspectorView_Previews: PreviewProvider {
         let model = SystemModel(client: DemoRuntimeClient(sample: sample))
         model.start()
         model.selection = AgentID(id)
-        return SystemScreen(model: model, flow: FlowModel(system: model))
+        return SystemScreen(model: model, links: TrajectoryModel(system: model))
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
     }
 
@@ -347,23 +328,28 @@ struct InspectorView_Previews: PreviewProvider {
             return sample
         }()).previewDisplayName("Inspetor · provedor indisponível")
         launched().previewDisplayName("Sistema · Draugr recém-lançado, com Desfazer")
-        fluxo(select: nil).previewDisplayName("Fluxo · agente selecionado")
-        fluxo(select: "draugr").previewDisplayName("Fluxo · trajetória Draugr → Kepler")
+        trajectory(from: "draugr").previewDisplayName("Inspetor da ligação · Draugr → Kepler")
+        trajectory(from: "whatsapp").previewDisplayName("Inspetor da ligação · WhatsApp → Draugr")
     }
 
-    /// O Fluxo do design, com o inspetor do agente ou o da trajetória que sai de `origin` para o Kepler.
+    /// A carga com o Draugr e a ligação que sai de `origin` (planeta ou fonte) selecionada.
     @MainActor
-    private static func fluxo(select origin: String?) -> some View {
-        let model = SystemModel(client: DemoRuntimeClient(sample: .flow))
-        model.mode = .fluxo
+    private static func trajectory(from origin: String) -> some View {
+        let model = SystemModel(client: DemoRuntimeClient(sample: .linked))
         model.start()
-        let flow = FlowModel(system: model, defaults: UserDefaults(suiteName: "orbita-assistente.preview") ?? .standard)
-        return SystemScreen(model: model, flow: flow)
+        let links = TrajectoryModel(system: model)
+        return SystemScreen(model: model, links: links)
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
             .task {
-                guard let origin else { return }
                 while model.snapshot.trajectories.isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
-                flow.selectedTrajectory = model.snapshot.trajectories.first { $0.from == .agent(AgentID(origin)) && $0.to == AgentID("kepler") }?.id
+                let match = model.snapshot.trajectories.first { trajectory in
+                    switch trajectory.from {
+                    case .agent(let id): id.rawValue == origin
+                    case .source(let source): source.rawValue == origin && trajectory.to == AgentID("draugr")
+                    case .lume, .user: false
+                    }
+                }
+                if let match { links.select(trajectory: match.id) }
             }
     }
 
@@ -373,7 +359,7 @@ struct InspectorView_Previews: PreviewProvider {
         let client = DemoRuntimeClient()
         let model = SystemModel(client: client)
         model.start()
-        return SystemScreen(model: model, flow: FlowModel(system: model))
+        return SystemScreen(model: model, links: TrajectoryModel(system: model))
             .frame(width: Tokens.Size.windowDefault.width - Tokens.Size.sidebar, height: Tokens.Size.windowDefault.height - Tokens.Size.header)
             .task {
                 var draugr = DemoLume.draugr(answered: true)

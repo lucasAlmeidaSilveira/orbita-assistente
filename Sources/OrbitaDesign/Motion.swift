@@ -12,12 +12,10 @@ enum SkyAnimation: Equatable, Sendable {
     case flare(scale: CGFloat)
     /// Tracejado correndo pela trajetória entre dois agentes, em coordenadas da própria view.
     /// `isNew`: trajetória de um agente recém-lançado, em âmbar (Lançar · 3).
-    case beam(start: CGPoint, end: CGPoint, control: CGPoint, isNew: Bool = false)
+    /// `isSelected`: a ligação aberta no inspetor, mais grossa.
+    case beam(start: CGPoint, end: CGPoint, control: CGPoint, isNew: Bool = false, isSelected: Bool = false)
     /// Disco de poeira do protoplaneta girando devagar (Lançar · 1).
     case disk
-    /// Tracejado correndo por uma linha do Fluxo (curva cúbica), na cor de quem a alimenta.
-    /// Selecionada: mais grossa, na cor de destaque.
-    case flowBeam(FlowGraphLayout.Curve, color: Color, isSelected: Bool)
 }
 
 /// Quando uma animação em ciclo pode rodar: com movimento permitido no sistema, sem `--still` e
@@ -165,7 +163,7 @@ final class SkyLayerView: NSView {
             }
             return shape
 
-        case .beam(let start, let end, let control, let isNew):
+        case .beam(let start, let end, let control, let isNew, let isSelected):
             let shape = CAShapeLayer()
             shape.frame = bounds
             let path = CGMutablePath()
@@ -174,29 +172,10 @@ final class SkyLayerView: NSView {
             shape.path = path
             shape.fillColor = nil
             shape.strokeColor = NSColor(isNew ? Tokens.Colors.attention : Tokens.Colors.accent).cgColor
-            shape.lineWidth = Tokens.Stroke.beam
+            shape.lineWidth = isSelected ? Tokens.Stroke.beamSelected : Tokens.Stroke.beam
             shape.lineDashPattern = Tokens.Stroke.beamDash.map { NSNumber(value: Double($0)) }
             if isAnimating {
                 shape.add(cycle("lineDashPhase", from: 0, to: -Double(Tokens.Stroke.beamTravel), duration: Tokens.Motion.beam), forKey: cycleKey)
-            }
-            return shape
-
-        case .flowBeam(let curve, let color, let isSelected):
-            let shape = CAShapeLayer()
-            shape.frame = bounds
-            let path = CGMutablePath()
-            path.move(to: curve.start)
-            path.addCurve(to: curve.end, control1: curve.control1, control2: curve.control2)
-            shape.path = path
-            shape.fillColor = nil
-            shape.strokeColor = NSColor(isSelected ? Tokens.Colors.accent : color.opacity(Tokens.Opacity.flowBeam)).cgColor
-            shape.lineWidth = isSelected ? Tokens.Stroke.flowSelected : Tokens.Stroke.beam
-            let dash = isSelected ? Tokens.Stroke.flowSelectedDash : Tokens.Stroke.flowBeamDash
-            shape.lineDashPattern = dash.map { NSNumber(value: Double($0)) }
-            if isAnimating {
-                // Dois períodos do tracejado por ciclo: o recomeço não dá salto.
-                let travel = 2 * dash.reduce(0, +)
-                shape.add(cycle("lineDashPhase", from: 0, to: -Double(travel), duration: Tokens.Motion.beam), forKey: cycleKey)
             }
             return shape
 

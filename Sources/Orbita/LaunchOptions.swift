@@ -12,6 +12,8 @@ import OrbitaDesign
 ///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
 ///     Orbita --demo=organiza             o mesmo, com duas decisões do Kepler sem correção no topo do log
 ///     Orbita --demo=limites              o mesmo, com o Cassini (vigia do plano) ligado à fonte Claude Code
+///     Orbita --demo=ligacoes             o mesmo, com o Draugr ligado ao WhatsApp e ao Kepler (a ligação
+///                                        Draugr → Kepler tem condição e o que passou hoje)
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
 ///     Orbita --claude-code=<estado>      na demonstração, as chamadas da Anthropic pelo Claude Code, nesse
@@ -21,11 +23,14 @@ import OrbitaDesign
 ///                                        (depois de "Agora não"), falha (não encerrou) ou lixo
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
 ///     Orbita --select=<id>               seleciona um planeta antes da captura
-///     Orbita --select=<origem>><destino> no Fluxo, seleciona a trajetória (ex.: "draugr>kepler", "whatsapp>proxima")
-///     Orbita --screen=fluxo              abre o Sistema no modo Fluxo (com --demo, a carga do Fluxo)
+///     Orbita --select=<origem>><destino> seleciona a ligação no Sistema e abre o inspetor dela
+///                                        (ex.: "draugr>kepler", "whatsapp>proxima")
 ///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
 ///                                        pode repetir: os cliques acontecem na ordem
+///     Orbita --drag=<x>,<y>><x>,<y>      depois dos cliques, arrasta de um ponto ao outro da janela e solta
+///                                        (ex.: de um planeta a outro, para ligar)
+///     Orbita --segura                    com --drag, não solta antes da captura: aparecem os anéis e o balão
 ///     Orbita --screen=modelos            abre em outra tela (planetas, tarefas, modelos, log, config:<id do agente>)
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --screen=lancar             abre Lançar agente
@@ -65,6 +70,8 @@ struct LaunchOptions: Sendable {
     var organizing = false
     /// `--demo=limites`: um agente ligado à fonte Claude Code.
     var claudeCodeWatch = false
+    /// `--demo=ligacoes`: o Draugr ligado ao WhatsApp e ao Kepler.
+    var linked = false
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
     var plan: DemoSystem.PlanSample?
     /// `--claude-code=<estado>`: o acesso pelo Claude Code na demonstração (fase 8).
@@ -78,11 +85,14 @@ struct LaunchOptions: Sendable {
     var still = false
     var snapshot: URL?
     var select: AgentID?
-    /// "draugr>kepler": a trajetória a selecionar no Fluxo.
+    /// "draugr>kepler": a ligação a selecionar no Sistema.
     var trajectory: (from: String, to: AgentID)?
-    var mode = SystemMode.orbitas
     var toggle: AgentID?
     var clicks: [CGPoint] = []
+    /// `--drag=<x>,<y>><x>,<y>`: de onde a onde arrastar, depois dos cliques.
+    var drag: (from: CGPoint, to: CGPoint)?
+    /// `--segura`: o arraste fica sem soltar na captura.
+    var holdsDrag = false
     /// `--measure=<segundos>`: quanto tempo medir a CPU com a tela parada, antes da captura.
     var measure: Double?
     var click: CGPoint? { clicks.first }
@@ -136,6 +146,9 @@ struct LaunchOptions: Sendable {
             case ("--demo", "limites"?):
                 demo = true
                 claudeCodeWatch = true
+            case ("--demo", "ligacoes"?):
+                demo = true
+                linked = true
             case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
             case ("--claude-code", let name?): claudeCode = DemoSystem.ClaudeCodeSample(option: name)
             case ("--antigo", let name?): legacy = LegacySample(rawValue: name)
@@ -151,10 +164,15 @@ struct LaunchOptions: Sendable {
             case ("--click", let point?):
                 let numbers = point.split(separator: ",").compactMap { Double($0) }
                 if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
+            case ("--drag", let path?):
+                let ends = path.split(separator: ">").map { $0.split(separator: ",").compactMap { Double($0) } }
+                if ends.count == 2, ends.allSatisfy({ $0.count == 2 }) {
+                    drag = (CGPoint(x: ends[0][0], y: ends[0][1]), CGPoint(x: ends[1][0], y: ends[1][1]))
+                }
+            case ("--segura", nil): holdsDrag = true
             case ("--screen", "log"?): detail = .log
             case ("--screen", "lancar"?): detail = .launch
             case ("--screen", "lume"?): showsLume = true
-            case ("--screen", "fluxo"?): mode = .fluxo
             case ("--screen", "barra"?): showsMenuBarPanel = true
             case ("--screen", "painel"?): showsCommandPanel = true
             case ("--screen", "comandos"?): showsPalette = true
@@ -179,9 +197,9 @@ struct LaunchOptions: Sendable {
 extension LaunchOptions {
     /// A carga fictícia que o `--demo` pediu.
     var demoSample: DemoSystem {
-        var sample: DemoSystem = exhausted ? .budgetExhausted : mode == .fluxo ? .flow
+        var sample: DemoSystem = exhausted ? .budgetExhausted : linked ? .linked
             : crowded ? .crowded : organizing ? .organizing : .design
-        if !exhausted, mode != .fluxo { sample.previewCached = !stalePreview }
+        if !exhausted { sample.previewCached = !stalePreview }
         if let plan { sample.plan = DemoSystem.plan(plan) }
         if let claudeCode {
             sample.anthropicAccess = .claudeCode
@@ -211,7 +229,7 @@ enum SnapshotRunner {
     private static var didClose = false
 
     static func run(
-        _ options: LaunchOptions, model: SystemModel, flow: FlowModel, router: AppRouter, commandPanel: CommandPanelController
+        _ options: LaunchOptions, model: SystemModel, links: TrajectoryModel, router: AppRouter, commandPanel: CommandPanelController
     ) async {
         if options.startsClosed, !didClose {
             didClose = true
@@ -253,7 +271,7 @@ enum SnapshotRunner {
                 case .lume, .user: return false
                 }
             }
-            flow.selectedTrajectory = match?.id
+            if let match { links.select(trajectory: match.id) }
         }
         if let agent = options.toggle, let manifest = model.agents.first(where: { $0.id == agent }) {
             let before = model.status(of: agent)
@@ -269,6 +287,17 @@ enum SnapshotRunner {
             click(at: point, in: target)
             // Um clique que muda o sistema é esperado; os outros só mudam a tela.
             await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { model.snapshot != before }
+        }
+        if let drag = options.drag {
+            if options.clicks.isEmpty { try? await Task.sleep(for: .milliseconds(600)) }
+            let before = model.snapshot
+            await self.drag(from: drag.from, to: drag.to, releases: !options.holdsDrag, in: target)
+            // Soltar num planeta que aceita liga: espera a lista nova voltar do Helper.
+            if options.holdsDrag {
+                try? await Task.sleep(for: .milliseconds(300))
+            } else {
+                await wait(seconds: 3) { model.snapshot != before }
+            }
         }
         if options.typed != nil || !options.keys.isEmpty || options.tabTour > 0 {
             // O campo ganha o foco e as tarefas abertas chegam logo depois de o painel abrir.
@@ -400,15 +429,34 @@ enum SnapshotRunner {
     }
 
     private static func click(at point: CGPoint, in window: NSWindow?) {
+        mouse(.leftMouseDown, at: point, in: window)
+        mouse(.leftMouseUp, at: point, in: window)
+    }
+
+    /// Aperta em `start`, arrasta em passos curtos até `end` e, com `releases`, solta lá.
+    private static func drag(from start: CGPoint, to end: CGPoint, releases: Bool, in window: NSWindow?) async {
+        mouse(.leftMouseDown, at: start, in: window)
+        let steps = 12
+        for step in 1...steps {
+            try? await Task.sleep(for: .milliseconds(16))
+            let progress = CGFloat(step) / CGFloat(steps)
+            let point = CGPoint(x: start.x + (end.x - start.x) * progress, y: start.y + (end.y - start.y) * progress)
+            mouse(.leftMouseDragged, at: point, in: window)
+        }
+        guard releases else { return }
+        try? await Task.sleep(for: .milliseconds(16))
+        mouse(.leftMouseUp, at: end, in: window)
+    }
+
+    /// Um evento do mouse num ponto da janela (origem no canto de cima à esquerda).
+    private static func mouse(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow?) {
         guard let window else { return }
         let location = NSPoint(x: point.x, y: window.frame.height - point.y)
-        for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, Float(0))] {
-            guard let event = NSEvent.mouseEvent(
-                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: pressure
-            ) else { continue }
-            window.sendEvent(event)
-        }
+        guard let event = NSEvent.mouseEvent(
+            with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+        ) else { return }
+        window.sendEvent(event)
     }
 
     private static func capture(_ window: NSWindow?, to destination: URL) -> Bool {

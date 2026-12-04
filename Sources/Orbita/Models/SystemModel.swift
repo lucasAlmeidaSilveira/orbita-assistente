@@ -24,11 +24,6 @@ final class UpdateHub {
     }
 }
 
-/// Os dois modos da tela Sistema.
-enum SystemMode: Hashable, Sendable {
-    case orbitas, fluxo
-}
-
 /// Estado da tela Sistema: os agentes, a conexão com o Helper, o planeta selecionado
 /// e as ações do inspetor. Tudo que muda passa pelo Helper e volta por aviso.
 @Observable
@@ -48,8 +43,6 @@ final class SystemModel {
     private(set) var busy: Set<AgentID> = []
     /// Mensagem curta da última ação que não deu certo.
     var notice: String?
-    /// Órbitas ou Fluxo. A seleção do agente é a mesma nos dois.
-    var mode = SystemMode.orbitas
 
     /// O agente que acabou de entrar em órbita e o texto do aviso com Desfazer (fase 4, etapa 3).
     struct UndoOffer: Equatable {

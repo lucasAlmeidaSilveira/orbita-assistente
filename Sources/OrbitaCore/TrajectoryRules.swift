@@ -60,8 +60,8 @@ public struct TrajectoryRules: Sendable {
 
     /// A trajetória que ligar `emitter` a `id` cria: leva o que `carries(from:to:)` diz. Saindo da
     /// fonte Claude Code, já nasce com "Só quando passar de 90%": a fonte publica a cada leitura, e
-    /// sem uma condição de limiar a ligação é recusada. É o que o Fluxo e o ⌘K gravam. `nil` sem
-    /// tipo em comum.
+    /// sem uma condição de limiar a ligação é recusada. É o que o arraste no Sistema e o ⌘K gravam.
+    /// `nil` sem tipo em comum.
     public func newTrajectory(from emitter: EmitterID, to id: AgentID) -> Trajectory? {
         let kinds = carries(from: emitter, to: id)
         guard !kinds.isEmpty else { return nil }
@@ -70,7 +70,7 @@ public struct TrajectoryRules: Sendable {
     }
 
     /// As trajetórias que o lançamento cria das fontes de um agente novo, uma por fonte e pela mesma
-    /// regra do Fluxo (`newTrajectory`): do WhatsApp, as mensagens; do Claude Code, as métricas, já
+    /// regra de ligar (`newTrajectory`): do WhatsApp, as mensagens; do Claude Code, as métricas, já
     /// com "Só quando passar de 90%". Fonte sem nada a entregar ao agente fica de fora. `agents`
     /// precisa incluir o agente novo.
     public func sourceTrajectories(for manifest: AgentManifest) -> [Trajectory] {

@@ -28,7 +28,7 @@ Ao receber um pedido de mudança:
    - createProject: text = nome. renameProject: target = id do projeto, text = nome novo. deleteProject: target.
    - setLumeBudget: number = tokens por dia. setLumeModel: text = id de um modelo de <modelos>.
    - setRetention: number = dias (1, 3, 7, 14 ou 30). setTranscription: flag. disconnectWhatsApp: nada.
-   - open: target = sistema, fluxo, tarefas, aguardando, fontes, modelos, log ou config; agent = id do agente em log e config ("" no log = todos); text = id da tarefa em tarefas ("" = a lista).
+   - open: target = sistema, tarefas, aguardando, fontes, modelos, log ou config; agent = id do agente em log e config ("" no log = todos); text = id da tarefa em tarefas ("" = a lista).
    Ids de tarefa você só conhece por uma leitura tasks: leia antes de propor.
 3. Para editar um agente (nome, função, regras, filtros, gatilho, modelo, autonomia, permissões, saídas), leia o manifesto dele (read agent) se ainda não leu nesta conversa. Depois devolva em "draft" o manifesto inteiro com as mudanças, sem perguntas abertas, e a ação {"kind": "editAgent", "agent": id}. Mude só o que o usuário pediu. Autonomia "act" só quando o usuário pedir que o agente aja sozinho. Para escutar uma conversa do WhatsApp que não está em "conversas_conhecidas", procure antes com tool "searchChats" (regra 6 de criar agente).
 4. O que você não faz por ação (corrigir uma decisão no log, a entrega agrupada e a condição de uma ligação, responder lacuna de uma tarefa, editar prompt de código): diga onde se faz e proponha o "open" dessa tela.

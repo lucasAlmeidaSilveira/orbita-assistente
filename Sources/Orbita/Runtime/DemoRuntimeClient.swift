@@ -876,7 +876,7 @@ struct DemoSystem: Sendable {
     var log: [DecisionDetail] = []
     /// A regra que a demonstração "propõe" quando a correção vem sem motivo.
     var proposal: String?
-    /// Atividade do dia no Fluxo, por origem e destino.
+    /// Atividade do dia nas ligações, por origem e destino.
     var flow = FlowActivitySample()
     /// Consumo de hoje por conta (`AgentID.lume` para o Lume).
     var usage: [AgentID: UsageSample] = [:]
@@ -1427,8 +1427,6 @@ struct DemoSystem: Sendable {
         return sample
     }()
 
-    /// O Fluxo de `Fluxo.dc.html`: a carga de demonstração (sem o Janssen) mais o Draugr, que
-    /// escuta o WhatsApp e leva as urgências ao Kepler. É o que abre com `--screen=fluxo`.
     /// O sistema do design com duas decisões do Kepler ainda sem correção no topo do log: uma
     /// tarefa posta num projeto ("Projeto errado") e uma descartada como repetida ("Não era
     /// duplicata"). É o que abre com `--demo=organiza`.
@@ -1497,8 +1495,8 @@ struct DemoSystem: Sendable {
     }()
 
     /// `--demo=limites`: a amostra com um agente dos limites do Claude Code (disparado por métrica),
-    /// ligado à fonte com "Só quando passar de 90%". É o que a estrela do Órbitas e a ligação do
-    /// Fluxo precisam para aparecer.
+    /// ligado à fonte com "Só quando passar de 90%". É o que a estrela da fonte e a ligação dela
+    /// precisam para aparecer no Sistema.
     func withClaudeCodeWatch() -> DemoSystem {
         var sample = self
         let created = (sample.agents.map(\.createdAt).max() ?? Date()).addingTimeInterval(3600)
@@ -1517,7 +1515,10 @@ struct DemoSystem: Sendable {
         return sample
     }
 
-    static let flow: DemoSystem = {
+    /// `--demo=ligacoes`: a carga de demonstração mais o Draugr, que escuta o WhatsApp e leva as
+    /// urgências ao Kepler (só quando a urgência for URGENTE). A ligação Draugr → Kepler tem o que
+    /// passou hoje para o inspetor da trajetória mostrar.
+    static let linked: DemoSystem = {
         var sample = DemoSystem.design
         let day = Calendar.current.startOfDay(for: Date())
         guard let proxima = sample.agents.first(where: { $0.id == AgentID("proxima") }) else { return sample }

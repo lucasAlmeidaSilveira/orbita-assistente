@@ -30,7 +30,7 @@ private func agent(_ id: String, trigger: Trigger, whatsapp: Bool, outputs: Set<
     return manifest
 }
 
-@Suite("Fluxo: ligar e desligar trajetórias")
+@Suite("Ligações: ligar e desligar trajetórias")
 struct TrajectoryEditingTests {
     private let draugr = agent("draugr", trigger: .event(.message), whatsapp: true, outputs: [.task, .alert])
     private let kepler = agent("kepler", trigger: .event(.task), whatsapp: false, outputs: [.task])

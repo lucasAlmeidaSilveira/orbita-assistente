@@ -56,7 +56,7 @@ public struct LumeAction: Codable, Sendable, Hashable {
 
 /// As telas que `open` abre.
 public enum LumeDestination: Codable, Sendable, Hashable {
-    case sistema, fluxo, aguardando, fontes, modelos
+    case sistema, aguardando, fontes, modelos
     /// Tarefas; com uma tarefa, já aberta nela.
     case tarefas(TaskItem.ID?)
     /// O log de decisões; com um agente, já filtrado nele.

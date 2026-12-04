@@ -40,7 +40,7 @@ extension RuntimeService {
         guard testedBehaviours.contains(behaviour) else { return .failure(message: Self.untested) }
         let rules = TrajectoryRules(agents: agents + [manifest])
         for trajectory in proposed where !isValid(trajectory, newAgent: manifest) {
-            // A explicação do Fluxo quando os tipos não casam; senão, o formato da conexão.
+            // A explicação das regras de ligar quando os tipos não casam; senão, o formato da conexão.
             let shape = "A conexão de “\(rules.name(of: trajectory.from))” para “\(rules.name(of: trajectory.to))” não vale: no Lançar, cada conexão liga o agente novo a um que já existe e leva um tipo só."
             return .failure(message: rules.refusal(for: trajectory) ?? shape)
         }
@@ -48,7 +48,7 @@ extension RuntimeService {
         // Fonte → agente: o WhatsApp leva mensagens; o Claude Code, métricas, com "Só quando passar
         // de 90%". As conexões aceitas vêm do Lançar.
         let added = rules.sourceTrajectories(for: manifest) + proposed.map { Trajectory(from: $0.from, to: $0.to, carries: $0.carries) }
-        // As mesmas regras do Fluxo: ligação repetida e ciclo também valem para o agente novo.
+        // As mesmas regras de ligar planetas: ligação repetida e ciclo também valem para o agente novo.
         if let reason = rules.refusal(for: trajectories + added, current: trajectories) {
             return .failure(message: reason)
         }

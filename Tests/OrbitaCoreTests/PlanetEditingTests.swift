@@ -115,7 +115,7 @@ struct PlanetEditingTests {
         listening.sources = [SourceRef(source: .whatsapp)]
         listening.filters = [.chat("5511900000001@s.whatsapp.net")]
         let manual = Trajectory(from: .source(.whatsapp), to: kepler.id, carries: [.message], delivery: .batched(everySeconds: 300))
-        // Uma ligação criada antes, no Fluxo, com o gatilho de mensagem: fica como está.
+        // Uma ligação criada antes, no Sistema, com o gatilho de mensagem: fica como está.
         #expect(try reconcile(listening, in: seeded + [manual]) == seeded + [manual])
     }
 

@@ -127,7 +127,7 @@ struct PlanetEditorTests {
         #expect(model.currentLinks == ["Proxima → Kepler · tarefa"])
         #expect(model.linkLines.isEmpty && !model.hasChanges)
 
-        // Pôr de volta liga a permissão de novo; a ligação volta pelo Fluxo, não sozinha.
+        // Pôr de volta liga a permissão de novo; a ligação volta pelo Sistema (ou pelo ⌘K), não sozinha.
         model.setOutput(.task, true)
         #expect(model.hasPermission(.createTasks))
         #expect(model.linkLines.isEmpty)

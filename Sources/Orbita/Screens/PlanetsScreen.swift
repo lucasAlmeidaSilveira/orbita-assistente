@@ -152,7 +152,7 @@ struct PlanetRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: Tokens.Space.s14) {
-            PlanetSphere(orbit: agent.orbit, status: status.withoutFlare, size: Tokens.Size.flowSphere)
+            PlanetSphere(orbit: agent.orbit, status: status.withoutFlare, size: Tokens.Size.rowSphere)
             VStack(alignment: .leading, spacing: Tokens.Space.s4) {
                 HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s8) {
                     Text(agent.planet)

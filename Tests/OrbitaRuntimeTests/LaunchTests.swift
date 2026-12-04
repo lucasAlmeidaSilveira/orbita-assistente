@@ -158,7 +158,7 @@ struct LaunchTests {
         guard case .failure(let reason) = await harness.service.handle(.launch(draft, trajectories: [wrong])) else {
             Issue.record("esperava recusa"); return
         }
-        // A mesma explicação do Fluxo, com nomes, nunca o id técnico.
+        // A mesma explicação das regras de ligar, com nomes, nunca o id técnico.
         #expect(reason == "Draugr produz tarefa e alerta; Kepler só recebe tarefa.")
 
         // Conexão com mais de um tipo: o motivo também vem em texto, com os nomes.

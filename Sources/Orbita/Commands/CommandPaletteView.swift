@@ -159,7 +159,7 @@ struct CommandPaletteView_Previews: PreviewProvider {
     private static func palette(_ query: String = "", sample: DemoSystem = .design, helperProblem: String? = nil) -> some View {
         let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
         system.start()
-        let model = CommandPaletteModel(system: system, flow: FlowModel(system: system))
+        let model = CommandPaletteModel(system: system, links: TrajectoryModel(system: system))
         model.query = query
         return CommandPaletteView(model: model).padding(Tokens.Space.s24).background(Tokens.Colors.bg)
     }
@@ -167,7 +167,7 @@ struct CommandPaletteView_Previews: PreviewProvider {
     static var previews: some View {
         palette().previewDisplayName("Comandos · sem texto")
         palette("kepler").previewDisplayName("Comandos · busca com resultados")
-        palette("ligar", sample: .flow).previewDisplayName("Comandos · ligar")
+        palette("ligar", sample: .linked).previewDisplayName("Comandos · ligar")
         palette("resuma as mensagens da Ana toda sexta").previewDisplayName("Comandos · pedir ao Lume")
         palette(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Comandos · Helper fora do ar")
     }

@@ -34,7 +34,7 @@ final class StagedClient: RuntimeClient {
     var holdsEnabled = false
     private var heldEnabled: [CheckedContinuation<Void, Never>] = []
     private(set) var writes: [String] = []
-    /// Cada lista que o Fluxo mandou com `setTrajectories`, na ordem.
+    /// Cada lista mandada com `setTrajectories` (as ligações do Sistema, o ⌘K), na ordem.
     private(set) var sentTrajectories: [[Trajectory]] = []
     private(set) var activityLoads = 0
     /// Cada manifesto mandado com `upsertManifest`, na ordem.

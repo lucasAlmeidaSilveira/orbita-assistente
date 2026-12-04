@@ -29,15 +29,16 @@ final class CommandPaletteModel {
     private(set) var openings = 0
 
     @ObservationIgnored let system: SystemModel
-    @ObservationIgnored private let flow: FlowModel
+    /// As ligações: o "Ligar" liga e deixa a ligação nova selecionada no Sistema.
+    @ObservationIgnored let links: TrajectoryModel
     /// Leva a janela a uma tela (abrindo a janela, se preciso).
     @ObservationIgnored var navigate: @MainActor (AppDestination) -> Void
     /// Fecha o painel.
     @ObservationIgnored var close: @MainActor () -> Void = {}
 
-    init(system: SystemModel, flow: FlowModel, navigate: @escaping @MainActor (AppDestination) -> Void = { _ in }) {
+    init(system: SystemModel, links: TrajectoryModel, navigate: @escaping @MainActor (AppDestination) -> Void = { _ in }) {
         self.system = system
-        self.flow = flow
+        self.links = links
         self.navigate = navigate
     }
 
@@ -46,7 +47,7 @@ final class CommandPaletteModel {
     var commands: [Command] {
         CommandCatalog.commands(CommandCatalog.Input(
             agents: system.agents, statuses: system.snapshot.agentStatus, trajectories: system.snapshot.trajectories,
-            approvals: system.snapshot.pendingApprovals, tasks: tasks, sources: flow.connectedSources
+            approvals: system.snapshot.pendingApprovals, tasks: tasks, sources: links.connectedSources
         ))
     }
 
@@ -96,9 +97,6 @@ final class CommandPaletteModel {
         switch command.action {
         case .go(let route):
             finish(.route(route))
-        case .flow:
-            system.mode = .fluxo
-            finish(.route(.sistema))
         case .log(let agent):
             finish(.log(agent))
         case .openAgent(let id):
@@ -125,12 +123,11 @@ final class CommandPaletteModel {
             await system.resolve(approval, approve: approve)
             settle()
         case .connect(let origin, let target):
-            // Mostra a ligação nova no Fluxo, já selecionada.
-            if let reason = await flow.linkAndSelect(origin, to: target) {
+            // Mostra a ligação nova no Sistema, já selecionada, com o inspetor dela aberto.
+            if let reason = await links.linkAndSelect(origin, to: target) {
                 problem = reason
                 return
             }
-            system.mode = .fluxo
             finish(.route(.sistema))
         }
     }

@@ -1,6 +1,7 @@
 import Foundation
 
-/// As condições prontas do menu do Fluxo. O texto é o que fica gravado na trajetória; por ser
+/// As condições prontas do menu Condição do inspetor da trajetória. O texto é o que fica gravado
+/// na trajetória; por ser
 /// frase conhecida, o runtime confere o campo em código em vez de perguntar ao modelo.
 /// Condição escrita à mão continua sendo avaliada pelo agente de destino.
 public enum ConditionPreset: String, CaseIterable, Sendable {

@@ -151,17 +151,18 @@ public struct ClaudeCodeSourceCard: View {
         public var disconnect: () -> Void
         public var refresh: () -> Void
         public var preferences: (PlanUsagePreferences) -> Void
-        public var openFlow: () -> Void
+        /// Abre o Sistema, onde as ligações desta fonte aparecem e mudam.
+        public var openSystem: () -> Void
 
         public init(
             connect: @escaping () -> Void = {}, disconnect: @escaping () -> Void = {}, refresh: @escaping () -> Void = {},
-            preferences: @escaping (PlanUsagePreferences) -> Void = { _ in }, openFlow: @escaping () -> Void = {}
+            preferences: @escaping (PlanUsagePreferences) -> Void = { _ in }, openSystem: @escaping () -> Void = {}
         ) {
             self.connect = connect
             self.disconnect = disconnect
             self.refresh = refresh
             self.preferences = preferences
-            self.openFlow = openFlow
+            self.openSystem = openSystem
         }
     }
 
@@ -338,12 +339,13 @@ public struct ClaudeCodeSourceCard: View {
                     .foregroundStyle(Tokens.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Tokens.Space.s12)
-                Button("Abrir o Fluxo ›", action: actions.openFlow)
+                Button("Abrir o Sistema ›", action: actions.openSystem)
                     .buttonStyle(.plain)
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.accent)
                     .fixedSize()
-                    .accessibilityLabel("Abrir o Fluxo")
+                    .help("As ligações desta fonte aparecem no Sistema; clique numa para mudar o limite")
+                    .accessibilityLabel("Abrir o Sistema")
             }
             .padding(.top, Tokens.Space.s12)
             SourcePrivacyLine()
