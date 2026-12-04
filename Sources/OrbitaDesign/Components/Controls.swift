@@ -30,26 +30,32 @@ public struct StateLabel: View {
 
     /// - Parameters:
     ///   - isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
-    ///   - isCompact: órbita cheia no Órbitas: só o estado, sem a função ("● EM ÓRBITA", "● NOVO").
     ///   - truncates: numa linha de lista, corta com reticências em vez de empurrar os vizinhos.
-    public init(
-        manifest: AgentManifest, status: AgentStatus, isNew: Bool = false, isCompact: Bool = false, truncates: Bool = false
-    ) {
-        self.text = Self.text(manifest: manifest, status: status, isNew: isNew, isCompact: isCompact)
+    public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false, truncates: Bool = false) {
+        self.text = Self.text(manifest: manifest, status: status, isNew: isNew)
         self.color = isNew && status == .orbiting ? Tokens.Colors.accent : status.color(in: manifest.orbit)
         self.truncates = truncates
     }
 
     /// Só o estado, sem a função: "○ ECLIPSE".
     public init(status: AgentStatus, orbit: Orbit) {
-        self.text = "\(status.symbol) \(status.label)"
+        self.text = Self.text(status)
         self.color = status.color(in: orbit)
     }
 
-    nonisolated static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool, isCompact: Bool = false) -> String {
-        let isFresh = isNew && status == .orbiting
-        if isCompact { return "\(status.symbol) \(isFresh ? "NOVO" : status.label)" }
-        return isFresh ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
+    nonisolated static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool) -> String {
+        isNew && status == .orbiting ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
+    }
+
+    nonisolated static func text(_ status: AgentStatus) -> String {
+        "\(status.symbol) \(status.label)"
+    }
+
+    /// A linha embaixo do nome de um planeta no Órbitas: nenhuma em órbita, o normal que a legenda
+    /// explica (o planeta mostra só o nome); nos outros estados, só o estado ("◐ PEDE VOCÊ"). A
+    /// função e o modelo ficam no inspetor, no balão e no rótulo falado.
+    public nonisolated static func orbitsText(_ status: AgentStatus) -> String? {
+        status == .orbiting ? nil : text(status)
     }
 
     public var body: some View {

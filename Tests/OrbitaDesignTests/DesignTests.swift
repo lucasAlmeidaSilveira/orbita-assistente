@@ -147,63 +147,40 @@ struct OrbitLayoutTests {
             let positions = sky(counts)
             let problems = crossings(positions, layout.labelSides(for: positions))
             #expect(problems.isEmpty, "\(count) em \(orbit.rawValue): \(problems)")
-            // O texto inteiro cabe: nenhuma órbita fica com a linha curta.
-            #expect(planetLabels(positions).compactOrbits.isEmpty, "\(count) em \(orbit.rawValue)")
         }
     }
 
-    /// A órbita de cada planeta do `sky`, pelo id "órbita-índice".
-    private func orbits(_ positions: [AgentID: CGPoint]) -> [AgentID: Orbit] {
+    /// O texto como a tela mede: um nome longo, maior no selecionado; com `state`, o estado embaixo.
+    private func drawnSizes(_ positions: [AgentID: CGPoint], selected: AgentID? = nil, state: String? = nil) -> [AgentID: CGSize] {
         positions.keys.reduce(into: [:]) { result, id in
-            result[id] = Orbit(rawValue: String(id.rawValue.split(separator: "-")[0]))
+            result[id] = PlanetLabelMetrics.size(name: "Copernico", state: state, isProminent: id == selected)
         }
     }
 
-    /// Texto inteiro com o tamanho estimado; curto com um nome longo e "● EM ÓRBITA", medidos.
-    private let compactSize = PlanetLabelMetrics.size(name: "Copernico", state: "● EM ÓRBITA", isProminent: false)
-
-    private func planetLabels(_ positions: [AgentID: CGPoint], selected: AgentID? = nil) -> OrbitLayout.PlanetLabels {
-        layout.planetLabels(
-            for: positions, orbits: orbits(positions),
-            sizes: positions.mapValues { _ in OrbitLayout.LabelSizes(full: OrbitLayout.labelEstimate, compact: compactSize) },
-            selected: selected
-        )
+    private func drawnSides(_ positions: [AgentID: CGPoint], selected: AgentID? = nil, state: String? = nil) -> [AgentID: OrbitLayout.LabelSide] {
+        layout.labelSides(for: positions, sizes: drawnSizes(positions, selected: selected, state: state), selected: selected)
     }
 
-    /// O tamanho de cada texto como a tela desenha: curto nas órbitas cheias.
-    private func drawnSizes(_ positions: [AgentID: CGPoint], _ labels: OrbitLayout.PlanetLabels) -> [AgentID: CGSize] {
-        let orbits = orbits(positions)
-        return positions.keys.reduce(into: [:]) { result, id in
-            result[id] = labels.compactOrbits.contains(orbits[id]!) ? compactSize : OrbitLayout.labelEstimate
-        }
-    }
-
-    @Test("Com 8 ou mais numa órbita, a linha de estado fica curta onde precisa e nada se cruza", arguments: Orbit.allCases)
+    @Test("Com 8 ou mais numa órbita, os nomes não se cruzam", arguments: Orbit.allCases)
     func crowdedOrbit(orbit: Orbit) {
         // A Comunicação, o anel menor, cabe até 9; com 10, um texto ainda cobre uma esfera.
         for count in 8...(orbit == .comunicacao ? 9 : 10) {
             var counts = designCounts
             counts[orbit] = count
             let positions = sky(counts)
-            let labels = planetLabels(positions)
-            let problems = crossings(positions, labels.sides, sizes: drawnSizes(positions, labels))
+            let problems = crossings(positions, drawnSides(positions), sizes: drawnSizes(positions))
             #expect(problems.isEmpty, "\(count) em \(orbit.rawValue): \(problems)")
-            // A órbita cheia é a primeira a encurtar; a Máquina, a de fora, cabe inteira até 10.
-            if !labels.compactOrbits.isEmpty { #expect(labels.compactOrbits.contains(orbit)) }
         }
-        var counts = designCounts
-        counts[.projetos] = 8
-        // Com 8 em Projetos, o texto inteiro de um planeta da Comunicação ainda cobria uma esfera.
-        #expect(planetLabels(sky(counts)).compactOrbits == [.projetos, .comunicacao])
     }
 
-    @Test("De 5 a 8 em cada órbita, tudo com a linha curta, nada se cruza")
+    @Test("De 5 a 8 em cada órbita, nada se cruza, nem com todos fora de órbita (o estado embaixo do nome)")
     func crowdedEverywhere() {
         for count in 5...8 {
             let positions = sky([.comunicacao: count, .projetos: count, .maquina: count])
-            let labels = planetLabels(positions)
-            let problems = crossings(positions, labels.sides, sizes: drawnSizes(positions, labels))
-            #expect(problems.isEmpty, "\(count) em cada: \(problems)")
+            for state in [nil, "○ ECLIPSE"] {
+                let problems = crossings(positions, drawnSides(positions, state: state), sizes: drawnSizes(positions, state: state))
+                #expect(problems.isEmpty, "\(count) em cada, \(state ?? "só o nome"): \(problems)")
+            }
         }
     }
 
@@ -231,10 +208,9 @@ struct OrbitLayoutTests {
             counts[orbit] = count
             let positions = sky(counts)
             for id in positions.keys {
-                let labels = planetLabels(positions, selected: id)
-                let size = drawnSizes(positions, labels)[id]!
+                let size = drawnSizes(positions, selected: id)[id]!
                 let best = sides.map { ownCrossings($0, of: id, positions, size: size) }.min()!
-                let chosen = try! #require(labels.sides[id])
+                let chosen = try! #require(drawnSides(positions, selected: id)[id])
                 #expect(ownCrossings(chosen, of: id, positions, size: size) == best, "\(count) em \(orbit.rawValue), \(id): \(chosen)")
                 if chosen == .aboveTrailing || chosen == .aboveLeading { moved += 1 }
             }
@@ -244,19 +220,8 @@ struct OrbitLayoutTests {
         var counts = designCounts
         counts[.comunicacao] = 5
         let selected = AgentID("comunicacao-0")
-        let side = planetLabels(sky(counts), selected: selected).sides[selected]
+        let side = drawnSides(sky(counts), selected: selected)[selected]
         #expect(side == .aboveTrailing || side == .aboveLeading)
-    }
-
-    @Test("Selecionar um planeta não muda quais órbitas ficam com a linha curta")
-    func compactIgnoresSelection() {
-        var counts = designCounts
-        counts[.projetos] = 8
-        let positions = sky(counts)
-        let base = planetLabels(positions).compactOrbits
-        for id in positions.keys {
-            #expect(planetLabels(positions, selected: id).compactOrbits == base, "\(id)")
-        }
     }
 
     @Test("Até quatro em cada órbita ao mesmo tempo, com um selecionado e um pedindo você, também cabe")
@@ -291,6 +256,10 @@ struct OrbitLayoutTests {
         #expect((28...40).contains(size.height), "\(size)")
         let short = PlanetLabelMetrics.size(name: "Hypatia", state: "○ ECLIPSE", isProminent: false)
         #expect(short.width < size.width)
+        // Só o nome: uma linha.
+        let name = PlanetLabelMetrics.size(name: "Hypatia", state: nil, isProminent: false)
+        #expect((14...22).contains(name.height), "\(name)")
+        #expect(name.height < short.height)
     }
 
     @Test("Sem cruzamento, cada texto fica onde a regra do design manda")
@@ -340,18 +309,19 @@ struct AgentPresentationTests {
         #expect(manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao).stateLine(status) == expected)
     }
 
-    @Test("Na órbita cheia, a linha curta traz só o símbolo e o estado", arguments: [
-        (AgentStatus.orbiting, false, "● EM ÓRBITA"),
-        (.orbiting, true, "● NOVO"),
-        (.eclipse, false, "○ ECLIPSE"),
-        (.waitingForYou, false, "◐ PEDE VOCÊ"),
-        (.failing("sem chave"), false, "✕ FALHANDO"),
-    ])
-    func compactStateLine(status: AgentStatus, isNew: Bool, expected: String) {
+    @Test("No Órbitas, em órbita é só o nome; fora de órbita, o nome e só o estado, sem a função", arguments: [
+        (AgentStatus.orbiting, nil),
+        (.eclipse, "○ ECLIPSE"),
+        (.waitingForYou, "◐ PEDE VOCÊ"),
+        (.failing("sem chave"), "✕ FALHANDO"),
+        (.budgetExceeded, "✕ ORÇAMENTO ESGOTADO"),
+    ] as [(AgentStatus, String?)])
+    func orbitsStateLine(status: AgentStatus, expected: String?) {
+        #expect(StateLabel.orbitsText(status) == expected)
         let proxima = manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao)
-        #expect(StateLabel.text(manifest: proxima, status: status, isNew: isNew, isCompact: true) == expected)
-        let full = PlanetLabelMetrics.size(of: proxima, status: status, isSelected: false, isNew: isNew)
-        #expect(PlanetLabelMetrics.sizes(of: proxima, status: status, isSelected: false, isNew: isNew).compact.width < full.width)
+        let size = PlanetLabelMetrics.size(of: proxima, status: status, isSelected: false)
+        let name = PlanetLabelMetrics.size(name: "Proxima", state: nil, isProminent: status == .waitingForYou)
+        if expected == nil { #expect(size == name) } else { #expect(size.height > name.height) }
     }
 
     @Test("Rótulo falado segue o padrão do design")

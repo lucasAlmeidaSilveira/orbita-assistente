@@ -55,7 +55,7 @@ import OrbitaDesign
 /// para abrir, e o app não criaria a janela.
 struct LaunchOptions: Sendable {
     var demo = false
-    /// `--demo=cheio`: 10 planetas em Projetos, para ver a linha de estado curta.
+    /// `--demo=cheio`: 10 planetas em Projetos, para ver os nomes numa órbita cheia.
     var crowded = false
     /// `--demo=orcamento`: o Proxima com o orçamento do dia esgotado.
     var exhausted = false

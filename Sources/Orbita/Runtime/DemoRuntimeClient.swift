@@ -1475,8 +1475,7 @@ struct DemoSystem: Sendable {
         return sample
     }()
 
-    /// O sistema do design com Projetos cheio (10 planetas): no Órbitas, a linha de estado fica
-    /// curta onde o texto inteiro cruzaria.
+    /// O sistema do design com Projetos cheio (10 planetas): no Órbitas, os nomes não se cruzam.
     static let crowded: DemoSystem = {
         var sample = DemoSystem.design
         guard let kepler = sample.agents.first(where: { $0.id == AgentID("kepler") }) else { return sample }

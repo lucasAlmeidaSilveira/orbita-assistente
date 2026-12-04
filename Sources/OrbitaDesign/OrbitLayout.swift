@@ -69,8 +69,8 @@ public struct OrbitLayout: Sendable, Equatable {
     /// Quanto o texto ao lado de um planeta sobe em relação ao centro dele (mais com o arco de "pede você").
     public static let labelLift: CGFloat = -12
     public static let labelLiftWaiting: CGFloat = -25
-    /// Tamanho do texto de um planeta quando não vem medido (`PlanetLabelMetrics`): o de uma linha
-    /// de estado longa, como "● REDATOR DE PROMPTS · CLAUDE" (192 pt).
+    /// Tamanho do texto de um planeta quando não vem medido (`PlanetLabelMetrics`): folgado, o de
+    /// um nome com uma linha de 192 pt embaixo (a tela mede, e o texto de lá é menor).
     static let labelEstimate = CGSize(width: 190, height: 34)
     /// Quanto o texto embaixo ou em cima passa da esfera para o lado em que se alinha.
     public static let labelShift: CGFloat = Tokens.Space.s24
@@ -152,56 +152,6 @@ public struct OrbitLayout: Sendable, Equatable {
     var lumeBox: CGRect {
         let radius = Tokens.Size.coronaOuter / 2
         return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2 + Tokens.Size.planetNameLine)
-    }
-
-    /// Tamanho do texto de um planeta com a linha de estado inteira ("● ESCUTA WHATSAPP · CLAUDE")
-    /// e com ela curta ("● EM ÓRBITA").
-    public struct LabelSizes: Sendable, Equatable {
-        public let full: CGSize
-        public let compact: CGSize
-
-        public init(full: CGSize, compact: CGSize) {
-            self.full = full
-            self.compact = compact
-        }
-    }
-
-    /// O texto de cada planeta: o lado e as órbitas em que a linha de estado vai curta.
-    public struct PlanetLabels: Sendable, Equatable {
-        public let sides: [AgentID: LabelSide]
-        /// Órbitas cheias demais para o texto inteiro: a linha mostra só o estado, sem a função.
-        public let compactOrbits: Set<Orbit>
-    }
-
-    /// Lado e tamanho do texto de cada planeta. Se o texto inteiro cruza, a linha de estado fica
-    /// curta numa órbita de cada vez, da mais cheia para a menos cheia (no empate, a de dentro),
-    /// até nada cruzar. A escolha das órbitas não olha a seleção: clicar num planeta não muda o
-    /// texto dos outros. Sem cruzamento com o texto inteiro, nada muda (a composição do design).
-    public func planetLabels(
-        for positions: [AgentID: CGPoint], orbits: [AgentID: Orbit], sizes: [AgentID: LabelSizes],
-        selected: AgentID? = nil, waiting: Set<AgentID> = []
-    ) -> PlanetLabels {
-        let crowded = Orbit.allCases
-            .map { orbit in (orbit, orbits.values.filter { $0 == orbit }.count) }
-            .filter { $0.1 > 0 }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : (Orbit.allCases.firstIndex(of: $0.0) ?? 0) < (Orbit.allCases.firstIndex(of: $1.0) ?? 0) }
-            .map(\.0)
-        func measured(_ compact: Set<Orbit>) -> [AgentID: CGSize] {
-            sizes.reduce(into: [:]) { result, entry in
-                let isCompact = orbits[entry.key].map(compact.contains) ?? false
-                result[entry.key] = isCompact ? entry.value.compact : entry.value.full
-            }
-        }
-        var chosen: (compact: Set<Orbit>, crossings: Int)?
-        for count in 0...crowded.count {
-            let compact = Set(crowded.prefix(count))
-            let crossings = search(positions, sizes: measured(compact), selected: nil, waiting: waiting).crossings
-            if chosen == nil || crossings < chosen!.crossings { chosen = (compact, crossings) }
-            if crossings == 0 { break }
-        }
-        let compact = chosen?.compact ?? []
-        let sides = search(positions, sizes: measured(compact), selected: selected, waiting: waiting).sides
-        return PlanetLabels(sides: sides, compactOrbits: compact)
     }
 
     /// Lado do texto de cada planeta sem um texto cruzar outro, uma esfera, o Lume ou o nome de um

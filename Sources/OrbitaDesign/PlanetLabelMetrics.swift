@@ -1,25 +1,13 @@
 import AppKit
 import OrbitaCore
 
-/// Tamanho do texto de um planeta no Órbitas (nome e linha de estado), medido com as fontes do
-/// design, para o `OrbitLayout` escolher o lado do texto sem a View existir ainda.
+/// Tamanho do texto de um planeta no Órbitas (o nome e, fora de órbita, o estado), medido com as
+/// fontes do design, para o `OrbitLayout` escolher o lado do texto sem a View existir ainda.
 public enum PlanetLabelMetrics {
-    public static func size(
-        of manifest: AgentManifest, status: AgentStatus, isSelected: Bool, isNew: Bool = false, isCompact: Bool = false
-    ) -> CGSize {
-        let isProminent = isSelected || status == .waitingForYou
-        return size(
-            name: manifest.planet,
-            state: StateLabel.text(manifest: manifest, status: status, isNew: isNew, isCompact: isCompact),
-            isProminent: isProminent
-        )
-    }
-
-    /// Os dois tamanhos que o `OrbitLayout.planetLabels` compara: linha inteira e curta.
-    public static func sizes(of manifest: AgentManifest, status: AgentStatus, isSelected: Bool, isNew: Bool = false) -> OrbitLayout.LabelSizes {
-        OrbitLayout.LabelSizes(
-            full: size(of: manifest, status: status, isSelected: isSelected, isNew: isNew),
-            compact: size(of: manifest, status: status, isSelected: isSelected, isNew: isNew, isCompact: true)
+    public static func size(of manifest: AgentManifest, status: AgentStatus, isSelected: Bool) -> CGSize {
+        size(
+            name: manifest.planet, state: StateLabel.orbitsText(status),
+            isProminent: isSelected || status == .waitingForYou
         )
     }
 
@@ -34,11 +22,15 @@ public enum PlanetLabelMetrics {
         }
     }()
 
-    static func size(name: String, state: String, isProminent: Bool) -> CGSize {
+    /// - Parameter state: a linha embaixo do nome; `nil`, só o nome.
+    static func size(name: String, state: String?, isProminent: Bool) -> CGSize {
         FontRegistry.registerBundledFonts()
         let nameFont = font(Tokens.Fonts.grotesk, size: isProminent ? 14 : 13, weight: .semibold)
-        let stateFont = font(Tokens.Fonts.mono, size: 10, weight: .regular)
         let nameWidth = (name as NSString).size(withAttributes: [.font: nameFont]).width
+        guard let state else {
+            return CGSize(width: nameWidth.rounded(.up), height: lineHeight(nameFont).rounded(.up))
+        }
+        let stateFont = font(Tokens.Fonts.mono, size: 10, weight: .regular)
         let stateWidth = (state as NSString).size(withAttributes: [.font: stateFont, .kern: Tokens.Tracking.planet]).width
         let height = lineHeight(nameFont) + Tokens.Space.s2 + lineHeight(stateFont)
         return CGSize(width: max(nameWidth, stateWidth).rounded(.up), height: height.rounded(.up))
