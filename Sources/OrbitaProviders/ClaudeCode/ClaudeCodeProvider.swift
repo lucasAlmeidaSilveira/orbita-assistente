@@ -26,13 +26,16 @@ public final class ClaudeCodeProvider: LLMProvider {
     private let timeout: TimeInterval
     private let now: @Sendable () -> Date
     private let block = PlanBlock()
+    /// Quem guarda o estado do Claude Code e ouve o resultado de cada chamada; `nil` nos testes que
+    /// dão o caminho direto.
+    private let connection: ClaudeCodeConnection?
 
     /// Pelo Claude Code do Mac: a conexão diz a cada chamada se ela pode sair e por qual caminho, e
     /// os processos são os mesmos da leitura do estado (parar o Helper encerra todos).
     public convenience init(connection: ClaudeCodeConnection, now: @escaping @Sendable () -> Date = { Date() }) {
         self.init(
             workspace: connection.workspace, executable: { try await connection.readyExecutable() },
-            user: { .current }, processes: connection.processes, now: now
+            user: { .current }, processes: connection.processes, connection: connection, now: now
         )
     }
 
@@ -55,9 +58,11 @@ public final class ClaudeCodeProvider: LLMProvider {
         terminateGrace: TimeInterval = ClaudeCodeTimeouts.terminateGrace,
         outputLimit: Int = ClaudeCodeProcesses.outputLimit,
         processes: ClaudeCodeProcesses? = nil,
+        connection: ClaudeCodeConnection? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         didSpawn: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) {
+        self.connection = connection
         self.workspace = workspace
         self.executable = executable
         self.user = user
@@ -82,6 +87,21 @@ public final class ClaudeCodeProvider: LLMProvider {
         try Task.checkCancellation()
         // Outra chamada pode ter batido no limite enquanto esta esperava a vez.
         if let pause { throw pause.error }
+        // Daqui em diante o erro é desta chamada, não do estado já sabido: a conexão ouve cada um
+        // (o login recusado faz ler de novo; o plano e o modelo ficam como o último erro).
+        do {
+            let completion = try await call(request, executable: executable, returning: Output.self)
+            connection?.callSucceeded()
+            return completion
+        } catch let error as ProviderError {
+            connection?.callFailed(error)
+            throw error
+        }
+    }
+
+    private func call<Output: Decodable & Sendable>(
+        _ request: CompletionRequest, executable: URL, returning: Output.Type
+    ) async throws -> Completion<Output> {
         // O caminho é conferido de novo na hora: o Claude Code pode ter saído do Mac.
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ProviderError.claudeCodeMissing
@@ -118,6 +138,12 @@ public final class ClaudeCodeProvider: LLMProvider {
 
     public func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
         AsyncThrowingStream { $0.finish(throwing: ProviderError.unavailable(.anthropic)) }
+    }
+
+    /// Pelo Claude Code não há busca na web (decisão 12): a busca de nomes do Lume cai na lista de
+    /// partida, sem chamar nada.
+    public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
+        throw ClaudeCodeSearchUnavailable()
     }
 
     /// O Helper está parando: ninguém mais entra na fila, e os processos que rodam são encerrados
@@ -204,4 +230,14 @@ private final class PlanBlock: @unchecked Sendable {
             return ProviderPause(error: .planExhausted(resetsAt: resetsAt), until: until)
         }
     }
+}
+
+/// A busca na web pelo Claude Code: não há (fase 8, decisão 12).
+public struct ClaudeCodeSearchUnavailable: Error, LocalizedError, Equatable, Sendable {
+    /// O motivo que a busca de nomes leva ao Lume.
+    public static let reason = "a busca de nomes não funciona pelo Claude Code"
+
+    public init() {}
+
+    public var errorDescription: String? { Self.reason }
 }

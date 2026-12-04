@@ -298,11 +298,14 @@ struct ClaudeCodeConnectionTests {
     @Test("Critério de aceite: nenhum caminho de código lê a credencial do Claude Code para chamar modelo")
     func neverReadsTheCredential() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let folder = root.appendingPathComponent("Sources/OrbitaProviders")
-        // O adaptador, a leitura do estado e o roteador da chave e do Claude Code.
-        let files = try FileManager.default.subpathsOfDirectory(atPath: folder.path)
-            .filter { $0.hasSuffix(".swift") && ($0.hasPrefix("ClaudeCode/") || $0.contains("AnthropicAccess")) }
-        #expect(files.count >= 9)
+        // O adaptador, a leitura do estado, o roteador da chave e do Claude Code e a escolha no runtime.
+        let files = try ["Sources/OrbitaProviders", "Sources/OrbitaRuntime"].flatMap { module in
+            try FileManager.default.subpathsOfDirectory(atPath: root.appendingPathComponent(module).path)
+                .filter { $0.hasSuffix(".swift") && ($0.hasPrefix("ClaudeCode/") || $0.contains("AnthropicAccess")) }
+                .map { "\(module)/\($0)" }
+        }
+        #expect(files.count >= 12)
+        let folder = root
         let forbidden = [
             // O item do Keychain, o arquivo de reserva e o comando que os lê (fase 7).
             "Claude Code-credentials", ".credentials.json", "/usr/bin/security", "\"security\"", "find-generic-password",
@@ -318,4 +321,125 @@ struct ClaudeCodeConnectionTests {
             }
         }
     }
+
+    @Test("Uma chamada recusada pelo login marca o login, lê o estado de novo e avisa; a seguinte nem sobe processo")
+    func callRefusedByLogin() async throws {
+        let refused = try ClaudeCodeFixtures.failure(apiError: "token_revoked", status: 401, text: "OAuth token revoked · Please run /login")
+        let fake = try await FakeClaude(response: String(decoding: refused, as: UTF8.self))
+        try fake.setAuth(loggedIn: true)
+        let connection = fake.connection(now: { today })
+        let changes = ChangeCount()
+        connection.setOnChange { changes.add() }
+        let provider = ClaudeCodeProvider(connection: connection, now: { today })
+
+        await #expect(throws: ProviderError.claudeCodeLoginExpired) {
+            try await provider.complete(request(), returning: Reply.self)
+        }
+        #expect(connection.status?.state == .loginExpired)
+        // Avisa a marca e, depois de ler de novo (outro `auth status`), a leitura; continua vencido.
+        try await fake.waitUntil("os dois avisos") { changes.count >= 2 }
+        #expect(fake.runs.filter { $0.arguments.first == "auth" }.count == 2)
+        #expect(connection.status?.state == .loginExpired)
+
+        let before = calls(fake)
+        await #expect(throws: ProviderError.claudeCodeLoginExpired) {
+            try await provider.complete(request(), returning: Reply.self)
+        }
+        #expect(calls(fake) == before)
+    }
+
+    @Test("O modelo fora do plano e o plano esgotado ficam como o último erro e avisam; a próxima chamada certa tira o erro e avisa")
+    func lastErrorFollowsCalls() async throws {
+        let fake = try await FakeClaude(response: ClaudeCodeFixtures.modelNotFound)
+        try fake.setAuth(loggedIn: true)
+        let clock = TestClock(today)
+        let connection = fake.connection(now: { clock.now })
+        let changes = ChangeCount()
+        connection.setOnChange { changes.add() }
+        let provider = ClaudeCodeProvider(connection: connection, now: { clock.now })
+
+        let notInPlan = await #expect(throws: ProviderError.self) { try await provider.complete(request(), returning: Reply.self) }
+        let notInPlanText = try #require(notInPlan?.errorDescription)
+        #expect(connection.status?.lastError == notInPlanText)
+        try await fake.waitUntil("o aviso do erro") { changes.count == 1 }
+        // O mesmo erro de novo não avisa outra vez; o estado lido de novo guarda o erro.
+        _ = try? await provider.complete(request(), returning: Reply.self)
+        #expect(await connection.refresh().status.lastError == notInPlanText)
+        #expect(changes.count == 1)
+
+        try fake.set("response", String(decoding: try ClaudeCodeFixtures.failure(
+            apiError: "usage_limit_reached", status: 429, type: "rate_limit_error",
+            text: "You've hit your limit · resets 3pm", resetsAt: ClaudeCodeFixtures.resetsAt
+        ), as: UTF8.self))
+        let reset = Date(timeIntervalSince1970: ClaudeCodeFixtures.resetsAt)
+        await #expect(throws: ProviderError.planExhausted(resetsAt: reset)) {
+            try await provider.complete(request(), returning: Reply.self)
+        }
+        #expect(connection.status?.lastError == ProviderError.planExhausted(resetsAt: reset).errorDescription)
+        try await fake.waitUntil("o aviso do plano") { changes.count == 2 }
+
+        // Passada a hora de volta, a chamada certa tira o erro.
+        clock.advance(7 * 3600)
+        try fake.set("response", ClaudeCodeFixtures.success)
+        #expect(try await provider.complete(request(), returning: Reply.self).output.resposta == "ok")
+        #expect(connection.status?.lastError == nil)
+        try await fake.waitUntil("o aviso da volta") { changes.count == 3 }
+        // Certa de novo, sem erro guardado: nada a avisar.
+        _ = try await provider.complete(request(), returning: Reply.self)
+        #expect(changes.count == 3)
+    }
+
+    @Test("Entrar no Claude Code: um .command de texto fixo na pasta de passagem, que se apaga e só roda o auth login")
+    func loginScript() async throws {
+        let fake = try await FakeClaude()
+        try fake.setAuth(loggedIn: false)
+        let connection = fake.connection(now: { today })
+        let script = try await connection.writeLoginScript()
+        #expect(script.deletingLastPathComponent().resolvingSymlinksInPath().path == fake.workspace.resolvingSymlinksInPath().path)
+        #expect(script.pathExtension == "command")
+        #expect(try String(contentsOf: script, encoding: .utf8) == """
+            #!/bin/sh
+            # Gerado pelo Órbita: entra no Claude Code. Depois, toque em Verificar de novo, em Modelos.
+            rm -f -- "$0"
+            exec '\(fake.executable.path)' auth login
+
+            """)
+        let attributes = try FileManager.default.attributesOfItem(atPath: script.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+
+        // Rodado como o Terminal roda: chama o `claude` com `auth login` e some.
+        _ = try await ClaudeCodeProcesses().run(ClaudeCodeInvocation(
+            executable: script, arguments: [], environment: ["PATH": ClaudeCodeInvocation.path],
+            workingDirectory: fake.folder, input: Data()
+        ), timeout: 30)
+        #expect(fake.runs.contains { $0.arguments == ["auth", "login"] })
+        #expect(!FileManager.default.fileExists(atPath: script.path))
+
+        // Um caminho com aspa continua um argumento só.
+        #expect(ClaudeCodeConnection.loginScript(executable: "/Users/o'neil/bin/claude")
+            .contains(#"exec '/Users/o'\''neil/bin/claude' auth login"#))
+    }
+
+    @Test("Sem o claude, o login não grava script e diz que ele não está instalado")
+    func loginWithoutClaude() async throws {
+        let fake = try await FakeClaude()
+        let connection = fake.connection(saved: false, now: { today })
+        await #expect(throws: ProviderError.claudeCodeMissing) { try await connection.writeLoginScript() }
+        let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: fake.workspace.path)) ?? []
+        #expect(!leftovers.contains { $0.hasSuffix(".command") })
+    }
+}
+
+/// As chamadas de verdade ao `claude` falso (fora a leitura do estado).
+private func calls(_ fake: FakeClaude) -> Int {
+    fake.runs.filter { !["--version", "auth"].contains($0.arguments.first ?? "") }.count
+}
+
+/// Conta os avisos de mudança da conexão.
+private final class ChangeCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int { lock.withLock { value } }
+    func add() { lock.withLock { value += 1 } }
 }

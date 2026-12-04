@@ -22,6 +22,10 @@ public protocol LLMProvider: Sendable {
     /// plano do Claude Code esgotado, fase 8). Quem chama confere antes, para não montar pedido à
     /// toa. `nil`: pode chamar.
     var pause: ProviderPause? { get }
+
+    /// O Helper está parando: o provedor encerra o que tem em andamento (os processos do Claude Code,
+    /// fase 8) e não começa mais nada.
+    func shutdown() async
 }
 
 extension LLMProvider {
@@ -32,6 +36,9 @@ extension LLMProvider {
 
     /// Provedor que nunca para sozinho.
     public var pause: ProviderPause? { nil }
+
+    /// Provedor sem nada em andamento fora da própria chamada.
+    public func shutdown() async {}
 }
 
 /// Até `until`, toda chamada ao provedor dá `error` sem chamar nada.

@@ -37,6 +37,8 @@ public actor RuntimeService {
     // Sem `private` no que as extensões em outros arquivos usam (WhatsApp, tarefas, log, prévia).
     let database: OrbitaDatabase
     let providers: [ProviderID: any LLMProvider]
+    /// O roteador da chave e do Claude Code (fase 8), quando o provedor `.anthropic` é ele.
+    let anthropicAccess: AnthropicAccessProvider?
     let keyring: ProviderKeyring
     let assembler: PromptAssembler
     let now: @Sendable () -> Date
@@ -120,6 +122,7 @@ public actor RuntimeService {
         self.terminal = terminal
         self.database = database
         self.providers = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.anthropicAccess = self.providers[.anthropic] as? AnthropicAccessProvider
         self.keyring = keyring
         self.assembler = assembler
         self.whatsapp = whatsapp
@@ -155,6 +158,7 @@ public actor RuntimeService {
         }
         if let seed { try await reviseSeed(seed) }
         await loadLumeBudget()
+        await startAnthropicAccess()
         // A chamada que gasta o último token do dia muda o estado do agente: o app sabe na hora.
         await meter.setOnClosed { [weak self] _ in await self?.broadcastSnapshot() }
         agents = try await database.manifests.all()
@@ -216,6 +220,9 @@ public actor RuntimeService {
         await scheduler.cancelAll()
         lumeConversations.values.forEach { $0.task?.cancel() }
         lumeConversations.removeAll()
+        // Os processos do Claude Code que ainda rodam (a prévia, uma leitura do estado) são
+        // encerrados pelo PID, e nenhum novo sobe.
+        for provider in providers.values { await provider.shutdown() }
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
     }
@@ -443,7 +450,8 @@ public actor RuntimeService {
     private static func changesSystem(_ request: RuntimeRequest) -> Bool {
         switch request {
         case .setEnabled, .upsertManifest, .deleteAgent, .setTrajectories, .resolveApproval, .setProviderKey,
-             .correct, .whatsappConnect, .whatsappDisconnect, .launch:
+             .correct, .whatsappConnect, .whatsappDisconnect, .launch, .setAnthropicAccess, .refreshClaudeCode,
+             .confirmClaudeCodeAuth:
             true
         default:
             false
@@ -540,26 +548,17 @@ public actor RuntimeService {
             return try await updateTask(task)
 
         case .providerStatus:
-            return .providers(ProviderID.allCases.map { provider in
-                ProviderStatus(
-                    provider: provider,
-                    isAvailable: providers[provider] != nil,
-                    hasKey: keyring.hasKey(for: provider),
-                    access: provider == .anthropic ? .standard : nil
-                )
-            })
+            return .providers(providerStatuses())
 
         case .setProviderKey(let provider, let key):
             guard providers[provider] != nil else {
                 return .failure(message: ProviderError.unavailable(provider).localizedDescription)
             }
             try keyring.setKey(key, for: provider)
-            // A falha guardada pode ser justamente a falta da chave: só a próxima decisão diz.
-            let affected = agents.filter { $0.model.provider == provider && lastFailure[$0.id] != nil }
-            if !affected.isEmpty {
-                affected.forEach { lastFailure[$0.id] = nil }
-                await broadcastSnapshot()
-            }
+            // A falha guardada pode ser justamente a falta da chave: só a próxima decisão diz. Pelo
+            // Claude Code as chamadas não usam a chave, e a falha fica.
+            let status = providerStatus(provider)
+            if status.access != .claudeCode, status.isReady { await clearFailures(of: provider) }
             return .ok
 
         case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .privacy, .setPrivacy, .transcription:
@@ -596,8 +595,7 @@ public actor RuntimeService {
             return try await respondToPlanUsage(request)
 
         case .setAnthropicAccess, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin:
-            // Pedidos da fase 8 que ainda não têm o adaptador por trás (etapa 6).
-            return .failure(message: "O acesso pelo Claude Code ainda não está disponível nesta versão.")
+            return try await respondToAnthropicAccess(request)
         }
     }
 

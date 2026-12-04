@@ -2,7 +2,7 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 5 estão feitas.
+Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 6 estão feitas.
 
 | Etapa | Estado |
 | --- | --- |
@@ -11,7 +11,7 @@ Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/1
 | 3. O processo | Feita (04/12/2026) |
 | 4. Plano esgotado | Feita (04/12/2026) |
 | 5. Achar o `claude` e ler o estado | Feita (04/12/2026) |
-| 6. A escolha no runtime | A fazer |
+| 6. A escolha no runtime | Feita (04/12/2026) |
 | 7. Tela Modelos | A fazer |
 | 8. Fechar | A fazer |
 
@@ -256,6 +256,22 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
   - trocar o acesso tira a falha guardada dos agentes da Anthropic;
   - pelo Claude Code, a busca de nomes cai na lista de partida, com o aviso;
   - `claudeCodeLogin` abre o Terminal com um script de texto fixo (com um Terminal de mentira).
+- Feita em 04/12/2026:
+  - O roteador (`AnthropicAccessProvider`) é o provedor `.anthropic` do Helper, sobre o `AnthropicProvider` e o `ClaudeCodeProvider(connection:)`. Ele escolhe o lado no começo de cada chamada, então a que está em andamento termina onde começou. A parada (`pause`), a busca e o stream seguem o acesso de agora: pela chave, o plano esgotado do Claude Code não segura nada.
+  - O runtime fala com o Claude Code por um protocolo, `ClaudeCodeAccessing`, que a `ClaudeCodeConnection` cumpre e os testes do runtime imitam. Ao subir, o runtime lê a escolha, o caminho e o método aceito em `settings` e tira as sobras da pasta de passagem. Só com o Claude Code escolhido lê o estado, fora do caminho do `start`, e manda o resultado como `.providers`. Uma chamada que sai antes dessa leitura espera por ela.
+  - `setAnthropicAccess`, `refreshClaudeCode` e `confirmClaudeCodeAuth` passam pela trava das mudanças do runtime, como os outros pedidos que mudam o sistema. A troca chama `planResumed`: trocar para a chave antes da volta do plano registra os eventos que ficaram de fora e tira o agente de `failing`. A falha de quem segue parado pelo plano não é limpa.
+  - `setProviderKey` só limpa a falha guardada com a chave escolhida e pronta.
+  - O adaptador conta à conexão o resultado de cada chamada que subiu o processo. A recusa que vem do próprio estado não conta.
+    - Login recusado: marca o login, avisa e lê o estado de novo.
+    - Sem login ou sem o executável: só lê de novo.
+    - Plano esgotado, modelo fora do plano e versão velha: ficam em `lastError`, avisando só quando o texto muda.
+    - Uma chamada certa tira o `lastError`.
+    - Cada aviso vira `RuntimeUpdate.providers`.
+  - A busca de nomes pelo Claude Code falha com `ClaudeCodeSearchUnavailable` ("a busca de nomes não funciona pelo Claude Code"), sem rodar nada. O aviso fixo do Lume "Sem acesso à internet" seria falso nesse modo, porque a rede não faltou. Por isso a mensagem termina com "Pelo Claude Code não há busca de nomes: escolhi da lista de partida.". O Lume pede 180 s em `CompletionRequest.timeout`.
+  - O script do login é `entrar-<uuid>.command` (`0700`) na pasta de passagem: `#!/bin/sh`, apaga a si mesmo e faz `exec '<caminho>' auth login`. Um teste roda o script com o `claude` falso e confere que só sobe `auth login` e que o arquivo some. Sem um caminho que rode, o Helper procura o `claude` de novo antes de responder "não instalado".
+  - O `LLMProvider` ganhou `shutdown()`, vazio por padrão. `RuntimeService.stop` chama o de cada provedor. O Helper trata o SIGTERM do launchd: encerra os processos do `claude` pelo PID, espera eles saírem e sai pelo mesmo sinal, como saía antes. O resto do `stop` (o bridge, os agentes) segue como antes da fase 8, no grupo de processos que o launchd encerra.
+  - O teste da etapa 5 que lê o código à procura da credencial passou a ler também os arquivos do acesso no `OrbitaRuntime` (12 arquivos).
+  - Em 8 rodadas da suíte inteira, o teste de prazo do `security` da fase 7 falhou uma vez: 3,39 s com limite de 3 s. Ele espera o fim do `/bin/sleep` com o prazo numa fila global de baixa prioridade, que atrasa quando a suíte satura a máquina. Não mexi nele.
 
 ### 7. Tela Modelos
 - O seletor, o painel do Claude Code nos estados da spec, os botões, o aviso do limite do plano, "Usar assim mesmo", a nota dos preços, o aviso do menu de modelo e o texto do inspetor (decisão 13). A demonstração ganha os estados do Claude Code.

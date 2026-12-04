@@ -500,10 +500,7 @@ struct RuntimeServiceTests {
         #expect(tasks == [task])
         #expect(failureMessage(await harness.service.handle(.whatsappConnect)) != nil)
         #expect(failureMessage(await harness.service.handle(.launch(makeManifest("draugr"), trajectories: []))) != nil)
-        // O acesso pelo Claude Code chega com o adaptador (fase 8, etapa 6).
-        for request: RuntimeRequest in [.setAnthropicAccess(.claudeCode), .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin] {
-            #expect(failureMessage(await harness.service.handle(request)) == "O acesso pelo Claude Code ainda não está disponível nesta versão.")
-        }
+        // Os pedidos do acesso pelo Claude Code sem o roteador: AnthropicAccessRuntimeTests.withoutRouter.
         await harness.service.stop()
     }
 }

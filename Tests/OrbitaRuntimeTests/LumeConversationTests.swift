@@ -51,9 +51,11 @@ struct LumeHarness {
     let updates: AsyncStream<RuntimeUpdate>
     let conversation = UUID()
 
+    /// `wrap` monta o provedor do runtime em volta do de fixture (o roteador da fase 8, por exemplo).
     init(
         _ replies: [FixtureProvider.Reply], search: WebSearchResult? = nil, latch: Latch? = nil,
-        route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil, chatName: String = "Produção"
+        route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil, chatName: String = "Produção",
+        wrap: (FixtureProvider) -> any LLMProvider = { $0 }
     ) async throws {
         database = try OrbitaDatabase.inMemory()
         provider = FixtureProvider(replies, latch: latch, route: route, search: search)
@@ -61,7 +63,7 @@ struct LumeHarness {
         let keyring = ProviderKeyring(store: secrets)
         try keyring.setKey("sk-ant-test", for: .anthropic)
         service = RuntimeService(
-            database: database, providers: [provider], keyring: keyring, assembler: testAssembler,
+            database: database, providers: [wrap(provider)], keyring: keyring, assembler: testAssembler,
             now: { testDate.addingTimeInterval(3600) }
         )
         try await service.start(seed: SeedData.load(from: repositoryRoot.appendingPathComponent("Resources")))

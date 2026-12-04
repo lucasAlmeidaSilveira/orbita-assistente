@@ -15,23 +15,31 @@ enum OrbitaHelper {
 
     static func main() async {
         do {
-            let server = try await boot()
+            let (server, anthropic) = try await boot()
+            let termination = stopOnTerminate(anthropic)
             server.resume()
             log.info("Helper no ar")
             // Fica vivo sem acordar a CPU: tudo acontece por XPC e pelos agentes agendados.
             await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
-            withExtendedLifetime(server) {}
+            withExtendedLifetime((server, termination)) {}
         } catch {
             log.fault("Helper não subiu: \(error.localizedDescription, privacy: .public)")
             exit(EXIT_FAILURE)
         }
     }
 
-    private static func boot() async throws -> RuntimeXPCServer {
+    private static func boot() async throws -> (RuntimeXPCServer, AnthropicAccessProvider) {
         let database = try OrbitaDatabase(url: OrbitaDatabase.defaultURL)
         let secrets = KeychainStore()
         let keyring = ProviderKeyring(store: secrets)
-        let anthropic = AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) })
+        // As chamadas da Anthropic saem pela chave ou pelo Claude Code do Mac (fase 8); a escolha
+        // fica em `settings` e o runtime a aplica ao subir.
+        let claudeCode = ClaudeCodeConnection()
+        let anthropic = AnthropicAccessProvider(
+            apiKey: AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) }),
+            claudeCode: ClaudeCodeProvider(connection: claudeCode),
+            connection: claudeCode
+        )
         let runtime = RuntimeService(
             database: database, providers: [anthropic], keyring: keyring, whatsapp: whatsapp(secrets: secrets),
             planUsage: planUsage(), legacyPlan: { LegacyOrbitaPreferences.read() }
@@ -39,7 +47,25 @@ enum OrbitaHelper {
         try await runtime.start(seed: seed())
 
         let listener = NSXPCListener(machServiceName: OrbitaXPC.machServiceName)
-        return RuntimeXPCServer(runtime: runtime, listener: listener, acceptsPeer: isTheApp)
+        return (RuntimeXPCServer(runtime: runtime, listener: listener, acceptsPeer: isTheApp), anthropic)
+    }
+
+    /// O SIGTERM do launchd (logout, `launchctl bootout`): antes de sair, os processos do `claude`
+    /// que ainda rodam são encerrados pelo PID (SIGTERM e, 3 s depois, SIGKILL). Depois o Helper
+    /// sai pelo mesmo sinal, como saía antes da fase 8.
+    private static func stopOnTerminate(_ anthropic: AnthropicAccessProvider) -> any DispatchSourceSignal {
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: DispatchQueue(label: "helper.terminate"))
+        source.setEventHandler {
+            Task.detached {
+                log.info("SIGTERM: encerrando os processos do Claude Code")
+                await anthropic.shutdown()
+                signal(SIGTERM, SIG_DFL)
+                raise(SIGTERM)
+            }
+        }
+        source.resume()
+        return source
     }
 
     /// O conector do WhatsApp, se o pacote foi montado com o bridge. Sem ele o resto do app funciona

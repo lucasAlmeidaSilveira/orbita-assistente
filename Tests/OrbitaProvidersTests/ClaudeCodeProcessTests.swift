@@ -285,9 +285,10 @@ struct ClaudeCodeProcessTests {
         await #expect(throws: ProviderError.unavailable(.anthropic)) {
             for try await _ in provider.stream(request()) {}
         }
-        await #expect(throws: ProviderError.unavailable(.anthropic)) {
+        await #expect(throws: ClaudeCodeSearchUnavailable()) {
             try await provider.searchWeb(WebSearchRequest(model: "claude-haiku-5-5", system: "", user: "", allowedDomains: []))
         }
+        #expect(ClaudeCodeSearchUnavailable().localizedDescription == "a busca de nomes não funciona pelo Claude Code")
         #expect(fake.runs.isEmpty)
     }
 }

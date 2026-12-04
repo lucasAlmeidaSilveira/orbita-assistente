@@ -1,6 +1,37 @@
 import Foundation
 import OrbitaCore
 
+/// O que uma leitura do Claude Code achou.
+public struct ClaudeCodeReading: Sendable, Equatable {
+    public let status: ClaudeCodeStatus
+    /// O caminho do `claude`, para gravar em `settings` (`claudeCode.path`); `nil` sem executável.
+    public let path: String?
+
+    public init(status: ClaudeCodeStatus, path: String?) {
+        self.status = status
+        self.path = path
+    }
+}
+
+/// O que o runtime usa do Claude Code do Mac (fase 8). A `ClaudeCodeConnection` é a de verdade; os
+/// testes do runtime usam uma de mentira.
+public protocol ClaudeCodeAccessing: AnyObject, Sendable {
+    /// O estado lido por último; `nil` antes da primeira leitura.
+    var status: ClaudeCodeStatus? { get }
+    /// O que está gravado em `settings`, antes da primeira leitura.
+    func configure(savedPath: String?, acceptedAuthMethod: String?)
+    /// Acha o `claude` e lê a versão e o login.
+    @discardableResult func refresh() async -> ClaudeCodeReading
+    /// "Usar assim mesmo": o método aceito, para gravar; `nil` se não há o que aceitar.
+    func acceptCurrentMethod() -> String?
+    /// O `.command` que o Terminal abre em "Entrar no Claude Code".
+    func writeLoginScript() async throws -> URL
+    /// Chamado quando o estado muda sem a tela pedir (o resultado de uma chamada).
+    func setOnChange(_ handler: @escaping @Sendable () async -> Void)
+    /// Tira as sobras com mais de um dia da pasta de passagem.
+    func removeLeftovers(now: Date)
+}
+
 /// O Claude Code deste Mac (fase 8): onde ele está, a versão e o login, e o método de login aceito.
 /// O estado vem só do que o `claude` responde (`--version` e `auth status`); o Órbita nunca lê a
 /// credencial dele. Fica em memória e é lido a pedido (decisão 6): o runtime chama `refresh` ao subir
@@ -9,13 +40,8 @@ import OrbitaCore
 ///
 /// É ela que diz ao `ClaudeCodeProvider` se uma chamada pode sair (`readyExecutable`). A leitura usa
 /// os mesmos processos do provedor: parar o Helper encerra também uma leitura em andamento.
-public final class ClaudeCodeConnection: @unchecked Sendable {
-    /// O que uma leitura achou.
-    public struct Reading: Sendable, Equatable {
-        public let status: ClaudeCodeStatus
-        /// O caminho do `claude`, para gravar em `settings` (`claudeCode.path`); `nil` sem executável.
-        public let path: String?
-    }
+public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendable {
+    public typealias Reading = ClaudeCodeReading
 
     let workspace: ClaudeCodeWorkspace
     let processes: ClaudeCodeProcesses
@@ -30,6 +56,7 @@ public final class ClaudeCodeConnection: @unchecked Sendable {
     private var path: String?
     private var acceptedMethod: String?
     private var refusedLogin: ClaudeCodeProbe.LoginMark?
+    private var onChange: (@Sendable () async -> Void)?
 
     public convenience init(workspace: ClaudeCodeWorkspace = ClaudeCodeWorkspace(), now: @escaping @Sendable () -> Date = { Date() }) {
         let environment = ProcessInfo.processInfo.environment
@@ -170,6 +197,86 @@ public final class ClaudeCodeConnection: @unchecked Sendable {
     /// O erro de acesso da última chamada, em uma frase; `nil` depois de uma que deu certo.
     public func setLastError(_ text: String?) {
         lock.withLock { current?.lastError = text }
+    }
+
+    public func setOnChange(_ handler: @escaping @Sendable () async -> Void) {
+        lock.withLock { onChange = handler }
+    }
+
+    /// Uma chamada pelo `claude` deu certo: o erro de acesso guardado sai.
+    func callSucceeded() {
+        let cleared = lock.withLock { () -> Bool in
+            guard current?.lastError != nil else { return false }
+            current?.lastError = nil
+            return true
+        }
+        if cleared { changed() }
+    }
+
+    /// Uma chamada pelo `claude` falhou. O login recusado marca o login e lê de novo; sem login ou
+    /// sem o executável, só lê de novo; o plano esgotado, o modelo fora do plano e a versão velha
+    /// ficam como o último erro, que o estado não diz.
+    func callFailed(_ error: ProviderError) {
+        switch error {
+        case .claudeCodeLoginExpired:
+            loginRefused()
+            changed()
+            readAgain()
+        case .claudeCodeSignedOut, .claudeCodeMissing:
+            readAgain()
+        case .planExhausted, .modelNotInPlan, .claudeCodeOutdated:
+            let text = error.errorDescription
+            let updated = lock.withLock { () -> Bool in
+                guard current != nil, current?.lastError != text else { return false }
+                current?.lastError = text
+                return true
+            }
+            if updated { changed() }
+        default:
+            break
+        }
+    }
+
+    private func readAgain() {
+        Task { [weak self] in
+            guard let self else { return }
+            await self.refresh()
+            self.changed()
+        }
+    }
+
+    private func changed() {
+        guard let handler = lock.withLock({ onChange }) else { return }
+        Task { await handler() }
+    }
+
+    /// "Entrar no Claude Code": um `.command` de texto fixo na pasta de passagem (`0700`, só o
+    /// usuário), que se apaga ao rodar e faz só `exec '<caminho do claude>' auth login`. O login
+    /// acontece no próprio Claude Code; o Órbita só lê o estado depois.
+    public func writeLoginScript() async throws -> URL {
+        // O caminho gravado pode ter saído do Mac: sem um que rode, procura de novo.
+        if !(lock.withLock({ path }).map(ClaudeCodeLocator.isExecutable) ?? false) { await refresh() }
+        guard let executable = lock.withLock({ path }), ClaudeCodeLocator.isExecutable(executable) else {
+            throw ProviderError.claudeCodeMissing
+        }
+        try workspace.prepare()
+        let script = Self.loginScript(executable: executable)
+        return try workspace.write(Data(script.utf8), named: "entrar-\(UUID().uuidString).command", mode: 0o700)
+    }
+
+    static func loginScript(executable: String) -> String {
+        let quoted = "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return """
+            #!/bin/sh
+            # Gerado pelo Órbita: entra no Claude Code. Depois, toque em Verificar de novo, em Modelos.
+            rm -f -- "$0"
+            exec \(quoted) auth login
+
+            """
+    }
+
+    public func removeLeftovers(now: Date = Date()) {
+        workspace.removeStale(now: now)
     }
 
     /// Para o `ClaudeCodeProvider`: o caminho do `claude`, se as chamadas podem sair por ele agora;

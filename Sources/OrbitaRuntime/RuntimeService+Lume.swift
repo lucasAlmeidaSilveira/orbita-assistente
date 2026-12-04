@@ -26,6 +26,8 @@ struct LumeConversation: Sendable {
 extension RuntimeService {
     static let lumeLost = "A conversa com o Lume foi perdida. Comece de novo com o rascunho atual."
     static let lumeOffline = "Sem acesso à internet: escolhi da lista de partida."
+    /// Pelo Claude Code não há busca na web (fase 8, decisão 12).
+    static let lumeNoSearch = "Pelo Claude Code não há busca de nomes: escolhi da lista de partida."
     static let lumeOutOfFormat = "O Lume respondeu fora do formato; tente de novo."
 
     func respondToLume(_ request: RuntimeRequest) async throws -> RuntimeResponse {
@@ -89,7 +91,7 @@ extension RuntimeService {
     /// Só a última resposta vai ao app; o rascunho de cada rodada fica na conversa.
     func runLume(_ id: UUID) async {
         var toolResult: LumePromptInput.ToolResult?
-        var searchFailed = false
+        var searchWarning: String?
         var tested: LumeTestOutcome?
         var last: LumeTurn?
         defer {
@@ -114,7 +116,7 @@ extension RuntimeService {
                 turn = try await provider.complete(CompletionRequest(
                     model: ModelCatalog.lume.model, system: prompt.system, user: prompt.user,
                     schema: LumeTurn.jsonSchema, maxTokens: LumeLimits.maxTokens,
-                    effort: ModelCalls.lumeEffort, cachesSystem: true
+                    effort: ModelCalls.lumeEffort, cachesSystem: true, timeout: ClaudeCodeTimeouts.lume
                 ), returning: LumeTurn.self).output
             } catch ProviderError.invalidOutput {
                 return finishLume(id, error: Self.lumeOutOfFormat)
@@ -153,7 +155,7 @@ extension RuntimeService {
                     }
                 case .unavailable(let reason):
                     toolResult = .namesUnavailable(reason)
-                    searchFailed = true
+                    searchWarning = reason == ClaudeCodeSearchUnavailable.reason ? Self.lumeNoSearch : Self.lumeOffline
                 }
             case .testOnHistory:
                 tested = await lumeTest(current)
@@ -163,7 +165,7 @@ extension RuntimeService {
 
         guard let conversation = lumeConversations[id], let last, !Task.isCancelled else { return }
         var text = last.text
-        if searchFailed { text += "\n\n" + Self.lumeOffline }
+        if let searchWarning { text += "\n\n" + searchWarning }
         if let tested { text += "\n\n" + LumeTestSummary.text(tested) }
         var testResult: [PreviewItem]?
         if case .tested(let items, _, _) = tested { testResult = items }
@@ -285,10 +287,15 @@ extension RuntimeService {
 
     // MARK: Prompt
 
+    /// Os modelos que o Lume pode oferecer: os de um provedor com o acesso pronto (fase 8).
+    func lumeModels() -> [ModelCatalog.Entry] {
+        ModelCatalog.entries.filter { isReady($0.model.provider) }
+    }
+
     private func lumeInput(_ conversation: LumeConversation, toolResult: LumePromptInput.ToolResult?, round: Int) async -> LumePromptInput {
         LumePromptInput(
             namesInUse: agents.map(\.planet),
-            models: ModelCatalog.entries.filter { providers[$0.model.provider] != nil && keyring.hasKey(for: $0.model.provider) },
+            models: lumeModels(),
             agents: agents,
             projects: (try? await database.projects.all()) ?? [],
             questionsLeft: conversation.questionsLeft,
