@@ -48,6 +48,8 @@ public actor RuntimeService {
     let meter: BudgetMeter
     /// O orçamento do Lume, que não tem manifesto. Gravado em `settings`.
     var lumeBudget = Budget.lume
+    /// O modelo da conversa na tela do Lume. Gravado em `settings`.
+    var lumeModel = ModelCatalog.lumeConversation
     var budgetTimer: Task<Void, Never>?
     /// Acorda na hora de volta do plano do Claude Code esgotado (fase 8), e quando.
     var planTimer: Task<Void, Never>?
@@ -158,6 +160,7 @@ public actor RuntimeService {
         }
         if let seed { try await reviseSeed(seed) }
         await loadLumeBudget()
+        await loadLumeModel()
         await startAnthropicAccess()
         // A chamada que gasta o último token do dia muda o estado do agente: o app sabe na hora.
         await meter.setOnClosed { [weak self] _ in await self?.broadcastSnapshot() }
@@ -412,7 +415,7 @@ public actor RuntimeService {
         let fresh = await freshAgents()
         return SystemSnapshot(
             agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: pending,
-            budgetPauses: pauses, fresh: fresh
+            budgetPauses: pauses, fresh: fresh, lumeModel: lumeModel
         )
     }
 
@@ -591,8 +594,13 @@ public actor RuntimeService {
         case .answerGap, .regeneratePrompt, .openInClaudeCode, .promptVersions, .restorePrompt:
             return try await respondToPrompt(request)
 
-        case .lumeSend, .lumeUpdateDraft, .lumeCancel:
+        case .lumeSend, .lumeUpdateDraft, .lumeCancel, .lumeAsk, .lumeConfirm, .lumeLaunch:
+            // `lumeConfirm` e `lumeLaunch` não entram na fila de mudanças: eles executam por
+            // `handle`, que entra na fila com o pedido de verdade.
             return try await respondToLume(request)
+
+        case .setLumeModel(let model):
+            return try await setLumeModel(model)
 
         case .testOnHistory(let manifest, let days):
             return .testResult(try await testOnHistory(manifest, days: days))

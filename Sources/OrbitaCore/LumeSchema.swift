@@ -18,6 +18,14 @@ extension LumeTurn {
       "properties": {
         "text": { "type": "string" },
         "draft": { "anyOf": [\(AgentManifestDraft.jsonSchema), { "type": "null" }] },
+    \(creationProperties)
+      }
+    }
+    """
+
+    /// As propriedades de criar agente que o turno do Lançar e o da tela do Lume dividem
+    /// (depois de `draft`).
+    static let creationProperties = """
         "connections": {
           "type": "array",
           "items": {
@@ -47,6 +55,50 @@ extension LumeTurn {
         },
         "tool": { "enum": ["none", "searchPlanetNames", "testOnHistory"] },
         "idea": { "type": "string" }
+"""
+}
+
+extension LumeAssistantTurn {
+    /// JSON Schema da conversa na tela do Lume: o do Lançar mais `read` e `actions`, com as mesmas
+    /// restrições (plano, uma escolha só, a do rascunho). Ação sem um campo vem com "", 0 ou false;
+    /// o que cada tipo exige é conferido em código.
+    public static let jsonSchema: String = """
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "read", "actions", "draft", "connections", "replies", "nameOptions", "tool", "idea"],
+      "properties": {
+        "text": { "type": "string" },
+        "read": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "agent", "search", "days"],
+          "properties": {
+            "kind": { "enum": ["none", "agent", "decisions", "tasks", "activity"] },
+            "agent": { "type": "string" },
+            "search": { "type": "string" },
+            "days": { "type": "integer" }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "agent", "target", "carries", "text", "number", "flag"],
+            "properties": {
+              "kind": { "enum": [\(LumeAction.Kind.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", "))] },
+              "agent": { "type": "string" },
+              "target": { "type": "string" },
+              "carries": { "enum": ["", "message", "task", "alert", "metric", "summary", "codePrompt"] },
+              "text": { "type": "string" },
+              "number": { "type": "integer" },
+              "flag": { "type": "boolean" }
+            }
+          }
+        },
+        "draft": { "anyOf": [\(AgentManifestDraft.jsonSchema), { "type": "null" }] },
+    \(LumeTurn.creationProperties)
       }
     }
     """

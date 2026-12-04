@@ -30,6 +30,18 @@ public enum RuntimeRequest: Codable, Sendable {
     case testOnHistory(AgentManifest, days: Int)
     /// Só sai do botão "Lançar em órbita". Exige o teste deste exato manifesto.
     case launch(AgentManifest, trajectories: [Trajectory])
+    // Tela do Lume (a conversa geral)
+    /// Uma mensagem na conversa da tela do Lume. Responde `.ok`; o Lume responde por
+    /// `RuntimeUpdate.lumeMessage`, com as ações propostas em cartões.
+    case lumeAsk(conversationID: UUID, text: String)
+    /// O clique num cartão: `approve: true` executa a ação guardada no Helper, `false` recusa.
+    /// Responde `.ok` ou `.failure` com o motivo.
+    case lumeConfirm(conversationID: UUID, action: UUID, approve: Bool)
+    /// "Lançar em órbita" dentro da conversa: lança o rascunho que o Helper guarda nela, com as
+    /// ligações aceitas. As mesmas regras de `launch`.
+    case lumeLaunch(conversationID: UUID, trajectories: [Trajectory])
+    /// O modelo da conversa da tela do Lume (o Lançar usa sempre `ModelCatalog.lume`).
+    case setLumeModel(ModelRef)
     // Log e aprovações
     case decisions(DecisionQuery)
     /// O log com a mensagem de origem e a correção de cada decisão.
@@ -186,11 +198,14 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public let budgetPauses: [AgentID: BudgetPause]
     /// Quem é `● NOVO`: agente lançado (não nativo) que ainda não tem nenhuma decisão no log.
     public let fresh: Set<AgentID>
+    /// O modelo da conversa na tela do Lume.
+    public let lumeModel: ModelRef
 
     public init(
         agents: [AgentManifest], trajectories: [Trajectory],
         agentStatus: [AgentID: AgentStatus], pendingApprovals: [ApprovalRequest],
-        budgetPauses: [AgentID: BudgetPause] = [:], fresh: Set<AgentID> = []
+        budgetPauses: [AgentID: BudgetPause] = [:], fresh: Set<AgentID> = [],
+        lumeModel: ModelRef = ModelCatalog.lumeConversation
     ) {
         self.agents = agents
         self.trajectories = trajectories
@@ -198,6 +213,23 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
         self.pendingApprovals = pendingApprovals
         self.budgetPauses = budgetPauses
         self.fresh = fresh
+        self.lumeModel = lumeModel
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case agents, trajectories, agentStatus, pendingApprovals, budgetPauses, fresh, lumeModel
+    }
+
+    /// `lumeModel` pode faltar: um Helper de antes da tela do Lume ainda responde até ser trocado.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agents = try container.decode([AgentManifest].self, forKey: .agents)
+        trajectories = try container.decode([Trajectory].self, forKey: .trajectories)
+        agentStatus = try container.decode([AgentID: AgentStatus].self, forKey: .agentStatus)
+        pendingApprovals = try container.decode([ApprovalRequest].self, forKey: .pendingApprovals)
+        budgetPauses = try container.decode([AgentID: BudgetPause].self, forKey: .budgetPauses)
+        fresh = try container.decode(Set<AgentID>.self, forKey: .fresh)
+        lumeModel = try container.decodeIfPresent(ModelRef.self, forKey: .lumeModel) ?? ModelCatalog.lumeConversation
     }
 
     public static let empty = SystemSnapshot(agents: [], trajectories: [], agentStatus: [:], pendingApprovals: [])
@@ -519,13 +551,16 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
     public let testResult: [PreviewItem]?
     /// O turno falhou (rede, formato): o texto explica e o rascunho continua o anterior.
     public let error: String?
+    /// Tela do Lume: as mudanças propostas nesta fala, cada uma esperando o seu clique.
+    public let actions: [LumeActionCard]
 
     public init(
         id: UUID = UUID(), role: Role, text: String, questions: [OpenQuestion] = [],
         manifestDraft: AgentManifest? = nil, inferredFields: [String] = [], issues: [ManifestIssue] = [],
         nameOptions: [PlanetNameCandidate] = [], connections: [Trajectory] = [], replies: [String] = [],
-        testResult: [PreviewItem]? = nil, error: String? = nil
+        testResult: [PreviewItem]? = nil, error: String? = nil, actions: [LumeActionCard] = []
     ) {
+        self.actions = actions
         self.id = id
         self.role = role
         self.text = text
@@ -541,6 +576,29 @@ public struct LumeMessage: Codable, Sendable, Identifiable, Hashable {
     }
 
     public enum Role: String, Codable, Sendable { case user, lume }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, role, text, questions, manifestDraft, inferredFields, issues, nameOptions, connections, replies
+        case testResult, error, actions
+    }
+
+    /// `actions` pode faltar: um Helper de antes da tela do Lume ainda responde até ser trocado.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        role = try container.decode(Role.self, forKey: .role)
+        text = try container.decode(String.self, forKey: .text)
+        questions = try container.decode([OpenQuestion].self, forKey: .questions)
+        manifestDraft = try container.decodeIfPresent(AgentManifest.self, forKey: .manifestDraft)
+        inferredFields = try container.decode([String].self, forKey: .inferredFields)
+        issues = try container.decode([ManifestIssue].self, forKey: .issues)
+        nameOptions = try container.decode([PlanetNameCandidate].self, forKey: .nameOptions)
+        connections = try container.decode([Trajectory].self, forKey: .connections)
+        replies = try container.decode([String].self, forKey: .replies)
+        testResult = try container.decodeIfPresent([PreviewItem].self, forKey: .testResult)
+        error = try container.decodeIfPresent(String.self, forKey: .error)
+        actions = try container.decodeIfPresent([LumeActionCard].self, forKey: .actions) ?? []
+    }
 }
 
 public struct OpenQuestion: Codable, Sendable, Hashable {

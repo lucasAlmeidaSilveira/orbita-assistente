@@ -396,16 +396,16 @@ struct CommandPaletteModelTests {
         system.stop()
     }
 
-    @Test("Texto que não é comando: Enter pede ao Lume, abrindo o Lançar com o texto")
+    @Test("Texto que não é comando: Enter pede ao Lume, abrindo a conversa com ele com o texto")
     func askLume() async throws {
         let (model, client, trace) = await palette()
         let before = client.requests
         model.query = "resuma as mensagens da Ana toda sexta"
         #expect(model.results.map(\.kind) == [.lume])
         await model.run()
-        #expect(trace.destinations == [.launch(["resuma as mensagens da Ana toda sexta"])])
+        #expect(trace.destinations == [.lume(["resuma as mensagens da Ana toda sexta"])])
         #expect(trace.closes == 1)
-        // Quem fala com o Lume é o Lançar: o painel não pediu nada.
+        // Quem fala com o Lume é a tela dele: o painel não pediu nada.
         #expect(client.requests == before)
 
         await model.run(try command(model, "ir:lancar"))

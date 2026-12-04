@@ -229,7 +229,7 @@ private struct AgentModelSection: View {
                     .foregroundStyle(Tokens.Colors.textMuted)
             } else {
                 VStack(spacing: 0) {
-                    LumeModelRow(model: model)
+                    LumeModelRow(model: model, system: system)
                     ForEach(system.agents) { agent in
                         AgentModelRow(model: model, system: system, agent: agent)
                             .overlay(alignment: .top) { RowDivider() }
@@ -263,8 +263,22 @@ private struct AgentModelSection: View {
 
 /// O Lume: modelo fixo (o mais capaz) e orçamento próprio, que paga a conversa, a busca de nomes
 /// e o teste de um rascunho.
+/// O Lume: o modelo da conversa na tela dele (escolhido aqui) e o limite do dia, que vale para a
+/// conversa e para o Lançar. O Lançar fica sempre no modelo mais capaz.
 private struct LumeModelRow: View {
     let model: ProvidersModel
+    let system: SystemModel
+    @State private var problem: String?
+
+    private var current: ModelRef { system.snapshot.lumeModel }
+
+    private var choices: [ModelCatalog.Entry] {
+        ModelCatalog.entries.filter { system.isProviderAvailable($0.model.provider) }
+    }
+
+    private var warning: String? {
+        model.providers.first { $0.provider == current.provider }?.accessWarning
+    }
 
     var body: some View {
         let line = model.usage.line(for: .lume)
@@ -277,11 +291,14 @@ private struct LumeModelRow: View {
                     HUDLabel("Orquestrador · conversa, nomes e testes", color: Tokens.Colors.accent, tracking: Tokens.Tracking.planet)
                 }
                 Spacer(minLength: Tokens.Space.s12)
-                Text(ModelCatalog.lume.displayName)
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.textTertiary)
-                    .help("O Lume usa sempre o modelo mais capaz.")
-                    .accessibilityLabel("Modelo do Lume: \(ModelCatalog.lume.displayName), fixo")
+                modelMenu
+            }
+            Text("A conversa usa o modelo escolhido aqui. O Lançar usa sempre o \(ModelCatalog.lume.displayName).")
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let problem {
+                Text(problem).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.danger)
             }
             UsageLine(
                 owner: "Lume", line: line, budget: line?.budget ?? .lume,
@@ -292,6 +309,36 @@ private struct LumeModelRow: View {
             )
         }
         .padding(.vertical, Tokens.Space.s12)
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            if let warning {
+                Text(warning)
+                Divider()
+            }
+            ForEach(choices, id: \.model) { entry in
+                Toggle(isOn: Binding(
+                    get: { current.isSameModel(as: entry.model) },
+                    set: { isOn in
+                        guard isOn else { return }
+                        Task { problem = await model.setLumeModel(entry.model) }
+                    }
+                )) {
+                    Text("\(entry.model.displayName) · \(entry.note) · \(UsagePresentation.price(entry.price))")
+                }
+            }
+        } label: {
+            MenuLabel(title: "Conversa: \(current.displayName)")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(system.connection != .connected)
+        .help("O modelo da conversa com o Lume. Vale a partir da próxima mensagem.")
+        .accessibilityLabel("Modelo da conversa com o Lume")
+        .accessibilityValue(warning.map { "\(current.displayName), \($0.lowercased())" } ?? current.displayName)
     }
 }
 

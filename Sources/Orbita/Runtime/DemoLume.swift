@@ -93,3 +93,67 @@ enum DemoLume {
         ]
     }()
 }
+
+// MARK: Conversa na tela do Lume
+
+extension DemoLume {
+    /// O que o Lume responde na conversa da tela do Lume, sem modelo: criar agente segue o roteiro
+    /// do Lançar; pausar, retomar e excluir viram cartão; o resto é um resumo do sistema.
+    enum AssistantReply {
+        /// Segue o roteiro de criar agente.
+        case create
+        case message(LumeMessage)
+    }
+
+    static func assistant(text: String, agents: [AgentManifest], approvals: Int, tasks: Int) -> AssistantReply {
+        let folded = text.foldedForMatching
+        if ["crie", "criar", "agente novo", "novo agente", "quero um agente", "radar"].contains(where: folded.contains) {
+            return .create
+        }
+        let named = agents.first { folded.contains($0.planet.foldedForMatching) }
+        if folded.contains("paus"), let agent = named ?? agents.first(where: \.isEnabled) {
+            return .message(LumeMessage(
+                role: .lume, text: "Proponho pausar o \(agent.planet). Ele termina o que está fazendo e fica em eclipse.",
+                replies: ["E quando eu quiser retomar?"],
+                actions: [LumeActionCard(
+                    kind: .pauseAgent, title: "Pausar \(agent.planet)",
+                    detail: "Termina o que está fazendo e fica em eclipse até você retomar."
+                )]
+            ))
+        }
+        if folded.contains("retom"), let agent = named ?? agents.first(where: { !$0.isEnabled }) {
+            return .message(LumeMessage(
+                role: .lume, text: "Proponho retomar o \(agent.planet).",
+                actions: [LumeActionCard(kind: .resumeAgent, title: "Retomar \(agent.planet)", detail: "Volta a orbitar e a decidir.")]
+            ))
+        }
+        if folded.contains("exclu") || folded.contains("apag"), let agent = named {
+            return .message(LumeMessage(
+                role: .lume, text: "Proponho excluir o \(agent.planet). Confira antes: não dá para desfazer.",
+                actions: [LumeActionCard(
+                    kind: .deleteAgent, title: "Excluir \(agent.planet)",
+                    detail: "Sai do sistema com as ligações dele. O log de decisões fica. Não dá para desfazer.", isDestructive: true
+                )]
+            ))
+        }
+        if folded.contains("log") || folded.contains("corrig") {
+            let agent = named
+            return .message(LumeMessage(
+                role: .lume, text: "Corrigir uma decisão se faz no log: lá você escolhe o que deveria ter acontecido.",
+                actions: [LumeActionCard(
+                    kind: .open, title: agent.map { "Abrir o log de \($0.planet)" } ?? "Abrir o log de decisões", detail: "",
+                    destination: .log(agent?.id)
+                )]
+            ))
+        }
+        let orbiting = agents.filter(\.isEnabled).count
+        let eclipse = agents.count - orbiting
+        var summary = "Hoje: \(orbiting) em órbita"
+        if eclipse > 0 { summary += ", \(eclipse) em eclipse" }
+        summary += ". \(approvals == 1 ? "1 pedido espera" : "\(approvals) pedidos esperam") você e há \(tasks) tarefas abertas."
+        return .message(LumeMessage(
+            role: .lume, text: summary,
+            replies: ["Pausar o Draugr", "Criar um agente", "Corrigir a última do Proxima"]
+        ))
+    }
+}

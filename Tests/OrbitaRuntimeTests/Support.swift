@@ -63,6 +63,11 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
 
     var requests: [CompletionRequest] { lock.withLock { recorded } }
 
+    /// Respostas a mais no fim da fila, para quando a resposta depende do que o teste leu antes.
+    func enqueue(_ more: [Reply]) {
+        lock.withLock { replies += more }
+    }
+
     var pause: ProviderPause? { lock.withLock { currentPause } }
 
     func setPause(_ pause: ProviderPause?) {

@@ -5,6 +5,10 @@ import OrbitaProviders
 
 /// Uma conversa com o Lume (fase 4, decisões 2 a 6). Só na memória do Helper.
 struct LumeConversation: Sendable {
+    /// No Lançar ele só cria agentes; na tela do Lume ele também lê o sistema e propõe mudanças.
+    enum Kind: Sendable { case launch, assistant }
+
+    var kind: Kind = .launch
     var lines: [LumePromptInput.Line] = []
     var draft: AgentManifest?
     var inferred: [ManifestField] = []
@@ -19,6 +23,8 @@ struct LumeConversation: Sendable {
     var lastActive: Date
     /// A resposta em andamento; com ela, a conversa não aceita outra mensagem nem correção.
     var task: Task<Void, Never>?
+    /// Tela do Lume: as ações propostas, pelo id do cartão. Só o clique em Confirmar as executa.
+    var actions: [UUID: LumeProposal] = [:]
 
     var questionsLeft: Int { max(0, LumeLimits.questions - asked.count) }
 }
@@ -34,19 +40,16 @@ extension RuntimeService {
         pruneLumeConversations()
         switch request {
         case .lumeSend(let id, let text):
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return .failure(message: "Escreva o que o agente deve fazer.") }
-            guard trimmed.count <= LumeLimits.messageLength else {
-                return .failure(message: "Mensagem longa demais: use até \(LumeLimits.messageLength) caracteres.")
-            }
-            var conversation = lumeConversations[id] ?? LumeConversation(lastActive: now())
-            guard conversation.task == nil else { return .failure(message: "O Lume ainda está respondendo.") }
-            conversation.lines.append(.init(role: .user, text: trimmed))
-            conversation.lines = Array(conversation.lines.suffix(LumeLimits.storedLines))
-            conversation.lastActive = now()
-            conversation.task = Task { await self.runLume(id) }
-            lumeConversations[id] = conversation
-            return .ok
+            return startLume(id, text: text, kind: .launch)
+
+        case .lumeAsk(let id, let text):
+            return startLume(id, text: text, kind: .assistant)
+
+        case .lumeConfirm(let id, let action, let approve):
+            return await resolveLumeAction(action, in: id, approve: approve)
+
+        case .lumeLaunch(let id, let trajectories):
+            return await launchFromLume(id, trajectories: trajectories)
 
         case .lumeUpdateDraft(let id, let incoming):
             guard var conversation = lumeConversations[id] else { return .failure(message: Self.lumeLost) }
@@ -72,6 +75,32 @@ extension RuntimeService {
         default:
             return .failure(message: "Pedido fora do Lume.")
         }
+    }
+
+    /// Guarda a mensagem do usuário e põe o Lume para responder. A conversa nasce com o tipo do
+    /// primeiro pedido e não troca: o Lançar e a tela do Lume não dividem conversa.
+    private func startLume(_ id: UUID, text: String, kind: LumeConversation.Kind) -> RuntimeResponse {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(message: kind == .launch ? "Escreva o que o agente deve fazer." : "Escreva o que você quer do Lume.")
+        }
+        guard trimmed.count <= LumeLimits.messageLength else {
+            return .failure(message: "Mensagem longa demais: use até \(LumeLimits.messageLength) caracteres.")
+        }
+        var conversation = lumeConversations[id] ?? LumeConversation(kind: kind, lastActive: now())
+        guard conversation.kind == kind else { return .failure(message: "Essa conversa é de outra tela.") }
+        guard conversation.task == nil else { return .failure(message: "O Lume ainda está respondendo.") }
+        conversation.lines.append(.init(role: .user, text: trimmed))
+        conversation.lines = Array(conversation.lines.suffix(LumeLimits.storedLines))
+        conversation.lastActive = now()
+        conversation.task = Task {
+            switch kind {
+            case .launch: await self.runLume(id)
+            case .assistant: await self.runAssistant(id)
+            }
+        }
+        lumeConversations[id] = conversation
+        return .ok
     }
 
     /// Conversa parada há mais de 2 h sai; acima de 8, saem as mais antigas. Nunca a que está respondendo.
@@ -192,7 +221,7 @@ extension RuntimeService {
     }
 
     /// O turno falhou: o app mostra o erro e continua com o rascunho de antes.
-    private func finishLume(_ id: UUID, error: String) {
+    func finishLume(_ id: UUID, error: String) {
         let conversation = lumeConversations[id]
         broadcast(.lumeMessage(conversationID: id, LumeMessage(
             role: .lume, text: error, questions: conversation?.questions ?? [], manifestDraft: conversation?.draft,
@@ -241,7 +270,7 @@ extension RuntimeService {
         return rules.carries(from: .agent(from), to: to).contains(connection.carries)
     }
 
-    private func lumeTrajectories(_ connections: [LumeTurn.Connection], draft: AgentManifest?) -> [Trajectory] {
+    func lumeTrajectories(_ connections: [LumeTurn.Connection], draft: AgentManifest?) -> [Trajectory] {
         guard let draft else { return [] }
         return connections.filter { isValid($0, draft: draft) }.map { connection in
             switch connection.direction {
@@ -251,7 +280,7 @@ extension RuntimeService {
         }
     }
 
-    private func apply(_ turn: LumeTurn, to conversation: inout LumeConversation) {
+    func apply(_ turn: LumeTurn, to conversation: inout LumeConversation) {
         conversation.lines.append(.init(role: .lume, text: turn.text))
         conversation.lines = Array(conversation.lines.suffix(LumeLimits.storedLines))
         guard let draft = turn.draft else { return }
@@ -292,7 +321,7 @@ extension RuntimeService {
         ModelCatalog.entries.filter { isReady($0.model.provider) }
     }
 
-    private func lumeInput(_ conversation: LumeConversation, toolResult: LumePromptInput.ToolResult?, round: Int) async -> LumePromptInput {
+    func lumeInput(_ conversation: LumeConversation, toolResult: LumePromptInput.ToolResult?, round: Int) async -> LumePromptInput {
         LumePromptInput(
             namesInUse: agents.map(\.planet),
             models: lumeModels(),

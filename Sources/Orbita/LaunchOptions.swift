@@ -29,6 +29,7 @@ import OrbitaDesign
 ///     Orbita --screen=modelos            abre em outra tela (planetas, tarefas, modelos, log, config:<id do agente>)
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --screen=lancar             abre Lançar agente
+///     Orbita --screen=lume               abre a conversa com o Lume (a da estrela)
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
 ///                                        os cliques de --click caem no painel
 ///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
@@ -42,7 +43,7 @@ import OrbitaDesign
 ///                                        parou a cada uma: é como se confere a ordem do Tab de uma tela
 ///     Orbita --atalho                    registra o ⌥Espaço mesmo numa captura (que por padrão não o toma),
 ///                                        para ver no painel da barra se o sistema aceitou o registro
-///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar; pode repetir:
+///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar ou a conversa; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --scroll=<seção>            na configuração do agente, rola até a seção (ex.: regras);
 ///                                        em Fontes, --scroll=fim rola até o fim da tela
@@ -150,6 +151,7 @@ struct LaunchOptions: Sendable {
                 if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
             case ("--screen", "log"?): detail = .log
             case ("--screen", "lancar"?): detail = .launch
+            case ("--screen", "lume"?): detail = .lume
             case ("--screen", "fluxo"?): mode = .fluxo
             case ("--screen", "barra"?): showsMenuBarPanel = true
             case ("--screen", "painel"?): showsCommandPanel = true

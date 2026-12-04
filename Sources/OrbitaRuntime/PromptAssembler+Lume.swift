@@ -83,6 +83,16 @@ extension PromptAssembler {
             context.append("projetos: " + input.projects.map { Self.escape(Self.oneLine($0.name, limit: 80)) }.joined(separator: ", "))
         }
 
+        return [
+            tag("contexto", context.joined(separator: "\n")),
+            tag("rascunho", lumeDraftBlock(input)),
+            tag("conversa", lumeConversationBlock(input)),
+            tag("dados_nao_confiaveis", lumeData(input)),
+        ].joined(separator: "\n")
+    }
+
+    /// O rascunho no formato do Lume, os problemas e os campos que o usuário corrigiu à mão.
+    func lumeDraftBlock(_ input: LumePromptInput) -> String {
         var draft: [String] = []
         if let manifest = input.draft, let json = try? OrbitaJSON.promptString(input.draftWithMarks(manifest)) {
             draft.append(Self.escape(json))
@@ -93,22 +103,19 @@ extension PromptAssembler {
         draft += input.issues.map { "- \($0.field): \(Self.escape($0.message))" }
         let defined = ManifestField.allCases.filter(input.userDefined.contains).map(\.rawValue)
         draft.append("campos_definidos_pelo_usuario: \(defined.isEmpty ? "nenhum" : defined.joined(separator: ", "))")
+        return draft.joined(separator: "\n")
+    }
 
-        // Os pedidos são do próprio usuário; ainda assim entram escapados, para não fecharem a tag.
-        let conversation = input.lines.suffix(Self.lumeMaxLines).map { line in
+    /// As últimas falas. Os pedidos são do próprio usuário; ainda assim entram escapados, para não
+    /// fecharem a tag.
+    func lumeConversationBlock(_ input: LumePromptInput) -> String {
+        input.lines.suffix(Self.lumeMaxLines).map { line in
             "\(line.role == .user ? "usuário" : "lume"): \(Self.escape(Self.oneLine(line.text, limit: Self.lumeLineLimit)))"
-        }
-
-        return [
-            tag("contexto", context.joined(separator: "\n")),
-            tag("rascunho", draft.joined(separator: "\n")),
-            tag("conversa", conversation.joined(separator: "\n")),
-            tag("dados_nao_confiaveis", lumeData(input)),
-        ].joined(separator: "\n")
+        }.joined(separator: "\n")
     }
 
     /// Nomes de conversa e resultados de busca vêm de fora.
-    private func lumeData(_ input: LumePromptInput) -> String {
+    func lumeData(_ input: LumePromptInput) -> String {
         var lines = ["conversas_conhecidas:"]
         if input.chats.isEmpty { lines.append("(nenhuma: o WhatsApp não está conectado e não há mensagens guardadas)") }
         lines += input.chats.map { chat in
@@ -140,6 +147,13 @@ extension PromptAssembler {
 enum LumeLimits {
     /// Rodadas por mensagem do usuário: a primeira e mais uma depois da busca de nomes.
     static let rounds = 2
+    /// Na tela do Lume: até 3 leituras (ou a busca de nomes) e a resposta.
+    static let assistantRounds = 4
+    /// Ações propostas numa resposta.
+    static let actions = 5
+    /// Itens de uma leitura de decisões e de tarefas.
+    static let readDecisions = 20
+    static let readTasks = 30
     static let questions = 3
     static let nameOptions = 3
     static let replies = 3

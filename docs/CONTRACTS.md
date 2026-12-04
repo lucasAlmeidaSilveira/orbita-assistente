@@ -291,6 +291,54 @@ Todos os campos vêm sempre. `idea` vazio quer dizer "sem ideia" (o schema envia
 
 O runtime confere o turno em código e recusa como saída inválida, sem consertar: pergunta sem 2 a 4 opções; mais perguntas novas do que as que restam (3 por conversa, contadas pelo texto); mais de 3 `nameOptions` ou `replies`; `nameOptions` que não estejam entre os candidatos de `searchPlanetNames` desta conversa (nome e fonte iguais); `searchPlanetNames` sem `idea`; conexão com agente que não existe ou com um tipo que a origem não produz ou o destino não recebe (seção 3). A conversa fica só na memória do Helper (até 8, apagada depois de 2 h parada ou com `lumeCancel`). Os modelos que o Lume oferece e o dele vêm de `ModelCatalog` (`OrbitaCore`).
 
+### Turno da conversa na tela do Lume (`LumeAssistantTurn`)
+
+Na tela do Lume ele responde com o turno do Lançar e mais dois campos (`LumeAssistantTurn.jsonSchema`, plano, com a mesma escolha só no `draft`):
+
+```json
+{
+  "text": "Proponho pausar o Kepler.",
+  "read": { "kind": "none | agent | decisions | tasks | activity", "agent": "kepler", "search": "", "days": 7 },
+  "actions": [{ "kind": "pauseAgent", "agent": "kepler", "target": "", "carries": "", "text": "", "number": 0, "flag": false }],
+  "draft": null,
+  "connections": [], "replies": [], "nameOptions": [], "tool": "none", "idea": ""
+}
+```
+
+`read` pede uma leitura, que o runtime faz em código (sem modelo e sem gravar) e devolve na rodada seguinte, dentro de `<dados_nao_confiaveis>`: `agent` (o manifesto no formato do rascunho e o limite), `decisions` (as até 20 mais recentes dos últimos `days` dias, 1 a 7, de um agente ou de todos, com `search`; de contato em "Nunca ler" vai só o aviso, nunca o texto), `tasks` (até 30, as abertas primeiro, com `search`) e `activity` (o `flowActivity` de hoje). Uma mensagem tem até 4 rodadas: até 3 leituras (ou a busca de nomes) e a resposta; na 4ª a leitura não roda e o texto vai como está. Só a última rodada vai ao app.
+
+`actions` propõe mudanças, até 5 por resposta, e nenhuma roda sem o clique em Confirmar (`lumeConfirm`). Campo que a ação não usa vem vazio ("", 0, false):
+
+| `kind` | Campos | Pedido executado no Confirmar |
+| --- | --- | --- |
+| `pauseAgent`, `resumeAgent`, `deleteAgent` | `agent` | `setEnabled`, `deleteAgent` |
+| `setAgentBudget` | `agent`, `number` (tokens por dia) | `upsertManifest` com o limite novo |
+| `editAgent` | `agent`; o manifesto editado vai em `draft` | `upsertManifest` (abaixo) |
+| `connect` | `agent` (quem emite: agente, `whatsapp` ou `claude-code`), `target`, `carries` | `setTrajectories` com a ligação nova ou o tipo a mais |
+| `disconnect`, `pauseConnection`, `resumeConnection` | `agent`, `target` | `setTrajectories` |
+| `approve`, `decline` | `target` (id do pedido) | `resolveApproval` |
+| `completeTask`, `reopenTask` | `target` (id da tarefa) | `updateTask` |
+| `renameTask`, `moveTask` | `target`, `text` (título; id do projeto, "" = Caixa geral) | `updateTask` |
+| `regeneratePrompt`, `openInClaudeCode` | `target` | `regeneratePrompt`, `openInClaudeCode` |
+| `createProject`, `renameProject`, `deleteProject` | `text` (nome), `target` (id) | `upsertProject`, `deleteProject` |
+| `setLumeBudget` | `number` | `setLumeBudget` |
+| `setLumeModel` | `text` (id de modelo do `ModelCatalog`) | `setLumeModel` |
+| `setRetention`, `setTranscription` | `number` (1, 3, 7, 14 ou 30), `flag` | `setPrivacy` |
+| `disconnectWhatsApp` | nada | `whatsappDisconnect` |
+| `open` | `target` (`sistema`, `fluxo`, `tarefas`, `aguardando`, `fontes`, `modelos`, `log`, `config`), `agent`, `text` (id da tarefa) | nenhum: o app abre a tela |
+
+Fora das ações, de propósito: chave de API, acesso pelo Claude Code, leitura dos limites do plano, conectar o WhatsApp pelo QR, corrigir decisão, entrega e condição de ligação, lacuna e prompt de tarefa. Para esses o Lume propõe `open` da tela.
+
+O runtime confere em código, além das regras do Lançar: mais de 5 ações, mais de uma `editAgent`, `editAgent` sem `draft` ou com `tool`, leitura e ferramenta na mesma rodada e `decisions` fora de 1 a 7 dias tornam o turno inválido ("O Lume respondeu fora do formato; tente de novo."). Ação com id que não existe, sem mudança ou que fere uma regra (tipo de ligação, ciclo, limite fora da faixa, prazo fora da lista) não invalida o turno: vira um cartão `failed` com o motivo, sem botão.
+
+`editAgent` monta o manifesto em cima do agente: id, `isEnabled`, `isNative`, orçamento, widget e datas ficam os dele; regra com o mesmo tipo e texto mantém o id; regras desligadas continuam; a fonte que já existe fica com a configuração dela. Valida em modo `update`. Guarda a `version` do agente: se ela mudou até o clique, o Confirmar responde "Kepler mudou depois da proposta. Peça a edição de novo." e nada é gravado.
+
+O texto de cada cartão (`LumeActionCard`) é escrito em código, nunca pelo modelo: "Pausar Kepler", "Ligar Proxima → Kepler", "Editar Proxima" com "Muda função, autonomia. Autonomia: Sugerir → Agir. Agindo, ele faz sem pedir você.". Excluir agente ou projeto, desconectar o WhatsApp e passar um agente para Agir são `isDestructive`.
+
+O que aconteceu volta para a conversa como fala do usuário ("Confirmei: Pausar Kepler. Feito.", "Recusei: Excluir Kepler.", "Confirmei: … Não deu: motivo"), e a fala do Lume guardada leva a lista dos cartões que ele propôs ("[cartões: Pausar Kepler (esperando o clique)]"). Lançar na conversa (`lumeLaunch`) acrescenta "Lancei Draugr em órbita." e tira o rascunho, as perguntas e os campos definidos dela.
+
+A conversa da tela do Lume e a do Lançar são separadas: o tipo nasce com o primeiro pedido (`lumeAsk` ou `lumeSend`) e o outro pedido na mesma conversa responde "Essa conversa é de outra tela.". O modelo é o escolhido em Modelos (`setLumeModel`, chave `lumeModel` em `settings`, padrão Sonnet 5.5, `ModelCatalog.lumeConversation`); o Lançar fica no `ModelCatalog.lume`. As duas gastam do orçamento do Lume.
+
 ## 3. Eventos e trajetórias
 
 ```swift
@@ -671,6 +719,11 @@ enum RuntimeRequest: Codable, Sendable {
     case lumeCancel(conversationID: UUID)   // Esc: descarta a conversa no Helper, mesmo com resposta em andamento
     case testOnHistory(AgentManifest, days: Int)   // 1 a 7 dias; responde .testResult; não grava nada
     case launch(AgentManifest, trajectories: [Trajectory])   // só do botão “Lançar em órbita”
+    // Tela do Lume (a conversa geral; seção 2, "Turno da conversa na tela do Lume")
+    case lumeAsk(conversationID: UUID, text: String)   // responde .ok; o Lume responde por lumeMessage, com os cartões
+    case lumeConfirm(conversationID: UUID, action: UUID, approve: Bool)   // o clique no cartão: executa ou recusa; .ok ou .failure
+    case lumeLaunch(conversationID: UUID, trajectories: [Trajectory])   // lança o rascunho da conversa; as regras de launch
+    case setLumeModel(ModelRef)         // o modelo da conversa; fora do ModelCatalog responde .failure
     // Log e aprovações
     case decisions(DecisionQuery)
     case flowActivity                   // .flowActivity: contagem de hoje por trajetória e por agente e tipo, e a fila agrupada
@@ -794,6 +847,7 @@ struct SystemSnapshot: Codable, Sendable {
     let pendingApprovals: [ApprovalRequest]
     let budgetPauses: [AgentID: BudgetPause]    // só quem está em budgetExceeded
     let fresh: Set<AgentID>                     // quem é ● NOVO: agente não nativo sem nenhuma decisão no log (fase 6)
+    let lumeModel: ModelRef                     // o modelo da conversa na tela do Lume; falta num Helper antigo e vale o padrão
 }
 struct BudgetPause: Codable, Sendable, Hashable { let resumesAt: Date; let missed: Int }   // a próxima meia-noite no fuso do Mac; eventos sem decisão desde que o orçamento acabou
 struct UsageReport: Codable, Sendable, Hashable {
@@ -834,7 +888,14 @@ struct LumeMessage: Codable, Sendable { let id: UUID; let role: Role; let text: 
     let replies: [String]                     // respostas prontas que viram botões
     let testResult: [PreviewItem]?            // quando o Lume acabou de testar no histórico
     let error: String?                        // o turno falhou; o rascunho continua o anterior
+    let actions: [LumeActionCard]             // tela do Lume: as mudanças propostas; falta num Helper antigo e vale []
     enum Role: String, Codable, Sendable { case user, lume } }
+struct LumeActionCard: Codable, Sendable, Hashable { let id: UUID; let kind: LumeAction.Kind
+    let title: String; let detail: String     // escritos em código
+    let isDestructive: Bool                   // excluir, desconectar, passar para Agir
+    let destination: LumeDestination?         // só em open: sistema | fluxo | aguardando | fontes | modelos | tarefas(UUID?) | log(AgentID?) | config(AgentID)
+    var state: State; var error: String?      // pending | done | declined | failed (error diz o motivo)
+}
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
 struct ProviderStatus: Codable, Sendable, Hashable {

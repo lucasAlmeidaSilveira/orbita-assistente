@@ -109,9 +109,9 @@ final class CommandPaletteModel {
         case .openTask(let id):
             finish(.task(id))
         case .launch:
-            talkToLume([])
+            talkToLume(.launch([]))
         case .askLume(let text):
-            talkToLume([text])
+            talkToLume(.lume([text]))
         case .setEnabled(let id, let isEnabled):
             guard !isBusy(id) else { return }
             await system.setEnabled(id, isEnabled)
@@ -144,12 +144,13 @@ final class CommandPaletteModel {
         return true
     }
 
-    private func talkToLume(_ script: [String]) {
+    /// Lançar ou a conversa com o Lume: as duas precisam do Helper.
+    private func talkToLume(_ destination: AppDestination) {
         guard isOnline else {
             problem = "O Helper precisa estar no ar para falar com o Lume."
             return
         }
-        finish(.launch(script))
+        finish(destination)
     }
 
     private func finish(_ destination: AppDestination) {
