@@ -244,7 +244,7 @@ Nada da lista de `fase-7.md` entra no escopo. A permissão de fala do Helper e o
 
 ## Herdado da fase 7 (para `fase-8.md`)
 
-O `fase-8.md` ainda é seu, sem commit. Quando ele entrar, esta lista vai para lá, como a da fase 6 foi para `fase-7.md`.
+A lista foi para `fase-8.md` em 04/12/2026, quando a fase 8 começou, como a da fase 6 foi para `fase-7.md`.
 
 - **Só o teste manual prova:**
   - aposentar o Orbita antigo pelo clique;

@@ -1,0 +1,265 @@
+# Fase 8 — plano de implementação
+
+## Situação (04/12/2026)
+
+Planejada. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. Nenhuma etapa de código começou.
+
+| Etapa | Estado |
+| --- | --- |
+| 1. Domínio, erros e contrato | A fazer |
+| 2. A chamada e o resultado | A fazer |
+| 3. O processo | A fazer |
+| 4. Plano esgotado | A fazer |
+| 5. Achar o `claude` e ler o estado | A fazer |
+| 6. A escolha no runtime | A fazer |
+| 7. Tela Modelos | A fazer |
+| 8. Fechar | A fazer |
+
+## Decisões (04/12/2026)
+
+| Decisão | Resposta |
+| --- | --- |
+| 1. Busca de nomes de planetas | Lista de partida, como a spec propõe. No modo Claude Code o Lume não busca na web: usa a lista de partida e avisa, como já faz sem rede, e nada sai da chave. Nesse modo deixa de valer o critério da fase 4 "outro nome, mais ligado a música" |
+| 2. Plano esgotado | Parar até a volta, como o orçamento do dia. Nenhuma chamada pelo Claude Code sai antes da hora de volta, de ninguém: agentes, Lume, prévia e teste. No agente, o 1º evento vira falha com o motivo ("Limite do plano do Claude Code até 15:00") e deixa o agente `failing`; os seguintes são contados, sem gravar. Na volta, o log ganha "37 eventos ficaram sem decisão enquanto o plano do Claude Code estava esgotado." |
+| 3. Escolha única ou por agente | Uma só para o app. O objetivo da fase já diz que a escolha vale para todos os agentes e para o Lume e não mexe nos manifestos |
+| 4. Concorrência e tempo-limite | 2 processos `claude` por vez; 120 s por chamada e 180 s no Lume |
+| 5. Posição no roadmap | Sem efeito: as fases 6 (orçamento) e 7 (limites) estão feitas |
+| Ambiente do processo (a etapa 0 contrariou a spec) | `HOME`, `USER`, `PATH` mínimo, `LANG`, `TMPDIR`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` e `DISABLE_AUTOUPDATER=1`. Sem `USER`, o `claude` não acha o próprio login. As duas variáveis tiram das chamadas do Órbita a telemetria, a sincronização de plugins e a atualização do Claude Code. As variáveis de chave continuam proibidas |
+
+## Etapa 0 (04/12/2026)
+
+Rodei à mão o `claude` 2.1.336 (`~/.local/bin/claude`, binário nativo de 410 MB) na pasta de trabalho prevista, com o ambiente montado do zero e um pedido mínimo no Haiku: SYSTEM de uma linha, entrada de duas e um schema de dois campos.
+- Foram 8 processos pagos e 5 sem custo (sem login, modelo inexistente e três `auth status`): 16.730 tokens, US$ 0,002 pelo preço de tabela (estimativa do próprio `claude`).
+- Para o "sem login" usei um `CLAUDE_CONFIG_DIR` vazio, sem tocar no seu login.
+- A pasta de teste foi apagada depois.
+
+| Pergunta | Resultado |
+| --- | --- |
+| O pedido vai só pela entrada padrão? | Sim. Sem argumento de prompt, o `-p` lê a entrada padrão inteira |
+| `--max-turns` mínimo com `--json-schema` | 1. O resultado diz `num_turns: 2` (a chamada da ferramenta `StructuredOutput` e a resposta dela), mas 1 basta |
+| Flags da spec | Todas existem. `--system-prompt-file` e `--max-turns` funcionam, embora não apareçam no `--help` desta versão |
+| Ambiente | Só com `HOME`, `PATH`, `LANG` e `TMPDIR`: `loggedIn: false`, `authMethod: none`. Com `USER`: logado, `claude.ai`, plano `max` |
+| `--safe-mode` tira o `CLAUDE.md`? | Sim. Sem a flag, o modelo viu o seu `~/.claude/CLAUDE.md` (disse que o contexto citava "graphify") e o prompt subiu de 1.274 para 2.028 tokens. Com ela, não viu |
+| E os hooks? | Também. Dois hooks de teste, passados por `--settings` sem mexer na sua configuração, rodaram sem a flag e não rodaram com ela. A sua configuração não tem hooks |
+| O que sobra com todas as flags | O `init` lista só a ferramenta `StructuredOutput`, nenhum servidor MCP (nem os conectores do claude.ai), nenhuma skill nem comando, e `apiKeySource: none`. Continuam listados o plugin `clangd-lsp` e os plugins internos do Claude Code, sem ferramenta nenhuma |
+| Sessão e retenção | Nada novo em `~/.claude/projects`, e o `history.jsonl` ficou igual. Um marcador único posto no SYSTEM e na entrada não aparece em nenhum arquivo de `~/.claude`, de `~/.claude.json` nem do `TMPDIR`: só no arquivo do SYSTEM, que o adaptador apaga. O Claude Code mexe nos próprios caches (catálogo de modelos, plugins e skills sincronizados), sem o texto |
+| `CLAUDE_CODE_MAX_OUTPUT_TOKENS` vale no `-p`? | Vale. Com 64, veio `api_error: "max_output_tokens"`. Mas o Claude Code tentou de novo sozinho antes de desistir (4 rodadas, 5.820 tokens), e o `--max-turns 1` não segura isso |
+| Tokens a mais por chamada | ~1.100. O pedido mínimo (uns 150 tokens nossos, com o schema) deu 1.274 de entrada: são a identidade do Claude Code e a ferramenta `StructuredOutput`. Ele grava no cache de 1 h, e da segunda chamada parecida em diante 1.272 vêm do cache. Na saída, 150 a 200 tokens, dos quais 67 a 118 de raciocínio, mesmo com `--effort low` |
+| Tempo | 2,6 a 4,6 s por processo (média 3,2 s); com as duas variáveis, 1,7 e 2,0 s. O pedido sai 165 a 418 ms depois de o processo subir, ou 24 a 29 ms com as variáveis |
+| Memória | ~165 MB de pico por processo (`peak memory footprint`; ~250 MB residentes), ~150 MB com as variáveis. Só enquanto ele roda |
+| Modelos do plano | O catálogo de modelos que o Claude Code guarda para a sua conta lista Haiku 5.5, Sonnet 5.5 e Fable 5.2, os três do Órbita, com os mesmos ids. Não chamei Sonnet nem Fable |
+| Recusa | Não reproduzi: só um pedido nocivo provoca. Vale a regra da spec: sem `structured_output`, é erro |
+| Plano esgotado, login vencido e modelo fora do plano | Não dá para provocar sem estragar o seu uso. O resultado tem um campo tipado, `api_error`, lido no binário (é marcado "@internal", e o texto fica de reserva). `usage_limit_reached` traz `api_error_params.rate_limit_info`, com `resetsAt` em segundos Unix e o tipo do limite (`five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet`…). `token_revoked` é o login revogado e `model_requires_usage_credits`, o modelo fora do plano |
+| `stream-json` ajuda? | Traz, antes da resposta, o `init` e um `rate_limit_event` com o uso da sessão e da semana (58% e 66% na hora), mesmo sem erro. O `json` basta: o resultado já leva `api_error` e o `rate_limit_info` quando o plano acaba |
+
+O resultado em JSON (só os campos que o adaptador lê; o resto vem junto e é ignorado):
+
+```text
+sucesso, saída 0:
+{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","stop_reason":"tool_use","num_turns":2,"duration_ms":3717,"api_error_status":null,"result":"{\"resposta\":\"ok\",\"viu_graphify\":false}","structured_output":{"resposta":"ok","viu_graphify":false},"usage":{"input_tokens":2,"cache_creation_input_tokens":376,"cache_read_input_tokens":896,"output_tokens":194},"modelUsage":{"claude-haiku-5-5":{"inputTokens":2,"outputTokens":194,"cacheReadInputTokens":896,"cacheCreationInputTokens":376}},"credential_expires_at":"2026-12-21T18:18:32.825Z"}
+
+sem login, saída 1 (o subtype continua "success"):
+{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","stop_reason":"stop_sequence","num_turns":1,"duration_ms":46,"api_error":"no_credential","api_error_status":null,"result":"Not logged in · Please run /login","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{}}
+
+modelo inexistente, saída 1 (no stderr: [claude-code:unrecognized_model]):
+{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","stop_reason":"stop_sequence","num_turns":1,"duration_ms":784,"api_error_status":404,"api_error_type":"not_found_error","result":"There's an issue with the selected model (claude-modelo-inexistente-9). It may not exist or you may not have access to it. Run --model to pick a different model.","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0},"modelUsage":{},"credential_expires_at":"2026-12-21T18:18:32.825Z"}
+
+teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
+{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","stop_reason":"stop_sequence","num_turns":4,"duration_ms":6903,"api_error":"max_output_tokens","api_error_status":null,"result":"API Error: Claude's response exceeded the 64 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable.","usage":{"input_tokens":8,"cache_creation_input_tokens":2649,"cache_read_input_tokens":2907,"output_tokens":256},"modelUsage":{"claude-haiku-5-5":{"inputTokens":8,"outputTokens":256,"cacheReadInputTokens":2907,"cacheCreationInputTokens":2649}},"credential_expires_at":"2026-12-21T18:18:32.825Z"}
+```
+
+`claude auth status --json` sai com 0 com login e com 1 sem. Traz `loggedIn`, `authMethod` (`claude.ai`), `apiProvider` (`firstParty`), `loginExpiresAt`, `subscriptionType` (`max`) e `planTier` (`max_5x`), além de e-mail, organização e caminhos, que o Órbita não guarda nem mostra. Sem login: `loggedIn: false`, `authMethod: "none"`, `loginExpiresAt: null`.
+
+## O que o código de hoje faz e o que isso muda no plano
+
+- O runtime guarda um provedor por `ProviderID` e entrega o de `.anthropic` a cada `AgentRunner`, à prévia, ao teste e ao Lume (`providers[...]`). Um provedor-roteador com `id == .anthropic`, que olha o acesso a cada chamada, troca o caminho sem tocar em nenhum desses lugares e sem reiniciar nada. A chamada em andamento termina no acesso em que começou.
+- "Há adaptador?" (`providers[...] != nil`) aparece em seis lugares e continua certo: o roteador sempre existe. "Há chave?" (`keyring.hasKey`) aparece em três: a lista de modelos do Lume, o `providerStatus` e a limpeza da falha no `setProviderKey`. Esses três passam a perguntar se o acesso escolhido está pronto.
+- Toda chamada passa pelo `MeteredProvider`, que conta os tokens que a resposta diz. O `claude` dá os mesmos quatro números (`usage`), então o orçamento por agente continua valendo sem mudança. O custo em dólar que Modelos mostra é estimativa por tabela, e pelo plano não há custo por token: a nota da tela muda.
+- O `AgentRunner` já tem o padrão do orçamento esgotado: o primeiro evento vai ao log com o motivo, os seguintes são contados e a volta registra quantos ficaram de fora. O plano esgotado reusa esse padrão.
+- A busca de nomes (`PlanetNameSearch`) chama `searchWeb` e já trata `unavailable`: o Lume usa a lista de partida e avisa. Pelo Claude Code, o roteador responde `unavailable` com o motivo.
+- A prévia roda 4 chamadas por vez, e o teste no histórico, até 20. Pelo Claude Code, passam pela fila de 2.
+- O `AnthropicProvider` repete o erro transitório (`isTransient`). O `claude` já repete sozinho os erros da API, então o adaptador novo não repete: seriam duas camadas de novas tentativas.
+- O `SystemTerminal` da fase 3 abre um `.command` no Terminal a partir do Helper. Serve para o `claude auth login`.
+- `OrbitaDesign` já tem o `SegmentedControl` (uma parada de foco, ← → e Espaço), que vira o seletor do acesso.
+- O bridge e o `security` rodam pelo `Process` da Foundation. Os processos do `claude` precisam de três coisas: o PID para cancelar, um registro para o Helper encerrar todos quando para, e ficar no grupo de processos do Helper, para o launchd encerrá-los se o Helper morrer. Confiro na etapa 3 se o `Process` cria um grupo novo. Se criar, uso `posix_spawn` sem grupo novo.
+- A falha que o agente mostra (`failing`) é o texto do erro, e o inspetor e Modelos já o exibem: basta o `ProviderError` ter os textos em pt-BR.
+
+## Decisões onde a spec é omissa (sigo assim se você não disser o contrário)
+
+1. **Tipos e lugares.**
+   - `OrbitaCore`: `AnthropicAccess` (`apiKey`, `claudeCode`), `ClaudeCodeStatus` e os campos novos de `ProviderStatus`.
+   - `OrbitaProviders`: o `ClaudeCodeProvider` e, ao lado dele, a montagem da chamada (argumentos e ambiente num lugar só), a leitura do resultado, o processo, a fila de 2, o localizador e a leitura do estado. E o roteador `AnthropicAccessProvider`, que escolhe entre o `AnthropicProvider` e o `ClaudeCodeProvider` a cada chamada.
+   - `OrbitaRuntime`: a escolha em `settings`, os pedidos, o plano esgotado nos agentes e a montagem no Helper.
+2. **Esforço.** `CompletionRequest.effort` vira `--effort low|medium|high`, como o `output_config.effort` da API: decisão em `low`, Lume em `medium`, ou o que você escolheu em Modelos. Sem isso, toda chamada sairia no esforço padrão do Claude Code.
+3. **O resto do pedido.**
+   - O arquivo do SYSTEM leva o `fullSystem`, com a condição da trajetória no fim.
+   - `cachesSystem` é ignorado: o Claude Code grava no cache sozinho (1 h).
+   - `--model` recebe o id do manifesto (`claude-haiku-5-5`).
+   - `--output-format json`, como na spec.
+4. **Prazo do Lume.** `CompletionRequest` ganha um `timeout` opcional. O Lume pede 180 s; o resto usa os 120 s do adaptador. O `AnthropicProvider` continua com os 300 s dele.
+5. **Erros.** Vale o `api_error` primeiro; sem ele, o código HTTP e o texto.
+
+   | O que o `claude` diz | `ProviderError` | Texto |
+   | --- | --- | --- |
+   | o executável não existe ou não roda | `claudeCodeMissing` | "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos." |
+   | `no_credential` | `claudeCodeSignedOut` | "O Claude Code está sem login. Entre em Modelos › Entrar no Claude Code." |
+   | `token_revoked`, `stored_login_refused`, 401 ou "OAuth session expired" | `claudeCodeLoginExpired` | "O login do Claude Code venceu. Entre de novo em Modelos." |
+   | `usage_limit_reached` | `planExhausted(resetsAt:)` | "Limite do plano do Claude Code até 15:00" (ou "até amanhã às 09:00", "até 11/12 às 09:00"; sem hora, "Limite do plano do Claude Code atingido") |
+   | `model_requires_usage_credits`, ou 404 com "issue with the selected model" | `modelNotInPlan(model)` | "O Fable 5.2 não está no seu plano do Claude Code. Troque o modelo em Modelos." |
+   | `claude_code_version_too_old` | `claudeCodeOutdated` | "Atualize o Claude Code (claude update) e tente de novo." |
+   | `max_output_tokens` | `truncated` (já existe) | o de hoje |
+   | `safety_monitor_blocked` | `refused` (já existe) | o de hoje |
+   | `connection_failed`, `request_timeout`, `stream_idle_timeout`, `no_response`, `network_edge_blocked` | `network` (já existe; transitório) | o de hoje |
+   | 5xx e 529 | `http` (já existe; transitório) | o de hoje |
+   | passou do prazo | `claudeCodeTimeout(seconds)` | "O Claude Code não respondeu em 120 s." |
+   | resposta sem `structured_output`, ou que não decodifica | `invalidOutput` (já existe) | o de hoje, sem conserto |
+   | saída que não é o JSON do resultado | `invalidOutput` | "a resposta do Claude Code veio fora do formato esperado" |
+
+   - O `stderr` é lido e descartado. Nunca vai ao log, porque pode repetir o pedido.
+   - O consumo de uma resposta que terminou em erro entra no orçamento, como no `AnthropicProvider`.
+   - Um erro de login faz o Helper ler o estado de novo.
+6. **Quando o estado é lido.**
+   - Quando o Helper sobe, só se "Claude Code" estiver escolhido.
+   - Ao abrir Modelos com o Claude Code escolhido e ao trocar para ele.
+   - Em "Verificar de novo" e depois de um erro de login.
+
+   A spec manda ler sempre que o Helper sobe. Com a chave escolhida, seriam dois processos de ~150 MB a cada login, para nada.
+7. **Outro método de login.** Com `authMethod` diferente de `claude.ai`, Modelos mostra "Entrando com chave de API: as chamadas seriam cobradas nela, não no plano" e o botão "Usar assim mesmo". O botão manda um pedido novo, `confirmClaudeCodeAuth`, que grava o método aceito em `settings`. Se o método mudar de novo, o acesso só fica pronto depois de outro clique.
+8. **`settings`.** Ficam `anthropic.access` (`apiKey` por padrão), `claudeCode.path` e `claudeCode.acceptedAuthMethod`. O estado lido fica só em memória.
+9. **O processo.**
+   - O executável é o caminho gravado, conferido antes de cada chamada. Nunca passa por um shell.
+   - O pedido vai pela entrada padrão, que fecha em seguida.
+   - O arquivo do SYSTEM é `<uuid>.md`, `0600`, em `claude-code/` (`0700`), e é apagado quando o processo termina. A pasta é também a de trabalho: só guarda esses arquivos de passagem, sem `CLAUDE.md` nem `.claude/`.
+   - A saída padrão é lida até 10 MB. Passou disso, o processo é encerrado e a chamada vira erro.
+   - Cancelar ou passar do prazo manda SIGTERM pelo PID e, 3 s depois, SIGKILL. Nunca pelo nome.
+   - A fila tem 2 vagas, por ordem de chegada. Quem é cancelado enquanto espera sai da fila sem rodar.
+   - Quando o Helper para (`RuntimeService.stop` e o SIGTERM do launchd), ele encerra pelo PID os processos que ainda rodam.
+   - As sobras com mais de um dia saem quando o Helper sobe.
+10. **Plano esgotado** (decisão 2).
+    - O bloqueio fica no `ClaudeCodeProvider`. Depois de um `usage_limit_reached`, toda chamada até `resetsAt` responde `planExhausted` sem subir processo. Sem hora, o bloqueio dura 15 minutos. Nos testes, o relógio é injetado.
+    - Trocar para a chave encerra o bloqueio na prática: as chamadas passam a ir pela chave.
+    - No agente vale o padrão do orçamento. O primeiro evento grava a falha e deixa o agente `failing`, e os seguintes são contados sem gravar. Na hora da volta, um temporizador do runtime registra no log quantos ficaram sem decisão e tira o `failing`.
+    - O Lume responde "O Lume parou até 15:00: limite do plano do Claude Code." A prévia e o teste respondem `.failure` com o mesmo texto do agente.
+11. **Entrar no Claude Code.** `claudeCodeLogin` grava em `claude-code/` um `.command` de texto fixo, `exec '<caminho do claude>' auth login`, e o abre pelo `SystemTerminal`. O login acontece no Claude Code. O Órbita lê o estado de novo quando você toca em "Verificar de novo" ou abre Modelos.
+12. **Busca de nomes** (decisão 1). Pelo Claude Code, o roteador responde à busca com `unavailable` e o motivo "a busca de nomes não funciona pelo Claude Code". O Lume segue com a lista de partida e avisa, e a escolha dos candidatos nem roda.
+13. **Tela Modelos.**
+    - O cartão Anthropic ganha o `SegmentedControl` com "Chave de API" e "Claude Code". O selo do canto segue o acesso escolhido: "● Chave no Keychain", "● Claude Code conectado", "◐ Sem login" e assim por diante.
+    - Com o Claude Code, a nota dos preços diz: "Pelo Claude Code, as chamadas não custam por token: contam no limite do plano (sessão de 5 h e semanal). O custo mostrado é o que elas custariam pela chave."
+    - No menu de modelo de cada agente, o aviso passa a ser o do acesso: "Falta a chave da Anthropic" ou "O Claude Code não está pronto".
+    - Modelos não tem `.dc.html`: sigo o padrão da tela de hoje e comparo as capturas com ela.
+14. **Testes.** O `claude` falso é um script de shell que os testes gravam numa pasta temporária. Ele grava ao lado os argumentos, o ambiente, a entrada e o PID, devolve a fixture que estiver na pasta e, se pedido, espera antes de responder. Nenhum teste chama o `claude` de verdade.
+
+## Mudanças de contrato (`CONTRACTS.md`, no mesmo commit do código)
+
+| Onde | Mudança |
+| --- | --- |
+| Seção 2, custo de uma chamada | Pelo Claude Code, o schema vai em `--json-schema`, o esforço em `--effort` e o teto em `CLAUDE_CODE_MAX_OUTPUT_TOKENS` (com as novas tentativas dele). O cache é o do Claude Code (1 h), e o custo em dólar é só referência |
+| Seção 7, pedidos | `setAnthropicAccess(AnthropicAccess)`, que responde `.providers`; `refreshClaudeCode` e `confirmClaudeCodeAuth`, que respondem `.claudeCode(ClaudeCodeStatus)`; `claudeCodeLogin`, que responde `.ok` |
+| Seção 7, avisos | `claudeCode(ClaudeCodeStatus)` quando o estado muda depois de um erro de login |
+| Seção 7, tipos | `AnthropicAccess`; `ClaudeCodeStatus` (instalado, versão, logado, método, plano, vencimento do login, último erro e se espera confirmação; nunca e-mail nem organização); `ProviderStatus.access` e `isReady` |
+| Seção 7, texto | "Chaves de API" vira "Chaves e acesso": o processo do `claude`, os argumentos, o ambiente, a pasta, a fila, os prazos, o plano esgotado e as chaves em `settings` |
+| Formas JSON | `AnthropicAccess` como string; `ClaudeCodeStatus` |
+
+`ARCHITECTURE.md`: o adaptador, na seção dos provedores. `DESIGN.md`: Modelos com o seletor do acesso. `AGENTS.md`: a busca de nomes no modo Claude Code.
+
+## Etapas
+
+### 1. Domínio, erros e contrato
+- Os tipos da decisão 1 em `OrbitaCore`, os casos novos de `ProviderError` com os textos da decisão 5, os pedidos e o aviso novos, e a seção 7 de `CONTRACTS.md`.
+- Testes:
+  - ida e volta em JSON dos tipos novos, e o `ProviderStatus` de antes ainda decodifica;
+  - os textos, e quais erros são transitórios (só rede e 5xx);
+  - a hora do plano esgotado: hoje, amanhã, outro dia e sem hora;
+  - o `ClaudeCodeStatus` em JSON nunca tem e-mail nem organização.
+
+### 2. A chamada e o resultado (sem processo)
+- A montagem dos argumentos e do ambiente, e a leitura do resultado, com as fixtures da etapa 0.
+- Testes:
+  - critério de aceite: os argumentos têm sempre `--tools ""`, `--no-session-persistence` e `--safe-mode`, além das outras flags fixas, e nunca `--bare`, `--mcp-config` nem as de pular permissão;
+  - critério de aceite: o texto do pedido e o do SYSTEM nunca estão nos argumentos;
+  - critério de aceite: o ambiente tem só as chaves permitidas, mesmo quando o do Helper tem `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_PROFILE` ou `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY`;
+  - sucesso com `structured_output` (os tokens vão para `Completion`, e `total_cost_usd` não entra em nada), saída fora do schema e resposta sem `structured_output`;
+  - cada linha da tabela de erros, com fixture;
+  - o consumo de uma resposta que terminou em erro chega ao orçamento.
+
+### 3. O processo
+- Subir o `claude`, mandar a entrada, o prazo, o cancelamento, a fila de 2, o arquivo do SYSTEM e a limpeza das sobras (decisão 9). Aqui confiro se o `Process` cria um grupo novo.
+- Testes, com o `claude` falso:
+  - critério de aceite: o processo recebe o ambiente sem as variáveis de chave, e o texto pela entrada padrão, nunca nos argumentos;
+  - critério de aceite: cancelar encerra o processo (o PID some), e parar o runtime encerra os que estão rodando;
+  - o prazo esgotado encerra o processo e vira erro;
+  - nunca mais de 2 ao mesmo tempo, e quem é cancelado enquanto espera não roda;
+  - o arquivo do SYSTEM é `0600`, numa pasta `0700`, e some depois da chamada, inclusive quando ela falha;
+  - as sobras com mais de um dia saem, e as novas ficam;
+  - o executável sumido vira `claudeCodeMissing`.
+
+### 4. Plano esgotado
+- O bloqueio no adaptador e o padrão do orçamento no agente, no Lume, na prévia e no teste (decisão 10).
+- Testes com relógio controlado:
+  - critério de aceite: com o plano esgotado, nenhuma chamada nova sai antes da hora de volta, e a primeira depois dela sai;
+  - sem hora, o bloqueio dura 15 minutos;
+  - o agente grava a falha uma vez e conta o resto, e na volta registra o aviso e sai de `failing`;
+  - trocar para a chave antes da hora libera as chamadas;
+  - o Lume e o teste no histórico respondem com o motivo.
+
+### 5. Achar o `claude` e ler o estado
+- O localizador, o `--version`, o `auth status --json`, o estado, a confirmação de outro método e as chaves em `settings` (decisões 6 a 8).
+- Testes, com o `claude` falso:
+  - critério de aceite: não instalado, sem login, login vencido e entrando com chave de API viram, cada um, um estado com texto;
+  - a ordem da procura: o caminho gravado, as quatro pastas e, por último, o shell de login, com prazo de 5 s e o que ele devolve conferido;
+  - a leitura usa o mesmo ambiente e a mesma pasta das chamadas;
+  - outro método só fica pronto depois de `confirmClaudeCodeAuth`, e um método novo pede de novo;
+  - critério de aceite: nenhum caminho de código lê a credencial do Claude Code para chamar modelo. Um teste lê o código do adaptador e do roteador e falha se aparecer o item do Keychain, o `.credentials.json`, o `security`, o `ClaudeCodeCredentials` da fase 7 ou um cabeçalho de chave.
+
+### 6. A escolha no runtime
+- O roteador como o provedor `.anthropic` do Helper, `anthropic.access` em `settings`, os pedidos novos e o "pronto?" no lugar de "há chave?".
+- Também: o login pelo Terminal, a busca de nomes pela lista de partida e o Helper encerrando os processos ao parar.
+- Testes:
+  - critério de aceite: trocar entre chave e Claude Code vale na próxima chamada, sem reiniciar o runtime, e a chamada em andamento termina no acesso antigo;
+  - o padrão é a chave, e a escolha sobrevive a reiniciar o runtime;
+  - a lista de modelos do Lume e o `providerStatus` seguem o acesso pronto;
+  - trocar o acesso tira a falha guardada dos agentes da Anthropic;
+  - pelo Claude Code, a busca de nomes cai na lista de partida, com o aviso;
+  - `claudeCodeLogin` abre o Terminal com um script de texto fixo (com um Terminal de mentira).
+
+### 7. Tela Modelos
+- O seletor, o painel do Claude Code nos estados da spec, os botões, o aviso do limite do plano, "Usar assim mesmo", a nota dos preços, o aviso do menu de modelo e o texto do inspetor (decisão 13). A demonstração ganha os estados do Claude Code.
+- Testes: o modelo da tela manda os pedidos certos e lê o estado depois de "Verificar de novo"; os textos de cada estado.
+- Prévias de cada estado e capturas comparadas com a tela de hoje.
+
+### 8. Fechar
+- Documentos: `CONTRACTS.md` (seção 2), `ARCHITECTURE.md`, `DESIGN.md`, `AGENTS.md`, `README.md`, `fase-8.md` (as decisões respondidas e o ambiente que a etapa 0 mudou) e a situação neste arquivo.
+- Com o app empacotado e o seu ok, porque gasta um pouco do plano:
+  - uma decisão pelo Claude Code, com `~/.claude/projects` listado antes e depois;
+  - o tempo médio por chamada e a memória do Helper com 2 processos `claude`;
+  - um `kill -9` no Helper no meio de uma chamada não deixa `claude` para trás.
+- A comparação com a chave gasta da chave: peço antes, ou fico com os números da etapa 0.
+- `Scripts/test.sh`, a revisão do `spec-reviewer` contra a fase 8 (e a regressão das fases 1 a 7) e o roteiro do teste manual.
+
+## Herdado da fase 7
+
+Nada da lista de `fase-8.md` entra no escopo. O token do login continua servindo só aos limites: o teste da etapa 5 garante que o adaptador novo não chega a ele.
+
+## Roteiro do teste manual
+
+Fica para o fim de todas as fases. Com o app empacotado, o Helper de verdade e o Claude Code logado.
+
+1. Em Modelos, troque para "Claude Code": o estado diz "conectado, plano Max" e mostra a versão. Volte para "Chave de API": a chave continua salva.
+2. Com "Claude Code", deixe o Proxima decidir uma mensagem de uma conversa que ele escuta. A decisão aparece no log, `~/.claude/projects` não ganha nada, e o console da Anthropic não mostra uso da chave.
+3. Converse com o Lume até lançar um agente: ele avisa que usou a lista de partida para o nome. Rode o teste no histórico de um rascunho.
+4. Volte para "Chave de API" sem fechar nada: a próxima decisão sai pela chave.
+5. Toque em "Entrar no Claude Code": o Terminal abre com `claude auth login`. Pode fechar sem entrar.
+6. No Monitor de Atividade, durante o teste no histórico: no máximo 2 processos `claude`, e nenhum depois que ele termina.
+7. Para o critério literal "sem chave no Keychain": remova a chave em Modelos, repita o passo 2 e cole a chave de novo.
+
+## Riscos
+
+- **Flags e campos internos.** `--system-prompt-file` e `--max-turns` não aparecem no `--help`, e `api_error` é marcado "@internal": uma versão nova pode mudar isso. Os argumentos ficam num lugar só e testados, o leitor trata valor desconhecido como ausente e cai no texto, e Modelos mostra a versão instalada.
+- **Termos.** É uso pessoal. Se o app for distribuído, a opção sai (spec).
+- **Cota dividida.** As chamadas dos agentes saem do mesmo plano do seu Claude Code. Valem o orçamento por agente (fase 6), o Haiku nos agentes de alto volume e o bloqueio da decisão 2, e a leitura dos limites da fase 7 mostra quanto já foi.
+- **Memória.** Cada processo usa ~150 MB no pico. Com 2, são ~300 MB durante uma rajada, que somem quando ela acaba. O Helper em repouso não muda.
+- **Novas tentativas do Claude Code.** Numa resposta cortada, ele tenta até 4 vezes antes de desistir, e repete sozinho os erros da API. Os tetos de saída são folgados (4.000 e 8.000), e o prazo de 120 s segura o resto.
+- **Tokens a mais.** São ~1.100 por chamada, quase todos lidos do cache de 1 h depois da primeira. E a saída tem raciocínio mesmo no esforço baixo.
+- **Processo órfão.** Se o Helper morrer à força, um `claude` no meio da chamada termina sozinho em até 120 s, e a resposta se perde. Na etapa 3 os processos ficam no grupo do Helper, que o launchd encerra junto; a etapa 8 confere isso com o Helper de verdade.
+- **Shell de login.** O `$SHELL -lc` roda o seu `.zprofile` e o `.zshrc`. Só acontece quando o caminho gravado sumiu e as quatro pastas não têm o `claude`, com prazo de 5 s.
+- **Caches do Claude Code.** A cada chamada ele mexe nos próprios caches (catálogo, plugins), sem o texto. As duas variáveis do ambiente reduzem isso.

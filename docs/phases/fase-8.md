@@ -79,7 +79,27 @@ Se algo contrariar o escopo, parar e perguntar.
 - Acesso por assinatura para OpenAI ou provedor local: continuam por chave ou HTTP.
 - Distribuir o app com essa opção.
 
+## Herdado da fase 7
+- **Só o teste manual prova:**
+  - aposentar o Orbita antigo pelo clique;
+  - o próximo login (só a barra, sem janela);
+  - os números iguais aos do `/usage`;
+  - a memória depois de abrir e fechar a janela.
+- **Token do login:** o conector lê o token do login do Claude Code só para o pedido de uso, nunca para chamar modelo. A fase 8 roda o `claude -p` sem tocar na credencial dele.
+- **Keychain:** o macOS pede de novo o item "Órbita: whatsapp.session" a cada Helper com código novo, por causa da assinatura ad hoc. Assinar com um certificado de verdade não tem fase.
+- **Onde o app mora:** em `build/Orbita.app`, e o item de início aponta para lá. Instalar em `/Applications` não tem fase.
+- **Agente dos limites:** o editor do campo "Fonte" no Lançar só escolhe conversas do WhatsApp. Um agente dos limites nasce pelo Lume, e o limiar (70% ou 90%) se troca no Fluxo.
+- **Dois apps lendo:** até o antigo ir para o Lixo, os dois leem o mesmo endereço com o mesmo login, e "Muitas consultas" pode aparecer.
+
 ## Decisões em aberto (responder antes de implementar)
+Respondidas em 04/12/2026, na seção Decisões de `fase-8-plano.md`, com a etapa 0 já rodada. Em resumo:
+- busca de nomes pela lista de partida;
+- com o plano esgotado, parar até a volta, como o orçamento do dia;
+- uma escolha só para o app;
+- 2 processos, com 120 s (180 s no Lume);
+- o roadmap não muda: as fases 6 e 7 estão feitas;
+- a etapa 0 mudou o ambiente: sem `USER` o `claude` não acha o login, e entram também `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` e `DISABLE_AUTOUPDATER=1`.
+
 1. **Busca de nomes de planetas.** No modo Claude Code não há a ferramenta de busca da API. Proposta: o Lume usa a lista de partida e avisa, como já faz sem rede. Nesse modo deixa de valer o critério da fase 4 "outro nome, mais ligado a música". Alternativas: ligar só o `WebSearch` do Claude Code nessa chamada e conferir em código que cada fonte é de um domínio permitido (pede `stream-json` para ver as fontes); ou usar a chave de API só para a busca, se houver uma.
 2. **Plano esgotado.** Proposta: o agente para e avisa até a hora de volta; os eventos que chegarem nesse tempo viram falha no log, como hoje com erro de provedor. Alternativa: cair para a chave de API, se houver uma, com aviso. Com a fase 7 dá também para pausar os agentes antes, num limiar do plano (ex.: 90% da sessão).
 3. **Escolha única ou por agente.** Proposta: uma só para o app. Por agente (Proxima na chave, Lume no plano) pede um campo a mais no manifesto ou uma tabela à parte.
