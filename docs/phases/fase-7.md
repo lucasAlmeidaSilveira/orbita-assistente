@@ -46,6 +46,14 @@ Incorporar o Orbita que já existe (`../orbita`, o monitor de limites do Claude 
 - Embutir o Node no app ficou sem fase marcada.
 
 ## Decisões em aberto (responder antes de implementar)
+Respondidas em 04/12/2026, na seção Decisões de `fase-7-plano.md`. Em resumo:
+- o app continua `dev.orbita.assistente`;
+- o repositório público fica à parte;
+- o código foi copiado, com o aviso MIT em `LICENSES/orbita-MIT.txt`;
+- o painel e Fontes têm desenho aprovado (`docs/design/limites.png` e `fontes.png`);
+- só pt-BR;
+- metas: app até 60 MB, Helper até 15 MB e 0,0 % de CPU em repouso.
+
 1. **Identidade do app final.** Manter `dev.orbita.assistente` ou adotar `io.github.lucasalmeidasilveira.orbita`. Adotar o antigo herda o item de login e as preferências, mas quem instalou o app público receberia o assistente inteiro como atualização.
 2. **Destino do repositório público.** O `orbita` continua existindo como app leve à parte (e este só importa o código), ou é encerrado em favor deste.
 3. **Como trazer o código.** Copiar os arquivos (simples, sem histórico) ou `git subtree` (mantém o histórico). O `LICENSE` de lá precisa valer aqui também.
@@ -67,8 +75,9 @@ Incorporar o Orbita que já existe (`../orbita`, o monitor de limites do Claude 
 `swift build && Scripts/test.sh`; `Scripts/build-app.sh --open`; comparar o painel com o `/usage` do Claude Code; captura do painel nos estados normal, elevado, crítico, erro e desconectado; medir CPU e memória com a janela fechada.
 
 ## Até lá: os dois apps convivem
-- O app antigo e este têm o mesmo nome de processo (`Orbita`). Nunca encerrar processo pelo nome (`pkill -x Orbita`, `killall Orbita`): usar o caminho do binário, o PID ou o rótulo do launchd.
-- Não instalar este app em `/Applications/Orbita.app` nem usar o bundle id antigo antes desta fase.
+- Até você usar "Encerrar e mover para o Lixo…" no aviso de Fontes (fase 7, etapa 9), os dois apps convivem. São dois itens na barra, e os dois leem os limites com o mesmo login.
+- O app antigo e este têm o mesmo nome de processo (`Orbita`). Nunca encerrar processo pelo nome (`pkill -x Orbita`, `killall Orbita`), nem depois do Lixo. Use o caminho do binário, o PID, o rótulo do launchd ou, no app, o bundle id.
+- Não instalar este app em `/Applications/Orbita.app` nem usar o bundle id antigo: pela decisão 1, o app continua `dev.orbita.assistente`.
 
 ## Prompt sugerido (sessão nova, modo plano)
 > Leia `docs/phases/fase-7.md`, os arquivos citados em "Ler antes" e o código de `../orbita`. Confirme comigo as decisões em aberto, depois proponha um plano em etapas pequenas e grave em `docs/phases/fase-7-plano.md`.

@@ -203,6 +203,39 @@ O caminho de uma mensagem, em ordem:
 
 **Risco.** Cliente não oficial pode levar a restrição do número, mesmo só lendo. Testar primeiro com um número secundário. O conector fica isolado atrás de `Source`, então dá para trocá-lo sem mexer nos agentes.
 
+## Limites do Claude Code (fase 7)
+
+O Orbita antigo (`../orbita`) virou a fonte `claude-code`: a leitura e a matemática dos limites vieram de lá, com a licença em `LICENSES/orbita-MIT.txt`.
+
+**Conector.** Só leitura, como o `whatsapp-bridge`.
+- **Login:** o `ClaudeCodeCredentials` lê o login que o Claude Code já salvou neste Mac pelo `/usr/bin/security` (item `Claude Code-credentials`), com o arquivo `~/.claude/.credentials.json` de reserva. O macOS não pergunta nada, porque é a mesma ferramenta com que o próprio Claude Code grava o item. Se o `security` não responde em 30 s, ele é encerrado e a leitura falha, em vez de ficar presa.
+- **Pedido:** o `PlanUsageClient` faz `GET /api/oauth/usage`, o mesmo endereço do `/usage`, com até 20 s e sem seguir redirecionamento. O endereço não é documentado: uma resposta que mudou vira erro com texto, e um campo estranho estraga uma linha, não a leitura toda.
+- **Token:** nada grava no Keychain nem renova o token (um teste lê o código e falha se aparecer). O token só existe dentro de `fetch()` e nunca vai para disco, log ou XPC.
+
+**Leitura no Helper.**
+- **Quando lê:** o `Scheduler` lê no intervalo escolhido (1, 2, 5 ou 15 min). Depois da primeira falha, a espera continua o intervalo; a partir da segunda, dobra a cada falha, até 15 min (ou o intervalo, se maior), e respeita o `Retry-After`. Abrir o painel da barra ou Fontes pede `planUsageRefresh(maxAge: 30)`, que só lê de novo se a última leitura passou de 30 s. Esse pedido lê dentro dele, e o app espera a resposta por 60 s (os prazos do login e da rede, com folga). Desconectada, nada é agendado nem lido.
+- **O que guarda:** em `settings`, a conexão, as preferências, a marca da migração e o último valor de cada limite (`planUsage.lastSamples`), para reiniciar não repetir nem perder um cruzamento de limiar. A leitura mostrada fica só em memória. O app recebe cada leitura pelo aviso `planUsage`, e nenhum tipo leva o token.
+- **O que publica:** cada leitura boa publica um `MetricSample` por limite. As condições de 70% e 90% são conferidas em código na entrega: só a leitura que cruza o limiar subindo chega a um agente (`CONTRACTS.md`, seção 3).
+- **Agente dos limites:** nasce pelo Lume (fonte `claude-code`, gatilho de métrica), e o lançamento já cria a ligação com a condição de 90%.
+
+**Migração.** Na primeira subida desta versão, o Helper lê uma vez o domínio do app antigo (`io.github.lucasalmeidasilveira.orbita`) e grava em `settings` a conexão, o intervalo, o que o anel segue e a porcentagem. O que este app já tinha gravado vale mais, e depois disso o domínio não é mais lido.
+
+**No app.**
+- **Estado:** o `PlanUsageModel` guarda o estado e a hora dos textos, sem relógio rodando com o painel e Fontes fechados. A hora anda numa leitura nova, ao abrir um dos dois, a cada 30 s com um deles aberto e quando um limite zera.
+- **Barra de menus:** o ícone vira o anel do limite escolhido (sessão, semana ou o maior), com a porcentagem opcional, e o painel ganha a seção Claude Code.
+- **Telas:** Fontes tem os cartões do Claude Code e do WhatsApp. Em Órbitas, a fonte vira estrela fixa quando uma trajetória sai dela. No Fluxo, ela aparece também quando está conectada.
+
+**Abrir ao iniciar sessão.**
+- **Item de início:** o `LoginItemModel` usa o `SMAppService.mainApp` e relê o estado do sistema, que também pode mudar pelos Ajustes.
+- **Aberto pelo login:** o evento de abertura traz `keyAELaunchedAsLogInItem`. O app sai do Dock na hora e fecha só a primeira janela que o SwiftUI restaurar sozinho: a que você pedir depois fica aberta.
+- **Aberto de outro jeito** (Finder, Dock, `open`): a janela aparece. Se o app saiu com ela fechada, o SwiftUI não a recria, e o `AppRouter` a abre pelo item dela no menu Janela.
+
+**Aposentar o app antigo.**
+- **Como acha:** o aviso em Fontes aparece só com `/Applications/Orbita.app` instalado com o id antigo no `Info.plist`; uma cópia em outra pasta não conta. As cópias abertas, achadas pelo mesmo bundle id com `NSRunningApplication`, servem para saber se ele está aberto e para encerrar.
+- **Como aposenta:** depois da confirmação, pede que as cópias encerrem (`terminate()`, o mesmo do ⌘Q delas), espera até 5 s e só então move o pacote para o Lixo. Se elas não encerram, nada vai para o Lixo.
+- **Testes:** o app de verdade fica atrás do protocolo `LegacyAppControl`. Testes e demonstração usam um app de mentira, e um teste lê o código para garantir que nada encerra processo pelo nome.
+- **Preferências:** "Agora não" e "o aviso já apareceu" ficam nas preferências do app. A janela abre em Fontes numa abertura normal até o aviso aparecer uma vez.
+
 ## Interface (SwiftUI)
 
 Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo cliente XPC. Nenhuma View chama provedor ou banco direto.

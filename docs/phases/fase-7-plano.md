@@ -2,7 +2,7 @@
 
 ## Situação (04/12/2026)
 
-Etapas 1 a 10 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` rodou a vez autorizada na etapa 10: os quatro schemas e a busca na web passaram.
+Fase 7 feita: as 11 etapas, cada uma com commit. O desenho foi aprovado em 04/12/2026, e o `Scripts/check-schemas.sh` rodou a vez autorizada na etapa 10: os quatro schemas e a busca na web passaram. Fica para o fim de todas as fases só o roteiro do teste manual, no fim deste arquivo.
 
 | Etapa | Estado |
 | --- | --- |
@@ -16,7 +16,19 @@ Etapas 1 a 10 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026,
 | 8. Migração e abrir ao iniciar sessão | Feita. A oferta de ligar no aviso do app antigo vai com o aviso, na etapa 9. Fora do desenho: com o macOS pedindo aprovação, o interruptor vira "Aprovar nos Ajustes". Saber que a abertura veio do login: pelo evento de abertura com `keyAELaunchedAsLogInItem` (escolha de 04/12); sem o sinal, a janela abre como antes. Aberto pelo login, o app sai do Dock na hora (o SwiftUI nem cria a janela se ela estava fechada quando o app saiu), a janela que aparecer sozinha fecha e a que você pedir fica. Conferido no app empacotado com o evento simulado; o login de verdade fica para o teste manual. O item de início sobreviveu a remontar o app: o mesmo registro no macOS, e o `SMAppService` diz ligado |
 | 9. Aposentar o app antigo | Feita. Achado pelo bundle id: `/Applications/Orbita.app` com o id antigo (lido do Info.plist) e, para encerrar, as cópias abertas com esse id, pelo pedido normal de encerrar (como o ⌘Q dele), nunca à força. "Agora não" e "o aviso já apareceu" ficam nas preferências do app; a demonstração (`--antigo=aviso`, `dispensado`, `falha` ou `lixo`) e as capturas não guardam nada. A janela abre em Fontes numa abertura normal enquanto o aviso não apareceu (não pelo login, não numa captura). Diferenças do desenho: depois de "Agora não" fica uma linha no fim de Fontes com o mesmo botão, como diz a nota do desenho (o plano dizia "no cartão"); a oferta de abrir ao iniciar sessão usa o texto do desenho e é o mesmo item do painel da barra, e continua no aviso depois de uma falha (o exemplo da falha não a mostra). Sem imagem no desenho: a linha do fim, o recado do Lixo, o "Encerrando o Orbita antigo…" e o motivo de o macOS recusar o Lixo. Conferido: capturas de cada estado na demonstração; o caminho botão, alerta, confirmação e recado do Lixo na demonstração, pela Acessibilidade; e a detecção de verdade numa captura, sem gravar nem tocar no app antigo. Aposentar o app de verdade é o seu clique, no teste manual. Achado no caminho e corrigido à parte: aberto pelo Finder ou pelo `open` depois de sair com a janela fechada, o app ficava no Dock sem janela (o SwiftUI restaura as janelas como estavam); agora a janela abre, pelo item dela no menu Janela quando nenhuma view entregou a ação de abrir |
 | 10. O Lume e a fonte | Feita. A regra 7 do prompt do Lume (e a cópia em `AGENTS.md`): `sources ["claude-code"]`, gatilho `{"event": "metric"}`, as métricas `plan.*` em % e, para 70 %, trocar a ligação no Fluxo. `claude-code` no enum do schema. O validador aceita a fonte e exige dela o gatilho de métrica ("A fonte Claude Code exige o gatilho “Nova métrica”."). O lançamento, no Helper e na demonstração, liga cada fonte pela regra do Fluxo (`TrajectoryRules.sourceTrajectories`), e a do Claude Code nasce com "Só quando passar de 90%". A guarda do tamanho do SYSTEM do Lume nos testes subiu de 6.500 para 7.000 caracteres: a regra tem 427 |
-| 11. Fechar | A fazer |
+| 11. Fechar | Feita. Documentos: `CONTRACTS.md` (o widget continua sem uso, o que fica em `settings`, a espera entre falhas e os prazos da leitura), a seção dos limites em `ARCHITECTURE.md`, `DESIGN.md`, a armadilha do app antigo em `CLAUDE.md` e `fase-7.md`; `AGENTS.md`, `docs/design/README.md` e `README.md` já tinham a fase 7. A medida (abaixo) fica dentro da meta da decisão 6. A revisão do `spec-reviewer` não achou nada que segurasse a fase, e corrigi o que ela apontou: o "Atualizar" esperava 10 s no app, mas o Helper lê dentro do pedido (agora 60 s; o `security` ganhou prazo de 30 s, e a rede, 20 s do começo ao fim); o pedido com o token não segue redirecionamento; o teste do Keychain olha o código todo; o do barramento conta as amostras de cada leitura, inclusive as que não chegam a ninguém; o limite de 0 a 100 vale também ao decodificar; o "%" usa o token `Space.s1`; faltavam prévias (sem limites, pedido recusado, ligações, WhatsApp conectando e esperando o QR, item de início indisponível, linha encerrando e o ícone da barra). 867 testes passam |
+
+### Medida da etapa 11 (04/12/2026)
+
+Medi o app empacotado (versão release) aberto como no login, só na barra de menus, sem nunca abrir a janela. A fonte Claude Code estava conectada, com leitura a cada 120 s, e o Helper era o de verdade. A memória é do `footprint`; a CPU, de 24 amostras de 5 s do `top` pelo PID (cerca de 2 min):
+
+| Processo | Memória | CPU | Meta (decisão 6) |
+| --- | --- | --- | --- |
+| Órbita | 30 MB | 0,0 % em todas | até 60 MB |
+| OrbitaHelper | 7,1 MB | 0,0 % em todas | até 15 MB |
+| node do `whatsapp-bridge` | 65 MB | 0,0 % em todas | fora das metas (fase 2) |
+
+Não abri a janela para medir: abrir ativa o app e tira o foco de quem estiver usando o Mac. A medida depois de abrir e fechar a janela fica no item 10 do roteiro manual.
 
 ## Decisões (04/12/2026)
 
@@ -230,19 +242,39 @@ Etapas 1 a 10 feitas, cada uma com commit. O desenho foi aprovado em 04/12/2026,
 
 Nada da lista de `fase-7.md` entra no escopo. A permissão de fala do Helper e o que só roda no sistema de verdade esperam o teste manual. Ficam como estão: a contagem do orçamento só em memória, o teclado no Fluxo, a correção do Kepler, o `● NOVO` de nome reaproveitado e o Node embutido. A fonte nova herda do WhatsApp a falta de setas no Fluxo.
 
-## Roteiro do teste manual (rascunho, fechado na etapa 11)
+## Herdado da fase 7 (para `fase-8.md`)
 
-Fica para o fim de todas as fases. Com o app empacotado, o Helper de verdade e o Claude Code logado:
+O `fase-8.md` ainda é seu, sem commit. Quando ele entrar, esta lista vai para lá, como a da fase 6 foi para `fase-7.md`.
 
-1. Com o Orbita antigo aberto, abra esta versão: a janela abre em Fontes com o aviso. Aceite abrir ao iniciar sessão, escolha "Encerrar e mover para o Lixo…" e confirme. O anel antigo some, `/Applications/Orbita.app` está no Lixo e sobra um item só na barra.
+- **Só o teste manual prova:**
+  - aposentar o Orbita antigo pelo clique;
+  - o próximo login (só a barra, sem janela);
+  - os números iguais aos do `/usage`;
+  - a memória depois de abrir e fechar a janela.
+- **Token do login:** o conector lê o token do login do Claude Code só para o pedido de uso, nunca para chamar modelo. A fase 8 roda o `claude -p` sem tocar na credencial dele.
+- **Keychain:** o macOS pede de novo o item "Órbita: whatsapp.session" a cada Helper com código novo, por causa da assinatura ad hoc. Assinar com um certificado de verdade não tem fase.
+- **Onde o app mora:** em `build/Orbita.app`, e o item de início aponta para lá. Instalar em `/Applications` não tem fase.
+- **Agente dos limites:** o editor do campo "Fonte" no Lançar só escolhe conversas do WhatsApp. Um agente dos limites nasce pelo Lume, e o limiar (70% ou 90%) se troca no Fluxo.
+- **Dois apps lendo:** até o antigo ir para o Lixo, os dois leem o mesmo endereço com o mesmo login, e "Muitas consultas" pode aparecer.
+
+## Roteiro do teste manual
+
+Fica para o fim de todas as fases. Com o app empacotado (`build/Orbita.app`), o Helper de verdade e o Claude Code logado.
+
+Antes de começar:
+- O app ficou aberto só na barra de menus, como se tivesse aberto pelo login. A primeira abertura com o aviso do Orbita antigo continua guardada para você: nenhuma captura nem conferência gravou "o aviso já apareceu".
+- Se o macOS pedir a senha do item "Órbita: whatsapp.session", é o item do próprio app. Isso acontece uma vez a cada Helper com código novo, por causa da assinatura ad hoc. Permita. O login do Claude Code não pede nada.
+
+1. Com o Orbita antigo aberto, encerre esta versão pelo painel da barra e abra de novo pelo Finder: a janela abre em Fontes com o aviso. Aceite abrir ao iniciar sessão, escolha "Encerrar e mover para o Lixo…" e confirme. O anel antigo some, `/Applications/Orbita.app` está no Lixo e sobra um item só na barra. Se preferir esperar, "Agora não" deixa uma linha no fim de Fontes com o mesmo botão.
 2. Em Fontes, o Claude Code já está conectado, com 2 minutos e o anel seguindo a sessão: vieram do app antigo.
 3. Compare o painel com o `/usage` do Claude Code: os mesmos números e as mesmas horas.
 4. Troque o intervalo, o limite que o anel segue e a porcentagem: o ícone muda na hora. Encerre e abra o app: continua igual.
 5. Desconecte: o anel some e nada mais é lido. Conecte de novo: a leitura volta na hora.
 6. Desligue o Wi-Fi: o painel mostra os últimos números e "Sem conexão com a Anthropic". Religue: volta sozinho.
-7. Saia da sessão do macOS e entre de novo: o ícone aparece sem você abrir o app, e a janela não abre.
-8. Peça ao Lume "me avise quando a sessão do Claude Code passar de 90%". No Fluxo, a ligação da fonte nasce com "Só quando passar de 90%". Quando a sessão cruzar 90 %, o agente decide uma vez; nas leituras seguintes, nada novo no log.
-9. Feche a janela e veja no Monitor de Atividade: Órbita perto do medido na etapa 11, OrbitaHelper idem, e nenhum Orbita antigo.
+7. Saia da sessão do macOS e entre de novo: o ícone aparece sem você abrir o app, e a janela não abre. Abra a janela pelo painel: ela fica aberta. Feche: o app sai do Dock.
+8. Com a janela fechada, encerre o app pelo painel e abra pelo Finder: a janela aparece. Antes da correção da etapa 9, o app ficava no Dock sem janela.
+9. Peça ao Lume "me avise quando a sessão do Claude Code passar de 90%". O rascunho tem a fonte Claude Code e o gatilho "Nova métrica". Depois de lançar, a ligação da fonte nasce no Fluxo com "Só quando passar de 90%". Quando a sessão cruzar 90 %, o agente decide uma vez; nas leituras seguintes, nada novo no log.
+10. Abra e feche a janela algumas vezes e veja no Monitor de Atividade, coluna Memória: Órbita até 60 MB, OrbitaHelper até 15 MB, CPU dos dois em 0,0 % parados, e nenhum Orbita antigo. Na etapa 11, sem abrir a janela, foram 30 MB e 7 MB.
 
 ## Riscos
 
@@ -253,6 +285,6 @@ Fica para o fim de todas as fases. Com o app empacotado, o Helper de verdade e o
 - **Lixo recusado.** O macOS pode não deixar um app mover outro app para o Lixo (permissão de gerenciar apps). O antigo já terá encerrado; o aviso mostra o motivo e manda arrastar pelo Finder.
 - **Assinatura ad hoc.** Remontar o app podia desfazer o item de início. Conferido na etapa 8: não desfaz, o registro fica pelo caminho do app.
 - **Onde o app mora.** Ele continua em `build/Orbita.app`, e o item de início aponta para lá. Instalar em `/Applications` não tem fase.
-- **Memória.** O anel e a seção ficam no app, que mede 52 MB com a janela fechada; o teto é 60 MB.
+- **Memória.** Na etapa 11, com a janela fechada (nunca aberta), o app mediu 30 MB e o Helper 7,1 MB, abaixo dos tetos de 60 MB e 15 MB. A janela não devolve o que alocou ao fechar (fase 6: 43 MB aberta, 52 MB fechada, com a demonstração). Por isso o roteiro manual mede depois de abrir e fechar.
 - **Dois itens na barra** até você usar o aviso da etapa 9. Os dois apps também leem o mesmo endereço com o mesmo login, e a resposta pode vir "Muitas consultas" (visto em 04/12, provavelmente por isso); o Helper diminui o ritmo sozinho.
 - **Tamanho da fase.** São dez itens de escopo mais a tela Fontes, que não existia. As etapas 2 a 5 não têm tela e valem sozinhas.
