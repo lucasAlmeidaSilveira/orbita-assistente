@@ -130,6 +130,17 @@ final class SystemModel {
         providers.first { $0.provider == provider }?.isAvailable ?? true
     }
 
+    /// Os modelos do catálogo cujo provedor tem adaptador nesta versão: os do menu de modelo.
+    var modelChoices: [ModelCatalog.Entry] {
+        ModelCatalog.entries.filter { isProviderAvailable($0.model.provider) }
+    }
+
+    /// "Falta a chave da Anthropic" ou "O Claude Code não está pronto": o acesso escolhido para o
+    /// provedor não está pronto. `nil` pronto, ou antes de o Helper dizer.
+    func accessWarning(for provider: ProviderID) -> String? {
+        providers.first { $0.provider == provider }?.accessWarning
+    }
+
     /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE"; com alguém parado
     /// pelo orçamento do dia, "… · 1 SEM ORÇAMENTO".
     var statusLine: String {
@@ -246,8 +257,11 @@ final class SystemModel {
             newAgents.remove(decision.agent)
             guard decision.agent == selection else { return }
             recentDecisions = Array(([decision] + recentDecisions).prefix(Self.recentLimit))
+        case .providers(let fresh):
+            // O acesso do Claude Code mudou numa chamada: o aviso do menu de modelo do inspetor acompanha.
+            providers = fresh
         case .approvalChanged, .taskChanged, .taskRemoved, .projectsChanged, .lumeMessage, .whatsapp, .alertRaised,
-             .planUsage, .providers:
+             .planUsage:
             // Aprovações chegam dentro do snapshot; o resto é de quem cuida de cada assunto
             // (as telas, as notificações e, para os limites do Claude Code, o modelo deles).
             break
@@ -382,6 +396,8 @@ final class SystemModel {
         recentDecisions = decisions
     }
 
+    /// O estado dos provedores. Ao conectar e ao abrir o Sistema: a chave e o acesso mudam em
+    /// Modelos, por pedido da tela, e o Helper não avisa a outra. Só lê, não chama o modelo.
     func loadProviders() async {
         guard case .providers(let fresh)? = try? await client.send(.providerStatus) else { return }
         providers = fresh

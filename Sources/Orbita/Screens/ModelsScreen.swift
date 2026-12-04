@@ -300,11 +300,6 @@ private struct AgentModelRow: View {
     let system: SystemModel
     let agent: AgentManifest
 
-    /// Só os modelos do catálogo cujo provedor tem adaptador nesta versão.
-    private var choices: [ModelCatalog.Entry] {
-        ModelCatalog.entries.filter { system.isProviderAvailable($0.model.provider) }
-    }
-
     /// "Falta a chave da Anthropic" ou "O Claude Code não está pronto": o acesso escolhido para o
     /// provedor do modelo atual não está pronto.
     private var warning: String? {
@@ -347,17 +342,8 @@ private struct AgentModelRow: View {
 
     private var modelMenu: some View {
         Menu {
-            if let warning {
-                Text(warning)
-                Divider()
-            }
-            ForEach(choices, id: \.model) { entry in
-                Toggle(isOn: Binding(
-                    get: { agent.model.isSameModel(as: entry.model) },
-                    set: { isOn in if isOn { Task { await system.setModel(agent.id, entry.model) } } }
-                )) {
-                    Text("\(entry.model.displayName) · \(entry.note) · \(UsagePresentation.price(entry.price))")
-                }
+            ModelChoices(current: agent.model, choices: system.modelChoices, warning: warning) { picked in
+                Task { await system.setModel(agent.id, picked) }
             }
         } label: {
             MenuLabel(title: agent.model.displayName)
@@ -374,15 +360,9 @@ private struct AgentModelRow: View {
     /// Quanto o modelo raciocina antes de responder: o que ele pensa é cobrado como saída.
     private var effortMenu: some View {
         Menu {
-            Toggle(isOn: effort(nil)) {
-                Text("Padrão deste agente (\(agent.defaultEffort.displayName.lowercased()))")
-            }
-            Divider()
-            ForEach(Effort.allCases, id: \.self) { level in
-                Toggle(isOn: effort(level)) { Text("\(level.displayName) · \(level.hint)") }
-            }
+            EffortChoices(agent: agent) { level in Task { await system.setEffort(agent.id, level) } }
         } label: {
-            MenuLabel(title: "Esforço \(agent.effectiveEffort.displayName.lowercased())")
+            MenuLabel(title: agent.effortLine)
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -391,14 +371,7 @@ private struct AgentModelRow: View {
         .disabled(isLocked)
         .help("Quanto o modelo raciocina antes de decidir. O raciocínio é cobrado como saída.")
         .accessibilityLabel("Esforço de raciocínio de \(agent.planet)")
-        .accessibilityValue(agent.model.effort == nil ? "\(agent.effectiveEffort.displayName), o padrão" : agent.effectiveEffort.displayName)
-    }
-
-    private func effort(_ level: Effort?) -> Binding<Bool> {
-        Binding(
-            get: { agent.model.effort == level },
-            set: { isOn in if isOn { Task { await system.setEffort(agent.id, level) } } }
-        )
+        .accessibilityValue(agent.spokenEffort)
     }
 }
 

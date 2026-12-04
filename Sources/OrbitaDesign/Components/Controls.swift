@@ -292,25 +292,52 @@ public struct Chip: View {
 public struct FieldCard: View {
     private let label: String
     private let value: String
+    private let detail: String?
+    private let showsMenuIndicator: Bool
+    private let fillsHeight: Bool
 
-    public init(_ label: String, value: String) {
+    /// - Parameters:
+    ///   - detail: uma linha a mais, menor ("Esforço médio").
+    ///   - showsMenuIndicator: o cartão abre um menu: a seta fica à direita do label.
+    ///   - fillsHeight: ocupa a altura que sobrar, para dois cartões lado a lado terem a mesma
+    ///     altura (com `fixedSize` vertical na linha), como na grade do design.
+    public init(_ label: String, value: String, detail: String? = nil, showsMenuIndicator: Bool = false, fillsHeight: Bool = false) {
         self.label = label
         self.value = value
+        self.detail = detail
+        self.showsMenuIndicator = showsMenuIndicator
+        self.fillsHeight = fillsHeight
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-            HUDLabel(label, tracking: Tokens.Tracking.legend)
+            HStack(spacing: Tokens.Space.s6) {
+                HUDLabel(label, tracking: Tokens.Tracking.legend)
+                if showsMenuIndicator {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down")
+                        .font(Tokens.Fonts.iconClose)
+                        .foregroundStyle(Tokens.Colors.textTertiary)
+                        .accessibilityHidden(true)
+                }
+            }
             Text(value)
                 .font(Tokens.Fonts.body)
                 .foregroundStyle(Tokens.Colors.textPrimary)
                 .lineLimit(1)
+            if let detail {
+                Text(detail)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textTertiary)
+                    .lineLimit(1)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil, alignment: .topLeading)
         .padding(.horizontal, Tokens.Space.s12)
         .padding(.vertical, Tokens.Space.s10)
         .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.card))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
+        .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.card))
         .accessibilityElement(children: .combine)
     }
 }
@@ -459,6 +486,12 @@ private struct ControlsPreview: View {
                 FieldCard("Modelo", value: "Claude Sonnet")
                 FieldCard("Gatilho", value: "Nova mensagem")
             }
+            // O do inspetor (fase 9): abre o menu de modelo e esforço; os dois com a mesma altura.
+            HStack(spacing: Tokens.Space.s10) {
+                FieldCard("Modelo", value: "Claude Sonnet", detail: "Esforço médio", showsMenuIndicator: true, fillsHeight: true)
+                FieldCard("Gatilho", value: "Nova mensagem", fillsHeight: true)
+            }
+            .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: Tokens.Space.s4) {
                 StateLabel(status: .orbiting, orbit: .comunicacao)
                 StateLabel(status: .waitingForYou, orbit: .projetos)

@@ -6,7 +6,7 @@
 | --- | --- |
 | 1. Domínio e contrato | Feita |
 | 2. Runtime | Feita |
-| 3. Inspetor: modelo e esforço | A fazer |
+| 3. Inspetor: modelo e esforço | Feita |
 | 4. Planetas | A fazer |
 | 5. Editor do planeta | A fazer |
 | 6. Fechar | A fazer |

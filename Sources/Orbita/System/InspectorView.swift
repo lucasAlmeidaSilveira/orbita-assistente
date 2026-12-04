@@ -47,6 +47,9 @@ struct SystemScreen: View {
             .background(Tokens.Colors.bgChrome)
             .overlay(alignment: .leading) { Hairline(axis: .vertical) }
         }
+        // A chave e o acesso mudam em Modelos, e o Helper não avisa a outra tela: o aviso do menu
+        // de modelo do inspetor lê o estado de novo ao abrir o Sistema. Só lê, não chama o modelo.
+        .task { await model.loadProviders() }
         // Com o modo recém-trocado, quem mexeu no foco foi a troca de tela, não a pessoa: não conta.
         .onChange(of: focus) { if let focus, model.mode == settledMode { lastFocus = focus } }
         // Ao abrir: o grafo é a primeira parada da tela e o macOS dá o foco a ele. O foco começa
@@ -138,9 +141,11 @@ struct InspectorView: View {
             }
 
             HStack(spacing: Tokens.Space.s10) {
-                FieldCard("Modelo", value: agent.model.displayName)
-                FieldCard("Gatilho", value: agent.trigger.displayName)
+                modelMenu
+                FieldCard("Gatilho", value: agent.trigger.displayName, fillsHeight: true)
             }
+            // Os dois cartões com a mesma altura, como na grade do design.
+            .fixedSize(horizontal: false, vertical: true)
 
             section("Luas · saídas") {
                 ForEach(agent.outputs.sorted { $0.rawValue < $1.rawValue }, id: \.self) { output in
@@ -190,6 +195,34 @@ struct InspectorView: View {
         .clipped()
         // Esc devolve o foco ao grafo.
         .onExitCommand { focus.wrappedValue = .graph }
+    }
+
+    /// O cartão "Modelo" abre o menu do modelo e do esforço, o mesmo de Modelos (fase 9). Vale na
+    /// próxima decisão, como a autonomia: não precisa abrir outra tela.
+    private var modelMenu: some View {
+        let warning = model.accessWarning(for: agent.model.provider)
+        return Menu {
+            Section("Modelo") {
+                ModelChoices(current: agent.model, choices: model.modelChoices, warning: warning) { picked in
+                    Task { await model.setModel(agent.id, picked) }
+                }
+            }
+            Section("Esforço") {
+                EffortChoices(agent: agent) { level in Task { await model.setEffort(agent.id, level) } }
+            }
+        } label: {
+            FieldCard("Modelo", value: agent.model.displayName, detail: agent.effortLine, showsMenuIndicator: true, fillsHeight: true)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .disabled(isBusy || model.connection != .connected)
+        .help("Modelo e esforço de raciocínio. Vale na próxima decisão.")
+        .accessibilityLabel("Modelo de \(agent.planet)")
+        .accessibilityValue(
+            [agent.model.displayName, "esforço \(agent.spokenEffort.lowercased())", warning?.lowercased()]
+                .compactMap { $0 }.joined(separator: ", ")
+        )
     }
 
     private var header: some View {
