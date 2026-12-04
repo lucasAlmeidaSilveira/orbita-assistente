@@ -959,6 +959,8 @@ Notificações (bridge → Helper):
 
 A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge.
 
+**Fim do processo.** O Helper encerra o bridge fechando o `stdin`. Se o Helper some sem fechar (morto ou caído), o bridge sai do mesmo jeito: o log para quando o `stderr` quebra, o processo sai quando o `stdout` quebra, e desligar o WhatsApp tem 3 s de prazo. Ninguém mais encerraria um bridge órfão.
+
 ### `agent-bridge` (Claude Agent SDK)
 
 | Método | Parâmetros | Resultado |

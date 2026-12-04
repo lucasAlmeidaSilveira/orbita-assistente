@@ -1,8 +1,31 @@
 // Log em stderr, sem conteúdo de mensagens. `stdout` é só do JSON-RPC.
 import type { ILogger } from 'baileys/lib/Utils/logger.js'
 
+/** `false` depois que o stderr falhou: o Helper saiu sem lê-lo, e o log passa a ser descartado. */
+let stderrOpen = true
+
 export function log(text: string): void {
-  process.stderr.write(`[whatsapp-bridge] ${text}\n`)
+  if (!stderrOpen) return
+  try {
+    process.stderr.write(`[whatsapp-bridge] ${text}\n`)
+  } catch {
+    stderrOpen = false
+  }
+}
+
+/**
+ * Trata as falhas do stdio, que só acontecem quando o Helper saiu. Sem isto, escrever no stderr
+ * fechado (EPIPE) vira exceção não tratada, cujo aviso escreve no stderr de novo: um laço que ocupa
+ * um núcleo inteiro, não deixa a entrada ser lida e prende o processo, órfão, para sempre. O
+ * stderr que falha só cala o log; o stdout que falha quer dizer que não há mais com quem falar.
+ */
+export function guardStdio(onHelperGone: () => void): void {
+  process.stderr.on('error', () => {
+    stderrOpen = false
+  })
+  process.stdout.on('error', () => {
+    onHelperGone()
+  })
 }
 
 /**
