@@ -76,15 +76,23 @@ extension RuntimeService {
     /// Lê o estado do Claude Code e grava o caminho achado, se mudou.
     func readClaudeCode() async {
         guard let router = anthropicAccess else { return }
-        let reading = await router.connection.refresh()
-        guard let path = reading.path else { return }
+        await router.connection.refresh()
+        await saveClaudeCodePath()
+    }
+
+    /// Grava em `settings` o caminho que a conexão conhece, se mudou: o das leituras que o runtime pede
+    /// e o das que a própria conexão faz (depois de um erro de login, no login, antes da primeira chamada).
+    func saveClaudeCodePath() async {
+        guard let path = anthropicAccess?.connection.path else { return }
         if (try? await database.settings.value(for: AnthropicAccessSettings.pathKey)) != path {
             try? await AnthropicAccessSettings.save(path: path, to: database.settings)
         }
     }
 
-    /// O estado do Claude Code mudou sem a tela pedir (o resultado de uma chamada, a leitura ao subir).
+    /// O estado do Claude Code mudou sem a tela pedir (o resultado de uma chamada, uma leitura que a
+    /// conexão fez sozinha, a leitura ao subir): o caminho achado vai para `settings`, e o estado, às telas.
     func claudeCodeChanged() async {
+        await saveClaudeCodePath()
         broadcast(.providers(providerStatuses()))
     }
 

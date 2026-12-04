@@ -158,13 +158,18 @@ protocol LLMProvider: Sendable {
         returning: Output.Type
     ) async throws -> Completion<Output>
     func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, Error>
+    func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult  // busca de nomes do Lume
+    var pause: ProviderPause? { get }   // parada em curso: o plano do Claude Code esgotado (fase 8)
+    func shutdown() async               // o Helper está parando: encerra o que tem em andamento
 }
 ```
+
+`searchWeb`, `pause` e `shutdown` têm padrão vazio: sem busca, nunca para, nada a encerrar.
 
 | Adaptador | Uso típico | Como fala |
 | --- | --- | --- |
 | `AnthropicProvider` | Proxima, Draugr, Kepler, Galileo, Lume | API Messages via `URLSession`, saída estruturada por ferramenta/JSON |
-| `ClaudeCodeProvider` | Os mesmos agentes, pelo plano do Claude Code (fase 8) | `claude -p` como processo filho, saída por JSON Schema, sem ferramentas |
+| `ClaudeCodeProvider` | Os mesmos agentes, pelo plano do Claude Code (fase 8) | `claude -p` como processo filho (no máximo 2, 120 s cada), saída por JSON Schema, sem ferramentas e sem sessão |
 | `OpenAIProvider` | Agentes que você quiser testar com GPT (sem fase marcada) | API via `URLSession` |
 | `LocalProvider` | Tarefas simples, sem custo (sem fase marcada) | Ollama (HTTP local) ou MLX |
 | `AgentSDKProvider` | Tarefas agênticas com ferramentas e MCP | Sidecar `agent-bridge` (Node) |
@@ -176,7 +181,7 @@ protocol LLMProvider: Sendable {
 - **Distribuição:** os pacotes vão dentro do bundle (`Contents/Resources/Sidecars/<nome>`: código compilado e só as dependências de produção, copiadas). Por ora o Node é o instalado na máquina (22.18 ou mais novo): o `Scripts/build-app.sh` grava o caminho dele em `Contents/Resources/Sidecars/node-path` e o Helper chama esse caminho. Embutir o binário do Node, para não depender da instalação, não tem fase marcada: são cerca de 100 MB num app de uso pessoal (fase 6, decisão 14). Sem Node ou pnpm na montagem, o app sai sem o conector e a tela do agente avisa.
 - **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como LaunchAgent via `SMAppService` (`RunAtLoad`: sobe no login, sem precisar abrir o app, para os agentes agendados não perderem o horário).
 
-**Chaves e acesso.** As chaves ficam no Keychain, uma por provedor. Para a Anthropic, a fase 8 deixa escolher em Modelos entre a chave de API (padrão) e o Claude Code já logado no Mac: aí o Helper roda o `claude` em modo não interativo, sem ferramentas, e nunca lê nem guarda a credencial dele. Os manifestos não mudam (`provider: anthropic`).
+**Chaves e acesso.** As chaves ficam no Keychain, uma por provedor. Para a Anthropic, a fase 8 deixa escolher em Modelos entre a chave de API (padrão) e o Claude Code já logado no Mac: aí o Helper roda o `claude` em modo não interativo, sem ferramentas, e nunca lê nem guarda a credencial dele. Os manifestos não mudam (`provider: anthropic`). Detalhes em "Acesso pelo Claude Code (fase 8)", abaixo.
 
 **Abrir no Claude Code.** O botão da tarefa pede ao Helper, que grava o prompt num arquivo só do usuário e um script `.command` ao lado, e abre o script no Terminal (`open -a Terminal`). O script entra na pasta do repositório, lê o prompt para uma variável, apaga os dois arquivos e roda `claude` com ela (e `--permission-mode plan` se "modo plano" estiver ligado). O texto do prompt veio de mensagens: nunca é escrito dentro do script, só lido do arquivo. Detalhes em `CONTRACTS.md` seção 7.
 
@@ -236,6 +241,34 @@ O Orbita antigo (`../orbita`) virou a fonte `claude-code`: a leitura e a matemá
 - **Como aposenta:** depois da confirmação, pede que as cópias encerrem (`terminate()`, o mesmo do ⌘Q delas), espera até 5 s e só então move o pacote para o Lixo. Se elas não encerram, nada vai para o Lixo.
 - **Testes:** o app de verdade fica atrás do protocolo `LegacyAppControl`. Testes e demonstração usam um app de mentira, e um teste lê o código para garantir que nada encerra processo pelo nome.
 - **Preferências:** "Agora não" e "o aviso já apareceu" ficam nas preferências do app. A janela abre em Fontes numa abertura normal até o aviso aparecer uma vez.
+
+## Acesso pelo Claude Code (fase 8)
+
+As chamadas da Anthropic podem sair pelo Claude Code instalado no Mac, com o login do plano (Pro ou Max), em vez da chave de API. Quem fala com a Anthropic é o próprio `claude`: o Órbita nunca lê, copia, renova nem guarda a credencial dele, e um teste lê o código do adaptador para garantir isso.
+
+**Roteador.** O provedor `.anthropic` do Helper é o `AnthropicAccessProvider`, sobre o `AnthropicProvider` (chave) e o `ClaudeCodeProvider`.
+- **Escolha:** uma só para o app, em `settings` (`anthropic.access`; sem ela, a chave). Ela vale na próxima chamada, e a que está em andamento termina no acesso em que começou.
+- **O resto do runtime:** só vê `.anthropic`. Agentes, Lume, prévia, teste no histórico, orçamento e log não sabem qual dos dois respondeu.
+- **Pronto?** Tudo o que perguntava "há chave?" pergunta "o acesso escolhido está pronto?" (`ProviderStatus.isReady`): os modelos oferecidos ao Lume, o `providerStatus` e a limpeza da falha guardada dos agentes.
+
+**Adaptador.** Um processo `claude -p` por chamada, com argumentos fixos montados num lugar só (`ClaudeCodeInvocation`).
+- **O que fica de fora:** ferramentas, MCP, hooks, `CLAUDE.md` (`--safe-mode`) e sessão gravada (`--no-session-persistence`).
+- **Pedido:** vai só pela entrada padrão; o SYSTEM, num arquivo `0600` numa pasta `0700`, apagado no fim.
+- **Ambiente:** montado do zero, sem nenhuma variável de chave.
+- **Processos:** sobem por `posix_spawn` no grupo do Helper, no máximo 2 ao mesmo tempo, por ordem de chegada, com 120 s cada (180 s no Lume). Cancelar, passar do prazo e parar o Helper encerram pelo PID, nunca pelo nome. O SIGTERM do launchd espera os processos saírem.
+- **Resultado:** a saída estruturada passa pelo mesmo `OrbitaJSON.decode` da chave. Os tokens vão para o orçamento como pela chave.
+
+**Estado e erros.**
+- **Leitura:** o `ClaudeCodeConnection` acha o `claude` (o caminho gravado, quatro pastas de sempre, o shell de login) e lê `--version` e `auth status --json`: quando o Helper sobe com o Claude Code escolhido, quando Modelos abre e depois de um erro de login. Não há leitura periódica, e e-mail e organização nem são decodificados.
+- **Outro método de login:** com `authMethod` que não é `claude.ai`, as chamadas seriam cobradas nessa credencial, e o acesso só fica pronto depois de você confirmar em Modelos.
+- **Plano esgotado:** nada sai pelo Claude Code até a hora de volta, como o orçamento do dia (`LLMProvider.pause`).
+- **Erros:** cada um vira um `ProviderError` com texto em pt-BR, que aparece no agente (`failing`) e em Modelos. O resultado de cada chamada volta ao estado e chega ao app pelo aviso `providers`.
+
+**Busca de nomes.** Pelo Claude Code não há busca na web: o Lume escolhe da lista de partida e avisa (`AGENTS.md`).
+
+**No app.** Modelos tem o seletor "Chave de API · Claude Code" no cartão da Anthropic e, com o Claude Code, o painel com o estado, a versão, os botões ("Entrar no Claude Code" abre o Terminal com `claude auth login`) e o aviso de que as chamadas contam no mesmo limite do seu uso do Claude Code. O `ProvidersModel` só fala com o Helper; a demonstração tem os mesmos estados (`--claude-code=<estado>`).
+
+Regras completas em `CONTRACTS.md`, seções 2 e 7.
 
 ## Interface (SwiftUI)
 

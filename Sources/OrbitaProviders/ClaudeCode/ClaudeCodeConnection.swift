@@ -18,6 +18,9 @@ public struct ClaudeCodeReading: Sendable, Equatable {
 public protocol ClaudeCodeAccessing: AnyObject, Sendable {
     /// O estado lido por último; `nil` antes da primeira leitura.
     var status: ClaudeCodeStatus? { get }
+    /// O caminho do `claude` que a conexão conhece agora: o gravado em `settings` ou o que uma leitura
+    /// achou depois. O runtime grava em `settings` quando muda.
+    var path: String? { get }
     /// O que está gravado em `settings`, antes da primeira leitura.
     func configure(savedPath: String?, acceptedAuthMethod: String?)
     /// Acha o `claude` e lê a versão e o login.
@@ -26,7 +29,8 @@ public protocol ClaudeCodeAccessing: AnyObject, Sendable {
     func acceptCurrentMethod() -> String?
     /// O `.command` que o Terminal abre em "Entrar no Claude Code".
     func writeLoginScript() async throws -> URL
-    /// Chamado quando o estado muda sem a tela pedir (o resultado de uma chamada).
+    /// Chamado quando o estado muda sem a tela pedir: o resultado de uma chamada, ou uma leitura que a
+    /// própria conexão fez (depois de um erro de login, no login, antes da primeira chamada).
     func setOnChange(_ handler: @escaping @Sendable () async -> Void)
     /// Tira as sobras com mais de um dia da pasta de passagem.
     func removeLeftovers(now: Date)
@@ -36,7 +40,8 @@ public protocol ClaudeCodeAccessing: AnyObject, Sendable {
 /// O estado vem só do que o `claude` responde (`--version` e `auth status`); o Órbita nunca lê a
 /// credencial dele. Fica em memória e é lido a pedido (decisão 6): o runtime chama `refresh` ao subir
 /// com o Claude Code escolhido, ao trocar para ele, em "Verificar de novo" e depois de um erro de
-/// login. O caminho e o método aceito vêm de `settings`, que o runtime lê e grava.
+/// login. O caminho e o método aceito vêm de `settings`, que o runtime lê e grava. Uma leitura que a
+/// própria conexão faz avisa por `onChange`, e o runtime grava o caminho achado.
 ///
 /// É ela que diz ao `ClaudeCodeProvider` se uma chamada pode sair (`readyExecutable`). A leitura usa
 /// os mesmos processos do provedor: parar o Helper encerra também uma leitura em andamento.
@@ -50,10 +55,11 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     private let probeTimeout: TimeInterval
     private let now: @Sendable () -> Date
     /// Uma leitura por vez. A que chega durante outra espera e lê de novo: pode vir depois de um login.
+    /// Só a primeira leitura de uma chamada (`readyExecutable`) aproveita a que estava em andamento.
     private let reads = ClaudeCodeSlots(capacity: 1)
     private let lock = NSLock()
     private var current: ClaudeCodeStatus?
-    private var path: String?
+    private var executablePath: String?
     private var acceptedMethod: String?
     private var refusedLogin: ClaudeCodeProbe.LoginMark?
     private var onChange: (@Sendable () async -> Void)?
@@ -86,7 +92,7 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     /// O que está gravado em `settings`. O runtime chama ao subir, antes da primeira leitura.
     public func configure(savedPath: String?, acceptedAuthMethod: String?) {
         lock.withLock {
-            path = savedPath
+            executablePath = savedPath
             acceptedMethod = acceptedAuthMethod
         }
     }
@@ -96,24 +102,29 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
         lock.withLock { current }
     }
 
+    /// O caminho do `claude` que a conexão conhece: o gravado ou o que uma leitura achou depois.
+    public var path: String? {
+        lock.withLock { executablePath }
+    }
+
     /// Acha o `claude` e lê a versão e o login. Com o Helper parando, não lê e devolve o que já sabia.
     @discardableResult
     public func refresh() async -> Reading {
         do {
             try await reads.acquire()
         } catch {
-            return lock.withLock { Reading(status: current ?? ClaudeCodeStatus(state: .notInstalled), path: path) }
+            return lock.withLock { Reading(status: current ?? ClaudeCodeStatus(state: .notInstalled), path: executablePath) }
         }
         defer { reads.release() }
         do {
             return try await read()
         } catch {
-            return lock.withLock { Reading(status: current ?? ClaudeCodeStatus(state: .notInstalled), path: path) }
+            return lock.withLock { Reading(status: current ?? ClaudeCodeStatus(state: .notInstalled), path: executablePath) }
         }
     }
 
     private func read() async throws -> Reading {
-        let (saved, user) = (lock.withLock { path }, user())
+        let (saved, user) = (lock.withLock { executablePath }, user())
         let folder = workspace.folder
         try? workspace.prepare()
         guard let executable = try await locator.locate(
@@ -162,7 +173,7 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
             // O erro da última chamada (plano esgotado, modelo fora do plano) não sai com a leitura.
             status.lastError = current?.lastError
             current = status
-            if let found { path = found }
+            if let found { executablePath = found }
             return Reading(status: status, path: found)
         }
     }
@@ -254,9 +265,13 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     /// usuário), que se apaga ao rodar e faz só `exec '<caminho do claude>' auth login`. O login
     /// acontece no próprio Claude Code; o Órbita só lê o estado depois.
     public func writeLoginScript() async throws -> URL {
-        // O caminho gravado pode ter saído do Mac: sem um que rode, procura de novo.
-        if !(lock.withLock({ path }).map(ClaudeCodeLocator.isExecutable) ?? false) { await refresh() }
-        guard let executable = lock.withLock({ path }), ClaudeCodeLocator.isExecutable(executable) else {
+        // O caminho gravado pode ter saído do Mac: sem um que rode, procura de novo e avisa (o runtime
+        // grava o que achou, e a tela vê o estado novo).
+        if !(lock.withLock({ executablePath }).map(ClaudeCodeLocator.isExecutable) ?? false) {
+            await refresh()
+            changed()
+        }
+        guard let executable = lock.withLock({ executablePath }), ClaudeCodeLocator.isExecutable(executable) else {
             throw ProviderError.claudeCodeMissing
         }
         try workspace.prepare()
@@ -282,11 +297,25 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     /// Para o `ClaudeCodeProvider`: o caminho do `claude`, se as chamadas podem sair por ele agora;
     /// senão, o erro do estado, sem subir processo. Antes da primeira leitura, lê.
     public func readyExecutable() async throws -> URL {
-        if self.status == nil { await refresh() }
-        let (known, executable) = lock.withLock { (current, path) }
+        if self.status == nil { await firstReading() }
+        let (known, executable) = lock.withLock { (current, executablePath) }
         guard let known else { throw ProviderError.claudeCodeMissing }
         if known.isReady, let executable { return URL(fileURLWithPath: executable) }
         throw Self.error(for: known)
+    }
+
+    /// A leitura de uma chamada que chegou antes de haver estado: espera a que está em andamento (a do
+    /// Helper subindo, a da troca para o Claude Code) e só lê se ela não deixou estado. Chamadas que
+    /// chegam juntas fazem uma leitura só, e quem leu avisa.
+    private func firstReading() async {
+        do { try await reads.acquire() } catch { return }
+        guard status == nil else {
+            reads.release()
+            return
+        }
+        let reading = try? await read()
+        reads.release()
+        if reading != nil { changed() }
     }
 
     /// O erro de uma chamada que não pode sair, pelo estado.

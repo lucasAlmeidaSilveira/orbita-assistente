@@ -2,7 +2,7 @@
 
 ## Situação (04/12/2026)
 
-Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. As etapas 1 a 7 estão feitas.
+Fase 8 feita em código: as etapas 1 a 8, cada uma com commit. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/12/2026. Ficam para o seu ok, porque gastam um pouco do plano ou da chave, a medição com o `claude` de verdade no app empacotado e a comparação com a chave. O roteiro do teste manual fica para o fim de todas as fases.
 
 | Etapa | Estado |
 | --- | --- |
@@ -13,7 +13,7 @@ Em andamento. As decisões em aberto foram respondidas e a etapa 0 rodou em 04/1
 | 5. Achar o `claude` e ler o estado | Feita (04/12/2026) |
 | 6. A escolha no runtime | Feita (04/12/2026) |
 | 7. Tela Modelos | Feita (04/12/2026) |
-| 8. Fechar | A fazer |
+| 8. Fechar | Feita (04/12/2026), menos a medição com o `claude` de verdade, que espera o seu ok |
 
 ## Decisões (04/12/2026)
 
@@ -309,6 +309,25 @@ teto de saída (CLAUDE_CODE_MAX_OUTPUT_TOKENS=64), saída 1:
   - um `kill -9` no Helper no meio de uma chamada não deixa `claude` para trás.
 - A comparação com a chave gasta da chave: peço antes, ou fico com os números da etapa 0.
 - `Scripts/test.sh`, a revisão do `spec-reviewer` contra a fase 8 (e a regressão das fases 1 a 7) e o roteiro do teste manual.
+- Feita em 04/12/2026:
+  - Documentos atualizados:
+    - `CONTRACTS.md`: na seção 2, o custo, o cache e o orçamento pelo Claude Code; na seção 7, quando o estado é lido e o aviso;
+    - `ARCHITECTURE.md`: o protocolo de hoje e a seção "Acesso pelo Claude Code (fase 8)";
+    - `DESIGN.md`, na etapa 7;
+    - `AGENTS.md`: o aviso da busca de nomes pelo Claude Code;
+    - `README.md`;
+    - `fase-8.md`: o ambiente, o teto, os prazos e a busca, como a etapa 0 e as decisões fixaram.
+  - A revisão do `spec-reviewer` contra a fase 8, com a regressão das fases 1 a 7, não achou defeito de correção nem divergência de contrato. Corrigi o que ela apontou:
+    - O caminho que a conexão acha sozinha não ia para `settings`, como o contrato pede. Isso acontece depois de um erro de login, no login e antes da primeira chamada. Agora toda leitura da conexão avisa o runtime, que grava o caminho e conta às telas.
+    - Cada chamada que chegava antes da primeira leitura fazia uma leitura inteira, com dois `claude` de ~150 MB. Agora as chamadas esperam a leitura em andamento e fazem uma só.
+    - Testes novos: sem chave no Keychain, o Proxima decide, o Lume conversa e o teste no histórico roda, tudo pelo Claude Code. Parar o runtime manda o Claude Code encerrar o que tem em andamento.
+  - O tratamento do SIGTERM no Helper não tem teste, porque fica no alvo executável. O revisor rodou à parte o mesmo padrão (`SIG_IGN`, `DispatchSource`, `Task.detached`, `SIG_DFL` e `raise`): o processo sai pelo SIGTERM, com o código 143, em 0,75 s.
+  - Diferenças da spec que o contrato registra:
+    - as leituras do estado não passam pela fila de 2, então abrir Modelos durante um teste no histórico pode somar um terceiro `claude`, curto;
+    - o Helper só lê o estado ao subir se o Claude Code estiver escolhido (decisão 6).
+  - Para a medição: conferir os prazos do app com a fila de 2. Uma proposta de regra (45 s) atrás de um teste no histórico em andamento pode passar do prazo.
+  - Um teste da fase 7 (`PlanUsageModelTests`) falhou uma vez em três rodadas, por uma corrida na montagem dele. Com o estado desligado, a conferência podia vir antes do pedido que a conexão dispara. Corrigido no commit 0f1409c.
+  - Ficam para o seu ok: a medição com o `claude` de verdade, que gasta um pouco do plano, e a comparação com a chave, que gasta da chave.
 
 ## Herdado da fase 7
 
@@ -323,8 +342,9 @@ Fica para o fim de todas as fases. Com o app empacotado, o Helper de verdade e o
 3. Converse com o Lume até lançar um agente: ele avisa que usou a lista de partida para o nome. Rode o teste no histórico de um rascunho.
 4. Volte para "Chave de API" sem fechar nada: a próxima decisão sai pela chave.
 5. Toque em "Entrar no Claude Code": o Terminal abre com `claude auth login`. Pode fechar sem entrar.
-6. No Monitor de Atividade, durante o teste no histórico: no máximo 2 processos `claude`, e nenhum depois que ele termina.
+6. No Monitor de Atividade, durante o teste no histórico: no máximo 2 processos `claude`, e nenhum depois que ele termina. Abrir Modelos nesse meio-tempo soma a leitura do estado, um terceiro processo de poucos segundos que não passa pela fila.
 7. Para o critério literal "sem chave no Keychain": remova a chave em Modelos, repita o passo 2 e cole a chave de novo.
+8. Com "Claude Code", confira em Modelos o aviso de que as chamadas contam no mesmo limite do seu uso e, embaixo de "Modelo de cada agente", a nota de que o custo é o que seria pela chave.
 
 ## Riscos
 

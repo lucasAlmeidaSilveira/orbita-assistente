@@ -330,6 +330,8 @@ struct ClaudeCodeConnectionTests {
         let connection = fake.connection(now: { today })
         let changes = ChangeCount()
         connection.setOnChange { changes.add() }
+        // O estado já lido, como depois de abrir Modelos: a primeira chamada não lê por conta própria.
+        await connection.refresh()
         let provider = ClaudeCodeProvider(connection: connection, now: { today })
 
         await #expect(throws: ProviderError.claudeCodeLoginExpired) {
@@ -356,6 +358,8 @@ struct ClaudeCodeConnectionTests {
         let connection = fake.connection(now: { clock.now })
         let changes = ChangeCount()
         connection.setOnChange { changes.add() }
+        // O estado já lido, como depois de abrir Modelos: a primeira chamada não lê por conta própria.
+        await connection.refresh()
         let provider = ClaudeCodeProvider(connection: connection, now: { clock.now })
 
         let notInPlan = await #expect(throws: ProviderError.self) { try await provider.complete(request(), returning: Reply.self) }
@@ -427,6 +431,56 @@ struct ClaudeCodeConnectionTests {
         await #expect(throws: ProviderError.claudeCodeMissing) { try await connection.writeLoginScript() }
         let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: fake.workspace.path)) ?? []
         #expect(!leftovers.contains { $0.hasSuffix(".command") })
+    }
+
+    @Test("Sem caminho que rode, o login procura o claude, guarda o que achou e avisa, para o runtime gravar")
+    func loginFindsTheExecutable() async throws {
+        let fake = try await FakeClaude()
+        try fake.setAuth(loggedIn: false)
+        let connection = fake.connection(saved: false, folders: [fake.executable], now: { today })
+        let changes = ChangeCount()
+        connection.setOnChange { changes.add() }
+        #expect(connection.path == nil)
+
+        let script = try await connection.writeLoginScript()
+        #expect(try String(contentsOf: script, encoding: .utf8).contains("exec '\(fake.executable.path)' auth login"))
+        #expect(connection.path == fake.executable.path)
+        #expect(connection.status?.state == .signedOut)
+        try await fake.waitUntil("o aviso") { changes.count == 1 }
+
+        // Com o caminho guardado rodando, o login não lê de novo.
+        let before = fake.runs.count
+        _ = try await connection.writeLoginScript()
+        #expect(fake.runs.count == before)
+    }
+
+    @Test("Antes da primeira leitura, as chamadas que chegam juntas esperam uma leitura só, e quem leu avisa")
+    func firstReadingIsShared() async throws {
+        let fake = try await FakeClaude()
+        try fake.setAuth(loggedIn: true)
+        let connection = fake.connection(now: { today })
+        let changes = ChangeCount()
+        connection.setOnChange { changes.add() }
+
+        try fake.hold()
+        let calls = (0..<3).map { _ in Task { try await connection.readyExecutable() } }
+        // A primeira leitura fica presa no `--version`; as outras chamadas chegam enquanto isso.
+        try await fake.waitUntilReady(1)
+        try await Task.sleep(for: .milliseconds(150))
+        try fake.release()
+        for call in calls { #expect(try await call.value.path == fake.executable.path) }
+
+        #expect(fake.runs.filter { $0.arguments.first == "--version" }.count == 1)
+        #expect(fake.runs.filter { $0.arguments.first == "auth" }.count == 1)
+        try await fake.waitUntil("o aviso") { changes.count >= 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(changes.count == 1)
+
+        // Uma leitura pedida ("Verificar de novo") lê sempre, e não avisa: quem pediu já tem o resultado.
+        await connection.refresh()
+        #expect(fake.runs.filter { $0.arguments.first == "--version" }.count == 2)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(changes.count == 1)
     }
 }
 

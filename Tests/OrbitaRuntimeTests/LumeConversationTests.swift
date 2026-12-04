@@ -55,13 +55,13 @@ struct LumeHarness {
     init(
         _ replies: [FixtureProvider.Reply], search: WebSearchResult? = nil, latch: Latch? = nil,
         route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil, chatName: String = "Produção",
-        wrap: (FixtureProvider) -> any LLMProvider = { $0 }
+        hasKey: Bool = true, wrap: (FixtureProvider) -> any LLMProvider = { $0 }
     ) async throws {
         database = try OrbitaDatabase.inMemory()
         provider = FixtureProvider(replies, latch: latch, route: route, search: search)
         let secrets = InMemorySecretStore()
         let keyring = ProviderKeyring(store: secrets)
-        try keyring.setKey("sk-ant-test", for: .anthropic)
+        if hasKey { try keyring.setKey("sk-ant-test", for: .anthropic) }
         service = RuntimeService(
             database: database, providers: [wrap(provider)], keyring: keyring, assembler: testAssembler,
             now: { testDate.addingTimeInterval(3600) }

@@ -1,6 +1,6 @@
 # Órbita — assistente de IA com agentes
 
-App macOS em que agentes de IA ("planetas") orbitam um orquestrador ("Lume"): escutam o WhatsApp, criam tarefas, organizam por projeto e geram prompts para o Claude Code.
+App macOS em que agentes de IA ("planetas") orbitam um orquestrador ("Lume"): escutam o WhatsApp, criam tarefas, organizam por projeto e geram prompts para o Claude Code. Os modelos da Anthropic são chamados pela chave de API ou, desde a fase 8, pelo Claude Code logado no Mac, no limite do plano.
 
 Este repositório começa só com a especificação. O código é construído fase a fase com o Claude Code.
 

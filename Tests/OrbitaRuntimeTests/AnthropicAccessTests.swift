@@ -37,10 +37,15 @@ extension ClaudeCodeStatus {
 }
 
 /// O lado Claude Code do roteador nos testes do runtime: as respostas do provedor de fixture e a
-/// busca na web como o `ClaudeCodeProvider` responde (indisponível, sem chamar nada).
+/// busca na web como o `ClaudeCodeProvider` responde (indisponível, sem chamar nada). Conta quantas
+/// vezes o Helper mandou encerrar o que ele tem em andamento.
 final class ClaudeCodeSide: LLMProvider, @unchecked Sendable {
     let id = ProviderID.anthropic
     let fixture: FixtureProvider
+    private let lock = NSLock()
+    private var shutdownCount = 0
+
+    var shutdowns: Int { lock.withLock { shutdownCount } }
 
     init(_ fixture: FixtureProvider) {
         self.fixture = fixture
@@ -59,6 +64,10 @@ final class ClaudeCodeSide: LLMProvider, @unchecked Sendable {
     }
 
     var pause: ProviderPause? { fixture.pause }
+
+    func shutdown() async {
+        lock.withLock { shutdownCount += 1 }
+    }
 }
 
 /// O Claude Code do Mac de mentira: a próxima leitura acha o estado que o teste puser.
@@ -72,7 +81,10 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
     private var current: ClaudeCodeStatus?
     private var found: ClaudeCodeStatus
     private var accepted: String?
-    private let path: String
+    /// O caminho que uma leitura acha, com o `claude` instalado.
+    private let foundPath: String
+    /// O caminho que a conexão conhece: o gravado, depois o que uma leitura achou.
+    private var known: String?
     private var configurations: [Configuration] = []
     private var readCount = 0
     private var cleanupCount = 0
@@ -84,7 +96,7 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
 
     init(_ found: ClaudeCodeStatus = .connectedMax, path: String = "/opt/homebrew/bin/claude") {
         self.found = found
-        self.path = path
+        foundPath = path
     }
 
     deinit {
@@ -111,10 +123,21 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
 
     var status: ClaudeCodeStatus? { lock.withLock { current } }
 
+    var path: String? { lock.withLock { known } }
+
+    /// Uma leitura que a própria conexão faz (depois de um erro de login, no login, antes da primeira
+    /// chamada), que avisa o runtime como a de verdade.
+    func readOnItsOwn() async {
+        await refresh()
+        let handler = lock.withLock { self.handler }
+        await handler?()
+    }
+
     func configure(savedPath: String?, acceptedAuthMethod: String?) {
         lock.withLock {
             configurations.append(Configuration(path: savedPath, method: acceptedAuthMethod))
             accepted = acceptedAuthMethod
+            known = savedPath
         }
     }
 
@@ -124,7 +147,8 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
             var status = found
             if status.state == .otherCredential { status.isOtherCredentialAccepted = status.authMethod == accepted }
             current = status
-            return ClaudeCodeReading(status: status, path: status.isInstalled ? path : nil)
+            if status.isInstalled { known = foundPath }
+            return ClaudeCodeReading(status: status, path: status.isInstalled ? foundPath : nil)
         }
     }
 
@@ -142,7 +166,7 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
         if let loginFailure { throw loginFailure }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let script = folder.appendingPathComponent("entrar.command")
-        try Data("#!/bin/sh\nexec '\(path)' auth login\n".utf8).write(to: script)
+        try Data("#!/bin/sh\nexec '\(foundPath)' auth login\n".utf8).write(to: script)
         return script
     }
 
@@ -165,6 +189,7 @@ private struct AccessHarness {
     let keyring: ProviderKeyring
     let key: FixtureProvider
     let code: FixtureProvider
+    let side: ClaudeCodeSide
     let connection: FakeClaudeCodeAccess
     let router: AnthropicAccessProvider
     let terminal: FakeTerminal
@@ -180,11 +205,13 @@ private struct AccessHarness {
         let keyring = ProviderKeyring(store: InMemorySecretStore())
         if hasKey { try keyring.setKey("sk-ant-test", for: .anthropic) }
         let terminal = FakeTerminal()
-        let router = AnthropicAccessProvider(apiKey: key, claudeCode: ClaudeCodeSide(code), connection: connection)
+        let side = ClaudeCodeSide(code)
+        let router = AnthropicAccessProvider(apiKey: key, claudeCode: side, connection: connection)
         self.database = database
         self.keyring = keyring
         self.key = key
         self.code = code
+        self.side = side
         self.connection = connection
         self.router = router
         self.terminal = terminal
@@ -397,6 +424,76 @@ struct AnthropicAccessRuntimeTests {
         harness.connection.loginFailure = .claudeCodeMissing
         #expect(failureMessage(await harness.service.handle(.claudeCodeLogin)) == ProviderError.claudeCodeMissing.localizedDescription)
         #expect(harness.terminal.scripts.count == 1)
+        await harness.service.stop()
+    }
+
+    @Test("Critério de aceite: sem chave no Keychain, com o Claude Code pronto, o Proxima decide pelo Claude Code")
+    func decidesWithoutKey() async throws {
+        let harness = try AccessHarness(hasKey: false)
+        try await harness.start()
+        let chosen = await harness.anthropic(.setAnthropicAccess(.claudeCode))
+        #expect(chosen?.hasKey == false)
+        #expect(chosen?.isReady == true)
+
+        try await harness.send("um", expecting: 1)
+        #expect(try await harness.decisions().first?.verdict == .ignored)
+        #expect(harness.code.requests.count == 1)
+        #expect(harness.key.requests.isEmpty)
+        #expect(await harness.status() == .orbiting)
+        await harness.service.stop()
+    }
+
+    @Test("Critério de aceite: sem chave no Keychain, com o Claude Code pronto, o Lume conversa e o teste no histórico roda")
+    func lumeAndTestWithoutKey() async throws {
+        let connection = FakeClaudeCodeAccess()
+        let key = FixtureProvider([])
+        let harness = try await LumeHarness(
+            [lumeTurn("Fiquei com Dimidium.", draft: draugrDraft(planet: "Dimidium"))],
+            route: { request in request.system.contains("Você é o Lume") ? nil : .json(Outputs.ignored) },
+            hasKey: false,
+            wrap: { fixture in AnthropicAccessProvider(apiKey: key, claudeCode: ClaudeCodeSide(fixture), connection: connection) }
+        )
+        #expect(failureMessage(await harness.service.handle(.setAnthropicAccess(.claudeCode))) == nil)
+        #expect(await harness.service.lumeModels().contains { $0.model.provider == .anthropic })
+
+        let message = try await harness.send("um agente que avisa quando a entrega atrasa")
+        #expect(message.text == "Fiquei com Dimidium.")
+        let draft = try #require(try OrbitaJSON.decode(AgentManifestDraft.self, from: draugrDraft(planet: "Dimidium"))).manifest(now: testDate)
+        guard case .testResult = await harness.service.handle(.testOnHistory(draft, days: 7)) else {
+            Issue.record("o teste no histórico não rodou"); return
+        }
+        // A fala do Lume e as decisões do teste saíram pelo Claude Code; nada pela chave.
+        #expect(harness.provider.requests.contains { $0.system.contains("Você é o Lume") })
+        #expect(harness.provider.requests.contains { !$0.system.contains("Você é o Lume") })
+        #expect(key.requests.isEmpty)
+        await harness.service.stop()
+    }
+
+    @Test("Critério de aceite: parar o runtime manda o Claude Code encerrar o que tem em andamento")
+    func stopShutsDownTheClaudeCode() async throws {
+        let harness = try AccessHarness()
+        try await harness.start(withAgent: false)
+        #expect(harness.side.shutdowns == 0)
+        await harness.service.stop()
+        #expect(harness.side.shutdowns == 1)
+    }
+
+    @Test("O caminho que a conexão acha sozinha (depois de um erro de login, no login, antes da primeira chamada) vai para settings")
+    func pathFoundOnItsOwnIsSaved() async throws {
+        let connection = FakeClaudeCodeAccess(path: "/Users/ana/.local/bin/claude")
+        let harness = try AccessHarness(connection: connection)
+        try await harness.start(withAgent: false)
+        #expect(try await harness.database.settings.value(for: "claudeCode.path") == nil)
+
+        let updates = await harness.service.updates()
+        await connection.readOnItsOwn()
+        #expect(try await harness.database.settings.value(for: "claudeCode.path") == "/Users/ana/.local/bin/claude")
+        // E a tela fica sabendo da leitura.
+        let announced = await firstUpdate(in: updates) { update -> ProviderStatus? in
+            guard case .providers(let list) = update else { return nil }
+            return list.first { $0.provider == .anthropic && $0.claudeCode != nil }
+        }
+        #expect(announced?.claudeCode == .connectedMax)
         await harness.service.stop()
     }
 
