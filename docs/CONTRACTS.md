@@ -286,6 +286,7 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
         case proposalAnswered(proposal: UUID, conversation: UUID, inDirect: Bool)
         case whatsapp(conversation: UUID, chat: ContactID, messages: [String])   // até 60 ids
         case routine(conversation: UUID, at: Date)
+        case lumeRequest(conversation: UUID, message: UUID)      // o Lume, pelo usuário; a conversa é a direta do agente
     }
     let id: UUID
     let agent: AgentID
@@ -295,7 +296,9 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
 }
 ```
 
-`isDirect` (roda com o expediente desligado): `directMessage`, e `proposalAnswered` com `inDirect`.
+`isDirect` (roda com o expediente desligado): `directMessage`, `lumeRequest`, e `proposalAnswered` com `inDirect`.
+
+`lumeRequest`: `message` é a fala do Lume com o pedido, gravada na conversa direta do agente. Quando o turno que a consome termina, o que o agente escreveu nessa conversa é copiado para a conversa com o Lume (ver `ARCHITECTURE.md`, "Lume").
 
 ```swift
 struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
@@ -352,15 +355,17 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
   "read": { "kind": "none", "agent": "", "demand": "" },
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
-    "model": "", "manual": "", "routine": "", "demand": "", "title": "", "details": "", "priority": "", "state": ""
+    "model": "", "manual": "", "routine": "", "demand": "", "title": "", "details": "", "priority": "", "state": "",
+    "request": ""
   }]
 }
 ```
 
 - `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória) ou `demand` (a demanda com as últimas mensagens da conversa dela). O resultado volta na rodada seguinte, em `<leituras>`. Até 3 rodadas por resposta; a última não lê.
-- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`) e `updateDemand` (`demand`, `priority`, `agent`, `state`).
+- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres).
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
-- As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda valem na hora.
+- As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
+- `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
 ## 5. Consumo
 

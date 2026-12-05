@@ -2,23 +2,28 @@ import Foundation
 import OrbitaCore
 import OrbitaProviders
 
-/// O Lume: recepção e RH. Responde sempre, com o expediente ligado ou não. Cada resposta são até
-/// `lumeRounds` chamadas: numa rodada ele pode pedir a ficha de um agente, que volta na seguinte.
-/// O que ele propõe vira cartão e só vale com o Aprovar.
+/// O Lume: recepção, RH e quem aciona a equipe pelo usuário. Responde sempre, com o expediente
+/// ligado ou não. Cada resposta são até `lumeRounds` chamadas: numa rodada ele pode pedir a ficha
+/// de um agente, que volta na seguinte. O que ele propõe vira cartão e só vale com o Aprovar.
+///
+/// O que ele pede a um agente (`askAgent`) roda num turno desse agente, com as habilidades dele,
+/// também com o expediente desligado. A resposta volta para a conversa com o Lume, que conclui.
 extension Company {
-    /// Começa a resposta à conversa como ela está. Uma mensagem nova do usuário no meio de uma
-    /// resposta cancela a anterior: a nova lê as duas falas.
-    func startLume(in conversation: Conversation) {
+    /// Começa a resposta à conversa como ela está. Uma mensagem nova (do usuário, ou a resposta de
+    /// um agente) no meio de uma resposta cancela a anterior: a nova lê tudo.
+    func startLume(in conversation: Conversation, after cue: TurnAssembler.ReceptionCue = .user) {
         lumeWork?.task.cancel()
+        // O usuário falou: a contagem das idas à equipe recomeça.
+        if cue == .user { lumeAsked = 0 }
         let id = UUID()
-        lumeWork = (id, Task { [weak self] in await self?.runLume(id, in: conversation) })
+        lumeWork = (id, Task { [weak self] in await self?.runLume(id, in: conversation, after: cue) })
     }
 
     private func isCurrentLume(_ id: UUID) -> Bool {
         lumeWork?.id == id && !Task.isCancelled
     }
 
-    private func runLume(_ id: UUID, in conversation: Conversation) async {
+    private func runLume(_ id: UUID, in conversation: Conversation, after cue: TurnAssembler.ReceptionCue) async {
         let model = ModelCatalog.lume
         let lume = metered(account: .lume, purpose: .lume)
         var readings: [String] = []
@@ -29,12 +34,13 @@ extension Company {
             let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.lumeHistoryLimit)) ?? []
             let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
             let snapshot = await snapshot()
+            let asked = await askedByLume()
             guard isCurrentLume(id) else { return }
             let prompt = assembler.reception(
                 team: agents, activity: snapshot.activity, manual: manual, shiftIsOn: shiftIsOn,
                 pending: snapshot.proposals, demands: snapshot.demands,
                 conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
-                readings: readings, now: now()
+                readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, now: now()
             )
             let request = CompletionRequest(
                 model: model.model, system: prompt.system, user: prompt.user, schema: ReceptionTurn.jsonSchema,
@@ -89,11 +95,31 @@ extension Company {
         )
     }
 
-    /// As ações de demanda do Lume valem na hora: é o usuário que está pedindo, e ele pode sempre.
-    /// O que foi feito (ou por que não deu) fica como aviso na conversa com o Lume.
+    /// As ações de demanda e os pedidos à equipe valem na hora: é o usuário que está pedindo, e ele
+    /// pode sempre. O que foi feito (ou por que não deu) fica como aviso na conversa com o Lume.
     private func perform(_ action: ReceptionTurn.Action, in conversation: UUID, turn: UUID) async {
         do {
             switch action {
+            case .askAgent(let name, let request):
+                let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let target = agent(named: name) else { throw DemandProblem(text: "não existe agente chamado “\(name)”.") }
+                guard !text.isEmpty else { throw DemandProblem(text: "o pedido a \(target.planet) veio sem texto.") }
+                guard text.count <= ConversationMessage.maxText else {
+                    throw DemandProblem(text: "o pedido a \(target.planet) passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres.")
+                }
+                // O pedido fica escrito na conversa direta do agente, e é lá que ele responde: o turno
+                // dele é o de sempre, com as habilidades conferidas item por item.
+                let direct = try await database.conversations.open(.direct(target.id), now: now())
+                let message = try await post(text, by: .lume, in: direct, turn: turn)
+                try await database.pendings.insert(Pending(
+                    agent: target.id, reason: .lumeRequest(conversation: direct.id, message: message.id), createdAt: message.createdAt
+                ))
+                await notice(
+                    "O Lume pediu a \(target.planet): “\(PromptText.oneLine(text, limit: Self.lumeRequestPreview))” A resposta chega aqui.",
+                    in: conversation, turn: turn
+                )
+                wake(target.id)
+                await broadcastConversation(direct.id)
             case .createDemand(let title, let details, let priority, let who):
                 var assignee: AgentID?
                 let who = who.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -135,15 +161,90 @@ extension Company {
                 break
             }
         } catch {
-            await notice("A demanda não foi gravada: \(Self.text(of: error))", in: conversation, isError: true, turn: turn)
+            let what = Self.isAsk(action) ? "O pedido à equipe não saiu" : "A demanda não foi gravada"
+            await notice("\(what): \(Self.text(of: error))", in: conversation, isError: true, turn: turn)
         }
+    }
+
+    private static func isAsk(_ action: ReceptionTurn.Action) -> Bool {
+        if case .askAgent = action { true } else { false }
+    }
+
+    // MARK: Pedidos à equipe
+
+    /// Quem tem um pedido do Lume esperando: ainda não atendeu. `done` são as pendências do turno
+    /// que está terminando, que ainda não saíram do banco.
+    func askedByLume(done: Set<UUID> = []) async -> Set<AgentID> {
+        Set(((try? await database.pendings.waiting()) ?? []).filter { $0.isLumeRequest && !done.contains($0.id) }.map(\.agent))
+    }
+
+    /// O turno que atendeu um pedido do Lume terminou. O que o agente respondeu na conversa direta
+    /// vai, como fala dele, para a conversa com o Lume; sem resposta, vai o motivo. As pendências
+    /// do turno ainda não foram consumidas.
+    func reportToLume(from agentID: AgentID, pendings: [Pending], turn: UUID, failure: String?) async {
+        let places = Set(pendings.filter(\.isLumeRequest).map(\.conversationID))
+        guard !places.isEmpty, let lume = try? await database.conversations.open(.lume, now: now()) else { return }
+        let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
+        if let failure {
+            await notice("\(planet) não atendeu o pedido do Lume: \(failure)", in: lume.id, isError: true, turn: turn)
+        } else {
+            var answered = false
+            var cards: [String] = []
+            for place in places {
+                let written = ((try? await database.conversations.messages(of: place, limit: Self.lumeReportWindow)) ?? [])
+                    .filter { $0.turnID == turn && $0.author == .agent(agentID) }
+                for message in written {
+                    if message.proposalID != nil {
+                        cards.append(message.text)
+                    } else if (try? await database.conversations.append(ConversationMessage(
+                        conversationID: lume.id, author: .agent(agentID), text: message.text, turnID: turn, createdAt: now()
+                    ))) != nil {
+                        answered = true
+                    }
+                }
+            }
+            if !cards.isEmpty {
+                let titles = cards.map { "“\($0)”" }.joined(separator: ", ")
+                await notice(
+                    "\(planet) deixou \(cards.count == 1 ? "uma proposta" : "\(cards.count) propostas") na conversa direta, esperando você: \(titles).",
+                    in: lume.id, turn: turn
+                )
+            } else if !answered {
+                await notice("\(planet) terminou o turno sem responder ao pedido do Lume.", in: lume.id, isError: true, turn: turn)
+            }
+        }
+        await resumeLume(in: lume, done: Set(pendings.map(\.id)))
+    }
+
+    /// Quem devia uma resposta ao Lume saiu da equipe antes de dar.
+    func lumeLost(_ planet: String) async {
+        guard let lume = try? await database.conversations.open(.lume, now: now()) else { return }
+        await notice("\(planet) saiu da equipe antes de responder ao pedido do Lume.", in: lume.id, isError: true)
+        await resumeLume(in: lume)
+    }
+
+    /// Chegou o que o Lume esperava da equipe. Ele conclui quando não espera mais ninguém: com dois
+    /// pedidos em aberto, a primeira resposta só aparece na conversa.
+    private func resumeLume(in lume: Conversation, done: Set<UUID> = []) async {
+        if await askedByLume(done: done).isEmpty { startLume(in: lume, after: .team) }
+        await broadcastConversation(lume.id)
     }
 
     private func finishLume(in conversation: UUID, result: Result<ReceptionTurn, any Error>) async {
         let turnID = UUID()
         switch result {
         case .success(let turn):
-            let actions = Array(turn.actions.prefix(Self.lumeActions))
+            var actions = Array(turn.actions.prefix(Self.lumeActions))
+            // A trava do Lume: sem o usuário escrever, ele não vai à equipe para sempre.
+            var heldBack = false
+            if actions.contains(where: Self.isAsk) {
+                if lumeAsked >= Self.lumeAskRounds {
+                    actions.removeAll(where: Self.isAsk)
+                    heldBack = true
+                } else {
+                    lumeAsked += 1
+                }
+            }
             var reply = turn.reply.trimmingCharacters(in: .whitespacesAndNewlines)
             if reply.count > ConversationMessage.maxText {
                 reply = String(reply.prefix(ConversationMessage.maxText - 1)) + "…"
@@ -162,6 +263,7 @@ extension Company {
                         await perform(action, in: conversation, turn: turnID)
                     }
                 }
+                if heldBack { await notice(Self.lumeHeldBack, in: conversation, isError: true, turn: turnID) }
             } catch {
                 Self.log.error("Resposta do Lume não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")
                 await notice("A resposta do Lume não pôde ser gravada.", in: conversation, isError: true, turn: turnID)

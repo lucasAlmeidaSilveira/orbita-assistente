@@ -1,6 +1,6 @@
 # Órbita — empresa de agentes de IA para macOS
 
-App macOS nativo (SwiftUI) em que agentes de IA ("planetas"), cada um com cargo, contexto e habilidades, conversam entre si, dividem demandas e fazem propostas ao usuário. O Lume (a estrela) é a recepção: cria e muda agentes. Tudo sai pelo Claude Code do Mac, no limite do plano, sem chave de API. Uso pessoal. Interface em pt-BR.
+App macOS nativo (SwiftUI) em que agentes de IA ("planetas"), cada um com cargo, contexto e habilidades, conversam entre si, dividem demandas e fazem propostas ao usuário. O Lume (a estrela) é o agente principal: cria e muda agentes e aciona a equipe para atender o que o usuário pede a ele, com o expediente ligado ou não. Tudo sai pelo Claude Code do Mac, no limite do plano, sem chave de API. Uso pessoal. Interface em pt-BR.
 
 ## Como o trabalho anda
 O app está pronto. Não há fases: o trabalho são ajustes e implementações pedidos direto pelo usuário, sem spec nem plano. O miolo foi refeito como empresa de agentes em 12/2026, no lugar do sistema de trajetórias; `docs/phases/` é só o histórico de como o app antigo foi construído, e cita telas e arquivos que não existem mais.

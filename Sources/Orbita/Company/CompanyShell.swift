@@ -264,7 +264,7 @@ struct CompanyShell: View {
                 LumeStar(size: Tokens.Size.avatar)
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                     Text("Lume").font(Tokens.Fonts.inspectorName).accessibilityAddTraits(.isHeader)
-                    Text("Recepção · cria e ajusta os agentes e o manual, sempre com o seu Aprovar")
+                    Text("Recepção · aciona a equipe para o que você pede; cria e ajusta os agentes e o manual com o seu Aprovar")
                         .font(Tokens.Fonts.caption)
                         .foregroundStyle(Tokens.Colors.textTertiary)
                 }
@@ -281,7 +281,7 @@ struct CompanyShell: View {
                 model: model, conversation: model.lumeConversation, speaker: .lume,
                 opening: .init(
                     title: model.agents.isEmpty ? "Comece a equipe pelo Lume" : "Fale com o Lume",
-                    text: "O Lume é a recepção da empresa: cria agentes, ajusta a ficha de cada um e o manual, e responde sobre a equipe. O que ele propõe vira um cartão, e nada muda antes do seu Aprovar.",
+                    text: "O Lume é o agente principal da empresa: cria agentes, ajusta a ficha de cada um e o manual, e aciona a equipe para atender o que você pede, com o expediente ligado ou não. O que muda a equipe vira um cartão, e nada muda antes do seu Aprovar.",
                     suggestions: ["Quero criar um agente", "Quem está na equipe?", "O que você consegue fazer?"]
                 ),
                 draft: messageDraft(.lume)

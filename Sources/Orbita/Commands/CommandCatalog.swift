@@ -81,7 +81,7 @@ enum CommandCatalog {
     private static func navigation(_ input: Input) -> [Command] {
         let waiting = input.proposals.count
         return [
-            Command(id: "ir:lume", kind: .navigate, title: "Lume", detail: "Criar e ajustar agentes e o manual", keywords: ["recepção", "estrela", "novo", "agente"], action: .go(.lume)),
+            Command(id: "ir:lume", kind: .navigate, title: "Lume", detail: "Pedir algo à equipe, criar e ajustar agentes e o manual", keywords: ["recepção", "estrela", "novo", "agente", "pedir"], action: .go(.lume)),
             Command(
                 id: "ir:orbitas", kind: .navigate, title: "Órbitas", detail: "A equipe nos anéis e quem fala com quem",
                 keywords: ["céu", "planetas", "ligações", "relação", "mapa", "grafo", "sinais"], action: .go(.orbits)

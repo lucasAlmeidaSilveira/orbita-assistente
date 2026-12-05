@@ -5,7 +5,7 @@ import OrbitaProviders
 import OrbitaStore
 @testable import OrbitaRuntime
 
-/// Os caminhos das etapas 1, 2, 3 e 4 com o `claude` deste Mac, sem o Helper e num banco em memória.
+/// Os caminhos das etapas 1, 2, 3 e 4 e o pedido do Lume à equipe com o `claude` deste Mac, sem o Helper e num banco em memória.
 /// Só roda a pedido, porque chama o modelo (conta no limite do plano):
 ///
 ///     ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests
@@ -459,6 +459,77 @@ struct CompanyRealClaudeTests {
         try await workspace.collect(grant)
         #expect(try await git(["log", "--format=%s|%ae", "refs/remotes/origin/main..orbita/io/d1"], in: original) == "Acrescenta dentro|teste@orbita.invalid")
         #expect(try await git(["rev-parse", "refs/heads/main"], in: original) == (try await git(["rev-parse", "refs/remotes/origin/main"], in: original)))
+    }
+
+    @Test("O Lume, com o expediente desligado, pede a quem tem a habilidade, a resposta volta para a conversa com ele, e ele conclui", .timeLimit(.minutes(15)))
+    func lumeAsksTeam() async throws {
+        // Fora da pasta temporária, que o sandbox do Claude Code trata à parte.
+        let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".cache/orbita-teste-lume-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("tabela", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "# Tabela de preços de 2027\n\n- Plano Básico: R$ 49,00 por mês\n- Plano Pro: R$ 137,50 por mês\n- Plano Equipe: R$ 412,00 por mês\n"
+            .write(to: folder.appendingPathComponent("PRECOS.md"), atomically: true, encoding: .utf8)
+
+        let connection = ClaudeCodeConnection()
+        let provider = ClaudeCodeProvider(connection: connection)
+        let database = try OrbitaDatabase.inMemory()
+        let ceres = Agent(
+            id: AgentID(planet: "Ceres"), planet: "Ceres", role: "Tech lead",
+            context: "Você é a Ceres, tech lead. Recebe as demandas novas, define a prioridade e atribui a quem vai fazer.",
+            skills: [.coordinate], color: .amber
+        )
+        let io = Agent(
+            id: AgentID(planet: "Io"), planet: "Io", role: "Desenvolvimento",
+            context: "Você é o Io, desenvolvedor. Você responde sobre o que está nos seus repositórios, lendo os arquivos antes de afirmar, em respostas curtas.",
+            skills: [.code], repositories: [AgentRepository(name: "tabela", path: folder.path)], color: .cyan
+        )
+        for agent in [ceres, io] { try await database.agents.upsert(agent) }
+        let company = Company(database: database, provider: provider, claudeCode: connection)
+        try await company.start()
+        guard case .claudeCode(let status?) = await company.handle(.refreshClaudeCode) else {
+            Issue.record("o Helper não leu o Claude Code")
+            return
+        }
+        try #require(status.isReady, "o Claude Code não está pronto: \(status.text)")
+
+        guard case .conversation(let opened) = await company.handle(.lumeConversation) else {
+            Issue.record("a conversa com o Lume não abriu")
+            return
+        }
+        let lume = opened.conversation.id
+        _ = await company.handle(.send(
+            conversation: lume, text: "Qual é o preço do plano Pro na tabela de 2027? Está no arquivo de preços do repositório tabela."
+        ))
+
+        // O Lume responde, o Io atende e o Lume conclui: a conversa só para de "responder" no fim.
+        let deadline = ContinuousClock.now + .seconds(780)
+        var detail = opened
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .seconds(1))
+            guard case .conversation(let current) = await company.handle(.conversation(lume)) else { continue }
+            detail = current
+            if !current.isThinking, current.messages.count > 1 { break }
+        }
+        for message in detail.messages { print("[lume] \(message.author)\(message.isError ? " (erro)" : ""): \(message.text)") }
+        if case .conversation(let direct) = await company.handle(.directConversation(io.id)) {
+            for message in direct.messages { print("[direta do Io] \(message.author): \(message.text)") }
+        }
+
+        let snapshot = await company.snapshot()
+        #expect(snapshot.shiftIsOn == false)
+        #expect(!detail.isThinking)
+        #expect(detail.messages.filter(\.isError).isEmpty)
+        #expect(detail.messages.contains { $0.author == .system && $0.text.hasPrefix("O Lume pediu a Io:") })
+        // A resposta do Io chega com o que só ele podia ler, e o Lume fala depois dela.
+        let answer = try #require(detail.messages.lastIndex { $0.author == .agent(io.id) }, "a resposta do Io não chegou à conversa com o Lume")
+        #expect(detail.messages[answer].text.contains("137,50"))
+        let closing = try #require(detail.messages.lastIndex { $0.author == .lume })
+        #expect(closing > answer, "o Lume não concluiu depois da resposta")
+        #expect(snapshot.activity[ceres.id] == .idle)
+
+        await company.stop()
+        await provider.shutdown()
     }
 
     /// Espera a resposta da conversa terminar.

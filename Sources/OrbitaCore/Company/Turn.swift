@@ -24,6 +24,9 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         case whatsapp(conversation: UUID, chat: ContactID, messages: [String])
         /// A rotina dele venceu.
         case routine(conversation: UUID, at: Date)
+        /// O Lume, pelo usuário, pediu algo a ele. A `conversation` é a direta dele, onde o pedido
+        /// fica escrito e onde ele responde. Roda mesmo com o expediente desligado.
+        case lumeRequest(conversation: UUID, message: UUID)
     }
 
     public let id: UUID
@@ -41,10 +44,10 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         self.turnID = turnID
     }
 
-    /// Pendência que roda com o expediente desligado: o que o usuário pediu direto.
+    /// Pendência que roda com o expediente desligado: o que o usuário pediu direto, ou pelo Lume.
     public var isDirect: Bool {
         switch reason {
-        case .directMessage: true
+        case .directMessage, .lumeRequest: true
         case .proposalAnswered(_, _, let inDirect): inDirect
         case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .routine: false
         }
@@ -55,7 +58,8 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .directMessage(let conversation, _), .mention(let conversation, _), .userMessage(let conversation, _),
              .demandAssigned(_, let conversation), .demandChanged(_, let conversation), .newDemand(_, let conversation),
-             .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _), .routine(let conversation, _):
+             .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _), .routine(let conversation, _),
+             .lumeRequest(let conversation, _):
             conversation
         }
     }
@@ -64,8 +68,13 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
     public var demandID: UUID? {
         switch reason {
         case .demandAssigned(let demand, _), .demandChanged(let demand, _), .newDemand(let demand, _): demand
-        case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine: nil
+        case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine, .lumeRequest: nil
         }
+    }
+
+    /// Um pedido do Lume: a resposta do agente volta para a conversa com o Lume.
+    public var isLumeRequest: Bool {
+        if case .lumeRequest = reason { true } else { false }
     }
 }
 
@@ -400,7 +409,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
 
 /// O que o Lume devolve a cada rodada: a resposta, uma leitura (o resultado volta na rodada
 /// seguinte) e o que ele pede. Mudar agente ou o manual vira cartão e só vale com o Aprovar;
-/// criar e mudar demanda ele faz na hora, porque é o usuário que está pedindo.
+/// criar e mudar demanda e pedir algo a um agente ele faz na hora, porque é o usuário que está pedindo.
 public struct ReceptionTurn: Sendable, Hashable, Decodable {
     public enum Read: Sendable, Hashable {
         case none
@@ -419,6 +428,9 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         case createDemand(title: String, details: String, priority: Demand.Priority, assignee: String)
         /// Muda uma demanda, pela referência.
         case updateDemand(TurnOutput.DemandUpdate)
+        /// Pede algo a um agente, pelo nome: ele atende num turno dele, com as habilidades dele, e a
+        /// resposta volta para a conversa com o Lume.
+        case askAgent(name: String, request: String)
     }
 
     public var reply: String
@@ -455,6 +467,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let details: String?
         let priority: String?
         let state: String?
+        let request: String?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -503,17 +516,19 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                     demand: flat.demand ?? "", priority: try choice(flat.priority, Demand.Priority.self),
                     assignee: TurnOutput.assignee(flat.agent), state: try choice(flat.state, Demand.State.self)
                 ))
+            case "askAgent":
+                return .askAgent(name: flat.agent, request: flat.request ?? "")
             default:
                 throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "ação desconhecida: \(flat.kind)")
             }
         }
     }
 
-    /// As ações que viram cartão. As de demanda valem na hora.
+    /// As ações que viram cartão. As de demanda e o pedido a um agente valem na hora.
     public static func needsApproval(_ action: Action) -> Bool {
         switch action {
         case .createAgent, .editAgent, .editManual: true
-        case .createDemand, .updateDemand: false
+        case .createDemand, .updateDemand, .askAgent: false
         }
     }
 
@@ -524,12 +539,13 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
             "reply": text,
             "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand"]], "agent": text, "demand": text]),
             "actions": TurnOutput.list([
-                "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand"]],
+                "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand", "askAgent"]],
                 "agent": text, "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
                 "model": ["enum": [""] + aliases], "manual": text, "routine": text,
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
+                "request": text,
             ]),
         ]))
     }()

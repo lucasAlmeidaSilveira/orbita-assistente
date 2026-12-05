@@ -270,7 +270,7 @@ struct CompanyTypesTests {
         #expect(!decoded.isTeam)
     }
 
-    @Test("As pendências: só a conversa direta (e a resposta a uma proposta dela) roda com o expediente desligado")
+    @Test("As pendências: só a conversa direta (a fala do usuário, o pedido do Lume e a resposta a uma proposta dela) roda com o expediente desligado")
     func pendings() throws {
         let conversation = UUID(), other = UUID()
         let reasons: [Pending.Reason] = [
@@ -279,11 +279,13 @@ struct CompanyTypesTests {
             .demandChanged(demand: other, conversation: conversation), .newDemand(demand: other, conversation: conversation),
             .proposalAnswered(proposal: other, conversation: conversation, inDirect: true),
             .proposalAnswered(proposal: other, conversation: conversation, inDirect: false),
+            .lumeRequest(conversation: conversation, message: other),
         ]
         let pendings = reasons.map { Pending(agent: AgentID("io"), reason: $0, createdAt: Self.date) }
-        #expect(pendings.map(\.isDirect) == [true, false, false, false, false, false, true, false])
+        #expect(pendings.map(\.isDirect) == [true, false, false, false, false, false, true, false, true])
+        #expect(pendings.map(\.isLumeRequest) == [false, false, false, false, false, false, false, false, true])
         #expect(pendings.allSatisfy { $0.conversationID == conversation })
-        #expect(pendings.map { $0.demandID != nil } == [false, false, false, true, true, true, false, false])
+        #expect(pendings.map { $0.demandID != nil } == [false, false, false, true, true, true, false, false, false])
         for pending in pendings {
             #expect(try OrbitaJSON.decode(Pending.self, from: try OrbitaJSON.encode(pending)) == pending)
         }
@@ -342,6 +344,15 @@ struct CompanyTypesTests {
         ])
         #expect(lume.actions.map(ReceptionTurn.needsApproval) == [false, false])
         #expect(ReceptionTurn.needsApproval(.editManual("Texto.")))
+
+        // O pedido a um agente também vale na hora, e o schema pede o campo em toda ação.
+        let asking = try OrbitaJSON.decode(ReceptionTurn.self, from: #"""
+            {"reply":"Pedi à Io.","read":{"kind":"none","agent":"","demand":""},
+             "actions":[{"kind":"askAgent","agent":"Io","planet":"","role":"","context":"","skills":[],"model":"","manual":"","routine":"","demand":"","title":"","details":"","priority":"","state":"","request":"Pesquise o preço."}]}
+            """#)
+        #expect(asking.actions == [.askAgent(name: "Io", request: "Pesquise o preço.")])
+        #expect(asking.actions.map(ReceptionTurn.needsApproval) == [false])
+        #expect(ReceptionTurn.jsonSchema.contains(#""askAgent""#) && ReceptionTurn.jsonSchema.contains(#""request":{"type":"string"}"#))
 
         for text in [TurnOutput.jsonSchema, ReceptionTurn.jsonSchema] {
             #expect(!text.contains("null"))

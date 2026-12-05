@@ -3,7 +3,8 @@ import OrbitaCore
 import OrbitaProviders
 
 /// Os turnos dos agentes. Um agente roda um turno por vez, e o turno leva todas as pendências
-/// dele que podem rodar agora: com o expediente desligado, só as da conversa direta.
+/// dele que podem rodar agora: com o expediente desligado, só as da conversa direta (o que o
+/// usuário escreveu ali, e o que o Lume pediu por ele).
 extension Company {
     /// Acorda quem tem pendência que pode rodar agora.
     func wakeWaiting() async {
@@ -230,6 +231,12 @@ extension Company {
             }
             Self.log.error("Turno falhou: \(String(describing: type(of: error)), privacy: .public)")
         }
+
+        // O que o Lume pediu volta para a conversa com ele, que conclui. Antes de as pendências
+        // saírem: a conversa com o Lume segue "respondendo" do pedido até a conclusão, sem intervalo.
+        var failure: String?
+        if case .failed(let reason) = outcome { failure = reason }
+        await reportToLume(from: agentID, pendings: pendings, turn: turnID, failure: failure)
 
         // As pendências saem mesmo quando o turno falha: tentar de novo sozinho repetiria a falha
         // sem ninguém pedir. O usuário vê o motivo na conversa e manda de novo.
