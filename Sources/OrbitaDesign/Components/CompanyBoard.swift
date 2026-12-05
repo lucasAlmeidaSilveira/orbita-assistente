@@ -131,6 +131,82 @@ public struct DemandRow: View {
     }
 }
 
+// MARK: Esperando você
+
+/// A faixa da página de um agente com o que ele espera do usuário: uma linha por proposta sem
+/// resposta ou demanda em "pede você". O clique na linha abre a conversa em que se responde.
+public struct AsksBand: View {
+    private let lines: [CompanyPresentation.AskLine]
+    private let open: (UUID) -> Void
+    @State private var showsAll = false
+
+    /// Quantas linhas a faixa mostra antes do "Mais N".
+    public static let limit = 3
+
+    /// `open` recebe o `id` da linha clicada.
+    public init(_ lines: [CompanyPresentation.AskLine], open: @escaping (UUID) -> Void) {
+        self.lines = lines
+        self.open = open
+    }
+
+    public var body: some View {
+        let hidden = max(0, lines.count - Self.limit)
+        VStack(alignment: .leading, spacing: Tokens.Space.s6) {
+            HUDLabel(CompanyPresentation.asksTitle(lines.count), color: Tokens.Colors.attention, tracking: Tokens.Tracking.legend)
+                .accessibilityLabel(lines.count == 1 ? "Esperando você: 1 item" : "Esperando você: \(lines.count) itens")
+                .accessibilityAddTraits(.isHeader)
+            ForEach(showsAll ? lines : Array(lines.prefix(Self.limit))) { line in row(line) }
+            if hidden > 0 {
+                Button { showsAll.toggle() } label: {
+                    HUDLabel(showsAll ? "Recolher ⌄" : "Mais \(hidden) ›")
+                        .padding(.vertical, Tokens.Space.s4)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsAll ? "Recolher a lista do que espera você" : "Mostrar mais \(hidden) do que espera você")
+            }
+        }
+    }
+
+    /// O título na primeira linha, para os títulos ficarem alinhados; o selo e o detalhe na segunda.
+    private func row(_ line: CompanyPresentation.AskLine) -> some View {
+        Button { open(line.id) } label: {
+            HStack(spacing: Tokens.Space.s12) {
+                VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+                    Text(line.title)
+                        .font(Tokens.Fonts.bodyMedium)
+                        .foregroundStyle(Tokens.Colors.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: Tokens.Space.s8) {
+                        BoardTag(line.tag, tone: .attention).fixedSize()
+                        Text(line.detail)
+                            .font(Tokens.Fonts.small)
+                            .foregroundStyle(Tokens.Colors.textTertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: Tokens.Space.s4) {
+                    Text(line.action).font(Tokens.Fonts.captionSemibold)
+                    Image(systemName: "chevron.right").font(Tokens.Fonts.iconClose)
+                }
+                .foregroundStyle(Tokens.Colors.attention)
+                .fixedSize()
+            }
+            .padding(.horizontal, Tokens.Space.s12)
+            .padding(.vertical, Tokens.Space.s8)
+            .background(Tokens.Colors.attentionCard, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.attentionBorder, lineWidth: Tokens.Stroke.hairline))
+            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.spoken)
+        .accessibilityHint("Abre a conversa")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 #if DEBUG
 struct CompanyBoard_Previews: PreviewProvider {
     static let io = Agent(id: AgentID("io"), planet: "Io", role: "Desenvolvimento", context: "…", color: .cyan)
@@ -164,6 +240,24 @@ struct CompanyBoard_Previews: PreviewProvider {
         .background(Tokens.Colors.bg)
         .preferredColorScheme(.dark)
         .previewDisplayName("Empresa · quadro de demandas")
+        asks(2).previewDisplayName("Empresa · esperando você")
+        asks(1).previewDisplayName("Empresa · esperando você, um item")
+        asks(5).previewDisplayName("Empresa · esperando você, mais que o limite")
+    }
+
+    static func asks(_ count: Int) -> some View {
+        let lines: [CompanyPresentation.AskLine] = [
+            .init(id: UUID(), tag: "Alteração de código", title: "Lume cria agentes vagos", detail: "d1 · # Lume cria agentes vagos · 09:12", action: "Responder", spoken: "Proposta de alteração de código: Lume cria agentes vagos"),
+            .init(id: UUID(), tag: "d6", title: "Corrigir o atalho da busca", detail: "PR #12 aberto · o merge é seu, no GitHub", action: "Abrir conversa", spoken: "Demanda 6, Corrigir o atalho da busca, pede você"),
+            .init(id: UUID(), tag: "Decisão", title: "Vale a mesma linha para os outros agentes que rodam teste, ou só para o Io?", detail: "d3 · # Revisar o contexto do Io · 09:14", action: "Responder", spoken: "Proposta de decisão"),
+            .init(id: UUID(), tag: "d8", title: "Trocar a fonte do relatório", detail: "Io: Qual das duas fontes você prefere no título?", action: "Abrir conversa", spoken: "Demanda 8"),
+            .init(id: UUID(), tag: "d9", title: "Publicar a página nova", detail: "Io: Posso publicar hoje ou espero a revisão?", action: "Abrir conversa", spoken: "Demanda 9"),
+        ]
+        return AsksBand(Array(lines.prefix(count))) { _ in }
+            .padding(Tokens.Space.s24)
+            .frame(width: Tokens.Size.conversationColumn)
+            .background(Tokens.Colors.bg)
+            .preferredColorScheme(.dark)
     }
 }
 #endif

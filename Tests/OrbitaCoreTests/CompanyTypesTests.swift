@@ -510,4 +510,55 @@ struct CompanyTypesTests {
         #expect(removal.applied(to: agent).routine == nil)
         #expect(removal.agent(existing: [], now: Date(timeIntervalSince1970: 0)).routine == nil)
     }
+
+    // MARK: O que espera o usuário
+
+    @Test("O que um agente espera de você: as propostas dele e as demandas dele em pede você, sem repetir a demanda que já tem proposta")
+    func asks() {
+        let io = AgentID("io"), tita = AgentID("tita"), europa = AgentID("europa")
+        let talk = UUID()
+        let merge = Demand(number: 6, title: "Corrigir o atalho", origin: .user, assignee: io, state: .needsYou, conversationID: UUID())
+        let review = Demand(number: 3, title: "Revisar o contexto", origin: .user, assignee: tita, state: .needsYou, conversationID: talk)
+        let running = Demand(number: 1, title: "Agentes vagos", origin: .user, assignee: io, state: .inProgress, conversationID: UUID())
+        let code = Proposal(
+            conversationID: running.conversationID, demandID: running.id, author: .agent(io),
+            kind: .code(CodeChange(repository: "orbita", summary: "Muda o prompt")), title: "Agentes vagos", detail: ""
+        )
+        let question = Proposal(conversationID: talk, demandID: review.id, author: .agent(tita), kind: .decision("Vale para todos?"), title: "Decisão", detail: "Vale para todos?")
+        let fromLume = Proposal(conversationID: UUID(), author: .lume, kind: .editManual("Somos diretos."), title: "Manual", detail: "")
+        let snapshot = CompanySnapshot(proposals: [code, question, fromLume], demands: [running, review, merge])
+
+        // Do Io: a proposta dele e a demanda parada, que não tem proposta dele.
+        #expect(snapshot.asks(of: io) == [.proposal(code), .demand(merge)])
+        #expect(snapshot.asks(of: io).map(\.conversationID) == [running.conversationID, merge.conversationID])
+        // Da Titã: a demanda em pede você aparece só pela proposta que ela carrega.
+        #expect(snapshot.asks(of: tita) == [.proposal(question)])
+        // A proposta do Lume não é de ninguém da equipe.
+        #expect(snapshot.asks(of: europa).isEmpty)
+        for agent in [io, tita, europa] {
+            #expect(snapshot.needsUser(agent) == !snapshot.asks(of: agent).isEmpty)
+        }
+    }
+
+    @Test("Aberta para responder a uma proposta, a conversa para na fala que a explica, ou no cartão")
+    func landing() {
+        let talk = Conversation(kind: .team(topic: "Revisar"))
+        let tita = Author.agent(AgentID("tita"))
+        let explained = UUID(), alone = UUID(), afterNotice = UUID()
+        let messages = [
+            ConversationMessage(conversationID: talk.id, author: .user, text: "E aí?"),
+            ConversationMessage(conversationID: talk.id, author: tita, text: "Mudar o contexto", proposalID: alone),
+            ConversationMessage(conversationID: talk.id, author: tita, text: "Proponho uma linha a mais:"),
+            ConversationMessage(conversationID: talk.id, author: tita, text: "Decisão", proposalID: explained),
+            ConversationMessage(conversationID: talk.id, author: tita, text: "O turno falhou.", isError: true),
+            ConversationMessage(conversationID: talk.id, author: tita, text: "Outra decisão", proposalID: afterNotice),
+        ]
+        let detail = ConversationDetail(conversation: talk, messages: messages)
+        #expect(detail.landing(for: explained) == messages[2].id)
+        // A fala de antes é de outro autor, é outro cartão ou é um erro: para no próprio cartão.
+        #expect(detail.landing(for: alone) == messages[1].id)
+        #expect(detail.landing(for: afterNotice) == messages[5].id)
+        #expect(detail.landing(for: UUID()) == nil)
+        #expect(ConversationDetail(conversation: talk, messages: [messages[3]]).landing(for: explained) == messages[3].id)
+    }
 }

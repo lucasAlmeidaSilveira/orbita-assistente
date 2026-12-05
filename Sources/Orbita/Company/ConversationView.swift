@@ -23,6 +23,9 @@ struct ConversationView: View {
     /// Um aviso em cima do campo ("o expediente está desligado…").
     var hint: String?
     @Binding var draft: String
+    /// A proposta em que a tela deve parar ao abrir ("Responder", na faixa do agente e na tela
+    /// Propostas). A conversa que tem o cartão para nele e esvazia o pedido.
+    var spotlight: Binding<UUID?> = .constant(nil)
 
     @FocusState private var isInputFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,10 +90,21 @@ struct ConversationView: View {
                 .padding(.horizontal, Tokens.Space.s24)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onAppear { scrollToEnd(proxy, of: detail, animated: false) }
-            .onChange(of: detail.messages.count) { scrollToEnd(proxy, of: detail, animated: true) }
+            .onAppear { land(proxy, on: detail, animated: false) }
+            .onChange(of: detail.messages.count) { land(proxy, on: detail, animated: true) }
             .onChange(of: detail.isThinking) { scrollToEnd(proxy, of: detail, animated: true) }
+            // Pedido com esta conversa já na tela: a proposta está na conversa direta aberta.
+            .onChange(of: spotlight.wrappedValue) { if spotlight.wrappedValue != nil { land(proxy, on: detail, animated: true) } }
         }
+    }
+
+    /// Para na proposta pedida, se ela está nesta conversa; senão, no fim.
+    private func land(_ proxy: ScrollViewProxy, on detail: ConversationDetail, animated: Bool) {
+        guard let wanted = spotlight.wrappedValue, let target = detail.landing(for: wanted) else {
+            return scrollToEnd(proxy, of: detail, animated: animated)
+        }
+        spotlight.wrappedValue = nil
+        withAnimation(animated ? scrollAnimation : nil) { proxy.scrollTo(target, anchor: .top) }
     }
 
     private static let thinkingID = "escrevendo"

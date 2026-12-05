@@ -220,4 +220,72 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.minuteChoices(including: 17) == [0, 5, 10, 15, 17, 20, 25, 30, 35, 40, 45, 50, 55])
         #expect(CompanyPresentation.twoDigits(7) == "07" && CompanyPresentation.twoDigits(17) == "17")
     }
+
+    @Test("A faixa do agente diz o que espera você: o tipo e o lugar da proposta, e por que a demanda parou")
+    func askLine() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 10, minute: 30)))
+        let opened = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 9, minute: 14)))
+        let io = Agent(id: AgentID("io"), planet: "Io", role: "Desenvolvimento", context: "…", color: .cyan)
+
+        let reviewTalk = Conversation(kind: .team(topic: "Revisar o contexto do Io"))
+        let review = Demand(number: 3, title: "Revisar o contexto do Io", origin: .user, assignee: io.id, state: .needsYou, conversationID: reviewTalk.id, createdAt: opened)
+        let question = Proposal(
+            conversationID: reviewTalk.id, demandID: review.id, author: .agent(io.id), kind: .decision("Vale para todos?"),
+            title: "Decisão", detail: "Vale para todos?", createdAt: opened
+        )
+        let direct = Conversation(kind: .direct(io.id))
+        let code = Proposal(
+            conversationID: direct.id, author: .agent(io.id), kind: .code(CodeChange(repository: "orbita", summary: "Muda o prompt")),
+            title: "Lume cria agentes vagos", detail: "orbita → branch orbita/io/d1", createdAt: opened
+        )
+        let askedTalk = Conversation(kind: .team(topic: "Trocar a fonte"))
+        let asked = Demand(number: 8, title: "Trocar a fonte", origin: .user, assignee: io.id, state: .needsYou, conversationID: askedTalk.id, createdAt: opened)
+        let answeredTalk = Conversation(kind: .team(topic: "Publicar a página"))
+        let answered = Demand(number: 9, title: "Publicar a página", origin: .user, assignee: io.id, state: .needsYou, conversationID: answeredTalk.id, createdAt: opened)
+        var merge = Demand(number: 6, title: "Corrigir o atalho", origin: .user, assignee: io.id, state: .needsYou, conversationID: UUID(), createdAt: opened)
+        merge.pullRequest = PullRequestRef(url: "https://github.com/lucas/orbita/pull/12", number: 12, branch: "orbita/io/d6")
+        let snapshot = CompanySnapshot(
+            agents: [io],
+            conversations: [
+                ConversationSummary(conversation: reviewTalk),
+                ConversationSummary(conversation: direct),
+                ConversationSummary(conversation: askedTalk, lastAuthor: .agent(io.id), lastText: "Qual das duas fontes?"),
+                ConversationSummary(conversation: answeredTalk, lastAuthor: .user, lastText: "Pode publicar."),
+            ],
+            proposals: [question, code], demands: [review, asked, answered, merge]
+        )
+        func line(_ ask: AgentAsk) -> CompanyPresentation.AskLine {
+            CompanyPresentation.askLine(ask, in: snapshot, now: now, calendar: calendar)
+        }
+
+        // Na decisão, a pergunta é o título; a segunda linha diz a demanda, a conversa e a hora.
+        let decision = line(.proposal(question))
+        #expect(decision.id == question.id)
+        #expect(decision.tag == "DECISÃO")
+        #expect(decision.title == "Vale para todos?")
+        #expect(decision.detail == "d3 · # Revisar o contexto do Io · 09:14")
+        #expect(decision.action == "Responder")
+        #expect(decision.spoken == "Proposta de decisão: Vale para todos?, em conversa Revisar o contexto do Io")
+
+        let change = line(.proposal(code))
+        #expect(change.tag == "ALTERAÇÃO DE CÓDIGO")
+        #expect(change.title == "Lume cria agentes vagos")
+        #expect(change.detail == "conversa com Io · 09:14")
+
+        // A demanda diz por que parou: o PR que espera o merge, a última fala, ou só quando abriu
+        // (a última fala é sua: não é ela que espera você).
+        #expect(line(.demand(merge)).tag == "d6")
+        #expect(line(.demand(merge)).detail == "PR #12 aberto · o merge é seu, no GitHub")
+        #expect(line(.demand(merge)).action == "Abrir conversa")
+        #expect(line(.demand(merge)).spoken == "Demanda 6, Corrigir o atalho, pede você. PR #12 aberto, o merge é seu, no GitHub")
+        #expect(line(.demand(asked)).detail == "Io: Qual das duas fontes?")
+        #expect(line(.demand(answered)).detail == "d9 · aberta 09:14")
+
+        #expect(CompanyPresentation.asksTitle(1) == "◐ Esperando você")
+        #expect(CompanyPresentation.asksTitle(3) == "◐ Esperando você (3)")
+        #expect(CompanyPresentation.place(of: Conversation(kind: .lume)) { _ in nil } == "conversa com o Lume")
+        #expect(CompanyPresentation.place(of: nil) { _ in nil } == "a conversa")
+    }
 }

@@ -52,6 +52,8 @@ struct CompanyShell: View {
     private let showsPalette: Bool
     /// O que o painel de comando mandou dizer ao Lume e ainda não foi.
     @State private var lumeOutbox: [String] = []
+    /// A proposta em que a próxima conversa deve parar: o "Responder" da faixa do agente e da tela Propostas.
+    @State private var spotlight: UUID?
 
     enum DraftKey: Hashable {
         case lume
@@ -176,6 +178,12 @@ struct CompanyShell: View {
         }
     }
 
+    /// Abre a conversa em que se responde ao que o agente espera: na proposta, a tela para no cartão.
+    private func open(_ ask: AgentAsk) {
+        if case .proposal(let proposal) = ask { spotlight = proposal.id }
+        open(ask.conversationID)
+    }
+
     private func open(_ conversation: UUID) {
         if let known = model.snapshot.conversations.first(where: { $0.id == conversation })?.conversation {
             route = CompanyShell.route(to: known)
@@ -245,9 +253,9 @@ struct CompanyShell: View {
         case .demands:
             DemandsView(model: model, open: open)
         case .proposals:
-            ProposalsView(model: model) { open($0.conversationID) }
+            ProposalsView(model: model) { open(.proposal($0)) }
         case .conversation(let id):
-            TeamConversationScreen(model: model, conversation: id, draft: messageDraft(.conversation(id)))
+            TeamConversationScreen(model: model, conversation: id, draft: messageDraft(.conversation(id)), spotlight: $spotlight)
                 // O campo e a rolagem são desta conversa: outra conversa, outra tela.
                 .id(id)
         case .newConversation:
@@ -296,7 +304,9 @@ struct CompanyShell: View {
     }
 
     private func agentScreen(_ agent: Agent, tab: CompanyRoute.AgentTab) -> some View {
-        let activity = CompanyPresentation.activity(model.activity(of: agent.id))
+        let asks = model.snapshot.asks(of: agent.id)
+        // O mesmo estado da barra lateral: quem espera você diz "◐ PEDE VOCÊ" aqui também.
+        let activity = CompanyPresentation.memberState(model.activity(of: agent.id), needsUser: !asks.isEmpty)
         return VStack(spacing: 0) {
             HStack(spacing: Tokens.Space.s12) {
                 PlanetSphere(color: agent.color, size: Tokens.Size.avatar)
@@ -306,6 +316,7 @@ struct CompanyShell: View {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s10) {
                         Text(agent.planet).font(Tokens.Fonts.inspectorName).accessibilityAddTraits(.isHeader)
                         HUDLabel(activity.text, color: activity.tone.color, tracking: Tokens.Tracking.legend)
+                            .accessibilityLabel(String(activity.text.dropFirst(2)).lowercased())
                     }
                     Text("\(agent.role) · \(ModelCatalog.label(of: agent.model.model) ?? agent.model.model)")
                         .font(Tokens.Fonts.caption)
@@ -331,6 +342,18 @@ struct CompanyShell: View {
                     .padding(.horizontal, Tokens.Space.s24)
                     .padding(.bottom, Tokens.Space.s10)
             }
+            if !asks.isEmpty {
+                // O que o agente espera de você, a um clique: vale nas duas abas.
+                AsksBand(asks.map { CompanyPresentation.askLine($0, in: model.snapshot) }) { id in
+                    if let ask = asks.first(where: { $0.id == id }) { open(ask) }
+                }
+                .frame(maxWidth: Tokens.Size.conversationColumn, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Tokens.Space.s24)
+                .padding(.bottom, Tokens.Space.s12)
+                // A faixa é deste agente: o "Mais N" aberto não passa para o seguinte.
+                .id(agent.id)
+            }
             Hairline(axis: .horizontal)
             switch tab {
             case .chat:
@@ -341,7 +364,7 @@ struct CompanyShell: View {
                         title: "Converse com \(agent.planet)",
                         text: "A conversa direta responde mesmo com o expediente desligado. Para mudar como \(agent.planet) trabalha, edite a ficha ou peça ao Lume."
                     ),
-                    draft: messageDraft(.agent(agent.id))
+                    draft: messageDraft(.agent(agent.id)), spotlight: $spotlight
                 )
                 // O campo e a rolagem são desta conversa: outra conversa, outra tela.
                 .id(agent.id)

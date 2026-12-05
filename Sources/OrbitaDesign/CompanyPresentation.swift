@@ -107,6 +107,72 @@ public enum CompanyPresentation {
         return "\(line) · \(request.title) \(request.state.label)"
     }
 
+    // MARK: O que espera o usuário
+
+    /// Uma linha da faixa "Esperando você" da página do agente: o selo, o título, a segunda linha,
+    /// o que o clique faz e a frase do VoiceOver.
+    public struct AskLine: Identifiable, Hashable, Sendable {
+        public let id: UUID
+        /// "D6" na demanda; o tipo na proposta ("DECISÃO").
+        public let tag: String
+        public let title: String
+        public let detail: String
+        /// "Responder" na proposta, "Abrir conversa" na demanda.
+        public let action: String
+        public let spoken: String
+    }
+
+    /// "ESPERANDO VOCÊ", "ESPERANDO VOCÊ (2)": o título da faixa, como o da tela Propostas.
+    public static func asksTitle(_ count: Int) -> String {
+        count > 1 ? "◐ Esperando você (\(count))" : "◐ Esperando você"
+    }
+
+    /// Onde uma conversa fica, como a tela diz: "conversa com o Lume", "conversa com Io", "# Tema".
+    public static func place(of conversation: Conversation?, name: (AgentID) -> String?) -> String {
+        guard let conversation else { return "a conversa" }
+        switch conversation.kind {
+        case .lume: return "conversa com o Lume"
+        case .direct(let agent): return "conversa com \(name(agent) ?? agent.rawValue)"
+        case .team(let topic): return "# \(topic)"
+        }
+    }
+
+    /// A linha de uma coisa que o agente espera do usuário. Na proposta, o tipo, o título (a
+    /// pergunta, na decisão) e onde o cartão está; na demanda, a referência, o título e por que
+    /// ela parou: o PR aberto, que espera o merge, ou a última fala da conversa dela.
+    public static func askLine(
+        _ ask: AgentAsk, in snapshot: CompanySnapshot, now: Date = Date(), calendar: Calendar = .current
+    ) -> AskLine {
+        let name: (AgentID) -> String? = { snapshot.agent($0)?.planet }
+        let summary = snapshot.conversations.first { $0.id == ask.conversationID }
+        switch ask {
+        case .proposal(let proposal):
+            let kind = String(proposalKind(proposal.kind).split(separator: " · ").last ?? "PROPOSTA")
+            var title = proposal.title
+            if case .decision = proposal.kind { title = proposal.detail }
+            let place = Self.place(of: summary?.conversation, name: name)
+            let parts = [snapshot.demand(proposal.demandID)?.ref, place, time(proposal.createdAt, now: now, calendar: calendar)]
+            return AskLine(
+                id: proposal.id, tag: kind, title: title, detail: parts.compactMap { $0 }.joined(separator: " · "),
+                action: "Responder",
+                spoken: "Proposta de \(kind.lowercased()): \(title), em \(place.replacingOccurrences(of: "# ", with: "conversa "))"
+            )
+        case .demand(let demand):
+            let detail: String
+            if let request = demand.pullRequest, request.state == .open {
+                detail = "\(request.title) \(request.state.label) · o merge é seu, no GitHub"
+            } else if let author = summary?.lastAuthor, author != .user, let text = summary?.lastText, !text.isEmpty {
+                detail = "\(origin(author, name: name)): \(text)"
+            } else {
+                detail = demandLine(demand, now: now, calendar: calendar)
+            }
+            return AskLine(
+                id: demand.id, tag: demand.ref, title: demand.title, detail: detail, action: "Abrir conversa",
+                spoken: "Demanda \(demand.number), \(demand.title), pede você. \(detail.replacingOccurrences(of: " · ", with: ", "))"
+            )
+        }
+    }
+
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
     public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Coordenar e Prompts valem nas demandas e nas propostas."
 

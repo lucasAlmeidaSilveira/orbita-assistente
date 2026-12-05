@@ -73,13 +73,8 @@ struct ProposalsView: View {
 
     /// Onde a proposta nasceu, como a tela diz.
     private func place(of proposal: Proposal) -> String {
-        guard let conversation = model.snapshot.conversations.first(where: { $0.id == proposal.conversationID })?.conversation else {
-            return "a conversa"
-        }
-        switch conversation.kind {
-        case .lume: return "conversa com o Lume"
-        case .direct(let agent): return "conversa com \(model.agent(agent)?.planet ?? agent.rawValue)"
-        case .team(let topic): return "# \(topic)"
+        CompanyPresentation.place(of: model.snapshot.conversations.first { $0.id == proposal.conversationID }?.conversation) {
+            model.agent($0)?.planet
         }
     }
 }

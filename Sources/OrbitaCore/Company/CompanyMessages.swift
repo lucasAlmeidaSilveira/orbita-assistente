@@ -90,6 +90,38 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
     public func needsUser(_ agent: AgentID) -> Bool {
         proposals.contains { $0.author == .agent(agent) } || demands.contains { $0.assignee == agent && $0.state == .needsYou }
     }
+
+    /// O que o agente espera do usuário, para a página dele: as propostas dele sem resposta (da
+    /// mais antiga para a mais nova) e, depois, as demandas dele em "pede você". A demanda que já
+    /// tem uma proposta dele esperando aparece só pela proposta. Vazio se e só se `needsUser` é falso.
+    public func asks(of agent: AgentID) -> [AgentAsk] {
+        let own = proposals.filter { $0.author == .agent(agent) }
+        let proposed = Set(own.compactMap(\.demandID))
+        let waiting = demands.filter { $0.assignee == agent && $0.state == .needsYou && !proposed.contains($0.id) }
+        return own.map(AgentAsk.proposal) + waiting.map(AgentAsk.demand)
+    }
+}
+
+/// Uma coisa que um agente espera do usuário: uma proposta dele sem resposta ou uma demanda dele
+/// em "pede você". Sai do retrato, não viaja pelo XPC.
+public enum AgentAsk: Sendable, Hashable, Identifiable {
+    case proposal(Proposal)
+    case demand(Demand)
+
+    public var id: UUID {
+        switch self {
+        case .proposal(let proposal): proposal.id
+        case .demand(let demand): demand.id
+        }
+    }
+
+    /// A conversa em que o usuário responde: a do cartão da proposta ou a da demanda.
+    public var conversationID: UUID {
+        switch self {
+        case .proposal(let proposal): proposal.conversationID
+        case .demand(let demand): demand.conversationID
+        }
+    }
 }
 
 /// Uma conversa aberta: as últimas mensagens, as propostas que elas carregam e se alguém responde.
@@ -120,6 +152,17 @@ public struct ConversationDetail: Codable, Sendable, Hashable {
     public func proposal(_ id: UUID?) -> Proposal? {
         guard let id else { return nil }
         return proposals.first { $0.id == id }
+    }
+
+    /// Onde a tela para quando abre para responder a uma proposta: na fala que a explica (a de
+    /// antes do cartão, do mesmo autor), ou no cartão. `nil` se o cartão não está entre as mensagens.
+    public func landing(for proposal: UUID) -> UUID? {
+        guard let index = messages.firstIndex(where: { $0.proposalID == proposal }) else { return nil }
+        let card = messages[index]
+        guard index > 0 else { return card.id }
+        let before = messages[index - 1]
+        let explains = before.author == card.author && before.proposalID == nil && !before.isError
+        return explains ? before.id : card.id
     }
 
     /// Quantas mensagens uma conversa aberta traz.

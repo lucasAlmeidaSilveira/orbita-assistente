@@ -8,6 +8,8 @@ struct TeamConversationScreen: View {
     let model: CompanyModel
     let conversation: UUID
     @Binding var draft: String
+    /// A proposta em que a conversa deve parar ao abrir.
+    var spotlight: Binding<UUID?> = .constant(nil)
 
     private var detail: ConversationDetail? { model.conversations[conversation] }
     private var summary: Conversation? {
@@ -31,7 +33,7 @@ struct TeamConversationScreen: View {
                     opening: .init(title: "# \(summary.topic ?? "Conversa")", text: "Chame alguém com @ para começar."),
                     isTeam: true,
                     hint: model.snapshot.shiftIsOn ? nil : "Expediente desligado: a equipe guarda o que você escrever aqui e responde quando ele ligar.",
-                    draft: $draft
+                    draft: $draft, spotlight: spotlight
                 )
             }
         } else {
