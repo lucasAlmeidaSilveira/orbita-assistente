@@ -136,7 +136,9 @@ public actor AgentRunner {
     /// (ex.: mensagens para um agente agendado) é fonte de dados, não disparo.
     func isTrigger(_ event: OrbitEvent) -> Bool {
         switch manifest.trigger {
-        case .event(let kind): event.kind == kind
+        // O planeta com ferramentas também roda pelo pedido do Lume (com o seu clique), qualquer que
+        // seja o gatilho.
+        case .event(let kind): event.kind == kind || (manifest.usesTools && event.kind == .tick && event.emitter == .lume)
         case .schedule, .continuous: event.kind == .tick
         case .manual: event.emitter == .user || event.emitter == .lume
         }
@@ -343,6 +345,8 @@ public actor AgentRunner {
 
     /// O tique de uma mensagem no chat: emissor `user`, o texto em `request`.
     static let chatLabel = "conversa"
+    /// O rótulo do tique de `runAgent`, o pedido do Lume confirmado por você.
+    static let lumeRunLabel = "pedido do Lume"
 
     public struct ChatReply: Sendable {
         public let text: String

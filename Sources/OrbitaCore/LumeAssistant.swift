@@ -12,6 +12,8 @@ public struct LumeAction: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, Sendable, CaseIterable, Hashable {
         // Agentes
         case pauseAgent, resumeAgent, editAgent, deleteAgent
+        /// Roda agora um planeta com ferramentas, com um pedido (`text`).
+        case runAgent
         // Ligações
         case connect, disconnect, pauseConnection, resumeConnection
         // Pedidos em "Aguardando você"

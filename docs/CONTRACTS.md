@@ -324,6 +324,7 @@ No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeA
 | --- | --- | --- |
 | `pauseAgent`, `resumeAgent`, `deleteAgent` | `agent` | `setEnabled`, `deleteAgent` |
 | `editAgent` | `agent`; o manifesto editado vai em `draft` | `upsertManifest` (abaixo) |
+| `runAgent` | `agent` (planeta com ferramentas), `text` (o pedido, até 4.000 caracteres) | o tique do Lume, entregue ao agente (abaixo) |
 | `connect` | `agent` (quem emite: agente, `whatsapp` ou `claude-code`), `target`, `carries` | `setTrajectories` com a ligação nova ou o tipo a mais |
 | `disconnect`, `pauseConnection`, `resumeConnection` | `agent`, `target` | `setTrajectories` |
 | `approve`, `decline` | `target` (id do pedido) | `resolveApproval` |
@@ -340,7 +341,9 @@ Fora das ações, de propósito: chave de API, acesso pelo Claude Code, leitura 
 
 O runtime confere em código, além das regras do Lançar: mais de 5 ações, mais de uma `editAgent`, `editAgent` sem `draft` ou com `tool`, leitura e ferramenta na mesma rodada e `decisions` fora de 1 a 7 dias tornam o turno inválido ("O Lume respondeu fora do formato; tente de novo."). Ação com id que não existe, sem mudança ou que fere uma regra (tipo de ligação, ciclo, prazo fora da lista) não invalida o turno: vira um cartão `failed` com o motivo, sem botão.
 
-`editAgent` monta o manifesto em cima do agente: id, `isEnabled`, `isNative`, widget e datas ficam os dele; regra com o mesmo tipo e texto mantém o id; regras desligadas continuam; a fonte que já existe fica com a configuração dela. Valida em modo `update`. Guarda a `version` do agente: se ela mudou até o clique, o Confirmar responde "Kepler mudou depois da proposta. Peça a edição de novo." e nada é gravado.
+`editAgent` monta o manifesto em cima do agente: id, `isEnabled`, `isNative`, widget, ferramentas (`tools` e as permissões `useWeb`, `readFiles`, `writeFiles` e `runCommands`, que o schema do rascunho nem tem) e datas ficam os dele; regra com o mesmo tipo e texto mantém o id; regras desligadas continuam; a fonte que já existe fica com a configuração dela. Valida em modo `update`. Guarda a `version` do agente: se ela mudou até o clique, o Confirmar responde "Kepler mudou depois da proposta. Peça a edição de novo." e nada é gravado.
+
+`runAgent` vale só para planeta com ferramentas, em órbita e com pedido; senão o cartão nasce `failed` ("Só um planeta com ferramentas roda a pedido do Lume. Com Kepler, converse pelo chat dele."). O cartão "Rodar Vega" diz o pedido (até 200 caracteres), o prazo e o que a autonomia deixa ele fazer; é destrutivo em Agir com `writeFiles` ou `runCommands`. O Confirmar confere de novo e entrega ao agente um tique com emissor `lume`, rótulo "pedido do Lume" e o pedido em `ScheduledTick.request`, que ele aceita qualquer que seja o gatilho e decide como uma execução comum: o pedido vai em `<pedido_do_usuario>`, o que ele fizer segue a autonomia, e a decisão vai ao log. O Lume vê em `<estado>`, na linha de cada planeta com ferramentas, as permissões delas, as pastas (com "(escrita)"), os sites e o prazo; mudar qualquer uma delas, só pelo editor. No cartão de `approve` de uma ação, o detalhe leva também o aviso do pedido (o comando ou o arquivo).
 
 O texto de cada cartão (`LumeActionCard`) é escrito em código, nunca pelo modelo: "Pausar Kepler", "Ligar Proxima → Kepler", "Editar Proxima" com "Muda função, autonomia. Autonomia: Sugerir → Agir. Agindo, ele faz sem pedir você.". Excluir agente ou projeto, desconectar o WhatsApp e passar um agente para Agir são `isDestructive`.
 

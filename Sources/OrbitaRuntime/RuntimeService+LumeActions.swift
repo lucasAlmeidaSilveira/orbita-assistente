@@ -51,7 +51,7 @@ extension RuntimeService {
 
     func check(_ action: LumeAction, draft: AgentManifestDraft?) async -> LumeActionCheck {
         switch action.kind {
-        case .pauseAgent, .resumeAgent, .deleteAgent, .editAgent:
+        case .pauseAgent, .resumeAgent, .deleteAgent, .editAgent, .runAgent:
             return checkAgent(action, draft: draft)
         case .connect, .disconnect, .pauseConnection, .resumeConnection:
             return checkConnection(action)
@@ -107,9 +107,39 @@ extension RuntimeService {
             let acts = edited.autonomy == .act && agent.autonomy != .act
             if acts { detail += " Agindo, ele faz sem pedir você." }
             return .valid(title: "Editar \(name)", detail: detail, isDestructive: acts, edited: edited, baseVersion: agent.version)
+        case .runAgent:
+            return checkRun(agent, request: action.text)
         default:
             return .invalid(title: Self.fallbackTitle(action), reason: "Ação fora de agentes.")
         }
+    }
+
+    /// Rodar um planeta com ferramentas a pedido do Lume: só com ferramentas, em órbita e com um
+    /// pedido. O cartão diz o pedido inteiro (até 200 caracteres) e o que a autonomia deixa ele fazer.
+    func checkRun(_ agent: AgentManifest, request text: String) -> LumeActionCheck {
+        let name = agent.planet
+        let title = "Rodar \(name)"
+        guard let tools = agent.tools else {
+            return .invalid(title: title, reason: "Só um planeta com ferramentas roda a pedido do Lume. Com \(name), converse pelo chat dele.")
+        }
+        guard agent.isEnabled else { return .invalid(title: title, reason: "\(name) está em eclipse.") }
+        let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty else { return .invalid(title: title, reason: "Falta o pedido para \(name).") }
+        guard request.count <= AgentChatState.maxText else {
+            return .invalid(title: title, reason: "O pedido passa de \(UsageMeter.grouped(AgentChatState.maxText)) caracteres.")
+        }
+        var detail = "Roda agora pelo Claude Code, até \(tools.maxMinutes) min, com o pedido “\(Self.clip(request, 200))”. O resultado vai ao log de \(name)."
+        let changesFiles = !agent.permissions.isDisjoint(with: [.writeFiles, .runCommands])
+        let acts = agent.autonomy == .act && changesFiles
+        if changesFiles {
+            let effect = switch agent.autonomy {
+            case .act: " Agindo, ele cria arquivos e roda comandos sem pedir você."
+            case .suggest: " O arquivo ou o comando que ele propuser espera você em Aguardando você."
+            case .observe: " Em Observar, o que ele propuser fica só no log."
+            }
+            detail += effect
+        }
+        return .valid(title: title, detail: detail, isDestructive: acts)
     }
 
     /// O manifesto do agente com o que o Lume mudou: id, estado, widget e datas ficam
@@ -131,7 +161,10 @@ extension RuntimeService {
         edited.sensitivity = rebuilt.sensitivity
         edited.model = rebuilt.model
         edited.autonomy = rebuilt.autonomy
-        edited.permissions = rebuilt.permissions
+        // As ferramentas e as permissões delas só o usuário muda, no editor: o rascunho do Lume
+        // nem as tem no schema, e o que o agente já tinha fica.
+        edited.permissions = rebuilt.permissions.subtracting(Permission.tools)
+            .union(agent.permissions.intersection(Permission.tools))
         edited.outputs = rebuilt.outputs
         edited.updatedAt = now
         return edited
@@ -189,7 +222,9 @@ extension RuntimeService {
             return .invalid(title: "\(verb) um pedido", reason: "Esse pedido não existe ou já foi resolvido.")
         }
         let name = agents.first { $0.id == approval.agent }?.planet ?? approval.agent.rawValue
-        return .valid(title: "\(verb) o pedido de \(name)", detail: Self.clip(approval.title, 160))
+        // Numa ação, o cartão diz o comando ou o arquivo, como "Aguardando você".
+        let notice = await approvalNotice(approval).map { " \($0)" } ?? ""
+        return .valid(title: "\(verb) o pedido de \(name)", detail: Self.clip(approval.title, 160) + notice)
     }
 
     private func checkTask(_ action: LumeAction) async -> LumeActionCheck {
@@ -379,6 +414,13 @@ extension RuntimeService {
         case .deleteAgent:
             guard let agent else { return .failure(message: "Esse agente não existe mais.") }
             return await handle(.deleteAgent(agent.id))
+        case .runAgent:
+            guard let agent else { return .failure(message: "Esse agente não existe mais.") }
+            if case .invalid(_, let reason) = checkRun(agent, request: action.text) { return .failure(message: reason) }
+            let moment = now()
+            let tick = ScheduledTick(firedAt: moment, label: AgentRunner.lumeRunLabel, request: action.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            await bus.deliver(OrbitEvent(emitter: .lume, payload: .tick(tick), createdAt: moment), to: agent.id)
+            return .ok
         case .editAgent:
             guard let agent, let edited = proposal.edited else { return .failure(message: "Esse agente não existe mais.") }
             guard agent.version == proposal.baseVersion else {
@@ -484,6 +526,7 @@ extension RuntimeService {
         case .resumeAgent: "Retomar um agente"
         case .editAgent: "Editar um agente"
         case .deleteAgent: "Excluir um agente"
+        case .runAgent: "Rodar um agente"
         case .connect: "Ligar dois agentes"
         case .disconnect: "Desligar uma ligação"
         case .pauseConnection: "Pausar uma ligação"

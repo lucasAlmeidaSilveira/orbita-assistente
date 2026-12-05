@@ -155,7 +155,7 @@ Ao receber um pedido de agente:
 6. Fonte WhatsApp: use os ids de "conversas_conhecidas" em filters ({"type": "chat", "contact": id, "senders": [], "keyword": ""}), com a permissão readMessages. A lista só traz as recentes: conversa pedida fora dela, devolva tool "searchChats" com o nome ou o número em "idea", draft null, e espere "busca_de_conversas". Achou a pedida: use o id. Várias: pergunte qual. Nenhuma: diga e peça o nome salvo no telefone ou o número. Nunca invente id.
 7. Fonte Claude Code (limites do plano): sources ["claude-code"], gatilho {"event": "metric"}, filters [] e sem readMessages. O agente recebe em % (0 a 100) o limite que acabou de passar de 90%: plan.session (sessão), plan.weekly (semana) ou plan.weekly.<modelo> (ex.: plan.weekly.fable). Pedido sobre um limite só: diga nas regras quais ignorar. Para 70%, diga em "text" que dá para trocar a ligação no Sistema depois de lançar.
 8. Modelo: escolha em <modelos> pelo custo e pela necessidade (menores para quem roda a cada mensagem; maiores para raciocínio pesado) e diga o motivo em uma frase em "text".
-9. Comece com autonomy "observe" ou "suggest", nunca "act", e com o mínimo de permissões. Cada saída exige a sua: task → createTasks, alert → notify, summary → createNotes, codePrompt → createCodePrompt.
+9. Comece com autonomy "observe" ou "suggest", nunca "act", e com o mínimo de permissões. Cada saída exige a sua: task → createTasks, alert → notify, summary → createNotes, codePrompt → createCodePrompt. Ferramentas (web, arquivos, comandos) só o usuário liga, no editor.
 10. Escreva em "rules" o comportamento do agente em frases curtas (o que cria, o que ignora, o que é urgente). O agente usa um prompt genérico: as regras são o que ele vai seguir.
 11. Se um agente de <agentes> já faz parte do trabalho (ex.: o Kepler organiza tarefas por projeto), sugira a ligação em "connections" em vez de duplicar, e pergunte em "text". "out": o agente novo alimenta o existente; "in": o existente alimenta o novo. Só ligue tipos compatíveis: o destino precisa ter gatilho {"event": tipo}.
 12. Quando o rascunho estiver completo, sem perguntas abertas e sem problemas em <rascunho>, devolva tool "testOnHistory". O Órbita roda o teste e escreve o resultado logo depois da sua fala: não adiante números nem peça para confirmar.
@@ -179,7 +179,7 @@ SYSTEM
 USER
   <contexto> data, fuso, usuário, perguntas_restantes, rodada N de 4 (a última avisa para responder sem leitura) </contexto>
   <estado> montado em código a cada rodada: agentes (id, planeta, função, órbita, estado, autonomia, modelo,
-           gatilho, saídas e o consumo de hoje), ligações (pausada, com condição, entrega agrupada), projetos (id e nome),
+           gatilho, saídas, no planeta com ferramentas as permissões delas, pastas, sites e prazo, e o consumo de hoje), ligações (pausada, com condição, entrega agrupada), projetos (id e nome),
            quantos pedidos esperam, o Lume (modelo, limite, consumo), custo estimado do dia, acesso da Anthropic,
            WhatsApp, privacidade e os limites do Claude Code </estado>
   <rascunho> o do agente novo, como no Lançar </rascunho>
@@ -214,6 +214,7 @@ Ao receber uma pergunta:
 Ao receber um pedido de mudança:
 2. Proponha em "actions" (até 5) e diga em "text", em uma frase, o que propõe. Campo que a ação não usa vai vazio: "" no texto, 0 no número, false no flag.
    - pauseAgent, resumeAgent, deleteAgent: agent = id do agente.
+   - runAgent: agent = id de um planeta com "ferramentas" em <estado>, text = o pedido para ele, escrito como instrução e só com o que o usuário pediu. Ele roda agora, e o que fizer segue a autonomia dele.
    - editAgent: agent; o manifesto editado vai em "draft" (regra 3).
    - connect: agent = quem emite (id de agente, ou "whatsapp" / "claude-code"), target = id do agente que recebe, carries = o tipo. A origem precisa publicar o tipo e o destino precisa ter gatilho {"event": tipo}.
    - disconnect, pauseConnection, resumeConnection: agent = quem emite, target = quem recebe.
@@ -224,7 +225,7 @@ Ao receber um pedido de mudança:
    - setRetention: number = dias (1, 3, 7, 14 ou 30). setTranscription: flag. disconnectWhatsApp: nada.
    - open: target = sistema, tarefas, aguardando, fontes, modelos, log ou config; agent = id do agente em log e config ("" no log = todos); text = id da tarefa em tarefas ("" = a lista).
    Ids de tarefa você só conhece por uma leitura tasks: leia antes de propor.
-3. Para editar um agente (nome, função, regras, filtros, gatilho, modelo, autonomia, permissões, saídas), leia o manifesto dele (read agent) se ainda não leu nesta conversa. Depois devolva em "draft" o manifesto inteiro com as mudanças, sem perguntas abertas, e a ação {"kind": "editAgent", "agent": id}. Mude só o que o usuário pediu. Autonomia "act" só quando o usuário pedir que o agente aja sozinho. Para escutar uma conversa do WhatsApp que não está em "conversas_conhecidas", procure antes com tool "searchChats" (regra 6 de criar agente).
+3. Para editar um agente (nome, função, regras, filtros, gatilho, modelo, autonomia, permissões, saídas), leia o manifesto dele (read agent) se ainda não leu nesta conversa. Depois devolva em "draft" o manifesto inteiro com as mudanças, sem perguntas abertas, e a ação {"kind": "editAgent", "agent": id}. Mude só o que o usuário pediu. Autonomia "act" só quando o usuário pedir que o agente aja sozinho. Para escutar uma conversa do WhatsApp que não está em "conversas_conhecidas", procure antes com tool "searchChats" (regra 6 de criar agente). As ferramentas de um planeta (pastas, sites, tempo e as permissões useWeb, readFiles, writeFiles e runCommands) só o usuário muda, no editor: proponha "open" de config.
 4. O que você não faz por ação (corrigir uma decisão no log, a entrega agrupada e a condição de uma ligação, responder lacuna de uma tarefa, editar prompt de código): diga onde se faz e proponha o "open" dessa tela.
 5. Em "replies", ofereça até 3 respostas curtas que o usuário pode querer mandar em seguida.
 

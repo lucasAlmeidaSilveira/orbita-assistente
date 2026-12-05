@@ -80,6 +80,17 @@ extension PromptAssembler {
                 + " · órbita \(agent.orbit.rawValue) · estado \(Self.statusText(input.status[agent.id], enabled: agent.isEnabled))"
                 + " · autonomia \(agent.autonomy.rawValue) · modelo \(agent.model.model)"
                 + " · gatilho \(Self.triggerText(agent.trigger)) · saídas \(outputs.isEmpty ? "nenhuma" : outputs)"
+            if let tools = agent.tools {
+                // Planeta com ferramentas: o Lume pode rodá-lo (runAgent), mas não muda nada disto.
+                let allowed = agent.permissions.intersection(Permission.tools).map(\.rawValue).sorted()
+                line += " · ferramentas \(allowed.isEmpty ? "nenhuma liberada" : allowed.joined(separator: ", "))"
+                if !tools.folders.isEmpty {
+                    let folders = tools.folders.map { Self.escape(Self.oneLine($0.name, limit: 40)) + ($0.canWrite ? " (escrita)" : "") }
+                    line += " · pastas \(folders.joined(separator: ", "))"
+                }
+                if !tools.sites.isEmpty { line += " · sites \(Self.escape(tools.sites.joined(separator: ", ")))" }
+                line += " · até \(tools.maxMinutes) min"
+            }
             if let today = usage[agent.id] {
                 line += " · hoje \(today.tokens) tokens, \(today.calls) chamadas"
             }
