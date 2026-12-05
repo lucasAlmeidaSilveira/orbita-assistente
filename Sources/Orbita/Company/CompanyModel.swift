@@ -34,6 +34,8 @@ final class CompanyModel {
     private(set) var neverRead: [ListenedChat] = []
     private(set) var privacy = PrivacySettings()
     private(set) var transcription = TranscriptionStatus.missing
+    /// As skills do skills.sh instaladas e se dá para buscar e instalar.
+    private(set) var skills = SkillsState.empty
     /// As propostas com a resposta a caminho do Helper.
     private(set) var answering: Set<UUID> = []
     /// As conversas com uma mensagem a caminho do Helper.
@@ -180,6 +182,7 @@ final class CompanyModel {
         if case .whatsapp(let status)? = try? await client.send(.whatsappStatus) { whatsapp = status }
         if case .neverRead(let list)? = try? await client.send(.neverRead) { neverRead = list }
         if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
+        if case .skills(let state)? = try? await client.send(.skills) { skills = state }
     }
 
     private func apply(_ update: CompanyUpdate) {
@@ -199,6 +202,8 @@ final class CompanyModel {
             planSinks.values.forEach { $0.yield(state) }
         case .whatsapp(let status):
             whatsapp = status
+        case .skills(let state):
+            skills = state
         }
     }
 
@@ -248,7 +253,8 @@ final class CompanyModel {
             case .neverRead(let list): neverRead = list
             case .privacy(let settings): privacy = settings
             case .transcription(let status): transcription = status
-            case .ok, .invalid, .chats, .planUsage: break
+            case .skills(let state): skills = state
+            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText: break
             }
             return response
         } catch {
@@ -403,6 +409,46 @@ final class CompanyModel {
         notice = nil
         if case .privacy? = await request(.setPrivacy(settings)) { return true }
         return false
+    }
+
+    // MARK: Skills
+
+    /// Um pedido das skills. A falha volta em texto, para o cartão dizer no lugar onde o clique foi.
+    private func skillsRequest(_ request: CompanyRequest) async -> (response: CompanyResponse?, problem: String?) {
+        do {
+            let response = try await client.send(request)
+            if case .failure(let message) = response { return (nil, message) }
+            if case .skills(let state) = response { skills = state }
+            return (response, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    /// Procura no skills.sh pelo CLI. Não chama o modelo.
+    func searchSkills(_ query: String) async -> (listings: [SkillListing], problem: String?) {
+        let result = await skillsRequest(.searchSkills(query: query))
+        if case .skillListings(let listings)? = result.response { return (listings, nil) }
+        return ([], result.problem)
+    }
+
+    /// Instala a skill. Devolve o motivo quando não dá.
+    func installSkill(source: String, name: String) async -> String? {
+        await skillsRequest(.installSkill(source: source, name: name)).problem
+    }
+
+    func updateSkill(_ name: String) async -> String? {
+        await skillsRequest(.updateSkill(name)).problem
+    }
+
+    func removeSkill(_ name: String) async -> String? {
+        await skillsRequest(.removeSkill(name)).problem
+    }
+
+    /// O texto de uma skill instalada, como entra no prompt.
+    func skillText(_ name: String) async -> String? {
+        if case .skillText(let text)? = await skillsRequest(.skillText(name)).response { return text }
+        return nil
     }
 
     func loadTranscription() async {

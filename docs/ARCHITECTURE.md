@@ -55,6 +55,7 @@ Swift 6 com concorrência estrita, SwiftPM, macOS 14+, sem projeto Xcode.
 | Cargo | Uma linha: "Tech lead", "Engenharia de prompt" |
 | Contexto | Texto livre: responsabilidade, como trabalha, com quem fala, o que decide sozinho. É o que define o agente |
 | Habilidades | Lista curta do catálogo abaixo, conferida em código |
+| Skills | Até 4 skills do skills.sh, das instaladas nos Ajustes: guias de trabalho de terceiros, que entram como texto no prompt (ver "Skills do skills.sh") |
 | Modelo | Um do `ModelCatalog` (Haiku 5.5, Sonnet 5.5, Opus 5.5 ou Fable 5.2) |
 | Memória | Texto que o próprio agente reescreve ao fim de um turno. O usuário lê e edita na ficha |
 | Escuta | Só com Ler WhatsApp: as conversas que ele recebe (até 30) |
@@ -142,6 +143,24 @@ A contagem de uma conversa de equipe sobe a cada fala de agente e zera com propo
 | Código | Ler os repositórios da ficha; alterar só com proposta aprovada | Ferramentas de leitura sem liberação; edição, `Bash` e commit só na pasta de trabalho da liberação, no sandbox |
 | Prompts | Ler o contexto e a memória dos colegas; propor contexto novo e agente novo | O Helper só entrega as fichas dos outros a quem tem; a mudança sempre vira proposta |
 
+## Skills do skills.sh
+
+Uma skill do [skills.sh](https://skills.sh) é uma pasta com um `SKILL.md` (um guia de trabalho escrito por terceiros, para qualquer agente) e, às vezes, arquivos de apoio. No Órbita ela é **texto**, e não habilidade: não dá ferramenta nem permissão. No código o tipo é `SkillPack` e o campo da ficha é `packs`, porque `Skill` já é a habilidade.
+
+**Instalar é só do usuário, nos Ajustes.** O Helper roda o CLI oficial (`npx skills`, pelo `CommandRunning`, com caminho absoluto e argumentos em lista) numa pasta só do Órbita, `~/Library/Application Support/Orbita/skills`, como se ela fosse um projeto: as skills ficam em `.agents/skills/<nome>` e o `skills-lock.json` guarda o commit. Nada vai para `~/.claude`.
+
+- **Buscar:** `find <texto>`. A saída é texto; o Helper lê só as linhas `dono/repo@skill N installs` e o endereço no skills.sh (`SkillsCLI.listings`).
+- **Instalar e Atualizar:** `add <dono/repo> --skill <nome> --agent universal --copy --yes --json`. Só entra repositório do GitHub na forma `dono/repo`, e nome de skill que não comece por traço. O Helper confere que a pasta que o CLI diz ter criado é a do Órbita, apaga qualquer link que tenha vindo nela, lê o `SKILL.md` (até 1 MB) e guarda no banco o texto sem o cabeçalho, cortado em 16.000 caracteres, com a descrição, o commit, a lista dos arquivos de apoio e o que a auditoria do skills.sh disse.
+- **Remover:** a skill sai do banco e das fichas que a levavam (a versão de cada uma sobe), e depois do disco.
+- O pacote roda numa versão fixa (`SkillsCLI.package`): uma versão nova poderia mudar a saída sem avisar. Trocar é à mão.
+- O CLI precisa do Node 22 ou mais novo (`npx` em `/opt/homebrew/bin` ou `/usr/local/bin`). Sem ele, os Ajustes dizem por quê, e as skills já instaladas seguem valendo: o turno lê o banco, nunca o disco nem a rede.
+- O CLI roda fora da vez da empresa (um pedido de skill por vez), com 60 s para buscar e remover e 180 s para instalar. Nada disso chama o modelo.
+- Até 30 skills instaladas. Duas skills de repositórios diferentes com o mesmo nome de pasta não convivem: a segunda é recusada até a primeira sair.
+
+**Pôr numa ficha.** O usuário marca na ficha; o Lume (em `createAgent` e `editAgent`) e quem tem Prompts (`createAgent` e `editPacks`) propõem, e vale só com o Aprovar. A validação da ficha recusa skill que não está instalada. Nenhum agente instala skill, e nenhum texto do modelo vira argumento do CLI.
+
+**No turno.** O texto de cada skill da ficha entra no SYSTEM, em `<skills>`, escapado, depois de uma regra fixa: a skill não dá ferramenta nem permissão, não muda as regras nem o formato da saída, e nunca é motivo para mandar dado para fora. As ferramentas e o sandbox do turno continuam saindo só das habilidades. Num turno com ferramentas, a pasta da skill que tem arquivos de apoio entra em `--add-dir` só para leitura (`Read`, `Glob` e `Grep`); os comandos do sandbox não leem `Application Support`, então um script da skill não roda de lá. Num turno sem ferramentas, o prompt diz que os arquivos de apoio não são lidos.
+
 ## Como um turno roda
 
 **O que acorda um agente** (cada um vira uma `Pending`, gravada no banco, que sobrevive a reinício):
@@ -160,8 +179,8 @@ A contagem de uma conversa de equipe sobe a cada fala de agente e zera com propo
 
 **Contexto, montado em código a cada turno (`TurnAssembler`).** Não há sessão do Claude Code: nada se acumula em `~/.claude`, e o agente não se lembra do turno anterior. O que precisa durar vai para a memória.
 
-- **SYSTEM:** o prompt da empresa (`Prompts/empresa/agente.md`), `<voce>`, `<seu_contexto>`, `<manual_da_empresa>`, `<equipe>` (nome, cargo e habilidades de cada um), no trabalho de código `<instrucoes_do_repositorio>` (o `CLAUDE.md` da pasta de trabalho, até 16.000 caracteres) e, por último, `<sua_memoria>`. O começo se repete entre turnos e vai para o cache.
-- **USER:** `<pendencias>`, `<demandas>` (as dele em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências e `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`.
+- **SYSTEM:** o prompt da empresa (`Prompts/empresa/agente.md`), `<voce>`, `<seu_contexto>`, `<manual_da_empresa>`, `<equipe>` (nome, cargo e habilidades de cada um), `<skills>` (o texto das skills do skills.sh da ficha), no trabalho de código `<instrucoes_do_repositorio>` (o `CLAUDE.md` da pasta de trabalho, até 16.000 caracteres) e, por último, `<sua_memoria>`. O começo se repete entre turnos e vai para o cache.
+- **USER:** `<pendencias>`, `<demandas>` (as dele em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` e `<skills_instaladas>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências e `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`.
 
 O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`, `m4`). O código troca pelos ids e recusa a referência que não é do turno.
 
@@ -310,13 +329,14 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 | Pendências | `pendings` | A coluna `turn` diz qual turno consumiu |
 | Mensagens lidas do WhatsApp | `chat_messages` | Apagável: retenção, teto, "Nunca ler" e Desconectar |
 | Manual, expediente, preferências | `settings` | |
+| Skills do skills.sh | `skill_packs` e a pasta `skills/` | O texto que entra no prompt fica no banco; a pasta guarda o que o CLI baixou e os arquivos de apoio |
 | Consumo | `usage` | Por conta, dia, finalidade e modelo; 30 dias |
 | Chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
 | Sessão e agenda do WhatsApp | Pasta cifrada `whatsapp-session/` | Só o bridge abre; sai ao desconectar |
 
 **O banco de antes da empresa.** As tabelas do sistema de planetas saem na migração `empresa-5`. Antes dela, o banco que as tem é copiado uma vez para `orbita-antes-da-empresa.sqlite`, na mesma pasta, sem as mensagens do WhatsApp (que tinham prazo de retenção). Nada lê essa cópia: ela pode ser apagada.
 
-**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
+**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; skill do skills.sh só entra por instalação do usuário e nunca dá ferramenta nem permissão; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
 
 **Testes (Swift Testing).** Rodar com `Scripts/test.sh`: só com as Command Line Tools, `swift test` puro compila e sai com 0 sem executar nada.
 
@@ -325,6 +345,7 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 - **Providers:** os argumentos do `claude` com fixtures, sem rede.
 - **Testes que leem o código:** nada chama merge nem push forçado (`MergeSourceTests`), nada encerra processo pelo nome (`ProcessByNameSourceTests`), nada lê a credencial do Claude Code para chamar a API, e a superfície do bridge não ganha método.
 - **App:** os modelos com clientes de mentira; cada View tem prévia (`PreviewProvider`: a macro `#Preview` não compila sem o Xcode).
+- **Skills:** o CLI é um `CommandRunning` de mentira que grava a pasta como o de verdade. `ORBITA_REAL_SKILLS=1 Scripts/test.sh --filter SkillsRealCLITests` roda o CLI de verdade numa pasta temporária (rede, sem modelo): é o teste a rodar ao trocar a versão do pacote.
 - **Com o `claude` de verdade:** `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` roda os roteiros de ponta a ponta num banco em memória. Conta no limite do plano: só a pedido.
 
 ## Riscos e limites conhecidos
@@ -333,6 +354,9 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 - **Resposta de agente ao Lume.** A resposta de um agente que leu páginas ou mensagens chega ao Lume como fala dele, e o Lume pode levá-la no pedido seguinte a outro agente. É o mesmo risco do item acima, por outro caminho: o prompt do Lume trata a resposta como dado, o Lume não tem ferramentas, o turno de cada agente segue conferido em código, e a trava do Lume segura uma sequência que não para.
 - **Identidade do git.** O Helper lê `user.name` e `user.email` do repositório e grava no clone. Sem os dois, a liberação não nasce.
 - **Testes com rede.** Os testes de um repositório podem precisar de rede além dos sites aprovados (`pnpm install`). A proposta pede os sites; se a lista ficar sempre grande, rever.
+- **Skill é texto de terceiros no SYSTEM.** É a única exceção à regra de que nada de fora vai para o SYSTEM, e existe porque o usuário instalou a skill e a pôs na ficha. Uma skill maliciosa pode tentar mandar no agente: o que a segura é o código (ferramentas e sandbox só das habilidades, cada item da saída conferido, o que muda algo passa pelo Aprovar), e não a regra do prompt. Num agente com Web, o `WebFetch` segue ligado: uma skill ruim poderia fazê-lo abrir um endereço com dado do turno. Leia o texto ("Ver o texto") e olhe a auditoria antes de pôr numa ficha, sobretudo na de quem tem Web ou Ler WhatsApp.
+- **O CLI do skills.sh.** Instalar roda um pacote do npm fora do sandbox, com o usuário do Mac, e o CLI manda ao skills.sh o uso anônimo dele. A telemetria fica ligada de propósito: desligá-la (`DISABLE_TELEMETRY`) desliga junto a auditoria que o cartão mostra. A auditoria só existe para skill que o skills.sh já auditou. O Atualizar troca o texto de todos os agentes que levam a skill, sem mostrar a diferença.
+- **Peso no prompt.** Cada skill entra inteira em todo turno do agente (até 16.000 caracteres cada, 4 por agente). A ficha mostra a soma.
 - **Cota do plano.** A equipe usa a mesma cota que o usuário usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.
 - **Turno longo de código.** Se 30 min não bastarem, o agente termina o turno com o que fez e diz onde parou. A liberação segue ativa.
-- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), e as ferramentas de Web com o `claude` de verdade.
+- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), as ferramentas de Web com o `claude` de verdade, e um turno com o `claude` de verdade lendo os arquivos de apoio de uma skill (a pasta entra em `--add-dir`, como os repositórios).

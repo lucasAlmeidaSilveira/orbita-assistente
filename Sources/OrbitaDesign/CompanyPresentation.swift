@@ -111,6 +111,72 @@ public enum CompanyPresentation {
     public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Coordenar e Prompts valem nas demandas e nas propostas."
 
 
+    // MARK: Skills do skills.sh
+
+    /// O que o cartão dos Ajustes diz das skills.
+    public static let skillsCaption = "Guias de trabalho do skills.sh, escritos por terceiros. Você instala aqui e põe na ficha de quem vai usar: o texto entra inteiro no prompt desse agente em todo turno. Uma skill não dá permissão nem ferramenta, e só muda com o seu Atualizar."
+
+    /// O que o cartão da ficha diz das skills do agente.
+    public static func packsCaption(planet: String) -> String {
+        "Os guias do skills.sh que \(planet) segue. Cada um entra inteiro no prompt em todo turno e conta no limite do plano. Não dão permissão: o que \(planet) pode fazer segue sendo o das Habilidades. Até \(Agent.maxPacks)."
+    }
+
+    public static let skillsPrivacy = "Buscar e instalar roda o CLI do skills.sh (npx skills), que baixa o pacote do npm, fala com o skills.sh e o GitHub e manda ao skills.sh o uso anônimo dele. Nada disso chama o modelo."
+
+    /// "anthropics/skills · 8.058 caracteres · 11 arquivos de apoio · commit c82f95b"
+    public static func packDetail(_ pack: SkillPack) -> String {
+        var parts = [pack.source, "\(UsagePresentation.number(pack.characters)) caracteres" + (pack.isCut ? " (cortada)" : "")]
+        if !pack.files.isEmpty {
+            let many = pack.files.count >= SkillPack.maxFiles ? "\(SkillPack.maxFiles) ou mais" : "\(pack.files.count)"
+            parts.append(pack.files.count == 1 ? "1 arquivo de apoio" : "\(many) arquivos de apoio")
+        }
+        if let commit = pack.commit { parts.append("commit \(commit.prefix(7))") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// O que as auditorias do skills.sh disseram, com o símbolo do estado: "● Auditada…",
+    /// "◐ Marcada como arriscada…", "○ Sem auditoria…".
+    public static func audit(_ audit: SkillAudit?) -> (text: String, tone: Tone) {
+        guard let audit else {
+            return ("○ Sem auditoria do skills.sh: leia o texto antes de pôr num agente", .quiet)
+        }
+        let summary = audit.summary.isEmpty ? "" : " (\(audit.summary))"
+        return audit.isFlagged
+            ? ("◐ O skills.sh marcou esta skill como arriscada\(summary): leia o texto antes de pôr num agente", .attention)
+            : ("● Auditada pelo skills.sh, sem alerta\(summary)", .active)
+    }
+
+    /// "Em uso por Titã e Io" / "Nenhum agente usa".
+    public static func packUsers(_ planets: [String]) -> String {
+        switch planets.count {
+        case 0: "Nenhum agente usa"
+        case 1: "Em uso por \(planets[0])"
+        default: "Em uso por \(planets.dropLast().joined(separator: ", ")) e \(planets[planets.count - 1])"
+        }
+    }
+
+    /// O que as skills da ficha somam ao prompt: "+ 12.300 caracteres em todo turno".
+    public static func packsCost(_ packs: [SkillPack]) -> String? {
+        guard !packs.isEmpty else { return nil }
+        return "+ \(UsagePresentation.number(packs.reduce(0) { $0 + $1.characters })) caracteres no prompt de todo turno"
+    }
+
+    /// A busca escrita como `dono/repo@skill` é um pedido direto: vira uma linha para instalar,
+    /// sem passar pela busca do skills.sh.
+    public static func directSkill(_ query: String) -> SkillListing? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let at = text.firstIndex(of: "@") else { return nil }
+        let source = String(text[..<at])
+        let name = String(text[text.index(after: at)...])
+        guard SkillPack.isSource(source), SkillPack.isTitle(name) else { return nil }
+        return SkillListing(source: source, name: name)
+    }
+
+    /// "244.8K instalações"
+    public static func installs(_ listing: SkillListing) -> String {
+        listing.installs.isEmpty ? listing.source : "\(listing.source) · \(listing.installs) instalações"
+    }
+
     // MARK: Barra de menus
 
     /// O que o VoiceOver lê no ícone da barra: "Órbita, sessão do Claude Code 42 por cento usada,

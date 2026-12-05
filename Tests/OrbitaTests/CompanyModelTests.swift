@@ -10,6 +10,38 @@ import OrbitaStore
 @MainActor
 @Suite("Empresa: modelo da janela")
 struct CompanyModelTests {
+    @Test("As skills chegam com a conexão; buscar, instalar, ler o texto e remover passam pelo Helper, e a falha volta em texto para o cartão")
+    func skills() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        #expect(model.skills.packs.map(\.name) == ["relatorio-semanal", "revisao-de-texto"])
+        #expect(model.agent(AgentID("tita"))?.packs == ["revisao-de-texto"])
+
+        let found = await model.searchSkills("revisao")
+        #expect(found.problem == nil && found.listings.map(\.name) == ["revisao-de-texto", "revisao-de-codigo"])
+        #expect(await model.installSkill(source: "orbita-demo/skills", name: "revisao-de-codigo") == nil)
+        #expect(model.skills.packs.map(\.name) == ["relatorio-semanal", "revisao-de-codigo", "revisao-de-texto"])
+        #expect(await model.installSkill(source: "não é repo", name: "x") == "“não é repo@x” não é uma skill.")
+        #expect(model.notice == nil)
+        #expect(await model.skillText("revisao-de-texto")?.hasPrefix("# Revisão de texto") == true)
+        #expect(await model.skillText("nao-existe") == nil)
+
+        // A ficha só aceita skill instalada.
+        var io = try #require(model.agent(AgentID("io")))
+        io.packs = ["nao-existe"]
+        #expect(await model.update(io).issues.map(\.field) == ["packs"])
+        io.packs = ["revisao-de-codigo"]
+        #expect(await model.update(io).saved)
+
+        // Removida, ela sai da lista e das fichas.
+        #expect(await model.removeSkill("revisao-de-texto") == nil)
+        #expect(model.skills.packs.map(\.name) == ["relatorio-semanal", "revisao-de-codigo"])
+        await eventually { model.agent(AgentID("tita"))?.packs.isEmpty == true }
+        #expect(await model.updateSkill("revisao-de-texto") == "Essa skill não está instalada.")
+        model.stop()
+    }
+
     @Test("Na demonstração, a janela conecta, conversa com um agente e aprova uma proposta do Lume")
     func demo() async throws {
         let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))

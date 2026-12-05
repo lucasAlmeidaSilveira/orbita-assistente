@@ -144,18 +144,23 @@ extension Company {
         for demand in demands where !seen.contains(demand.conversationID) {
             if let conversation = try? await database.conversations.get(demand.conversationID) { linked.append(conversation) }
         }
+        // As skills da ficha, com o texto como foi instalado. Com ferramentas no turno, a pasta de
+        // cada uma entra só para leitura.
+        let hasTools = code != nil || web != .none
+        let packs = await packContexts(for: agent, readable: hasTools)
         guard isCurrent(worker, of: agent.id) else { return }
         let prompt = assembler.agentTurn(
             agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
-            demands: demands, linked: linked, code: code, outside: outside, web: web, now: startedAt
+            demands: demands, linked: linked, code: code, outside: outside, web: web, packs: packs,
+            installed: agent.skills.contains(.prompts) ? self.packs : [], now: startedAt
         )
         let result: Result<Completion<TurnOutput>, any Error>
         var uses: [ToolUse] = []
         do {
-            if code != nil || web != .none {
+            if hasTools {
                 // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
                 // liberação); quem tem Web, com a pesquisa.
-                let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: web)
+                let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: web, reading: packs.compactMap(\.folder))
                 uses = run.uses
                 result = .success(run.completion)
             } else {

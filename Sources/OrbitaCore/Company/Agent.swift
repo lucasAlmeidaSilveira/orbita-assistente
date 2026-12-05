@@ -79,6 +79,9 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public var repositories: [AgentRepository]
     /// Cron de 5 campos em que ele acorda sozinho; `nil` sem rotina.
     public var routine: String?
+    /// As skills do skills.sh que entram no prompt dele, pelo nome (`SkillPack.name`), na ordem
+    /// em que entram. Só valem as instaladas.
+    public var packs: [String]
     public var color: PlanetColor
     public var createdAt: Date
     public var updatedAt: Date
@@ -87,7 +90,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public init(
         id: AgentID, planet: String, role: String, context: String, skills: Set<Skill> = [],
         model: ModelRef = ModelCatalog.agentDefault, memory: String = "", listen: [ListenedChat] = [],
-        repositories: [AgentRepository] = [], routine: String? = nil, color: PlanetColor = .cyan,
+        repositories: [AgentRepository] = [], routine: String? = nil, packs: [String] = [], color: PlanetColor = .cyan,
         createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1
     ) {
         self.id = id
@@ -100,16 +103,39 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.listen = listen
         self.repositories = repositories
         self.routine = routine
+        self.packs = packs
         self.color = color
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.version = version
     }
 
+    /// A ficha gravada antes de existirem as skills não tem `packs`: lê como nenhuma.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(AgentID.self, forKey: .id)
+        planet = try container.decode(String.self, forKey: .planet)
+        role = try container.decode(String.self, forKey: .role)
+        context = try container.decode(String.self, forKey: .context)
+        skills = try container.decode(Set<Skill>.self, forKey: .skills)
+        model = try container.decode(ModelRef.self, forKey: .model)
+        memory = try container.decode(String.self, forKey: .memory)
+        listen = try container.decode([ListenedChat].self, forKey: .listen)
+        repositories = try container.decode([AgentRepository].self, forKey: .repositories)
+        routine = try container.decodeIfPresent(String.self, forKey: .routine)
+        packs = try container.decodeIfPresent([String].self, forKey: .packs) ?? []
+        color = try container.decode(PlanetColor.self, forKey: .color)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        version = try container.decode(Int.self, forKey: .version)
+    }
+
     public static let maxPlanet = 24
     public static let maxRole = 80
     public static let maxContext = 8_000
     public static let maxMemory = 4_000
+    /// Quantas skills do skills.sh um agente leva: cada uma entra inteira no SYSTEM de todo turno.
+    public static let maxPacks = 4
 
     /// Como o nome é comparado numa menção: sem acento, sem caixa ("Titã" e "tita" são o mesmo).
     public var handle: String { AgentID(planet: planet).rawValue }
@@ -146,13 +172,15 @@ public struct AgentDraft: Codable, Sendable, Hashable {
     public var color: PlanetColor?
     /// A rotina, como horário de cron. `nil`: nenhuma ao criar, a de agora ao editar. `"-"` tira.
     public var routine: String?
+    /// As skills do skills.sh, pelo nome. `nil`: nenhuma ao criar, as de agora ao editar.
+    public var packs: [String]?
 
     /// O que tira a rotina de um agente que tem uma.
     public static let noRoutine = "-"
 
     public init(
         planet: String, role: String, context: String, skills: Set<Skill> = [],
-        model: ModelRef? = nil, color: PlanetColor? = nil, routine: String? = nil
+        model: ModelRef? = nil, color: PlanetColor? = nil, routine: String? = nil, packs: [String]? = nil
     ) {
         self.planet = planet
         self.role = role
@@ -161,6 +189,13 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         self.model = model
         self.color = color
         self.routine = routine
+        self.packs = packs
+    }
+
+    /// Os nomes como a ficha os guarda: em minúsculas, sem vazio e sem repetir, na ordem em que vieram.
+    public static func normalized(_ packs: [String]) -> [String] {
+        var seen: Set<String> = []
+        return packs.map(SkillPack.handle).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 
     /// O agente novo desta ficha. A cor que falta é a menos usada pela equipe.
@@ -171,7 +206,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
             role: role.trimmingCharacters(in: .whitespacesAndNewlines),
             context: context.trimmingCharacters(in: .whitespacesAndNewlines),
             skills: skills, model: model ?? ModelCatalog.agentDefault,
-            routine: routine == Self.noRoutine ? nil : routine,
+            routine: routine == Self.noRoutine ? nil : routine, packs: Self.normalized(packs ?? []),
             color: color ?? Self.leastUsedColor(in: existing), createdAt: now
         )
     }
@@ -187,6 +222,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         if let model { edited.model = model }
         if let color { edited.color = color }
         if let routine { edited.routine = routine == Self.noRoutine ? nil : routine }
+        if let packs { edited.packs = Self.normalized(packs) }
         if !skills.contains(.readWhatsApp) { edited.listen = [] }
         if !skills.contains(.code) { edited.repositories = [] }
         return edited
@@ -223,7 +259,9 @@ public struct AgentValidator: Sendable {
 
     public init() {}
 
-    public func validate(_ agent: Agent, existing: [Agent], mode: Mode) -> [AgentIssue] {
+    /// `installed` são os nomes das skills instaladas; `nil` quando quem valida não sabe (a
+    /// tela, antes de o Helper responder), e aí só a forma da lista é conferida.
+    public func validate(_ agent: Agent, existing: [Agent], mode: Mode, installed: Set<String>? = nil) -> [AgentIssue] {
         var issues: [AgentIssue] = []
         let others = existing.filter { $0.id != agent.id }
 
@@ -292,6 +330,18 @@ public struct AgentValidator: Sendable {
 
         if let routine = agent.routine, !CronExpression.isValid(routine) {
             issues.append(AgentIssue(field: "routine", message: "A rotina não é um horário válido."))
+        }
+
+        if agent.packs.count > Agent.maxPacks {
+            issues.append(AgentIssue(field: "packs", message: "Um agente leva no máximo \(Agent.maxPacks) skills."))
+        }
+        if Set(agent.packs).count != agent.packs.count {
+            issues.append(AgentIssue(field: "packs", message: "A mesma skill está duas vezes na ficha."))
+        }
+        if let installed {
+            for name in agent.packs where !installed.contains(name) {
+                issues.append(AgentIssue(field: "packs", message: "A skill “\(name)” não está instalada. Instale nos Ajustes."))
+            }
         }
         return issues
     }

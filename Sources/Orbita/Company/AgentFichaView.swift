@@ -47,7 +47,7 @@ struct FichaDraft: Equatable {
     }
 }
 
-/// A ficha do agente: o contexto, que é o que o define, as habilidades, a memória, os repositórios
+/// A ficha do agente: o contexto, que é o que o define, as habilidades, a memória, as skills do skills.sh, os repositórios
 /// e a escuta (só com a habilidade), a rotina, o nome, o cargo, o modelo e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
 struct AgentFichaView: View {
     let model: CompanyModel
@@ -72,6 +72,7 @@ struct AgentFichaView: View {
                             skills
                             memory
                         }
+                        PacksCard(model: model, planet: saved.planet, packs: $draft.agent.packs)
                         if agent.skills.contains(.code) { repositories }
                         if agent.skills.contains(.readWhatsApp) {
                             ListenCard(model: model, planet: saved.planet, listen: $draft.agent.listen)

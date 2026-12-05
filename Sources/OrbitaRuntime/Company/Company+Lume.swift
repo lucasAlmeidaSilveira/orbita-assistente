@@ -38,7 +38,7 @@ extension Company {
             guard isCurrentLume(id) else { return }
             let prompt = assembler.reception(
                 team: agents, activity: snapshot.activity, manual: manual, shiftIsOn: shiftIsOn,
-                pending: snapshot.proposals, demands: snapshot.demands,
+                pending: snapshot.proposals, demands: snapshot.demands, installed: packs,
                 conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
                 readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, now: now()
             )
