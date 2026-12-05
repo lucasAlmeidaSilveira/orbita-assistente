@@ -39,6 +39,12 @@ public final class OrbitaDatabase: Sendable {
     static let oldModelTables = [
         "manifests", "trajectories", "tasks", "approvals", "events", "decisions", "messages", "projects",
         "corrections", "deliveries", "published", "prompt_versions",
+        // De uma branch que não entrou no `main` (`v10`), em bancos de desenvolvimento: só ids.
+        "exchanges",
+    ]
+    /// As preferências que só o sistema de planetas lia, apagadas junto com as tabelas dele.
+    static let oldModelSettings = [
+        "anthropic.access", "lumeBudget", "planUsage.lastSamples", "planUsage.migrated", "seedRevision", "seeded",
     ]
     /// Dessas, as que guardavam mensagens do WhatsApp: têm prazo de retenção e não vão para a cópia.
     static let oldMessageTables = ["messages", "deliveries"]
@@ -423,6 +429,9 @@ public final class OrbitaDatabase: Sendable {
             // O sistema de planetas saiu do app. No banco em disco, `keepOldModel` já guardou a cópia.
             for table in oldModelTables where try db.tableExists(table) {
                 try db.execute(sql: "DROP TABLE \(table)")
+            }
+            for key in oldModelSettings {
+                try db.execute(sql: "DELETE FROM settings WHERE key = ?", arguments: [key])
             }
         }
         return migrator

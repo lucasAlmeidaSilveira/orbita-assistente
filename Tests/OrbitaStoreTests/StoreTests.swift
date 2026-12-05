@@ -55,6 +55,7 @@ struct StoreTests {
             // Como estava antes da limpeza: as tabelas antigas com dados, ao lado das da empresa.
             let old = try OrbitaDatabase(url: url, upTo: "empresa-4")
             try await old.settings.set("Respostas curtas.", for: "manual")
+            try await old.settings.set("claudeCode", for: "anthropic.access")
             try await old.agents.upsert(agent)
             try await old.queue.write { db in
                 try db.execute(sql: "INSERT INTO manifests (id, createdAt, json) VALUES ('proxima', 0, '{\"planet\":\"Proxima\"}')")
@@ -64,6 +65,8 @@ struct StoreTests {
                     VALUES ('e1', 'm1', 'ana', 'ana', 'c1', 0, '{"text":"segredo da Ana"}', 0, 0)
                     """)
                 try db.execute(sql: "INSERT INTO deliveries (trajectory, kind, heldAt, json) VALUES ('t', 'message', 0, '{\"text\":\"segredo\"}')")
+                // A tabela de uma branch que não entrou no `main`, que alguns bancos têm.
+                try db.execute(sql: "CREATE TABLE exchanges (id TEXT PRIMARY KEY NOT NULL, messages TEXT NOT NULL)")
             }
         }
 
@@ -73,6 +76,7 @@ struct StoreTests {
         #expect(now.isDisjoint(with: OrbitaDatabase.oldModelTables))
         #expect(now.isSuperset(of: ["settings", "usage", "agents", "conversations", "demands", "chat_messages"]))
         #expect(try await current.settings.value(for: "manual") == "Respostas curtas.")
+        #expect(try await current.settings.value(for: "anthropic.access") == nil)
         #expect(try await current.agents.all().map(\.id) == [agent.id])
 
         // Na cópia: o sistema de planetas como estava, sem as mensagens, só para o usuário.
@@ -80,7 +84,7 @@ struct StoreTests {
         #expect(try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions] as? Int == 0o600)
         let kept = try DatabaseQueue(path: copy.path)
         let before = try Self.tables(kept)
-        #expect(before.isSuperset(of: ["manifests", "tasks", "decisions", "events"]))
+        #expect(before.isSuperset(of: ["manifests", "tasks", "decisions", "events", "exchanges"]))
         #expect(before.isDisjoint(with: OrbitaDatabase.oldMessageTables))
         #expect(try await kept.read { db in try String.fetchAll(db, sql: "SELECT id FROM manifests") } == ["proxima"])
         // O texto da mensagem não ficou nem nas páginas livres do arquivo.

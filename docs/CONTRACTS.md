@@ -586,7 +586,7 @@ Chaves em `settings`:
 | `empresa-2` | `demands` |
 | `empresa-3` | `code_grants` |
 | `empresa-4` | `chat_messages` (as mensagens do WhatsApp das conversas escutadas) |
-| `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` |
+| `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` e, onde existir, `exchanges` (de uma branch que não entrou no `main`). Apaga também as preferências que só ele lia (`anthropic.access`, `lumeBudget`, `planUsage.lastSamples`, `planUsage.migrated`, `seedRevision`, `seeded`) |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado e a hora da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, ou "Nova conversa" com o Lume) e na limpeza de turnos antigos (30 dias).
