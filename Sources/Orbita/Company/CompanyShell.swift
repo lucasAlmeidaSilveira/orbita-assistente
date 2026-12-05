@@ -44,6 +44,12 @@ struct CompanyShell: View {
     @State private var manualDraft: String?
     @State private var didRunScript = false
     @State private var confirmsClearing = false
+    /// O ⌘K: o painel de comando por cima da janela.
+    @State private var palette: CompanyCommandModel
+    @State private var isPaletteOpen = false
+    private let showsPalette: Bool
+    /// O que o painel de comando mandou dizer ao Lume e ainda não foi.
+    @State private var lumeOutbox: [String] = []
 
     enum DraftKey: Hashable {
         case lume
@@ -53,10 +59,12 @@ struct CompanyShell: View {
 
     init(
         model: CompanyModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil, route: CompanyRoute = .lume,
-        conversation: Int? = nil, script: [String] = []
+        conversation: Int? = nil, script: [String] = [], showsPalette: Bool = false
     ) {
         self.model = model
         self.plan = plan
+        self.showsPalette = showsPalette
+        self._palette = State(initialValue: CompanyCommandModel(company: model))
         self.router = router
         self.script = script
         self._route = State(initialValue: route)
@@ -65,7 +73,7 @@ struct CompanyShell: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CompanyHeader(model: model)
+            CompanyHeader(model: model, onSearch: openPalette)
             HStack(spacing: 0) {
                 CompanySidebar(model: model, route: $route)
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -78,6 +86,23 @@ struct CompanyShell: View {
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .foregroundStyle(Tokens.Colors.textPrimary)
+        .environment(\.orbitaTipsEnabled, !isPaletteOpen)
+        .overlay {
+            if isPaletteOpen {
+                ZStack(alignment: .top) {
+                    // Clicar fora fecha, como o Esc.
+                    Color.black.opacity(Tokens.Opacity.scrim)
+                        .contentShape(Rectangle())
+                        .onTapGesture { isPaletteOpen = false }
+                        .accessibilityHidden(true)
+                    CommandPaletteView(model: palette)
+                        .shadow(color: .black.opacity(Tokens.Glow.toast.opacity), radius: Tokens.Glow.toast.radius, y: Tokens.Glow.toast.y)
+                        .padding(.top, Tokens.Size.commandPaletteTop)
+                        .accessibilityAddTraits(.isModal)
+                }
+            }
+        }
+        .task { if showsPalette { openPalette() } }
         // Abre a conversa da tela no Helper: ao chegar nela e de novo quando a conexão volta.
         .task(id: Opening(route: route, isConnected: model.isConnected)) { await openConversation() }
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
@@ -100,13 +125,37 @@ struct CompanyShell: View {
     /// conversa ou outra tela da janela; os outros destinos são da casca antiga.
     private func follow() {
         guard let destination = router?.take() else { return }
+        go(to: destination)
+    }
+
+    private func go(to destination: AppDestination) {
         switch destination {
-        case .lume: route = .lume
+        case .lume(let texts):
+            route = .lume
+            // "Pedir ao Lume": a mensagem vai assim que a conversa com ele abrir.
+            lumeOutbox += texts
+            Task { await flushLume() }
         case .proposals: route = .proposals
-        case .conversation(let id): route = .conversation(id)
+        case .conversation(let id): open(id)
         case .company(let wanted): route = wanted
         default: break
         }
+    }
+
+    private func flushLume() async {
+        guard !lumeOutbox.isEmpty, model.isConnected, let lume = await model.openLume() else { return }
+        let texts = lumeOutbox
+        lumeOutbox = []
+        for text in texts {
+            guard await model.send(text, to: lume) else { return }
+        }
+    }
+
+    private func openPalette() {
+        palette.navigate = { destination in go(to: destination) }
+        palette.close = { isPaletteOpen = false }
+        isPaletteOpen = true
+        Task { await palette.opened() }
     }
 
     /// A conversa pedida pelo número abre quando o retrato a traz.
@@ -145,6 +194,7 @@ struct CompanyShell: View {
             conversation = model.conversations[id] == nil ? nil : id
         case .demands, .proposals, .newConversation, .settings: return
         }
+        if route == .lume { await flushLume() }
         guard let conversation, !didRunScript, !script.isEmpty else { return }
         didRunScript = true
         for text in script {
@@ -314,6 +364,8 @@ struct CompanyShell: View {
 /// A barra de cima: a marca, a chave do expediente e a linha de estado.
 struct CompanyHeader: View {
     let model: CompanyModel
+    /// Abre o ⌘K.
+    var onSearch: () -> Void = {}
 
     var body: some View {
         HStack(spacing: Tokens.Space.s16) {
@@ -338,6 +390,24 @@ struct CompanyHeader: View {
                 .lineLimit(1)
 
             Spacer(minLength: Tokens.Space.s16)
+
+            Button(action: onSearch) {
+                HStack(spacing: Tokens.Space.s8) {
+                    Image(systemName: "magnifyingglass").font(Tokens.Fonts.iconSearch)
+                    Text("Buscar ou comandar").font(Tokens.Fonts.body)
+                    Spacer()
+                    Text("⌘K").font(Tokens.Fonts.mono11)
+                }
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .padding(.horizontal, Tokens.Space.s12)
+                .frame(width: Tokens.Size.searchField, height: Tokens.Size.buttonBar)
+                .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("k", modifiers: .command)
+            .orbitaTip("Buscar telas, agentes, demandas e propostas, ligar o expediente ou pedir ao Lume", shortcut: "⌘K")
+            .accessibilityLabel("Buscar ou comandar")
         }
         .padding(.leading, Tokens.Size.brandLeading)
         .padding(.trailing, Tokens.Space.s16)

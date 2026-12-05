@@ -23,7 +23,7 @@ struct OrbitaApp: App {
             case .company(let company):
                 CompanyShell(
                     model: company.model, plan: company.plan, router: router, route: options.companyRoute,
-                    conversation: options.companyConversation, script: options.lume
+                    conversation: options.companyConversation, script: options.lume, showsPalette: options.showsPalette
                 )
                     .environment(\.orbitaMotionDisabled, options.still)
                     .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }
@@ -49,7 +49,10 @@ struct OrbitaApp: App {
         MenuBarExtra {
             switch root {
             case .company(let company):
-                CompanyMenuBarContent(model: company.model, plan: company.plan, loginItem: company.loginItem, router: router)
+                CompanyMenuBarContent(
+                    model: company.model, plan: company.plan, loginItem: company.loginItem, router: router,
+                    commandPanel: company.commandPanel
+                )
             case .legacy(let legacy):
                 MenuBarContent(model: legacy.menuBar, router: router, commandPanel: legacy.commandPanel)
             }
@@ -76,6 +79,9 @@ final class CompanyRoot {
     /// Os limites do Claude Code: os mesmos na barra de menus e nos Ajustes.
     let plan: PlanUsageModel
     let loginItem: LoginItemModel
+    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
+    let commandPanel: CommandPanelController
+    private let hotKey: GlobalHotKey
     /// As notificações de proposta e de conversa pausada. Fora do pacote `.app` não há central.
     private let notifier: CompanyNotifier
 
@@ -107,6 +113,15 @@ final class CompanyRoot {
         }) {
             notifier.start(center: center)
         }
+        let commands = CompanyCommandModel(company: model) { AppRouter.shared.open($0) }
+        let panel = CommandPanelController(model: commands)
+        commandPanel = panel
+        let hotKey = GlobalHotKey { panel.toggle() }
+        self.hotKey = hotKey
+        // A captura de tela não toma o ⌥Espaço da máquina: quem abre o painel nela é `--screen=painel`.
+        if options.snapshot == nil || options.forcesHotKey {
+            Task { @MainActor in commands.shortcutUnavailable = !hotKey.register() }
+        }
         // O app é residente: a conexão com o Helper nasce com o app, não com a janela.
         model.start()
     }
@@ -118,7 +133,8 @@ final class CompanyRoot {
             watch: {
                 let before = (model.snapshot, model.conversations)
                 return { model.snapshot != before.0 || model.conversations != before.1 }
-            }
+            },
+            commandPanel: commandPanel
         )
     }
 }
@@ -229,13 +245,22 @@ private struct CompanyMenuBarContent: View {
     let plan: PlanUsageModel
     let loginItem: LoginItemModel
     let router: AppRouter
+    let commandPanel: CommandPanelController
     @State private var dismisser = MenuBarDismisser.Holder()
 
     var body: some View {
-        CompanyMenuBarPanel(model: model, plan: plan, loginItem: loginItem) { destination in
-            dismisser.dismiss()
-            router.open(destination)
-        }
+        CompanyMenuBarPanel(
+            model: model, plan: plan, loginItem: loginItem,
+            shortcutUnavailable: (commandPanel.model as? CompanyCommandModel)?.shortcutUnavailable ?? false,
+            open: { destination in
+                dismisser.dismiss()
+                router.open(destination)
+            },
+            palette: {
+                dismisser.dismiss()
+                commandPanel.show()
+            }
+        )
         .background(MenuBarDismisser(holder: dismisser))
         .background(WindowOpenerLink(router: router))
     }

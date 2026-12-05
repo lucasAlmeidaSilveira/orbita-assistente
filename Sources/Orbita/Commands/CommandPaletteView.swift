@@ -2,10 +2,31 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
+/// O que a view do painel de comando pede ao modelo dele: o texto, os resultados, a linha escolhida
+/// e a execução.
+@MainActor
+protocol CommandPalette: AnyObject, Observable {
+    var query: String { get set }
+    var results: [Command] { get }
+    var selected: Command? { get }
+    /// Por que o último comando não deu certo. O painel fica aberto para você ler.
+    var problem: String? { get }
+    /// Um comando em andamento: Enter não dispara outro.
+    var isRunning: Bool { get }
+    /// Sobe a cada abertura: a view põe o foco no campo.
+    var openings: Int { get }
+    var isOnline: Bool { get }
+    /// Fecha o painel.
+    var close: @MainActor () -> Void { get set }
+    func opened() async
+    func move(_ delta: Int)
+    func run(_ command: Command?) async
+}
+
 /// O painel de comando: campo com a estrela do Lume, até 8 linhas e a linha de atalhos.
 /// É a mesma view no painel ⌥Espaço e no ⌘K da janela.
-struct CommandPaletteView: View {
-    @Bindable var model: CommandPaletteModel
+struct CommandPaletteView<Model: CommandPalette>: View {
+    @Bindable var model: Model
     var dictation = Dictation.shared
     @FocusState private var isFocused: Bool
     /// O campo do microfone deste painel: o rodapé só mostra a falha dele, não a de outro campo do app.
@@ -52,7 +73,7 @@ struct CommandPaletteView: View {
                 .focused($isFocused)
                 .onSubmit {
                     dictation.stop()
-                    Task { await model.run() }
+                    Task { await model.run(nil) }
                 }
                 .onKeyPress(.downArrow) {
                     model.move(1)
@@ -113,7 +134,7 @@ private struct CommandRow: View {
     private var kindColor: Color {
         switch command.kind {
         case .lume: Tokens.Colors.lumeTitle
-        case .approval: Tokens.Colors.attention
+        case .approval, .proposal: Tokens.Colors.attention
         default: Tokens.Colors.textMuted
         }
     }
@@ -164,7 +185,21 @@ struct CommandPaletteView_Previews: PreviewProvider {
         return CommandPaletteView(model: model).padding(Tokens.Space.s24).background(Tokens.Colors.bg)
     }
 
+    @MainActor
+    private static func company(_ query: String = "") -> some View {
+        let company = CompanyModel(client: DemoCompanyClient())
+        let model = CompanyCommandModel(company: company)
+        model.query = query
+        return CommandPaletteView(model: model)
+            .padding(Tokens.Space.s24)
+            .background(Tokens.Colors.bg)
+            .task { company.start() }
+    }
+
     static var previews: some View {
+        company().previewDisplayName("Empresa · comandos sem texto")
+        company("io").previewDisplayName("Empresa · busca com resultados")
+        company("crie um agente que cuide das notas fiscais").previewDisplayName("Empresa · pedir ao Lume")
         palette().previewDisplayName("Comandos · sem texto")
         palette("kepler").previewDisplayName("Comandos · busca com resultados")
         palette("ligar", sample: .linked).previewDisplayName("Comandos · ligar")

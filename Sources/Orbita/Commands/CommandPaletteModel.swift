@@ -9,7 +9,7 @@ import OrbitaCore
 /// (`CommandCatalog`). Abrir o painel relê as tarefas abertas, um pedido ao Helper.
 @Observable
 @MainActor
-final class CommandPaletteModel {
+final class CommandPaletteModel: CommandPalette {
     var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -135,6 +135,9 @@ final class CommandPaletteModel {
                 return
             }
             finish(.route(.sistema))
+        case .company:
+            // Os comandos da empresa são do `CompanyCommandModel`.
+            break
         }
     }
 

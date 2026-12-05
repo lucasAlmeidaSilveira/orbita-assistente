@@ -19,6 +19,8 @@ enum CommandAction: Hashable, Sendable {
     case openTask(TaskItem.ID)
     case connect(from: EmitterID, to: AgentID)
     case askLume(String)
+    /// Um comando da empresa (`CompanyCommandModel`).
+    case company(CompanyCommand)
 }
 
 /// Uma linha do painel de comando.
@@ -31,6 +33,10 @@ struct Command: Identifiable, Hashable, Sendable {
         case task = "Tarefa"
         case connect = "Ligar"
         case lume = "Lume"
+        case shift = "Equipe"
+        case proposal = "Proposta"
+        case demand = "Demanda"
+        case conversation = "Conversa"
     }
 
     /// Estável entre uma busca e outra: "ir:tarefas", "agente:proxima:pausar".
@@ -44,7 +50,8 @@ struct Command: Identifiable, Hashable, Sendable {
 
     /// O que o VoiceOver lê: "Ligar WhatsApp → Hypatia, leva mensagem".
     var spokenLabel: String {
-        let head = kind == .agent || kind == .approval || kind == .lume ? title : "\(kind.rawValue) \(title)"
+        let plain: Set<Kind> = [.agent, .approval, .lume, .shift, .proposal]
+        let head = plain.contains(kind) ? title : "\(kind.rawValue) \(title)"
         return [head, detail].compactMap { $0 }.joined(separator: ", ")
     }
 }
@@ -171,7 +178,9 @@ enum CommandCatalog {
     /// O que o painel mostra para o texto digitado. Sem texto, os primeiros comandos da lista.
     /// Com texto, os que casam (começo de palavra vale mais que meio) e, por último, sempre
     /// "Pedir ao Lume": se nada casar, ela é a única linha.
-    static func results(for query: String, in commands: [Command], limit: Int = limit) -> [Command] {
+    static func results(
+        for query: String, in commands: [Command], limit: Int = limit, lume: (String) -> Command = CommandCatalog.lume
+    ) -> [Command] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return Array(commands.prefix(limit)) }
         let terms = words(text)
