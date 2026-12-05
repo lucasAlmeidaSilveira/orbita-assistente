@@ -1,6 +1,6 @@
 // O WhatsApp de verdade, pelo Baileys, como dispositivo vinculado e só para leitura.
 // Do socket usamos apenas eventos, o próprio usuário, a lista de grupos, o pedido da agenda
-// (leitura) e o encerramento.
+// (leitura) e o encerramento. O pedido dos lotes do pendente (leitura) fica em `backlog.ts`.
 import {
   Browsers,
   DisconnectReason,
@@ -21,6 +21,7 @@ import {
 } from 'baileys'
 import { Agenda } from './agenda.ts'
 import { AudioShelf, saveAudio, type AudioRef } from './audio.ts'
+import { drainBacklog } from './backlog.ts'
 import { convertMessage, preferPhone, type Directory } from './convert.ts'
 import { log, quietLogger } from './log.ts'
 import { Memory } from './memory.ts'
@@ -36,6 +37,14 @@ const PRUNE_EVERY_MS = 60 * 60_000
 const AGENDA_WAIT_MS = 15_000
 /** Prazo do pedido da agenda: sem resposta até lá, fica registrado no log. */
 const AGENDA_DEADLINE_MS = 3 * 60_000
+/** Pendente enviado há mais que isto chega só como contexto: uma volta depois de dias não vira uma rajada de decisões. */
+export const PENDING_WINDOW_MS = 24 * 60 * 60_000
+
+/**
+ * De onde veio a mensagem: `live`, chegou com o bridge conectado; `pending`, chegou com ele fora do
+ * ar e veio na entrega do pendente ao conectar; `history`, a sincronização do histórico.
+ */
+export type Origin = 'live' | 'pending' | 'history'
 
 export class WhatsAppBackend implements Backend {
   private readonly key: Buffer | null
@@ -163,6 +172,8 @@ export class WhatsAppBackend implements Backend {
     })
     this.socket = socket
     const current = () => generation === this.generation
+    // O Baileys pede só o primeiro lote do pendente; os seguintes, até o fim, são pedidos lá.
+    drainBacklog(socket, { isCurrent: () => current() && this.socket === socket, log })
 
     socket.ev.on('creds.update', () => {
       void session.saveCreds().catch(() => log('não consegui gravar as credenciais'))
@@ -214,13 +225,14 @@ export class WhatsAppBackend implements Backend {
         })
       }
       // Histórico entra só na memória: serve à prévia e ao contexto, não vira decisão.
-      this.enqueue(socket, session, messages, false)
+      this.enqueue(socket, session, messages, 'history')
       this.touch()
     })
 
     socket.ev.on('messages.upsert', ({ messages, type }) => {
       if (!current()) return
-      this.enqueue(socket, session, messages, type === 'notify')
+      // `append` de mensagem de gente é o pendente: o Baileys marca assim o que chega com `offline`.
+      this.enqueue(socket, session, messages, type === 'notify' ? 'live' : 'pending')
       this.touch()
     })
 
@@ -292,12 +304,12 @@ export class WhatsAppBackend implements Backend {
   }
 
   /** Um lote por vez, na ordem em que chegou: resolver um LID é assíncrono e não pode embaralhar a conversa. */
-  private enqueue(socket: WASocket, session: Session, messages: WAMessage[], live: boolean): void {
+  private enqueue(socket: WASocket, session: Session, messages: WAMessage[], origin: Origin): void {
     this.pending = this.pending
       .then(async () => {
         for (const raw of messages) {
           await this.resolveSender(session, raw)
-          if (this.socket === socket) this.ingest(raw, live)
+          if (this.socket === socket) this.ingest(raw, origin)
         }
       })
       .catch(() => log('não consegui ler um lote de mensagens'))
@@ -328,7 +340,7 @@ export class WhatsAppBackend implements Backend {
     }
   }
 
-  private ingest(raw: WAMessage, live: boolean): void {
+  private ingest(raw: WAMessage, origin: Origin): void {
     const message = convertMessage(raw, this.directory)
     if (!message) return
     if (!message.isGroup) {
@@ -337,8 +349,8 @@ export class WhatsAppBackend implements Backend {
       this.agenda.learn(message.chat, { direct: true, profile })
     }
     const isNew = this.memory.add(message)
-    if (!live || !isNew) return
-    // Só mensagem nova pode ser transcrita: o histórico não guarda como baixar.
+    if (!isNew || !notifies(origin, message.sentAt, Date.now())) return
+    // Só a mensagem avisada pode ser transcrita: o histórico não guarda como baixar.
     const audio = audioRef(raw)
     if (audio) this.audios.put(message.chat, message.id, audio)
     this.notify('message', message)
@@ -443,6 +455,17 @@ const CONTACTS_COLLECTION = 'critical_unblock_low'
  */
 export function needsAgenda(session: Pick<Session, 'isRegistered' | 'syncedBefore'>, agenda: Pick<Agenda, 'savedCount'>): boolean {
   return session.isRegistered() && session.syncedBefore() && agenda.savedCount === 0
+}
+
+/**
+ * Quem vira aviso ao Helper (e pode virar decisão): o que chegou agora e o pendente das últimas
+ * 24 horas. O histórico e o pendente mais antigo ficam só na memória, para a prévia e o contexto.
+ */
+export function notifies(origin: Origin, sentAt: string, now: number): boolean {
+  if (origin === 'live') return true
+  if (origin === 'history') return false
+  const sent = Date.parse(sentAt)
+  return Number.isFinite(sent) && sent >= now - PENDING_WINDOW_MS
 }
 
 function isPerson(jid: string): boolean {
