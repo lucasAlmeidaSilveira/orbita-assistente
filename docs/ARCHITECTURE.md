@@ -13,20 +13,22 @@ Os nomes, campos e protocolos exatos estão em `CONTRACTS.md`, que prevalece em 
 │ comando              │    avisos      │ banco SQLite · Keychain                 │
 └──────────────────────┘                │   ├─ claude -p  (um processo por turno) │
                                         │   ├─ git, gh    (fora do sandbox)       │
-                                        │   └─ whatsapp-bridge (Node, só leitura) │
+                                        │   ├─ whatsapp-bridge (Node, só leitura) │
+                                        │   └─ db-query (Node, só leitura)        │
                                         └─────────────────────────────────────────┘
 ```
 
 - **App.** Só interface. Não abre o banco, não chama o modelo e não fala com o bridge: tudo passa pelo `CompanyClient`, por XPC.
 - **Helper.** Processo em segundo plano que o launchd sobe no login e quando o app conecta. É o único que abre o banco, roda o `claude`, o `git` e o `gh`, e toca no Keychain (só pela chave que cifra a sessão do WhatsApp). Aceita conexão só do executável do app do mesmo pacote.
 - **Bridge do WhatsApp.** Sidecar em Node (Baileys), somente leitura por construção: a interface dele não tem método de envio.
+- **Conector de banco de dados.** `db-query`, um processo do Node que vive só durante as consultas de um agente a um banco MySQL. Somente leitura por construção: a sessão é aberta só para leitura, e sem isso a consulta não roda.
 - **Claude Code.** Quem fala com a Anthropic é o `claude`. O Órbita nunca lê, copia, renova nem guarda a credencial dele para chamar a API.
 
 Regras que valem para tudo:
 
 - o modelo só escreve mensagens e propõe; o que muda a empresa é executado em código, no Helper, depois de conferido;
 - permissão é conferida em código, nunca só no prompt;
-- texto de fora (WhatsApp, páginas, arquivos de repositório) entra como dado não confiável;
+- texto de fora (WhatsApp, páginas, arquivos de repositório, linhas de banco de dados) entra como dado não confiável;
 - nada chama o modelo por efeito de tela (abrir, digitar, buscar);
 - não há limite de consumo: o runtime só mede. O freio é o limite do plano.
 
@@ -34,11 +36,11 @@ Regras que valem para tudo:
 
 | Módulo | O que tem | Depende de |
 | --- | --- | --- |
-| `OrbitaCore` | Tipos de domínio (`Agent`, `Demand`, `Conversation`, `Proposal`, `Pending`, `TurnOutput`…), o contrato XPC, `CronExpression`, `OrbitaJSON` | — |
+| `OrbitaCore` | Tipos de domínio (`Agent`, `Demand`, `Conversation`, `Proposal`, `Pending`, `TurnOutput`…), o contrato XPC, `CronExpression`, `OrbitaJSON`, `EnvDatabases` (a conexão de um banco lida do `.env`) | — |
 | `OrbitaStore` | `OrbitaDatabase` (GRDB/SQLite), as lojas da empresa, `ChatMessageStore`, `SettingsStore`, `UsageStore` | Core |
 | `OrbitaProviders` | `LLMProvider`, o `ClaudeCodeProvider` (pasta `ClaudeCode/`), `ToolRun`, `SecretStore` (Keychain) | Core |
 | `OrbitaConnectors` | `WhatsAppSource`, `BridgeClient`, `ListenFilter`, `AudioInbox`, `LocalTranscriber`, `PlanUsageClient`, `ClaudeCodeCredentials` | Core |
-| `OrbitaRuntime` | `Company` e as extensões dela, `TurnAssembler`, `CodeWorkspace`, `PullRequestService`, `PlanUsageMonitor`, `UsageMeter`, `RuntimeXPCServer`, os prompts | Core, Store, Providers, Connectors |
+| `OrbitaRuntime` | `Company` e as extensões dela, `TurnAssembler`, `CodeWorkspace`, `PullRequestService`, `ReadOnlySQL`, `NodeDatabaseRunner`, `PlanUsageMonitor`, `UsageMeter`, `RuntimeXPCServer`, os prompts | Core, Store, Providers, Connectors |
 | `OrbitaDesign` | `Tokens`, componentes e textos de apresentação | Core |
 | `Orbita` | O app: casca, telas, modelos, barra de menus, painel de comando, notificações | Core, Design |
 | `OrbitaHelper` | O executável do Helper: monta a `Company` e o servidor XPC | Runtime |
@@ -141,6 +143,7 @@ A contagem de uma conversa de equipe sobe a cada fala de agente e zera com propo
 | Ler WhatsApp | Recebe as mensagens das conversas que escuta | Só é guardada a mensagem de conversa escutada e fora de "Nunca ler"; o bridge não tem envio; as mensagens entram como dados não confiáveis |
 | Web | Pesquisar e ler páginas | O turno roda com `WebSearch` e `WebFetch`; os comandos seguem sem rede |
 | Código | Ler os repositórios da ficha; alterar só com proposta aprovada | Ferramentas de leitura sem liberação; edição, `Bash` e commit só na pasta de trabalho da liberação, no sandbox |
+| Banco de dados | Consultar, só para ler, os bancos MySQL apontados na ficha | A consulta sai na saída do turno e o Helper a confere (`ReadOnlySQL`); a conexão vem do `.env` da ficha e o modelo nunca a vê; o conector abre a sessão só para leitura |
 | Prompts | Ler o contexto e a memória dos colegas; propor contexto novo e agente novo | O Helper só entrega as fichas dos outros a quem tem; a mudança sempre vira proposta |
 
 ## Skills do skills.sh
@@ -180,7 +183,7 @@ Uma skill do [skills.sh](https://skills.sh) é uma pasta com um `SKILL.md` (um g
 **Contexto, montado em código a cada turno (`TurnAssembler`).** Não há sessão do Claude Code: nada se acumula em `~/.claude`, e o agente não se lembra do turno anterior. O que precisa durar vai para a memória.
 
 - **SYSTEM:** o prompt da empresa (`Prompts/empresa/agente.md`), `<voce>`, `<seu_contexto>`, `<manual_da_empresa>`, `<equipe>` (nome, cargo e habilidades de cada um), `<skills>` (o texto das skills do skills.sh da ficha), no trabalho de código `<instrucoes_do_repositorio>` (o `CLAUDE.md` da pasta de trabalho, até 16.000 caracteres) e, por último, `<sua_memoria>`. O começo se repete entre turnos e vai para o cache.
-- **USER:** `<pendencias>`, `<demandas>` (as dele em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` e `<skills_instaladas>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências e `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`.
+- **USER:** `<pendencias>`, `<demandas>` (as dele em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` e `<skills_instaladas>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências, `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`, e, nas rodadas depois de uma consulta ao banco, `<consultas>`, com o que veio do banco também dentro de `<dados_nao_confiaveis>`.
 
 O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`, `m4`). O código troca pelos ids e recusa a referência que não é do turno.
 
@@ -189,7 +192,9 @@ O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`
 - **Sem ferramentas** (`complete`): o agente sem Web e sem Código com repositório. Até 2 processos ao mesmo tempo, por ordem de chegada, com 5 min de prazo.
 - **Com ferramentas** (`runTools`): quem tem Web, ou Código com algum repositório. Uma execução por vez, numa fila à parte (3 processos no total). As ferramentas saem das habilidades (`--tools`, `--allowedTools`, `--permission-mode dontAsk`, `--restricted`, `--add-dir`), e os comandos rodam sempre no sandbox do macOS (`--settings`); sem o sandbox, a execução não começa. A pasta da execução é temporária e vazia, a não ser no trabalho de código.
 
-**Saída e aplicação.** A saída é um JSON (`TurnOutput`) com mensagens, conversas novas, mudanças de demanda, demandas novas, propostas, o pedido de PR e a memória. O `finishTurn` da `Company` confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou no turno e num aviso na conversa da primeira pendência, para o agente ler na próxima vez e o usuário ver.
+**Rodadas de consulta.** O turno de quem tem Banco de dados pode ter mais de uma chamada. Se a saída pede consultas (`queries`), o Helper as roda e chama o agente de novo, com o mesmo contexto mais o resultado; o resto daquela saída é descartado. São até 3 rodadas de consulta, e a chamada seguinte à terceira não consulta mais. As chamadas somam no consumo do turno, que continua sendo um `AgentTurn` só.
+
+**Saída e aplicação.** A saída é um JSON (`TurnOutput`) com mensagens, conversas novas, mudanças de demanda, demandas novas, propostas, as consultas ao banco, o pedido de PR e a memória. O `finishTurn` da `Company` confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou no turno e num aviso na conversa da primeira pendência, para o agente ler na próxima vez e o usuário ver.
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda e 3 propostas. Não são limite de consumo: seguram uma saída que saiu do trilho.
 
@@ -252,6 +257,19 @@ A resposta do Lume (`ReceptionTurn`) tem até 3 rodadas e até 3 ações. Numa r
 
 O `git` e o `gh` rodam pelo caminho absoluto, com os argumentos numa lista, nunca por um shell e nunca com texto do modelo virando comando (`CommandRunner`).
 
+## Banco de dados, passo a passo
+
+1. **Apontar.** Na ficha de quem tem a habilidade, o usuário escolhe o arquivo `.env` do projeto e o host que vale nele (um `.env` pode ter um bloco de produção e outro só de leitura). A ficha guarda o nome curto, o caminho e o host: usuário e senha, nunca. Ao gravar, o Helper confere que o arquivo tem a conexão desse host. O Lume e as propostas não apontam banco.
+2. **Pedir.** O agente escreve as consultas na saída do turno (`queries`), cada uma com o nome do banco e uma instrução. Ele não tem ferramenta de banco: quem conecta é o Helper.
+3. **Conferir.** O `ReadOnlySQL` confere cada consulta em código: o banco é da ficha do agente, a instrução é uma só e é de leitura (`CONTRACTS.md`, seção 9). A que não passa volta recusada, com o motivo, e as outras seguem.
+4. **Rodar.** O Helper lê a conexão do `.env` naquela hora e sobe o `db-query`, que recebe a conexão pela entrada padrão, abre a sessão só para leitura, roda cada consulta numa conexão própria e devolve as linhas, cortadas em 200 linhas e 12.000 caracteres por consulta. O processo acaba em seguida.
+5. **Devolver.** O agente é chamado de novo, no mesmo turno, com `<consultas>`: cada consulta com o SQL, e as linhas (ou o erro do banco) dentro de `<dados_nao_confiaveis>`, escapadas. O resultado não é gravado em lugar nenhum: só fica o que o agente escrever depois na conversa.
+6. **Avisar.** A conversa do turno ganha um aviso com cada consulta e o que deu (quantas linhas, recusada ou não rodou, com o motivo), para o usuário ver o que foi perguntado ao banco.
+
+São três travas de leitura, e nenhuma depende de o modelo obedecer: a conferência do Helper, o protocolo que recusa mais de uma instrução por chamada e a sessão só de leitura, em que o próprio banco recusa o que gravar. A quarta é do usuário: apontar o host de somente leitura, com um usuário do banco que só lê.
+
+**Por que na saída do turno, e não como ferramenta.** O `claude` só carrega uma ferramenta de fora (MCP) sem o `--safe-mode`, e tirar o modo seguro traria para o turno do agente o `CLAUDE.md`, as habilidades e os plugins do usuário. O preço é uma chamada a mais ao modelo por rodada de consulta.
+
 ## Mundo de fora
 
 ### WhatsApp
@@ -282,7 +300,7 @@ O `whatsapp-bridge` é somente leitura por construção, e é configurado com a 
 
 Quem tem a habilidade roda o turno com `WebSearch` e `WebFetch` em qualquer site, numa pasta vazia que sai no fim.
 
-Texto de fora e `WebFetch` não dividem turno: o turno que traz mensagens do WhatsApp fica só com o `WebSearch`, e o turno que abre páginas não recebe a citação da demanda (recebe uma linha dizendo que ela existe). Motivo: uma mensagem pode pedir para abrir um endereço que leva junto o que o agente sabe.
+Texto de fora e `WebFetch` não dividem turno: o turno que traz mensagens do WhatsApp fica só com o `WebSearch`, a rodada que traz o resultado de uma consulta ao banco também, e o turno que abre páginas não recebe a citação da demanda (recebe uma linha dizendo que ela existe). Motivo: uma mensagem pode pedir para abrir um endereço que leva junto o que o agente sabe.
 
 ## Claude Code
 
@@ -332,18 +350,19 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 | Skills do skills.sh | `skill_packs` e a pasta `skills/` | O texto que entra no prompt fica no banco; a pasta guarda o que o CLI baixou e os arquivos de apoio |
 | Consumo | `usage` | Por conta, dia, finalidade e modelo; 30 dias |
 | Chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
+| Conexão dos bancos de dados | No `.env` do usuário, onde já estava | A ficha guarda o caminho e o host; usuário e senha são lidos na hora da consulta e não são copiados |
 | Sessão e agenda do WhatsApp | Pasta cifrada `whatsapp-session/` | Só o bridge abre; sai ao desconectar |
 
 **O banco de antes da empresa.** As tabelas do sistema de planetas saem na migração `empresa-5`. Antes dela, o banco que as tem é copiado uma vez para `orbita-antes-da-empresa.sqlite`, na mesma pasta, sem as mensagens do WhatsApp (que tinham prazo de retenção). Nada lê essa cópia: ela pode ser apagada.
 
-**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; skill do skills.sh só entra por instalação do usuário e nunca dá ferramenta nem permissão; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
+**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; skill do skills.sh só entra por instalação do usuário e nunca dá ferramenta nem permissão; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; o conector de banco só lê, e o resultado de uma consulta não é gravado; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
 
 **Testes (Swift Testing).** Rodar com `Scripts/test.sh`: só com as Command Line Tools, `swift test` puro compila e sai com 0 sem executar nada.
 
 - **Core:** a saída do turno e as referências, a validação do agente, as transições da demanda.
-- **Runtime:** a `Company` com um provedor de mentira (`ScriptedProvider`, `FixtureProvider`): habilidades, menções, trava, expediente, propostas, demandas, o pedido do Lume à equipe, WhatsApp com relógio de teste, rotina. O trabalho de código usa o `git` de verdade em pastas temporárias, com um `origin` local e um `gh` de mentira.
+- **Runtime:** a `Company` com um provedor de mentira (`ScriptedProvider`, `FixtureProvider`): habilidades, menções, trava, expediente, propostas, demandas, o pedido do Lume à equipe, WhatsApp com relógio de teste, rotina, e as consultas a banco com um conector de mentira (a conferência de cada consulta, as rodadas, o que entra no prompt). O trabalho de código usa o `git` de verdade em pastas temporárias, com um `origin` local e um `gh` de mentira.
 - **Providers:** os argumentos do `claude` com fixtures, sem rede.
-- **Testes que leem o código:** nada chama merge nem push forçado (`MergeSourceTests`), nada encerra processo pelo nome (`ProcessByNameSourceTests`), nada lê a credencial do Claude Code para chamar a API, e a superfície do bridge não ganha método.
+- **Testes que leem o código:** nada chama merge nem push forçado (`MergeSourceTests`), nada encerra processo pelo nome (`ProcessByNameSourceTests`), nada lê a credencial do Claude Code para chamar a API, a superfície do bridge não ganha método, e o código do `db-query` não escreve instrução que grave nem abre a sessão para escrita.
 - **App:** os modelos com clientes de mentira; cada View tem prévia (`PreviewProvider`: a macro `#Preview` não compila sem o Xcode).
 - **Skills:** o CLI é um `CommandRunning` de mentira que grava a pasta como o de verdade. `ORBITA_REAL_SKILLS=1 Scripts/test.sh --filter SkillsRealCLITests` roda o CLI de verdade numa pasta temporária (rede, sem modelo): é o teste a rodar ao trocar a versão do pacote.
 - **Com o `claude` de verdade:** `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` roda os roteiros de ponta a ponta num banco em memória. Conta no limite do plano: só a pedido.
@@ -359,4 +378,6 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 - **Peso no prompt.** Cada skill entra inteira em todo turno do agente (até 16.000 caracteres cada, 4 por agente). A ficha mostra a soma.
 - **Cota do plano.** A equipe usa a mesma cota que o usuário usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.
 - **Turno longo de código.** Se 30 min não bastarem, o agente termina o turno com o que fez e diz onde parou. A liberação segue ativa.
-- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), as ferramentas de Web com o `claude` de verdade, e um turno com o `claude` de verdade lendo os arquivos de apoio de uma skill (a pasta entra em `--add-dir`, como os repositórios).
+- **Dado de banco no prompt.** O que uma consulta devolve vai para o modelo, pelo Claude Code, e o agente pode citar na conversa, que fica em `conversation_messages`. Num banco com dado de cliente, isso inclui dado pessoal: o prompt manda levar só o que responde à pergunta, mas não há filtro em código. Um texto malicioso gravado no banco chega ao agente como dado; a rodada que o traz não abre páginas.
+- **O `.env` é do usuário.** Quem tem Código e o repositório na ficha já lê o `.env` com as ferramentas de arquivo. A habilidade Banco de dados não muda isso: ela só evita que o agente precise da senha.
+- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), as ferramentas de Web com o `claude` de verdade, um turno com o `claude` de verdade lendo os arquivos de apoio de uma skill (a pasta entra em `--add-dir`, como os repositórios), e o `db-query` contra um MySQL de verdade: os testes dele usam uma sessão de mentira, então a recusa de escrita pelo próprio banco e o TLS com a AWS não foram vistos acontecer.

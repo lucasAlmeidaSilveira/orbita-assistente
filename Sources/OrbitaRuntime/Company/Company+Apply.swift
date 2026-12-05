@@ -71,6 +71,17 @@ extension Company {
             return try? await database.demands.get(id)
         }
 
+        // Consultas que sobraram: as que valem já rodaram antes, e a saída delas não chega aqui.
+        if !output.queries.isEmpty {
+            if !agent.skills.contains(.database) {
+                applied.refuse("Consulta ao banco: você não tem a habilidade Banco de dados.")
+            } else if agent.databases.isEmpty {
+                applied.refuse("Consulta ao banco: nenhum banco foi apontado na sua ficha.")
+            } else {
+                applied.refuse("Consulta ao banco: o turno já usou as \(Self.queryRounds) rodadas de consulta; as desta rodada não rodaram.")
+            }
+        }
+
         // Mensagens
         for item in capped(output.messages, Self.turnMessages, "mensagens", &applied) {
             guard let target = await conversation(item.conversation) else {

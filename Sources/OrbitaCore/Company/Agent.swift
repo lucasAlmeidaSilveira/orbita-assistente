@@ -11,6 +11,8 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
     case web
     /// Ler os repositórios dele; alterar só com proposta aprovada.
     case code
+    /// Consultar os bancos de dados da ficha, só para ler.
+    case database
     /// Ler o contexto e a memória dos outros agentes e propor mudanças.
     case prompts
 
@@ -25,6 +27,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .readWhatsApp: "Ler WhatsApp"
         case .web: "Web"
         case .code: "Código"
+        case .database: "Banco de dados"
         case .prompts: "Prompts"
         }
     }
@@ -36,6 +39,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .readWhatsApp: "recebe as mensagens das conversas do WhatsApp que escuta"
         case .web: "pesquisa e lê páginas na web"
         case .code: "lê os repositórios dele e altera código com proposta aprovada"
+        case .database: "consulta os bancos de dados apontados na ficha dele, só para ler"
         case .prompts: "lê o contexto dos outros agentes e propõe mudanças"
         }
     }
@@ -77,6 +81,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public var listen: [ListenedChat]
     /// Só com `code`: as pastas que ele pode ler.
     public var repositories: [AgentRepository]
+    /// Só com `database`: os bancos que ele consulta, só para ler.
+    public var databases: [AgentDatabase]
     /// Cron de 5 campos em que ele acorda sozinho; `nil` sem rotina.
     public var routine: String?
     /// As skills do skills.sh que entram no prompt dele, pelo nome (`SkillPack.name`), na ordem
@@ -90,8 +96,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public init(
         id: AgentID, planet: String, role: String, context: String, skills: Set<Skill> = [],
         model: ModelRef = ModelCatalog.agentDefault, memory: String = "", listen: [ListenedChat] = [],
-        repositories: [AgentRepository] = [], routine: String? = nil, packs: [String] = [], color: PlanetColor = .cyan,
-        createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1
+        repositories: [AgentRepository] = [], databases: [AgentDatabase] = [], routine: String? = nil, packs: [String] = [],
+        color: PlanetColor = .cyan, createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1
     ) {
         self.id = id
         self.planet = planet
@@ -102,6 +108,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.memory = memory
         self.listen = listen
         self.repositories = repositories
+        self.databases = databases
         self.routine = routine
         self.packs = packs
         self.color = color
@@ -110,7 +117,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.version = version
     }
 
-    /// A ficha gravada antes de existirem as skills não tem `packs`: lê como nenhuma.
+    /// A ficha gravada antes de existirem as skills não tem `packs`, e a de antes da habilidade
+    /// Banco de dados não tem `databases`: lê como nenhuma.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
@@ -122,6 +130,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         memory = try container.decode(String.self, forKey: .memory)
         listen = try container.decode([ListenedChat].self, forKey: .listen)
         repositories = try container.decode([AgentRepository].self, forKey: .repositories)
+        databases = try container.decodeIfPresent([AgentDatabase].self, forKey: .databases) ?? []
         routine = try container.decodeIfPresent(String.self, forKey: .routine)
         packs = try container.decodeIfPresent([String].self, forKey: .packs) ?? []
         color = try container.decode(PlanetColor.self, forKey: .color)
@@ -161,7 +170,7 @@ extension ModelCatalog {
 }
 
 /// A ficha de um agente como o Lume (ou outro agente) a propõe: só o que se decide em texto.
-/// Escuta, repositórios e rotina ficam com a ficha, na tela.
+/// Escuta, repositórios, bancos e rotina ficam com a ficha, na tela.
 public struct AgentDraft: Codable, Sendable, Hashable {
     public var planet: String
     public var role: String
@@ -211,8 +220,8 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         )
     }
 
-    /// A ficha aplicada a um agente que já existe: o id, a memória, a escuta, os repositórios e a
-    /// rotina ficam; uma habilidade que sai leva junto o que só ela usa.
+    /// A ficha aplicada a um agente que já existe: o id, a memória, a escuta, os repositórios, os
+    /// bancos e a rotina ficam; uma habilidade que sai leva junto o que só ela usa.
     public func applied(to agent: Agent) -> Agent {
         var edited = agent
         edited.planet = planet.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -225,6 +234,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         if let packs { edited.packs = Self.normalized(packs) }
         if !skills.contains(.readWhatsApp) { edited.listen = [] }
         if !skills.contains(.code) { edited.repositories = [] }
+        if !skills.contains(.database) { edited.databases = [] }
         return edited
     }
 
@@ -326,6 +336,28 @@ public struct AgentValidator: Sendable {
         }
         if Set(agent.repositories.map(\.name)).count != agent.repositories.count {
             issues.append(AgentIssue(field: "repositories", message: "Dois repositórios têm o mesmo nome."))
+        }
+
+        if !agent.databases.isEmpty, !agent.skills.contains(.database) {
+            issues.append(AgentIssue(field: "databases", message: "Só quem tem a habilidade Banco de dados tem bancos."))
+        }
+        if agent.databases.count > AgentDatabase.maxDatabases {
+            issues.append(AgentIssue(field: "databases", message: "Um agente consulta no máximo \(AgentDatabase.maxDatabases) bancos."))
+        }
+        for database in agent.databases {
+            let name = database.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty {
+                issues.append(AgentIssue(field: "databases", message: "Todo banco precisa de um nome."))
+            }
+            if !database.envFile.hasPrefix("/") {
+                issues.append(AgentIssue(field: "databases", message: "O caminho do .env de “\(name)” precisa ser absoluto."))
+            }
+            if database.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues.append(AgentIssue(field: "databases", message: "Escolha qual host do .env vale para “\(name)”."))
+            }
+        }
+        if Set(agent.databases.map { $0.name.lowercased() }).count != agent.databases.count {
+            issues.append(AgentIssue(field: "databases", message: "Dois bancos têm o mesmo nome."))
         }
 
         if let routine = agent.routine, !CronExpression.isValid(routine) {

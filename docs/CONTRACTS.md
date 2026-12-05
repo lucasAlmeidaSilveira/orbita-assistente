@@ -32,6 +32,7 @@ enum Skill: String, Codable, Sendable, CaseIterable {
     case readWhatsApp    // Ler WhatsApp
     case web             // Web
     case code            // Código
+    case database        // Banco de dados
     case prompts         // Prompts
 }
 
@@ -40,6 +41,13 @@ enum PlanetColor: String, Codable, Sendable, CaseIterable { case cyan, violet, g
 struct AgentRepository: Codable, Sendable, Hashable {
     var name: String                    // o nome curto, único na ficha
     var path: String                    // caminho absoluto da raiz de um repositório git
+}
+
+struct AgentDatabase: Codable, Sendable, Hashable {
+    var name: String                    // o nome curto, único na ficha; é como o agente cita o banco
+    var envFile: String                 // caminho absoluto do .env que o usuário apontou
+    var host: String                    // o DB_HOST do bloco que vale nesse arquivo
+    static let maxDatabases = 4         // por agente
 }
 
 struct ListenedChat: Codable, Sendable, Hashable, Identifiable {
@@ -61,6 +69,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var memory: String                  // até 4.000; o agente reescreve
     var listen: [ListenedChat]          // só com readWhatsApp
     var repositories: [AgentRepository] // só com code
+    var databases: [AgentDatabase]      // só com database; a ficha gravada antes abre com a lista vazia
     var routine: String?                // cron de 5 campos, no fuso do Mac
     var color: PlanetColor
     let createdAt: Date
@@ -69,6 +78,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// O que uma proposta de agente leva. `nil` em modelo, cor, rotina e skills: o padrão (ou o de agora).
+/// Escuta, repositórios e bancos não vêm em proposta: são da ficha, na tela.
 struct AgentDraft: Codable, Sendable, Hashable {
     var planet: String
     var role: String
@@ -160,8 +170,11 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `model` | Um do catálogo |
 | `listen` | Só com `readWhatsApp`; até 30; sem conversa repetida |
 | `repositories` | Só com `code`; nome obrigatório e único; caminho absoluto. Ao gravar, o Helper confere que cada pasta nova é a raiz de um repositório git |
+| `databases` | Só com `database`; até 4; nome obrigatório e único (sem diferenciar maiúscula); caminho absoluto; host escolhido. Ao gravar, o Helper confere que cada banco novo tem a conexão no arquivo (`EnvDatabases.endpoint`) |
 | `routine` | Um cron válido (`CronExpression.isValid`) |
 | `packs` | Até 4; sem repetir; no Helper, cada uma precisa estar instalada. Os nomes são gravados sem espaço nas pontas e em minúsculas |
+
+**A conexão de um banco (`EnvDatabases`).** A ficha não guarda usuário nem senha. O `.env` é lido no formato do Laravel: cada `DB_HOST` abre um bloco, e `DB_PORT` (padrão 3306), `DB_DATABASE`, `DB_USERNAME` e `DB_PASSWORD` que vêm depois dele, até o próximo `DB_HOST`, são desse bloco; linha comentada não conta. Vale o bloco cujo `DB_HOST` é o `host` da ficha. O arquivo é lido pelo Helper na hora de cada consulta, e a conexão (`DatabaseEndpoint`, que não é `Codable`) só existe em memória durante ela. Não dá conexão: o arquivo que não abre, o host que saiu do arquivo ou aparece em dois blocos, o bloco sem `DB_DATABASE` ou `DB_USERNAME`, a porta inválida e o `DB_CONNECTION` que não é `mysql` nem `mariadb`. O motivo nunca traz usuário nem senha.
 
 ## 3. Conversas, demandas e propostas
 
@@ -380,6 +393,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
     "model": "", "text": "", "packs": [], "demand": "d12", "repository": "orbita-assistente", "summary": "…",
     "plan": "…", "testing": "…", "sites": []
   }],
+  "queries": [{ "database": "loja", "sql": "SELECT id, nome FROM clientes LIMIT 5" }],
   "pullRequest": { "demand": "", "title": "", "body": "" },
   "memory": { "update": false, "text": "" }
 }
@@ -392,6 +406,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `demandUpdates` | `priority` e `state`: `""` mantém. `assignee`: `""` mantém, `"-"` tira, ou o nome. Prioridade, responsável e estado de demanda alheia pedem Coordenar; o responsável muda o estado da própria. `comment` vira fala do agente na conversa da demanda |
 | `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno; a que não é do turno deixa a demanda sem citação, com aviso |
 | `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda |
+| `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
 | `pullRequest` | `demand` vazia: não há pedido. Só vale com liberação ativa do agente nessa demanda. `title` até 120, `body` até 8.000 |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
@@ -714,3 +729,29 @@ Notificações (bridge → Helper):
 A chave de cifra da sessão é passada pelo Helper via variável de ambiente ao iniciar o processo; nunca é gravada pelo bridge. Na mesma pasta cifrada o bridge guarda a agenda (`orbita-agenda`: id, nome salvo, nome do perfil e se houve conversa direta; nunca mensagens), que `disconnect` com `wipeSession` apaga junto. Do socket do Baileys o bridge usa só eventos, o próprio usuário, `groupFetchAllParticipating`, `resyncAppState` da coleção dos contatos (leitura, uma vez por subida do bridge, quando a sessão antiga está sem agenda), `logout` e `end`; um teste trava essa lista. A exceção é o pendente (`src/backlog.ts`): o Baileys pede só o primeiro lote de 100 (`<ib><offline_batch count="100"/></ib>`), e o bridge pede o seguinte a cada 3 s até o WhatsApp mandar `<ib><offline/></ib>`, ou encerra o socket para reconectar depois de `max(40, pendentes / 50 + 20)` pedidos. Esse pedido é o único `sendNode` do bridge, e um teste falha se aparecer outro nó ou outro arquivo.
 
 **Fim do processo.** O Helper encerra o bridge fechando o `stdin`. Se o Helper some sem fechar (morto ou caído), o bridge sai do mesmo jeito: o log para quando o `stderr` quebra, o processo sai quando o `stdout` quebra, e desligar o WhatsApp tem 3 s de prazo. Ninguém mais encerraria um bridge órfão.
+
+## 9. O conector `db-query` (somente leitura)
+
+`Sidecars/db-query` é um processo do Node (driver `mysql2`) que vive só durante as consultas de uma rodada: o Helper o sobe, manda um pedido em JSON pela entrada padrão, lê a resposta em JSON na saída e o processo acaba. A conexão vai só pela entrada padrão: nunca por argumento nem por variável de ambiente. O conector não grava em disco, não abre outro processo e não põe a senha em log nem em erro. Só fala MySQL (e MariaDB).
+
+Pedido (Helper → conector). As consultas já passaram pelo `ReadOnlySQL`:
+
+| Campo | Valor |
+| --- | --- |
+| `host`, `port`, `database`, `user`, `password` | A conexão lida do `.env` |
+| `statements` | As consultas, uma instrução cada (1 a 20) |
+| `maxRows`, `maxCellChars`, `maxChars` | 200 linhas, 300 caracteres por célula e 12.000 por resultado (`DatabaseQueryLimits`) |
+| `statementTimeoutMs`, `connectTimeoutMs` | 30.000 e 10.000 |
+
+Resposta: `{ "results": [...] }`, um item por consulta, na ordem. Cada item é `{ "columns": ["id"], "rows": [["1"], [null]], "truncated": false }` (toda célula em texto, `null` para NULL, binário como `<binário, N bytes>`) ou `{ "error": "o motivo, em uma linha" }`. Pedido fora do formato: o processo sai com o código 2, sem resposta.
+
+Como uma consulta roda. **Um teste falha se o código do conector escrever uma instrução que grave, ligar `multipleStatements` ou abrir a sessão para escrita.**
+
+1. Uma conexão por consulta, com TLS: nos hosts `*.rds.amazonaws.com` o certificado é conferido contra as autoridades da AWS; nos outros o TLS não confere o nome, e o servidor sem TLS é tentado de novo sem ele. `multipleStatements` fica desligado: o protocolo recusa mais de uma instrução por chamada.
+2. `SET SESSION TRANSACTION READ ONLY`, depois `SET SESSION max_execution_time` (o único que pode falhar: nem todo servidor tem a variável) e `START TRANSACTION READ ONLY`. Se a sessão não ficar só de leitura, a consulta não roda.
+3. A consulta, lida linha a linha. Ao passar das linhas ou do tamanho, a conexão fecha sem ler o resto e o resultado sai com `truncated: true`. Um relógio fecha a conexão 2 s depois do prazo.
+4. A conexão fecha sem confirmar nada.
+
+Sem conexão na primeira consulta, as outras do pedido voltam com o mesmo erro, sem tentar de novo.
+
+A conferência do Helper, antes de o pedido sair (`ReadOnlySQL`): uma instrução só, que começa por `SELECT`, `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN` ou `WITH`; sem ponto e vírgula no meio, comentário, barra invertida, caractere de controle nem aspa aberta; sem `INTO`, `INSERT`, `UPDATE` e `DELETE` fora de texto entre aspas, sem `FOR SHARE` e `LOCK IN SHARE MODE`, e sem as funções `SLEEP`, `BENCHMARK`, `GET_LOCK`, `RELEASE_LOCK`, `RELEASE_ALL_LOCKS` e `LOAD_FILE`.

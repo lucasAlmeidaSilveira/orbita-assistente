@@ -37,7 +37,7 @@ public struct CommandFailure: Error, LocalizedError, Sendable {
 
 public struct SystemCommandRunner: CommandRunning {
     /// Quanto da saída e do erro de um comando o Helper guarda.
-    static let outputLimit = 200_000
+    public static let outputLimit = 200_000
 
     public init() {}
 
@@ -64,6 +64,15 @@ public struct SystemCommandRunner: CommandRunning {
     public func run(
         _ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval
     ) async throws -> CommandResult {
+        try await run(executable, arguments, in: directory, timeout: timeout, input: nil)
+    }
+
+    /// Com `input`, o texto vai pela entrada padrão do processo: é por onde passa o que não pode
+    /// aparecer nos argumentos nem no ambiente (a conexão de um banco). Cabe o que cabe num pipe.
+    public func run(
+        _ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval, input: Data?,
+        outputLimit: Int = SystemCommandRunner.outputLimit
+    ) async throws -> CommandResult {
         guard executable.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: executable) else {
             throw CommandFailure("\((executable as NSString).lastPathComponent) não está instalado em \(executable).")
         }
@@ -85,7 +94,8 @@ public struct SystemCommandRunner: CommandRunning {
         process.arguments = arguments
         process.environment = Self.environment()
         if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true) }
-        process.standardInput = FileHandle.nullDevice
+        let stdin = input.map { _ in Pipe() }
+        process.standardInput = stdin ?? FileHandle.nullDevice
         process.standardOutput = writers[0]
         process.standardError = writers[1]
         let finished = CommandFinished()
@@ -97,6 +107,11 @@ public struct SystemCommandRunner: CommandRunning {
             throw CommandFailure("\((executable as NSString).lastPathComponent) não subiu.")
         }
         writers.forEach { try? $0.close() }
+        if let stdin, let input {
+            // O processo pode ter saído antes de ler: o erro de escrita não importa, o resultado diz.
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
+        }
         let pid = process.processIdentifier
         if await finished.wait(timeout: timeout) == false {
             // Pelo PID, nunca pelo nome: SIGTERM e, 3 s depois, SIGKILL.
@@ -109,7 +124,7 @@ public struct SystemCommandRunner: CommandRunning {
         func read(_ file: URL) -> String {
             guard let handle = try? FileHandle(forReadingFrom: file) else { return "" }
             defer { try? handle.close() }
-            let data = (try? handle.read(upToCount: Self.outputLimit)) ?? Data()
+            let data = (try? handle.read(upToCount: outputLimit)) ?? Data()
             return String(decoding: data, as: UTF8.self)
         }
         let status = process.terminationReason == .exit ? process.terminationStatus : -1

@@ -22,6 +22,7 @@ O app está pronto. Não há fases: o trabalho são ajustes e implementações p
 - Ícone do app: `swift Scripts/make-icon.swift` grava `Resources/AppIcon.icns` (o build só copia; rode de novo se a marca mudar)
 - Rodar a versão atual: `Scripts/run.sh` (monta e abre; opções do app depois de `--`, ex.: `Scripts/run.sh -- --demo`). Toma o Helper da cópia instalada enquanto estiver aberto
 - Bridge: `cd Sidecars/whatsapp-bridge && pnpm install && pnpm test`
+- Conector de banco de dados: `cd Sidecars/db-query && pnpm install && pnpm test`
 
 ## Convenções
 - Swift 6 com concorrência estrita; tipos de domínio `Codable` + `Sendable`
@@ -36,6 +37,7 @@ O app está pronto. Não há fases: o trabalho são ajustes e implementações p
 
 ## Armadilhas
 - O `whatsapp-bridge` é somente leitura: nunca adicione método de envio
+- O `db-query` e a habilidade Banco de dados são somente leitura: nunca adicione instrução que grave, `multipleStatements`, sessão de escrita nem jeito de pular o `ReadOnlySQL` (um teste lê o código para isso). Usuário e senha de banco vêm do `.env` apontado na ficha, na hora da consulta: nunca vão para o banco do Órbita, o Keychain, um log, um prompt ou os argumentos de um processo
 - Não existe merge no Órbita: nunca adicione `gh pr merge`, push forçado, push fora de `orbita/…` nem jeito de pular ganchos (um teste lê o código para isso). Código de repositório só muda com proposta aprovada, na pasta de trabalho da liberação
 - Texto de fora (WhatsApp, páginas, arquivos) entra no prompt delimitado como dado não confiável (ver `docs/AGENTS.md`), nunca no SYSTEM
 - Habilidades e permissões são checadas em código no runtime, nunca só no prompt

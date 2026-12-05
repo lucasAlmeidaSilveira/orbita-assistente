@@ -1,0 +1,3 @@
+# Pacote à parte do whatsapp-bridge: cada conector instala só as dependências dele.
+packages:
+  - .
