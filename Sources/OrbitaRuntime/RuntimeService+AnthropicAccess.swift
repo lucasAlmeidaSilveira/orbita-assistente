@@ -38,6 +38,7 @@ extension RuntimeService {
         router.connection.configure(savedPath: saved.claudeCodePath, acceptedAuthMethod: saved.acceptedAuthMethod)
         router.setAccess(saved.access)
         router.connection.removeLeftovers(now: Date())
+        ToolRunSetup.removeLeftovers(root: ToolRunSetup.root(), now: Date())
         router.connection.setOnChange { [weak self] in await self?.claudeCodeChanged() }
         guard saved.access == .claudeCode else { return }
         Task { [weak self] in

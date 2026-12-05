@@ -11,6 +11,9 @@ struct SchemaShapeTests {
         ("lume", ModelCatalog.lume.model, LumeTurn.jsonSchema),
         ("lume-conversa", ModelCatalog.lumeConversation.model, LumeAssistantTurn.jsonSchema),
         ("agente", "claude-haiku-5-5", AgentOutput.jsonSchema),
+        ("agente-ferramentas", "claude-sonnet-5-5", AgentOutput.toolsJSONSchema),
+        ("agente-chat", "claude-haiku-5-5", AgentChatTurn.jsonSchema(tools: false)),
+        ("agente-ferramentas-chat", "claude-sonnet-5-5", AgentChatTurn.jsonSchema(tools: true)),
         ("nomes", ModelCatalog.planetNames.model, PlanetNameSearch.pickSchema),
         ("regra", "claude-sonnet-5-5", RuntimeService.RuleDraft.schema),
     ]
@@ -19,6 +22,27 @@ struct SchemaShapeTests {
     func parse() throws {
         for entry in Self.all {
             #expect((try? JSONSerialization.jsonObject(with: Data(entry.schema.utf8))) != nil, "\(entry.name)")
+        }
+    }
+
+    @Test("Os do planeta com ferramentas e do chat seguem as regras da saída estruturada: todo objeto fechado e com tudo obrigatório")
+    func toolAndChatShapes() throws {
+        func check(_ node: Any, path: String) {
+            if let object = node as? [String: Any] {
+                if object["type"] as? String == "object", let properties = object["properties"] as? [String: Any] {
+                    #expect(object["additionalProperties"] as? Bool == false, "\(path)")
+                    #expect(Set(object["required"] as? [String] ?? []) == Set(properties.keys), "\(path)")
+                }
+                for (key, value) in object { check(value, path: path + "." + key) }
+            } else if let list = node as? [Any] {
+                for (index, value) in list.enumerated() { check(value, path: path + "[\(index)]") }
+            }
+        }
+        for schema in [AgentOutput.toolsJSONSchema, AgentChatTurn.jsonSchema(tools: false), AgentChatTurn.jsonSchema(tools: true)] {
+            check(try JSONSerialization.jsonObject(with: Data(schema.utf8)), path: "$")
+            // Nenhuma escolha a mais que as do schema da decisão: a ação entra na escolha das saídas.
+            let choices = { (text: String) in text.components(separatedBy: "\"anyOf\"").count - 1 }
+            #expect(choices(schema) == choices(AgentOutput.jsonSchema))
         }
     }
 

@@ -273,7 +273,7 @@ public struct CodePromptPayload: Codable, Sendable, Hashable {
 public struct ScheduledTick: Codable, Sendable, Hashable {
     public let firedAt: Date
     public let label: String
-    /// O pedido escrito no "Rodar agora" de um planeta com ferramentas. Texto do usuário: vai ao
+    /// O que você escreveu no chat do agente (ou o Lume, com o seu clique). Texto do usuário: vai ao
     /// prompt como instrução, fora dos dados não confiáveis. `nil` (fora do JSON) nos tiques da agenda.
     public let request: String?
 

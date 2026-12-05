@@ -48,6 +48,9 @@ actor DemoRuntimeClient: RuntimeClient {
     /// Painel do Lume: as conversas que estão criando um agente (seguem o roteiro do Lançar).
     private var lumeCreating: Set<UUID> = []
     private var lumeModel = ModelCatalog.lumeConversation
+    /// O chat de cada agente, roteirizado: conversa e, quando o pedido fala de regra, instrução ou
+    /// autonomia, propõe um cartão de mudança.
+    private var agentChats: [AgentID: AgentChatState] = [:]
     /// Rascunhos cuja prévia "já foi calculada" (o cache do Helper, de mentira).
     private var previewed: Set<PreviewKey> = []
 
@@ -526,6 +529,9 @@ actor DemoRuntimeClient: RuntimeClient {
             }
             return .ok
 
+        case .agentChat, .agentChatSend, .agentChatConfirm, .agentChatClear:
+            return chat(request)
+
         case .lumeConfirm(_, let action, let approve):
             guard let (card, agent) = lumeCards[action] else { return .failure(message: "Esse cartão não existe mais.") }
             guard card.state == .pending else { return .failure(message: "Esse cartão já foi resolvido.") }
@@ -738,6 +744,64 @@ actor DemoRuntimeClient: RuntimeClient {
             guard haystack.contains(where: { $0.contains(search) }) else { return false }
         }
         return true
+    }
+
+    private func chat(_ request: RuntimeRequest) -> RuntimeResponse {
+        switch request {
+        case .agentChat(let id):
+            return .agentChat(agentChats[id] ?? AgentChatState(agent: id))
+        case .agentChatClear(let id):
+            agentChats[id] = nil
+            return .agentChat(AgentChatState(agent: id))
+        case .agentChatSend(let id, let text):
+            guard let agent = agents.first(where: { $0.id == id }) else { return .failure(message: "Esse agente não existe.") }
+            guard agent.isEnabled else { return .failure(message: "\(agent.planet) está em eclipse. Retome para conversar.") }
+            var state = agentChats[id] ?? AgentChatState(agent: id)
+            guard !state.isThinking else { return .failure(message: "\(agent.planet) ainda está respondendo.") }
+            state.messages.append(AgentChatMessage(role: .user, text: text, createdAt: Date()))
+            state.isThinking = true
+            agentChats[id] = state
+            let folded = text.foldedForMatching
+            let edits = ["regra", "instru", "autonomia", "mude", "mudar"].contains { folded.contains($0) }
+            let delay = lumeDelay
+            Task {
+                try? await Task.sleep(for: delay)
+                self.answerChat(id, planet: agent.planet, edits: edits)
+            }
+            return .agentChat(state)
+        case .agentChatConfirm(let id, let card, let approve):
+            guard var state = agentChats[id],
+                  let index = state.messages.firstIndex(where: { $0.card?.id == card && $0.card?.state == .pending }),
+                  let title = state.messages[index].card?.title else { return .failure(message: "Esse cartão não vale mais.") }
+            state.messages[index].card?.state = approve ? .confirmed : .declined
+            let text = approve ? "Confirmei: \(title). Feito." : "Recusei: \(title)."
+            state.messages.append(AgentChatMessage(role: .system, text: text, createdAt: Date()))
+            agentChats[id] = state
+            send(.agentChat(state))
+            return .agentChat(state)
+        default:
+            return .failure(message: "Pedido fora do chat.")
+        }
+    }
+
+    private func answerChat(_ id: AgentID, planet: String, edits: Bool) {
+        guard var state = agentChats[id], state.isThinking else { return }
+        state.isThinking = false
+        var reply = AgentChatMessage(
+            role: .agent,
+            text: edits
+                ? "Proponho mudar minhas regras: passo a ignorar mensagens só com figurinha. Confirme no cartão."
+                : "Na demonstração eu só converso. Com o Helper, eu respondo com o que tenho e sigo a minha autonomia.",
+            createdAt: Date()
+        )
+        if edits {
+            reply.card = AgentChatCard(
+                title: "Editar \(planet)", detail: "Muda regras. Regras ativas: 1 → 2.", isDestructive: false
+            )
+        }
+        state.messages.append(reply)
+        agentChats[id] = state
+        send(.agentChat(state))
     }
 
     private func send(_ update: RuntimeUpdate) {

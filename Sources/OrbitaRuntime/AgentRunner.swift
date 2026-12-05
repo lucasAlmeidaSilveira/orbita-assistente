@@ -43,6 +43,9 @@ public actor AgentRunner {
     /// Parado pelo plano do Claude Code esgotado (fase 8): quantos eventos ficaram sem decisão
     /// depois do que foi ao log. `nil`: não está parado.
     private var planMissed: Int?
+    /// Onde ficam as pastas das execuções com ferramentas, e a pasta pessoal (as protegidas saem dela).
+    private let toolRoot: URL
+    private let home: String
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "agente")
 
@@ -55,6 +58,8 @@ public actor AgentRunner {
         gate: AutonomyGate,
         assembler: PromptAssembler,
         meter: UsageMeter? = nil,
+        toolRoot: URL? = nil,
+        home: String = NSHomeDirectory(),
         now: @escaping @Sendable () -> Date = { Date() },
         context: @escaping ContextProvider = { _, _ in .empty },
         admits: @escaping Admission = { _, _ in true },
@@ -76,6 +81,8 @@ public actor AgentRunner {
         self.context = context
         self.admits = admits
         self.meter = meter
+        self.toolRoot = toolRoot ?? ToolRunSetup.root()
+        self.home = home
     }
 
     /// Assina o barramento e consome a caixa de entrada até ela ser encerrada ou a tarefa cancelada.
@@ -210,15 +217,29 @@ public actor AgentRunner {
         return !(condition?.rule.isEnabled ?? false)
     }
 
+    /// Toda chamada passa pelo medidor: ele confere o orçamento, espera a vez no minuto e soma o gasto.
+    private func metered(_ provider: (any LLMProvider)?, manifest: AgentManifest, purpose: UsagePurpose) throws -> any LLMProvider {
+        guard let base = provider else { throw ProviderError.unavailable(manifest.model.provider) }
+        return meter.map {
+            MeteredProvider(base: base, meter: $0, account: manifest.id, purpose: purpose)
+        } ?? base
+    }
+
     private func decide(
         on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?, context: PromptContext
     ) async throws -> (Decision, [OrbitEvent]) {
-        guard let base = provider else { throw ProviderError.unavailable(manifest.model.provider) }
-        // Toda decisão passa pelo medidor, que soma o gasto.
-        let provider: any LLMProvider = meter.map {
-            MeteredProvider(base: base, meter: $0, account: manifest.id, purpose: .decision)
-        } ?? base
-
+        let provider = try metered(provider, manifest: manifest, purpose: .decision)
+        if manifest.usesTools {
+            let (run, used) = try await withToolFolder(manifest: manifest, context: context) { context, access, folder in
+                let prompt = self.assembler.assembleTools(manifest: manifest, event: event, context: context, access: access, now: self.now())
+                let request = Self.toolRequest(manifest, prompt: prompt, schema: AgentOutput.toolsJSONSchema, folder: folder, access: access)
+                return (try await provider.runTools(request, returning: AgentOutput.self), context)
+            }
+            return try finish(
+                run.completion.output, usage: Self.usage(run.completion, manifest: manifest),
+                toolSteps: ToolRunSetup.steps(for: run.uses), event: event, manifest: manifest, context: used
+            )
+        }
         let prompt = assembler.assemble(manifest: manifest, event: event, context: context, now: now())
         // Evento isolado não marca o cache: gravar custa mais que mandar e ninguém leria. Com outro
         // pedido há menos de 5 minutos o agente está numa rajada, e o SYSTEM passa a ser lido do cache.
@@ -227,9 +248,60 @@ public actor AgentRunner {
         lastCall = moment
         let request = ModelCalls.decision(manifest, prompt: prompt, cachesSystem: inBurst)
         let completion = try await provider.complete(request, returning: AgentOutput.self)
-        let output = completion.output
+        return try finish(
+            completion.output, usage: Self.usage(completion, manifest: manifest), toolSteps: [],
+            event: event, manifest: manifest, context: context
+        )
+    }
+
+    private static func usage<Output>(_ completion: Completion<Output>, manifest: AgentManifest) -> Usage {
+        Usage(
+            model: manifest.model, inputTokens: completion.promptTokens,
+            outputTokens: completion.outputTokens, latencyMs: completion.latencyMs
+        )
+    }
+
+    /// O pedido de uma execução com ferramentas, com o prazo do manifesto.
+    static func toolRequest(
+        _ manifest: AgentManifest, prompt: PromptAssembler.Prompt, schema: String, folder: URL, access: ToolRunAccess
+    ) -> ToolRunRequest {
+        let minutes = manifest.tools?.maxMinutes ?? AgentTools.defaultMinutes
+        return ToolRunRequest(
+            model: manifest.model.model, effort: ModelCalls.effort(for: manifest), system: prompt.fullSystem,
+            user: prompt.user, schema: schema, workingDirectory: folder, access: access,
+            timeout: TimeInterval(minutes * 60)
+        )
+    }
+
+    /// Cria a pasta da execução com as conversas exportadas, roda e apaga a pasta, dê certo ou não.
+    private func withToolFolder<Result: Sendable>(
+        manifest: AgentManifest, context: PromptContext,
+        _ body: @Sendable (PromptContext, ToolRunAccess, URL) async throws -> Result
+    ) async throws -> Result {
+        let access = ToolRunSetup.access(for: manifest, home: home)
+        let made: (folder: URL, chats: [ToolRunSetup.ExportedChat])
+        do {
+            made = try ToolRunSetup.makeFolder(root: toolRoot, messages: context.toolMessages, timeZone: assembler.timeZone)
+        } catch {
+            throw ToolRunFolderError()
+        }
+        defer { ToolRunSetup.remove(made.folder) }
+        var context = context
+        context.exportedChats = made.chats
+        return try await body(context, access, made.folder)
+    }
+
+    /// Confere a saída do modelo e a transforma em decisão + eventos já filtrados pelo
+    /// `PermissionGuard`. Igual para a decisão, a execução com ferramentas e o chat.
+    private func finish(
+        _ output: AgentOutput, usage: Usage, toolSteps: [ReasoningStep],
+        event: OrbitEvent, manifest: AgentManifest, context: PromptContext
+    ) throws -> (Decision, [OrbitEvent]) {
         guard output.verdict != .failed else {
             throw ProviderError.invalidOutput("o veredito “failed” não pode vir do modelo")
+        }
+        guard output.verdict != .acted || manifest.usesTools else {
+            throw ProviderError.invalidOutput("o veredito “acted” só vale para planeta com ferramentas")
         }
         // "Ignorada" com saída publicaria algo que o log diz não ter acontecido.
         guard output.verdict != .ignored || output.outputs.isEmpty else {
@@ -261,14 +333,81 @@ public actor AgentRunner {
         let decision = Decision(
             agent: manifest.id, input: event.id, correlationID: event.correlationID,
             verdict: output.verdict, confidence: output.confidence, summary: output.summary,
-            steps: output.steps + blockedSteps + keptStep, rulesApplied: output.rulesApplied,
-            usage: Usage(
-                model: manifest.model, inputTokens: completion.promptTokens,
-                outputTokens: completion.outputTokens, latencyMs: completion.latencyMs
-            ),
-            outputs: checked.allowed.map(\.id), createdAt: createdAt
+            steps: toolSteps + output.steps + blockedSteps + keptStep, rulesApplied: output.rulesApplied,
+            usage: usage, outputs: checked.allowed.map(\.id), createdAt: createdAt
         )
         return (decision, checked.allowed)
+    }
+
+    // MARK: Chat
+
+    /// O tique de uma mensagem no chat: emissor `user`, o texto em `request`.
+    static let chatLabel = "conversa"
+
+    public struct ChatReply: Sendable {
+        public let text: String
+        public let edit: AgentSelfEdit?
+        /// A decisão gravada, quando a resposta fez alguma coisa: saídas, um veredito que não é
+        /// "ignorada" ou ferramentas que criam, editam ou rodam.
+        public let decision: Decision?
+    }
+
+    /// Uma mensagem no chat do agente. A resposta passa pelas mesmas conferências de uma decisão
+    /// (permissões, autonomia), e só vai ao log quando fez alguma coisa. Falha não vai ao log nem
+    /// deixa o agente "falhando": volta para o chat.
+    public func chat(_ text: String, history: [AgentChatMessage]) async throws -> ChatReply {
+        guard !isStopped else { throw AgentChatError.eclipse(manifest.planet) }
+        let manifest = self.manifest
+        if let pause = provider?.pause { throw pause.error }
+        let provider = try metered(self.provider, manifest: manifest, purpose: .chat)
+        let moment = now()
+        let event = OrbitEvent(
+            emitter: .user, payload: .tick(ScheduledTick(firedAt: moment, label: Self.chatLabel, request: text)),
+            createdAt: moment
+        )
+        let context = await context(manifest, event)
+        let turn: AgentChatTurn
+        let usage: Usage
+        var toolSteps: [ReasoningStep] = []
+        var touched = false
+        var used = context
+        if manifest.usesTools {
+            let (run, runContext) = try await withToolFolder(manifest: manifest, context: context) { context, access, folder in
+                let prompt = self.assembler.assembleChat(
+                    manifest: manifest, event: event, context: context, history: history, access: access, now: moment
+                )
+                let request = Self.toolRequest(manifest, prompt: prompt, schema: AgentChatTurn.jsonSchema(tools: true), folder: folder, access: access)
+                return (try await provider.runTools(request, returning: AgentChatTurn.self), context)
+            }
+            turn = run.completion.output
+            usage = Self.usage(run.completion, manifest: manifest)
+            toolSteps = ToolRunSetup.steps(for: run.uses)
+            touched = ToolRunSetup.touches(run.uses)
+            used = runContext
+        } else {
+            let prompt = assembler.assembleChat(manifest: manifest, event: event, context: context, history: history, access: nil, now: moment)
+            let request = CompletionRequest(
+                model: manifest.model.model, system: prompt.system, user: prompt.user,
+                schema: AgentChatTurn.jsonSchema(tools: false), maxTokens: ModelCalls.chatMaxTokens(for: manifest),
+                effort: ModelCalls.effort(for: manifest), timeout: ClaudeCodeTimeouts.lume
+            )
+            let completion = try await provider.complete(request, returning: AgentChatTurn.self)
+            turn = completion.output
+            usage = Self.usage(completion, manifest: manifest)
+        }
+        let (decision, outputs) = try finish(
+            turn.output, usage: usage, toolSteps: toolSteps, event: event, manifest: manifest, context: used
+        )
+        let records = !turn.output.outputs.isEmpty || turn.output.verdict != .ignored || touched
+        guard records else { return ChatReply(text: turn.reply, edit: turn.edit, decision: nil) }
+        try await events.append([event])
+        let outcome = gate.release(outputs, decision: decision, manifest: manifest)
+        try await decisions.record(decision, outputs: outputs, approval: outcome.approval)
+        await onDecision(decision, outcome.approval)
+        for output in outcome.published {
+            await bus.publish(output)
+        }
+        return ChatReply(text: turn.reply, edit: turn.edit, decision: decision)
     }
 
     /// Grava a decisão que o código tomou. É uma decisão como as outras (vai ao log, pode ser
@@ -326,6 +465,22 @@ public actor AgentRunner {
 
     static let noticeLabel = "aviso do sistema"
     static let noticeStep = "Registrado pelo Órbita, sem chamar o modelo."
+}
+
+/// A pasta da execução não pôde ser criada.
+struct ToolRunFolderError: LocalizedError {
+    var errorDescription: String? { "A pasta da execução não pôde ser criada." }
+}
+
+/// O chat recusado antes de chamar o modelo.
+enum AgentChatError: LocalizedError, Equatable {
+    case eclipse(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .eclipse(let planet): "\(planet) está em eclipse. Retome para conversar."
+        }
+    }
 }
 
 extension Decision {

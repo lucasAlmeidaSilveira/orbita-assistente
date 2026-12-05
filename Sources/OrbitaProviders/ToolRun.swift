@@ -70,6 +70,17 @@ public struct ToolRunAccess: Sendable, Hashable {
         self.commands = commands
         self.deniedReads = deniedReads
     }
+
+    /// As ferramentas que existem na execução, com os nomes do Claude Code: ler e procurar sempre;
+    /// a web, criar e editar e os comandos só quando liberados. O WebFetch só com algum site.
+    public var toolNames: [String] {
+        var tools = ["Read", "Glob", "Grep"]
+        if web { tools.append("WebSearch") }
+        if !sites.isEmpty { tools.append("WebFetch") }
+        if edits, !writeFolders.isEmpty { tools += ["Write", "Edit"] }
+        if commands, !writeFolders.isEmpty { tools.append("Bash") }
+        return tools
+    }
 }
 
 /// Uma chamada de ferramenta feita na execução, para o log.

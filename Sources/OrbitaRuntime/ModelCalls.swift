@@ -30,6 +30,11 @@ enum ModelCalls {
         manifest.outputs.contains(.codePrompt) ? codePromptMaxTokens : decisionMaxTokens
     }
 
+    /// No chat a resposta tem também o texto para você e a proposta de mudança.
+    static func chatMaxTokens(for manifest: AgentManifest) -> Int {
+        maxTokens(for: manifest) + 2_000
+    }
+
     /// O pedido de decisão de um agente, igual no runtime, na prévia e no teste no histórico.
     static func decision(
         _ manifest: AgentManifest, prompt: PromptAssembler.Prompt, cachesSystem: Bool

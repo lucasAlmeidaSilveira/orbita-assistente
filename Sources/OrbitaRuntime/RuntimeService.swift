@@ -75,6 +75,10 @@ public actor RuntimeService {
     var previewCache: [Int: PreviewItem] = [:]
     /// Conversas com o Lume, só na memória (fase 4, decisão 2).
     var lumeConversations: [UUID: LumeConversation] = [:]
+    /// O chat de cada agente, só na memória.
+    var agentChats: [AgentID: AgentChatSession] = [:]
+    /// Executa as ações aprovadas dos planetas com ferramentas.
+    let actionExecutor: ActionExecutor
     /// Comportamentos testados no histórico: `launch` só aceita um deles (fase 4, decisão 14).
     var testedBehaviours: Set<AgentManifestDraft> = []
     /// Agentes pausados que ainda terminam o evento em andamento.
@@ -110,6 +114,7 @@ public actor RuntimeService {
         terminal: any TerminalLauncher = SystemTerminal(),
         planUsage: (any PlanUsageFetching)? = nil,
         legacyPlan: (@Sendable () -> LegacyPlanSettings?)? = nil,
+        actionExecutor: ActionExecutor = ActionExecutor(),
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -118,6 +123,7 @@ public actor RuntimeService {
         self.meter = UsageMeter(store: database.usage, calendar: calendar, now: now)
         self.handoff = handoff
         self.terminal = terminal
+        self.actionExecutor = actionExecutor
         self.database = database
         self.providers = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         self.anthropicAccess = self.providers[.anthropic] as? AnthropicAccessProvider
@@ -213,6 +219,8 @@ public actor RuntimeService {
         await scheduler.cancelAll()
         lumeConversations.values.forEach { $0.task?.cancel() }
         lumeConversations.removeAll()
+        agentChats.values.forEach { $0.task?.cancel() }
+        agentChats.removeAll()
         // Os processos do Claude Code que ainda rodam (a prévia, uma leitura do estado) são
         // encerrados pelo PID, e nenhum novo sobe.
         for provider in providers.values { await provider.shutdown() }
@@ -278,7 +286,7 @@ public actor RuntimeService {
             await stopRunner(manifest.id)
             return
         }
-        let provider = providers[manifest.model.provider]
+        let provider = provider(for: manifest)
         if let running = runners[manifest.id] {
             await running.runner.update(manifest: manifest, provider: provider)
         } else {
@@ -295,7 +303,14 @@ public actor RuntimeService {
                         filter: ListenFilter(manifest.filters, blocked: blocked), blocked: blocked
                     )
                     context.condition = await self?.condition(for: event, at: manifest.id)
-                    context.period = await self?.period(for: manifest, tick: event)
+                    if manifest.usesTools {
+                        // Planeta com ferramentas lê as conversas em arquivos, não no prompt.
+                        context.toolMessages = await self?.toolMessages(for: manifest, at: event.createdAt) ?? []
+                    } else if Self.isChat(event) {
+                        context.period = await self?.chatPeriod(for: manifest, at: event.createdAt)
+                    } else {
+                        context.period = await self?.period(for: manifest, tick: event)
+                    }
                     return context
                 },
                 admits: { [weak self] manifest, event in
@@ -330,6 +345,8 @@ public actor RuntimeService {
     }
 
     private func stopRunner(_ id: AgentID) async {
+        // Em eclipse ele não conversa: a conversa sai junto.
+        clearChat(id)
         await scheduler.cancel(id)
         await bus.unsubscribe(id)
         guard let running = runners.removeValue(forKey: id) else { return }
@@ -337,7 +354,7 @@ public actor RuntimeService {
         draining[id] = running.task
     }
 
-    private func didDecide(_ decision: Decision, approval: ApprovalRequest?) async {
+    func didDecide(_ decision: Decision, approval: ApprovalRequest?) async {
         let before = lastFailure[decision.agent]
         if !agents.contains(where: { $0.id == decision.agent }) {
             // O agente foi apagado enquanto decidia: a decisão fica no log, o estado não.
@@ -345,8 +362,8 @@ public actor RuntimeService {
         } else if decision.verdict == .failed {
             lastFailure[decision.agent] = decision.error ?? "Falha ao decidir"
             // Falhou com o plano esgotado: na hora de volta, o agente sai do "falhando".
-            if let model = agents.first(where: { $0.id == decision.agent })?.model,
-               let until = providers[model.provider]?.pause?.until {
+            if let manifest = agents.first(where: { $0.id == decision.agent }),
+               let until = provider(for: manifest)?.pause?.until {
                 schedulePlanResume(at: until)
             }
         } else if !decision.isFromCode {
@@ -582,6 +599,10 @@ public actor RuntimeService {
 
         case .setLumeModel(let model):
             return try await setLumeModel(model)
+
+        case .agentChat, .agentChatSend, .agentChatConfirm, .agentChatClear:
+            // `agentChatConfirm` não entra na fila de mudanças: grava por `handle(.upsertManifest)`.
+            return await respondToAgentChat(request)
 
         case .testOnHistory(let manifest, let days):
             return .testResult(try await testOnHistory(manifest, days: days))

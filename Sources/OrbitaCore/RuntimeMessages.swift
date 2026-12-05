@@ -43,6 +43,18 @@ public enum RuntimeRequest: Codable, Sendable {
     case lumeLaunch(conversationID: UUID, trajectories: [Trajectory])
     /// O modelo da conversa do painel do Lume (o Lançar usa sempre `ModelCatalog.lume`).
     case setLumeModel(ModelRef)
+    // Chat de cada agente
+    /// A conversa com o agente, como está na memória do Helper. Responde `.agentChat`.
+    case agentChat(AgentID)
+    /// Uma mensagem para o agente. Responde `.agentChat` ao aceitar (com `isThinking`); a resposta
+    /// chega por `RuntimeUpdate.agentChat`. Agente em eclipse, que não existe ou já respondendo:
+    /// `.failure` com o motivo.
+    case agentChatSend(AgentID, text: String)
+    /// O clique no cartão de mudança: `approve: true` grava a mudança, `false` recusa. Responde
+    /// `.agentChat` ou `.failure` com o motivo.
+    case agentChatConfirm(AgentID, card: UUID, approve: Bool)
+    /// Apaga a conversa, inclusive uma resposta em andamento. Responde `.agentChat`, vazia.
+    case agentChatClear(AgentID)
     // Log e aprovações
     case decisions(DecisionQuery)
     /// O log com a mensagem de origem e a correção de cada decisão.
@@ -142,6 +154,8 @@ public enum RuntimeResponse: Codable, Sendable {
     case planUsage(PlanUsageState)
     /// As instruções originais de um agente (fase 9).
     case instructions(String)
+    /// A conversa com um agente.
+    case agentChat(AgentChatState)
     case failure(message: String)
 }
 
@@ -163,6 +177,8 @@ public enum RuntimeUpdate: Codable, Sendable {
     /// O estado dos provedores mudou sem a tela pedir (fase 8): uma chamada pelo Claude Code falhou
     /// por acesso (login, plano, modelo) ou voltou a dar certo.
     case providers([ProviderStatus])
+    /// A conversa com um agente mudou: chegou a resposta, um cartão foi resolvido, ela foi apagada.
+    case agentChat(AgentChatState)
 }
 
 /// Um alerta publicado: já passou pelas permissões e pela autonomia (ou foi aprovado em

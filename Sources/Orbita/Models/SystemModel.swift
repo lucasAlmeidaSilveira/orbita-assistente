@@ -250,7 +250,7 @@ final class SystemModel {
             // O acesso do Claude Code mudou numa chamada: o aviso do menu de modelo do inspetor acompanha.
             providers = fresh
         case .approvalChanged, .taskChanged, .taskRemoved, .projectsChanged, .lumeMessage, .whatsapp, .alertRaised,
-             .planUsage:
+             .planUsage, .agentChat:
             // Aprovações chegam dentro do snapshot; o resto é de quem cuida de cada assunto
             // (as telas, as notificações e, para os limites do Claude Code, o modelo deles).
             break

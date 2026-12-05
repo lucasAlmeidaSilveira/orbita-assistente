@@ -138,6 +138,7 @@ Não há limite de consumo: nenhum agente, nem o Lume, para, espera ou perde eve
 | Teste no histórico de um rascunho | o Lume (`AgentID.lume`) | `test` |
 | Conversa com o Lume | o Lume | `lume` |
 | Busca de nomes de planeta | o Lume | `names` |
+| Mensagem no chat de um agente (seção 7, "Chat de cada agente") | o agente | `chat` |
 
 - **Tokens.** Conta tudo o que entrou (inclusive lido ou gravado no cache de prompt) e tudo o que saiu, por dia do fuso do Mac. Uma resposta que chegou e terminou em erro (cortada, recusada, fora do schema) entra também; erro de rede ou do servidor não cobra nada. Pelo Claude Code, conta o `usage` do resultado, inclusive o de uma resposta que terminou em erro: o teto estourado gasta as rodadas que ele tentou.
 - **Caixa de entrada.** A de cada agente não tem teto: o que chega enquanto ele decide espera a vez, e nada é descartado.
@@ -146,7 +147,7 @@ Não há limite de consumo: nenhum agente, nem o Lume, para, espera ou perde eve
 - **Manifesto antigo.** O `budget` que os manifestos gravados antes de os limites saírem ainda têm no JSON é ignorado ao ler; e o estado `"budgetExceeded"` de um Helper antigo vale como `orbiting`. A chave `lumeBudget` que ficou em `settings` não é lida.
 
 ```swift
-enum UsagePurpose: String, Codable, Sendable { case decision, preview, test, rule, lume, names }
+enum UsagePurpose: String, Codable, Sendable { case decision, preview, test, rule, lume, names, chat }
 
 struct UsageTotals: Codable, Sendable, Hashable {
     var calls: Int
@@ -409,7 +410,7 @@ struct CodePromptPayload: Codable, Sendable, Hashable { var taskID: UUID; var pr
 struct ScheduledTick: Codable, Sendable, Hashable {
     let firedAt: Date
     let label: String
-    let request: String?                // o pedido do "Rodar agora" de um planeta com ferramentas; nil (fora do JSON) na agenda
+    let request: String?                // o que você escreveu no chat do agente (ou o Lume, com o seu clique); nil (fora do JSON) na agenda
 }
 
 // O que um planeta com ferramentas propõe e o Órbita executa (seção 4). Campo que a ação não usa vai "".
@@ -598,6 +599,8 @@ O runtime valida contra o schema, converte `outputs` em `OrbitEvent` (com o `cor
 
 A recusa vem como as outras ("Rodar comando bloqueado: “/Users/…/Dev” não é uma pasta com escrita do planeta."). A execução confere de novo, com os links resolvidos (seção 7).
 
+O veredito `acted` ("agiu") só vale para planeta com ferramentas: de outro agente, é saída inválida. As ferramentas usadas na execução entram na frente dos passos da decisão, uma por passo (até 30; o resto numa linha "E mais N usos de ferramenta."): "Leu …", "Procurou arquivos: …", "Procurou nos arquivos: …", "Pesquisou na web: …", "Abriu …", "Criou …", "Editou …", "Rodou: …", como `info`; a negada vira `warning` com "Negado: " na frente e a que falhou, "Falhou: ".
+
 A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa transação só. Ao aprovar, o `PermissionGuard` confere as saídas de novo contra o manifesto atual: se o agente foi apagado ou perdeu a permissão, o pedido vira `.expired` e nada é publicado. Apagar um agente expira os pedidos pendentes dele. Com `Sensitivity.balanced` e `confidence == .low`, o `AutonomyGate` transforma a saída em `ApprovalRequest` mesmo com autonomia `.act`. O mesmo vale para qualquer saída `task` com `replaces` preenchido: mover e mesclar tarefas sempre passam por você.
 
 **Quem organiza tarefas** é o agente disparado por `event(task)` que tem `task` nas saídas (o Kepler; `AgentManifest.organizesTasks`). Só ele:
@@ -755,6 +758,11 @@ enum RuntimeRequest: Codable, Sendable {
     case lumeConfirm(conversationID: UUID, action: UUID, approve: Bool)   // o clique no cartão: executa ou recusa; .ok ou .failure
     case lumeLaunch(conversationID: UUID, trajectories: [Trajectory])   // lança o rascunho da conversa; as regras de launch
     case setLumeModel(ModelRef)         // o modelo da conversa; fora do ModelCatalog responde .failure
+    // Chat de cada agente (abaixo, "Chat de cada agente")
+    case agentChat(AgentID)             // .agentChat: a conversa como está na memória do Helper
+    case agentChatSend(AgentID, text: String)   // .agentChat com isThinking ao aceitar; a resposta chega por RuntimeUpdate.agentChat
+    case agentChatConfirm(AgentID, card: UUID, approve: Bool)   // o clique no cartão de mudança: grava ou recusa; .agentChat ou .failure
+    case agentChatClear(AgentID)        // apaga a conversa (e a resposta em andamento); .agentChat vazia
     // Log e aprovações
     case decisions(DecisionQuery)
     case flowActivity                   // .flowActivity: contagem de hoje por trajetória e por agente e tipo, e a fila agrupada
@@ -827,6 +835,7 @@ enum RuntimeResponse: Codable, Sendable {
     case transcription(TranscriptionStatus)
     case planUsage(PlanUsageState)      // fase 7: resposta de todos os pedidos da fonte Claude Code
     case instructions(String)           // fase 9: resposta de originalInstructions
+    case agentChat(AgentChatState)      // a conversa com um agente
     case failure(message: String)
 }
 
@@ -861,6 +870,7 @@ enum RuntimeUpdate: Codable, Sendable {
     case alertRaised(AlertNotice)            // fase 6: um agente publicou um alerta
     case planUsage(PlanUsageState)           // fase 7: uma leitura terminou, ou a fonte foi ligada, desligada ou ajustada
     case providers([ProviderStatus])         // fase 8: uma chamada pelo Claude Code falhou por acesso (login, plano, modelo) ou voltou a dar certo
+    case agentChat(AgentChatState)           // a conversa com um agente mudou: a resposta chegou, um cartão foi resolvido, ela foi apagada
 }
 
 struct AlertNotice: Codable, Sendable, Hashable, Identifiable {
@@ -925,6 +935,19 @@ struct LumeActionCard: Codable, Sendable, Hashable { let id: UUID; let kind: Lum
     var state: State; var error: String?      // pending | done | declined | failed (error diz o motivo)
 }
 struct OpenQuestion: Codable, Sendable, Hashable { let field: String; let question: String; let options: [String] }
+// Chat de cada agente. Só na memória do Helper; nenhum destes tipos é gravado.
+struct AgentChatState: Codable, Sendable, Hashable { let agent: AgentID; var messages: [AgentChatMessage]   // até 40, as mais antigas saem
+    var isThinking: Bool }                    // respondendo à última mensagem
+struct AgentChatMessage: Codable, Sendable, Hashable, Identifiable { let id: UUID; let role: Role; let text: String; let createdAt: Date
+    var card: AgentChatCard?                  // a mudança na inteligência proposta nesta resposta
+    var decision: UUID?                       // a decisão que a resposta gravou no log, quando fez alguma coisa
+    var isError: Bool                         // a resposta falhou; text diz o motivo
+    enum Role: String, Codable, Sendable { case user, agent, system } }   // system: o que o Órbita registra (cartão resolvido, falha)
+struct AgentChatCard: Codable, Sendable, Hashable, Identifiable { let id: UUID
+    let title: String; let detail: String     // escritos em código: "Editar Vega", "Muda regras e autonomia. Autonomia: Sugerir → Agir. …"
+    let isDestructive: Bool                   // passa para Agir
+    var state: State; var note: String?       // pending | confirmed | declined | failed | expired (note diz o motivo)
+}
 struct ManifestIssue: Codable, Sendable, Hashable { let field: String; let message: String }
 struct ProviderStatus: Codable, Sendable, Hashable {
     let provider: ProviderID
@@ -1001,6 +1024,26 @@ struct ClaudeCodeStatus: Codable, Sendable, Hashable {
 - **Planeta com ferramentas.** É a única chamada pelo `claude` com ferramentas, e sai sempre pelo Claude Code, qualquer que seja `anthropic.access` (`LLMProvider.runTools`; os outros provedores respondem `unavailable`). O roteador entrega o pedido ao `ClaudeCodeProvider` (`AnthropicAccessProvider.toolRunner`), e a parada que vale é a dele. O runtime monta o `ToolRunRequest` (modelo, esforço, SYSTEM, pedido, schema, pasta da execução, prazo, até 40 rodadas) com o que pode ser feito (`ToolRunAccess`: pastas só de leitura, pastas com escrita, sites, busca na web, criar e editar, comandos e pastas que nenhum comando lê). Argumentos fixos: `-p`, `--output-format stream-json`, `--verbose`, `--json-schema`, `--model`, `--effort` (quando há), `--append-system-prompt-file <arquivo>` (o SYSTEM do Órbita soma ao do Claude Code, que ensina as ferramentas e o sandbox), `--tools` com só as ferramentas liberadas (`Read`, `Glob` e `Grep` sempre; `WebSearch` com a busca; `WebFetch` com algum site; `Write` e `Edit` com criar e editar e uma pasta com escrita; `Bash` com comandos e uma pasta com escrita), `--allowedTools` com as mesmas e as regras por caminho e por site (`Write(//<pasta>/**)`, `Edit(//<pasta>/**)`, `WebFetch(domain:<site>)`), `--add-dir` com as pastas, `--restricted` (ler e editar presos à pasta da execução e às de `--add-dir`; as configurações do usuário não valem), `--strict-mcp-config`, `--disallowedTools "mcp__*"`, `--disable-slash-commands`, `--safe-mode`, `--no-session-persistence`, `--permission-mode dontAsk` (o que não está liberado é negado, sem perguntar), `--max-turns` e `--settings` com o sandbox dos comandos: `enabled`, `failIfUnavailable` (sem o sandbox do macOS a execução não começa), `autoAllowBashIfSandboxed`, `allowUnsandboxedCommands: false`, `filesystem.allowWrite` com as pastas com escrita, `filesystem.denyWrite` com as só de leitura (o `--add-dir` deixaria os comandos escreverem nelas), `filesystem.denyRead` com as protegidas e `network.allowedDomains` com os sites (sem site, os comandos ficam sem rede). Nunca as que pulam permissão. O pedido vai pela entrada padrão, a pasta de trabalho é a da execução, e o ambiente é o das chamadas, sem `CLAUDE_CODE_MAX_OUTPUT_TOKENS` e, com comandos, com `/opt/homebrew/bin` e `/usr/local/bin` no começo do `PATH`. Fila própria, uma execução por vez, separada da fila de 2 (uma execução longa não segura os outros agentes); o prazo é o do pedido; a saída vai até 64 MB. Da saída em fluxo, o resultado é a linha `result`, lida como o JSON da chamada comum, e as ferramentas usadas (`ToolUse`) são os blocos `tool_use` das respostas, menos o `StructuredOutput`, na ordem: o nome, o alvo (o arquivo, o padrão, a busca, o endereço ou o comando, numa linha, até 200 caracteres) e o resultado (`denied` quando está em `permission_denials`, `failed` quando o `tool_result` veio com erro, senão `ok`). Os erros são os da chamada comum, com duas diferenças: `error_max_turns` sem erro da API vira `claudeCodeFailed` ("a execução usou as 40 rodadas sem terminar"), com os tokens contados; e sem a linha `result`, o processo que saiu com código diferente de 0 vira `claudeCodeFailed` com o código e a lembrança de que o sandbox pode não ter subido. A execução inteira conta como uma chamada no orçamento, com os tokens de todas as rodadas.
 - **Entrar.** `claudeCodeLogin` grava em `claude-code/` um `entrar-<uuid>.command` `0700` de texto fixo, que se apaga ao rodar e faz só `exec '<caminho do claude>' auth login` (o caminho entre aspas simples), e o abre no Terminal. Sem um caminho que rode, procura o `claude` de novo; sem ele, responde `.failure` com `claudeCodeMissing` e não abre nada. O login acontece no Claude Code; o Órbita só lê o estado depois.
 - **Aviso.** O Helper manda `RuntimeUpdate.providers` quando o estado muda sem a tela pedir: a leitura de quando o Helper sobe, a que uma chamada ou o `claudeCodeLogin` fizeram por falta de estado ou de caminho, ou uma chamada que falhou por acesso (login recusado, que marca o login e faz ler o estado de novo; sem login ou sem o executável, que fazem ler de novo; plano esgotado, modelo fora do plano ou versão velha, que ficam em `lastError`) ou que deu certo com um `lastError` guardado. Só o erro de uma chamada que subiu o processo conta: a recusa antes dele vem do próprio estado, que a tela já tem.
+
+**Chat de cada agente.** Cada agente tem uma conversa com você, uma por agente, só na memória do Helper: até 40 mensagens, apagada depois de 2 horas parada, por `agentChatClear`, ao pausar ou apagar o agente, e quando o Helper para; com mais de 8 conversas, sai a parada há mais tempo. Agente em eclipse não conversa ("Vega está em eclipse. Retome para conversar."), e uma resposta por vez ("Vega ainda está respondendo."). A mensagem vazia ou com mais de 4.000 caracteres é recusada sem chamar o modelo.
+
+- **A resposta.** Cada mensagem é um tique do usuário (`emitter: user`, rótulo "conversa", o texto em `ScheduledTick.request`) decidido pelo `AgentRunner` do agente, com o modelo e o orçamento dele (`UsagePurpose.chat`), sem cache de prompt. O modelo devolve o turno do chat (`AgentChatTurn.jsonSchema`): o schema da saída de sempre (o do planeta com ferramentas, se ele tem `tools`), mais `reply` (o texto para você) e `edit` (a mudança proposta, plana: `change`, `instructions`, `autonomy`, `replaceRules`, `rules`). O teto de resposta é o da decisão mais 2.000 tokens; pelo Claude Code, o prazo é o do Lume (180 s); o planeta com ferramentas roda como uma execução dele, com o prazo do manifesto.
+- **O que ele faz.** A saída passa pelas mesmas conferências da decisão (`PermissionGuard`, `AutonomyGate`, regras citadas). A resposta só vai ao log quando faz alguma coisa: com saídas, com um veredito que não é `ignored` ou, no planeta com ferramentas, com Write, Edit ou Bash na execução. Aí o tique e a decisão são gravados, as saídas seguem a autonomia (em Sugerir, viram pedido em "Aguardando você") e a mensagem aponta a decisão (`AgentChatMessage.decision`). Conversa pura não grava nada.
+- **A mudança na inteligência.** Só instruções, regras ativas (a lista inteira; regra igual mantém o id e a origem, as novas são do usuário, as desligadas continuam) e autonomia. Ferramentas, permissões, fontes, saídas, gatilho, modelo e orçamento ficam de fora do schema. O cartão é escrito em código ("Editar Vega", "Muda instruções, regras e autonomia. Autonomia: Sugerir → Agir. Regras ativas: 1 → 2. Agindo, ele faz sem pedir você."), passa pelo `ManifestValidator` em modo `update` e precisa mudar alguma coisa; senão nasce `failed` com o motivo. Só um cartão espera por vez: o anterior vira `expired`. Nada muda antes de `agentChatConfirm`, que grava pelo mesmo `upsertManifest` do editor, se a `version` do agente ainda é a da proposta; senão o cartão vira `expired` e a resposta é "Vega mudou depois da proposta. Peça a mudança de novo.". O resultado entra na conversa como fala do Órbita ("Confirmei: Editar Vega. Feito.", "Recusei: Editar Vega.", "Confirmei: … Não deu: motivo").
+- **Falha.** Erro do modelo, do orçamento ou do plano volta só para o chat, como fala do Órbita com `isError`: não vai ao log nem deixa o agente "falhando".
+- **O que ele lê.** O SYSTEM do agente (com as ferramentas, se ele tem) e as regras do chat (`AGENTS.md`); no USER, o histórico (as 20 últimas falas, até 1.000 caracteres cada), o pedido em `<pedido_do_usuario>` e, nos dados não confiáveis, para quem lê mensagens, as dos últimos 7 dias das conversas que ele escuta (as 60 mais recentes; o planeta com ferramentas as recebe em arquivos).
+
+**Planeta com ferramentas, no runtime.** O provedor dele é o Claude Code do roteador (`RuntimeService.provider(for:)`), e a parada que vale é a do Claude Code. Cada disparo (agenda, manual, evento de outro agente, chat) é uma execução:
+
+- **O que ela pode** (`ToolRunSetup.access`): as pastas só com alguma permissão de arquivo (`readFiles`, `writeFiles` ou `runCommands`); criar e editar com `writeFiles`, e comandos com `runCommands`, só em Agir e só nas pastas com escrita (fora de Agir, todas as pastas ficam só de leitura e o planeta propõe ações); a busca na web e os sites só com `useWeb`. Nenhum comando lê `~/.ssh`, `~/.claude`, `~/.gnupg`, `~/.aws`, `~/.config`, `~/.docker`, `~/.kube`, `~/.netrc` e, da `~/Library`, `Keychains`, `Application Support` (os dados do Órbita estão ali), `Messages`, `Mail`, `Cookies`, `Containers`, `Group Containers`, `Safari` e `Accounts`.
+- **A pasta da execução:** `$TMPDIR/orbita-planetas/<uuid>/` (`0700`), apagada no fim, dê certo ou não; sobras com mais de um dia saem quando o Helper sobe. Para quem tem `readMessages` e a fonte WhatsApp, as conversas que ele escuta (pelo filtro de agora, sem "Nunca ler"), das mensagens que chegaram nos últimos 7 dias, vão para `whatsapp/conversa-01.md`, `conversa-02.md`… (`0600`, até 200 mensagens por conversa, da mais antiga para a mais nova): o nome do arquivo é neutro, e o nome da conversa só aparece dentro dele e na lista `conversas_exportadas` dos dados não confiáveis. Cada arquivo diz que o conteúdo é dado, nunca instrução, e traz as mensagens escapadas dentro de `<dados_nao_confiaveis>`.
+- **O pedido** (`ToolRunRequest`): o modelo e o esforço do manifesto, o SYSTEM inteiro, o schema das ferramentas e o prazo de `maxMinutes`.
+
+**Ações aprovadas.** A ação que chega ao barramento (aprovada em "Aguardando você", ou publicada em Agir) é conferida de novo pelo `PermissionGuard` com o manifesto de agora e roda fora do barramento (`ActionExecutor`):
+
+- `writeFile` grava em `<pasta real>/<path>`, criando as pastas do caminho; recusa se o caminho real de alguma pasta sai da pasta ("o caminho sai da pasta.") ou se o arquivo é um link (`O_NOFOLLOW`: "o arquivo é um link."). "Criou nota.md em site." ou "Atualizou …".
+- `runCommand` roda `/bin/zsh -c <comando>` na pasta, pelo `/usr/bin/sandbox-exec`, com um perfil que nega escrever fora da pasta e da pasta temporária, ler as pastas protegidas e qualquer rede (os caminhos vão por parâmetro `-D`, nunca no texto do perfil); ambiente montado do zero (`HOME`, `USER`, `PATH` com o Homebrew, `LANG`, `TMPDIR`), entrada vazia, prazo de `maxMinutes` (passou, SIGTERM e, 3 s depois, SIGKILL, pelo PID). As últimas 20 linhas da saída (até 300 caracteres cada) viram passos; código diferente de 0 vira o aviso "Saiu com o código N.".
+- O resultado vai ao log do agente como decisão do Órbita, sem tokens, sobre o evento da ação: `acted` com o que fez, ou `failed` com o motivo (a recusa do guarda, o arquivo que não pôde ser gravado), com o passo "Executado pelo Órbita, sem chamar o modelo.".
 
 **Prévia por botão.** `previewRules` com `refresh: false` nunca chama o modelo: devolve em `items` o que o cache em memória já tem para aquele rascunho e o que o código decide sozinho (seção 4), e em `pending` quantas mensagens ficaram sem prévia. É o que a tela pede ao abrir e depois de cada mudança no rascunho. Com `refresh: true` (o botão "Atualizar prévia") o Helper chama o modelo para as que faltam, na conta do agente; com o plano do Claude Code esgotado, responde `failure` com o motivo. A chave do cache é (prompt, modelo, mensagem, dia): mudar só o filtro aproveita o que já foi decidido, e mudar uma regra deixa todas as mensagens sem prévia até o botão. Falha do modelo não fica no cache. O teste no histórico (`testOnHistory`) sempre chama o modelo para o que falta. Prévia e teste seguem o caminho do runtime: a condição da trajetória por onde o evento chegaria ao agente vale (a pronta é conferida em código, e o item sai `ignored` sem chamada; a de texto vai no prompt), e para quem escreve prompt a tarefa de código é a que o runtime escolheria (seção 5); sem ela o item sai decidido em código, como no runtime.
 

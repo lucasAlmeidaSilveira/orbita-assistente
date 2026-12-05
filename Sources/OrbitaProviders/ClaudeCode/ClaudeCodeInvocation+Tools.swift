@@ -64,15 +64,9 @@ extension ClaudeCodeInvocation {
         )
     }
 
-    /// As ferramentas que existem na execução: ler e procurar sempre; a web, criar e editar e os
-    /// comandos só quando liberados. O WebFetch só com algum site.
+    /// As ferramentas que existem na execução (`ToolRunAccess.toolNames`).
     static func tools(_ access: ToolRunAccess) -> [String] {
-        var tools = ["Read", "Glob", "Grep"]
-        if access.web { tools.append("WebSearch") }
-        if !access.sites.isEmpty { tools.append("WebFetch") }
-        if access.edits, !access.writeFolders.isEmpty { tools += ["Write", "Edit"] }
-        if access.commands, !access.writeFolders.isEmpty { tools.append("Bash") }
-        return tools
+        access.toolNames
     }
 
     /// O que roda sem perguntar. Criar e editar, só nas pastas com escrita; abrir página, só nos

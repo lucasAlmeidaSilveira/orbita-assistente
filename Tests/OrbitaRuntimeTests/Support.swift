@@ -40,6 +40,10 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var replies: [Reply]
     private var recorded: [CompletionRequest] = []
+    private var recordedTools: [ToolRunRequest] = []
+    private var folderContents: [[String: String]] = []
+    /// As ferramentas que cada execução com ferramentas diz ter usado.
+    private let uses: [ToolUse]
 
     private let latch: Latch?
     /// Resposta escolhida pelo pedido, para agentes que rodam ao mesmo tempo; `nil` usa a fila.
@@ -52,9 +56,11 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
 
     init(
         id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil,
-        route: (@Sendable (CompletionRequest) -> Reply?)? = nil, search: WebSearchResult? = nil
+        route: (@Sendable (CompletionRequest) -> Reply?)? = nil, search: WebSearchResult? = nil,
+        uses: [ToolUse] = []
     ) {
         self.id = id
+        self.uses = uses
         self.search = search
         self.replies = replies
         self.latch = latch
@@ -62,6 +68,9 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     }
 
     var requests: [CompletionRequest] { lock.withLock { recorded } }
+    var toolRequests: [ToolRunRequest] { lock.withLock { recordedTools } }
+    /// O que havia na pasta de cada execução com ferramentas durante a chamada: caminho relativo → texto.
+    var toolFolders: [[String: String]] { lock.withLock { folderContents } }
 
     /// Respostas a mais no fim da fila, para quando a resposta depende do que o teste leu antes.
     func enqueue(_ more: [Reply]) {
@@ -103,6 +112,37 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
 
     func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
         AsyncThrowingStream { $0.finish() }
+    }
+
+    func runTools<Output: Decodable & Sendable>(_ request: ToolRunRequest, returning: Output.Type) async throws -> ToolRun<Output> {
+        if let pause { throw pause.error }
+        var files: [String: String] = [:]
+        let root = request.workingDirectory
+        for path in (try? FileManager.default.subpathsOfDirectory(atPath: root.path)) ?? [] {
+            let url = root.appendingPathComponent(path)
+            if let text = try? String(contentsOf: url, encoding: .utf8) { files[path] = text }
+        }
+        let reply: Reply = lock.withLock {
+            recordedTools.append(request)
+            folderContents.append(files)
+            return replies.isEmpty ? .failure(.network("sem resposta de fixture")) : replies.removeFirst()
+        }
+        await latch?.wait()
+        switch reply {
+        case .exhausted(let pause):
+            setPause(pause)
+            throw pause.error
+        case .failure(let error), .billedFailure(let error):
+            throw error
+        case .json(let text):
+            do {
+                let output = try OrbitaJSON.decode(Output.self, from: text)
+                let completion = Completion(output: output, model: request.model, inputTokens: 2_048, outputTokens: 256, latencyMs: 9_000)
+                return ToolRun(completion: completion, uses: uses, turns: 4)
+            } catch {
+                throw ProviderError.invalidOutput("fixture fora do schema")
+            }
+        }
     }
 
     func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {

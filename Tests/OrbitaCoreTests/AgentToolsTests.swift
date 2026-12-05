@@ -122,7 +122,7 @@ struct AgentToolsTests {
         #expect(messages(manifest) == ["Ação não é saída: ela é executada pelo Órbita, não vai a outro agente."])
     }
 
-    @Test("A ação e o pedido do “Rodar agora” atravessam o JSON")
+    @Test("A ação e o pedido do chat atravessam o JSON")
     func eventCoding() throws {
         let action = AgentAction(kind: .runCommand, folder: "\(Self.home)/Dev/site", command: "npm test")
         let event = OrbitEvent(emitter: .agent(AgentID("vega")), payload: .action(action), createdAt: Fixtures.date)
@@ -130,7 +130,7 @@ struct AgentToolsTests {
         #expect(decoded == event)
         #expect(decoded.kind == .action)
 
-        let tick = ScheduledTick(firedAt: Fixtures.date, label: "Rodar agora", request: "Veja os preços de hoje")
+        let tick = ScheduledTick(firedAt: Fixtures.date, label: "conversa", request: "Veja os preços de hoje")
         #expect(try OrbitaJSON.decode(ScheduledTick.self, from: OrbitaJSON.encode(tick)) == tick)
         // O tique gravado antes do campo existir continua valendo.
         let old = try OrbitaJSON.decode(ScheduledTick.self, from: Data(#"{"firedAt":"2026-12-02T12:00:00Z","label":"agenda"}"#.utf8))

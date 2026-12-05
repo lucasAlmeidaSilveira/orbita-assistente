@@ -15,6 +15,10 @@ extension RuntimeService {
     /// Chamado pelo barramento para todo evento publicado, isto é, que já passou pelo
     /// `PermissionGuard` e pelo `AutonomyGate` (ou foi aprovado em "Aguardando você").
     func materialize(_ event: OrbitEvent) async {
+        if case .action(let action) = event.payload {
+            perform(action, from: event)
+            return
+        }
         if case .alert(let alert) = event.payload {
             // O alerta não vira nada no banco além do evento e da decisão: o app é avisado e
             // decide se notifica (só o nível urgente).
@@ -363,5 +367,46 @@ extension RuntimeService {
             knownTasks: knownTasks, origin: origin,
             repository: code.repository, codeTask: code.target, answers: code.answers
         )
+    }
+}
+
+// MARK: Ações dos planetas com ferramentas
+
+extension RuntimeService {
+    /// A ação chegou ao barramento: aprovada em "Aguardando você" ou publicada em Agir. O
+    /// `PermissionGuard` confere de novo com o manifesto de agora (a pasta pode ter perdido a escrita
+    /// depois do pedido), e ela roda fora do barramento, sem segurar quem publicou. O resultado vai
+    /// ao log do agente como decisão do Órbita, sem tokens.
+    func perform(_ action: AgentAction, from event: OrbitEvent) {
+        guard case .agent(let id) = event.emitter, let manifest = agents.first(where: { $0.id == id }) else { return }
+        if let reason = PermissionGuard.denial(of: action, manifest: manifest) {
+            Task { await recordAction(ActionExecutor.Outcome(done: false, summary: reason, steps: []), event: event, manifest: manifest) }
+            return
+        }
+        let executor = actionExecutor
+        let timeout = TimeInterval((manifest.tools?.maxMinutes ?? AgentTools.defaultMinutes) * 60)
+        Task { [weak self] in
+            let outcome = await executor.run(action, timeout: timeout)
+            await self?.recordAction(outcome, event: event, manifest: manifest)
+        }
+    }
+
+    static let actionStep = "Executado pelo Órbita, sem chamar o modelo."
+
+    func recordAction(_ outcome: ActionExecutor.Outcome, event: OrbitEvent, manifest: AgentManifest) async {
+        let decision = Decision(
+            agent: manifest.id, input: event.id, correlationID: event.correlationID,
+            verdict: outcome.done ? .acted : .failed, confidence: .high, summary: outcome.summary,
+            steps: [ReasoningStep(kind: .info, text: Self.actionStep)] + outcome.steps,
+            rulesApplied: [], usage: Usage(model: manifest.model, inputTokens: 0, outputTokens: 0, latencyMs: 0),
+            outputs: [], error: outcome.done ? nil : outcome.summary, createdAt: now()
+        )
+        do {
+            try await database.decisions.record(decision)
+        } catch {
+            Self.log.error("Resultado da ação não pôde ser gravado: \(String(describing: type(of: error)), privacy: .public)")
+            return
+        }
+        await didDecide(decision, approval: nil)
     }
 }

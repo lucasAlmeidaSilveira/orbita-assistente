@@ -1,6 +1,7 @@
 import Foundation
 import OrbitaConnectors
 import OrbitaCore
+import OrbitaProviders
 import OrbitaStore
 
 /// O que as ligações entre planetas pedem ao runtime: condição no prompt, entrega agrupada e
@@ -46,6 +47,56 @@ extension RuntimeService {
             .suffix(Self.periodLimit)
         return PromptContext.Period(since: since, messages: kept.map(\.message), incoming: kept.filter { !$0.isMine }.count)
     }
+
+    /// O provedor do agente. O planeta com ferramentas roda sempre pelo Claude Code, mesmo com a
+    /// chave escolhida, e a parada que vale para ele é a do Claude Code.
+    func provider(for manifest: AgentManifest) -> (any LLMProvider)? {
+        if manifest.usesTools {
+            return anthropicAccess?.toolRunner ?? providers[.anthropic]
+        }
+        return providers[manifest.model.provider]
+    }
+
+    /// O tique de uma mensagem no chat do agente.
+    static func isChat(_ event: OrbitEvent) -> Bool {
+        guard event.emitter == .user, case .tick(let tick) = event.payload else { return false }
+        return tick.label == AgentRunner.chatLabel && tick.request != nil
+    }
+
+    /// As mensagens que o agente com `readMessages` e a fonte WhatsApp lê: as das conversas que ele
+    /// escuta, pelo filtro de agora, que chegaram nos últimos 7 dias, até `limit`.
+    private func listenedMessages(for manifest: AgentManifest, at moment: Date, limit: Int) async -> [MessageStore.Stored]? {
+        guard manifest.permissions.contains(.readMessages),
+              manifest.sources.contains(where: { $0.source == .whatsapp }) else { return nil }
+        let filter = ListenFilter(manifest.filters, blocked: blockedContacts())
+        var chats: [ContactID] = []
+        for case .chat(let chat) in manifest.filters where filter.listens(to: chat) && !chats.contains(chat) {
+            chats.append(chat)
+        }
+        let since = moment.addingTimeInterval(-Self.periodDays * 86_400)
+        let stored = (try? await database.messages.messages(in: chats, arrivedSince: since, limit: limit)) ?? []
+        return stored.filter { $0.isMine ? filter.listens(to: $0.message.chat) : filter.allows($0.message) }
+    }
+
+    /// No chat, o agente que lê mensagens vê as dos últimos 7 dias das conversas dele (as 60 mais
+    /// recentes), como o tique de quem é agendado.
+    func chatPeriod(for manifest: AgentManifest, at moment: Date) async -> PromptContext.Period? {
+        guard let kept = await listenedMessages(for: manifest, at: moment, limit: Self.periodLimit * 4)?.suffix(Self.periodLimit) else {
+            return nil
+        }
+        return PromptContext.Period(
+            since: moment.addingTimeInterval(-Self.periodDays * 86_400),
+            messages: kept.map(\.message), incoming: kept.filter { !$0.isMine }.count
+        )
+    }
+
+    /// O planeta com ferramentas que lê mensagens recebe as conversas dele dos últimos 7 dias em
+    /// arquivos (até 200 por conversa, `ToolRunSetup.perChatLimit`).
+    func toolMessages(for manifest: AgentManifest, at moment: Date) async -> [IncomingMessage] {
+        (await listenedMessages(for: manifest, at: moment, limit: Self.toolMessageLimit) ?? []).map(\.message)
+    }
+
+    static let toolMessageLimit = 2_000
 
     /// Quando o agente rodou pela última vez com resultado: a hora do tique da última decisão dele
     /// que não falhou. Falha não conta (as mensagens daquele período ainda não foram vistas), nem

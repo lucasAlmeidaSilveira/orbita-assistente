@@ -14,6 +14,8 @@ public enum UsagePurpose: String, Codable, Sendable, CaseIterable {
     case lume
     /// A busca de nomes de planetas.
     case names
+    /// Uma mensagem no chat de um agente.
+    case chat
 }
 
 /// Tokens de um conjunto de chamadas, separados pelo preço que cada parte paga.

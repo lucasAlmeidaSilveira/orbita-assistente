@@ -12,13 +12,22 @@ public struct PromptLibrary: Sendable {
     public let lume: String
     /// O Lume na conversa do painel do Lume. A parte de criar agente vem de `lume`.
     public let lumeAssistant: String
+    /// Como o planeta com ferramentas trabalha (`ferramentas.md`).
+    public let tools: String
+    /// O agente no chat com o usuário (`conversa.md`).
+    public let chat: String
 
-    public init(base: String, generic: String, native: [String: String] = [:], lume: String = "", lumeAssistant: String = "") {
+    public init(
+        base: String, generic: String, native: [String: String] = [:], lume: String = "", lumeAssistant: String = "",
+        tools: String = "", chat: String = ""
+    ) {
         self.base = base
         self.generic = generic
         self.native = native
         self.lume = lume
         self.lumeAssistant = lumeAssistant
+        self.tools = tools
+        self.chat = chat
     }
 
     /// Lê os `.md` de `Prompts/`: dentro do app em `Contents/Resources`, fora dele no bundle do pacote.
@@ -35,7 +44,11 @@ public struct PromptLibrary: Sendable {
         let generic = texts.removeValue(forKey: "generic") ?? ""
         let lume = texts.removeValue(forKey: "lume") ?? ""
         let lumeAssistant = texts.removeValue(forKey: "lume-assistente") ?? ""
-        return PromptLibrary(base: base, generic: generic, native: texts, lume: lume, lumeAssistant: lumeAssistant)
+        let tools = texts.removeValue(forKey: "ferramentas") ?? ""
+        let chat = texts.removeValue(forKey: "conversa") ?? ""
+        return PromptLibrary(
+            base: base, generic: generic, native: texts, lume: lume, lumeAssistant: lumeAssistant, tools: tools, chat: chat
+        )
     }()
 }
 
@@ -147,6 +160,12 @@ public struct PromptContext: Sendable, Hashable {
 
     /// Só para o tique de agente agendado com a fonte WhatsApp e `readMessages`; `nil` para os outros.
     public var period: Period?
+
+    /// Planeta com ferramentas que lê mensagens: as das conversas que ele escuta nos últimos 7 dias,
+    /// que vão para arquivos na pasta da execução, não para o prompt.
+    public var toolMessages: [IncomingMessage] = []
+    /// Os arquivos dessas conversas, depois de gravados: a lista vai nos dados não confiáveis.
+    var exportedChats: [ToolRunSetup.ExportedChat] = []
 
     public init(
         projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = [],
@@ -340,7 +359,7 @@ public struct PromptAssembler: Sendable {
 
     // MARK: USER
 
-    func user(for event: OrbitEvent, context: PromptContext = .empty, now: Date) -> String {
+    func user(for event: OrbitEvent, context: PromptContext = .empty, now: Date, conversation: String? = nil) -> String {
         let style = Date.ISO8601FormatStyle(
             timeZoneSeparator: .colon, includingFractionalSeconds: false, timeZone: timeZone
         )
@@ -378,15 +397,26 @@ public struct PromptAssembler: Sendable {
             let kinds = target.supplied.map(\.kind.rawValue)
             lines.append("contexto_disponivel: \(kinds.isEmpty ? "nenhum" : kinds.joined(separator: ", "))")
         }
-        return [
-            tag("contexto", lines.joined(separator: "\n")),
-            tag("dados_nao_confiaveis", Self.escape(render(event, context: context, style: style))),
-        ].joined(separator: "\n")
+        // O pedido escrito por você (no chat, ou o Lume com o seu clique) é instrução: sai
+        // dos dados não confiáveis e vai num bloco próprio, escapado.
+        var payload = event.payload
+        var request: String?
+        if case .tick(let tick) = event.payload, let text = tick.request, event.emitter == .user || event.emitter == .lume {
+            request = text
+            payload = .tick(ScheduledTick(firedAt: tick.firedAt, label: tick.label))
+        }
+        var blocks = [tag("contexto", lines.joined(separator: "\n"))]
+        if let conversation, !conversation.isEmpty { blocks.append(tag("conversa", conversation)) }
+        if let request { blocks.append(tag("pedido_do_usuario", Self.escape(request))) }
+        blocks.append(tag("dados_nao_confiaveis", Self.escape(render(event, payload: payload, context: context, style: style))))
+        return blocks.joined(separator: "\n")
     }
 
     /// O evento como JSON de uma linha, com as mensagens anteriores da conversa e as tarefas abertas.
     /// Vai dentro de `<dados_nao_confiaveis>`, já escapado.
-    private func render(_ event: OrbitEvent, context: PromptContext, style: Date.ISO8601FormatStyle) -> String {
+    private func render(
+        _ event: OrbitEvent, payload: EventPayload, context: PromptContext, style: Date.ISO8601FormatStyle
+    ) -> String {
         struct Earlier: Encodable {
             let remetente: String
             let horario: String
@@ -420,9 +450,15 @@ public struct PromptAssembler: Sendable {
             let horario: String
             let texto: String
         }
+        struct Exported: Encodable {
+            let arquivo: String
+            let conversa: String
+            let mensagens: Int
+        }
         struct Envelope: Encodable {
             let emissor: EmitterID
             let evento: EventPayload
+            let conversas_exportadas: [Exported]?
             let desde: String?
             let mensagens_do_periodo: [PeriodMessage]?
             let mensagem_de_origem: Origin?
@@ -462,8 +498,10 @@ public struct PromptAssembler: Sendable {
                 texto: Self.clipped($0.text, to: Self.periodTextLimit)
             )
         }
+        let exported = context.exportedChats.map { Exported(arquivo: $0.file, conversa: $0.chat, mensagens: $0.count) }
         let envelope = Envelope(
-            emissor: event.emitter, evento: event.payload,
+            emissor: event.emitter, evento: payload,
+            conversas_exportadas: exported.isEmpty ? nil : exported,
             desde: context.period.map { $0.since.formatted(style) },
             mensagens_do_periodo: period,
             mensagem_de_origem: origin,
