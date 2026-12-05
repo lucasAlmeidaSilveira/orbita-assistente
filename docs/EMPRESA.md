@@ -537,7 +537,9 @@ Etapa 4 (05/12/2026):
 - **Ficha · escuta:** com a habilidade Ler WhatsApp, o cartão "Escuta no WhatsApp" lista as conversas, com o Tirar e o "Adicionar conversa…", que abre a busca (pergunta ao bridge enquanto você escreve, nunca a um modelo). Conversa que está em "Nunca ler" não pode ser escolhida, e a que já estava na escuta aparece marcada. Sem o WhatsApp conectado, o cartão manda conectar em Ajustes. Tirar a habilidade tira a escuta do rascunho. Vale ao Salvar.
 - **Ficha · rotina:** o cartão "Rotina" tem a chave e três menus (dias, hora e minuto, de 5 em 5). O horário que o Lume pôs e não cabe nos menus aparece como está, com "Trocar por dias e hora".
 - **Demanda que nasceu no WhatsApp:** o cabeçalho da conversa mostra o pedido (onde, quem, quando e as palavras, com "Ver tudo" no texto longo), e a linha dela no quadro leva "do WhatsApp (<conversa>)".
-- **Demonstração:** o WhatsApp está conectado, com cinco conversas de mentira; a Europa escuta "Grupo da obra" e "Clientes · Gráfica", "Família" e "Mãe" estão em "Nunca ler", a Titã tem rotina às sextas, 17h, e a d2 guarda o pedido da gráfica.
+- **Limites do plano:** o `PlanUsageModel` deixou de depender da casca antiga: fala com quem está ligado ao Helper pelo protocolo `PlanUsageLink`, que o `CompanyModel` implementa. O ícone da barra de menus volta a ser o anel de uso (com a porcentagem, se ligada) e mostra "◐ N" com as propostas que esperam; o painel da barra ganha a leitura dos limites (ou a linha que leva aos Ajustes para conectar). Nos Ajustes, o cartão "Limites do plano" conecta, mostra a leitura, guarda as preferências (de quanto em quanto lê, o que o anel segue, a porcentagem na barra) e desconecta.
+- **Roteador:** `AppDestination.company(CompanyRoute)` leva a janela a qualquer tela da empresa.
+- **Demonstração:** os limites do plano vêm com uma leitura (42%, 25% e 46%); o WhatsApp está conectado, com cinco conversas de mentira; a Europa escuta "Grupo da obra" e "Clientes · Gráfica", "Família" e "Mãe" estão em "Nunca ler", a Titã tem rotina às sextas, 17h, e a d2 guarda o pedido da gráfica.
 
 ## Etapas
 

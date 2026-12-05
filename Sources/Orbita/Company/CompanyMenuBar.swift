@@ -3,25 +3,31 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// O ícone do Órbita na barra de menus: a estrela do Lume e, ao lado, quantas propostas esperam você.
+/// O ícone do Órbita na barra de menus, em uma cor só (o sistema pinta conforme a barra): a estrela
+/// do Lume ou, com leitura do Claude Code, o anel de uso; ao lado, a porcentagem (se ligada) e
+/// quantas propostas esperam você.
 struct CompanyMenuBarLabel: View {
     let model: CompanyModel
+    let plan: PlanUsageModel
 
     var body: some View {
         let count = model.snapshot.proposals.count
         HStack(spacing: Tokens.Space.s4) {
-            Image(nsImage: MenuBarGlyph.star)
-            if count > 0 { Text("\(count)") }
+            Image(nsImage: plan.ringFraction.map(MenuBarGlyph.ring) ?? MenuBarGlyph.star)
+            if let ring = plan.ringText { Text(ring).font(Tokens.Fonts.bodyMedium).monospacedDigit() }
+            // "◐ 2": o símbolo de "pede você", para o número não se confundir com a porcentagem.
+            if count > 0 { Text("◐ \(count)") }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(count == 0 ? "Órbita" : "Órbita, \(count == 1 ? "1 proposta espera você" : "\(count) propostas esperam você")")
+        .accessibilityLabel(CompanyPresentation.menuBarLabel(ring: plan.ringLimit, proposals: count))
     }
 }
 
-/// O painel que abre do ícone da barra de menus: o estado da empresa, a chave do expediente, as
-/// propostas que esperam e o rodapé de sempre.
+/// O painel que abre do ícone da barra de menus: o estado da empresa, os limites do Claude Code,
+/// a chave do expediente, as propostas que esperam e o rodapé de sempre.
 struct CompanyMenuBarPanel: View {
     let model: CompanyModel
+    let plan: PlanUsageModel
     let loginItem: LoginItemModel
     /// Abre a janela; com um destino, já na tela dele.
     var open: (AppDestination?) -> Void = { _ in }
@@ -42,6 +48,10 @@ struct CompanyMenuBarPanel: View {
             }
             .padding(Tokens.Space.s12)
             .accessibilityElement(children: .combine)
+            if model.isConnected {
+                Hairline(axis: .horizontal)
+                claudeCode
+            }
             Hairline(axis: .horizontal)
             VStack(alignment: .leading, spacing: 0) {
                 MenuRow(help: CompanyPresentation.shiftTip(isOn: snapshot.shiftIsOn, held: snapshot.heldCount)) {
@@ -86,8 +96,28 @@ struct CompanyMenuBarPanel: View {
         .background(Tokens.Colors.bgChrome)
         .foregroundStyle(Tokens.Colors.textPrimary)
         .preferredColorScheme(.dark)
-        // O item de início também muda por Ajustes do Sistema: relê a cada abertura.
-        .background(WindowVisibility { isOpen in if isOpen { loginItem.reload() } })
+        // A janela do painel fica criada e só some: é a visibilidade dela que diz aberto e fechado.
+        .background(WindowVisibility { isOpen in
+            guard isOpen else { return plan.panelDidClose() }
+            plan.panelDidOpen()
+            // O item de início também muda por Ajustes do Sistema: relê a cada abertura.
+            loginItem.reload()
+        })
+    }
+
+    /// Os limites do plano: a leitura, ou a linha que leva aos Ajustes para conectar.
+    private var claudeCode: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if plan.state.isConnected {
+                PlanUsageReadout(state: plan.state, now: plan.now, isRequesting: plan.isRequesting) {
+                    Task { await plan.refreshNow() }
+                }
+            } else {
+                PlanUsageDisconnectedRow(destination: "Ajustes") { open(.company(.settings)) }
+            }
+        }
+        .padding(.horizontal, Tokens.Space.s14)
+        .padding(.vertical, Tokens.Space.s12)
     }
 
     private func shiftText(_ snapshot: CompanySnapshot) -> String {
@@ -101,10 +131,14 @@ struct CompanyMenuBarPanel: View {
 struct CompanyMenuBarPanel_Previews: PreviewProvider {
     static var previews: some View {
         let model = CompanyModel(client: DemoCompanyClient())
-        CompanyMenuBarPanel(model: model, loginItem: .inMemory())
-            .task { model.start() }
+        let plan = PlanUsageModel(link: model)
+        CompanyMenuBarPanel(model: model, plan: plan, loginItem: .inMemory())
+            .task {
+                plan.start()
+                model.start()
+            }
             .previewDisplayName("Empresa · painel da barra de menus")
-        CompanyMenuBarLabel(model: model)
+        CompanyMenuBarLabel(model: model, plan: plan)
             .padding()
             .previewDisplayName("Empresa · ícone da barra de menus")
     }

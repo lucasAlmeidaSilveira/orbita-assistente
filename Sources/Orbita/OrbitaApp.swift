@@ -22,7 +22,7 @@ struct OrbitaApp: App {
             switch root {
             case .company(let company):
                 CompanyShell(
-                    model: company.model, router: router, route: options.companyRoute,
+                    model: company.model, plan: company.plan, router: router, route: options.companyRoute,
                     conversation: options.companyConversation, script: options.lume
                 )
                     .environment(\.orbitaMotionDisabled, options.still)
@@ -49,13 +49,13 @@ struct OrbitaApp: App {
         MenuBarExtra {
             switch root {
             case .company(let company):
-                CompanyMenuBarContent(model: company.model, loginItem: company.loginItem, router: router)
+                CompanyMenuBarContent(model: company.model, plan: company.plan, loginItem: company.loginItem, router: router)
             case .legacy(let legacy):
                 MenuBarContent(model: legacy.menuBar, router: router, commandPanel: legacy.commandPanel)
             }
         } label: {
             switch root {
-            case .company(let company): CompanyMenuBarLabel(model: company.model)
+            case .company(let company): CompanyMenuBarLabel(model: company.model, plan: company.plan)
             case .legacy(let legacy): MenuBarLabel(model: legacy.menuBar)
             }
         }
@@ -73,6 +73,8 @@ enum AppRoot {
 @MainActor
 final class CompanyRoot {
     let model: CompanyModel
+    /// Os limites do Claude Code: os mesmos na barra de menus e nos Ajustes.
+    let plan: PlanUsageModel
     let loginItem: LoginItemModel
     /// As notificações de proposta e de conversa pausada. Fora do pacote `.app` não há central.
     private let notifier: CompanyNotifier
@@ -92,6 +94,9 @@ final class CompanyRoot {
             registerHelper: { isDemo ? nil : await HelperRegistration.ensureRegistered() },
             repairHelper: isDemo ? nil : repairRegistration
         )
+        let plan = PlanUsageModel(link: model)
+        plan.start()
+        self.plan = plan
         // A demonstração não mexe nos itens de início do Mac.
         loginItem = isDemo ? .inMemory() : .system()
         let notifier = CompanyNotifier(model: model) { AppRouter.shared.open($0) }
@@ -221,12 +226,13 @@ private struct MenuBarContent: View {
 /// O painel da empresa dentro do `MenuBarExtra`: fecha quando a ação leva à janela.
 private struct CompanyMenuBarContent: View {
     let model: CompanyModel
+    let plan: PlanUsageModel
     let loginItem: LoginItemModel
     let router: AppRouter
     @State private var dismisser = MenuBarDismisser.Holder()
 
     var body: some View {
-        CompanyMenuBarPanel(model: model, loginItem: loginItem) { destination in
+        CompanyMenuBarPanel(model: model, plan: plan, loginItem: loginItem) { destination in
             dismisser.dismiss()
             router.open(destination)
         }

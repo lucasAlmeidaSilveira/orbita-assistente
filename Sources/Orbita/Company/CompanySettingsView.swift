@@ -2,10 +2,12 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), o WhatsApp (conexão, Nunca
+/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), os limites do plano, o WhatsApp (conexão, Nunca
 /// ler, retenção e transcrição), o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
     let model: CompanyModel
+    /// Os limites do plano; `nil` numa prévia que não os mostra.
+    var plan: PlanUsageModel?
     /// O manual em edição; `nil` sem edição (a tela mostra o do Helper).
     @Binding var manualDraft: String?
 
@@ -24,6 +26,7 @@ struct CompanySettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 claudeCode
+                if let plan { PlanLimitsCard(plan: plan).disabled(!model.isConnected) }
                 WhatsAppCard(model: model)
                 manual
                 usage
@@ -34,6 +37,11 @@ struct CompanySettingsView: View {
         }
         // Ler o consumo é ler o banco do Helper: nada chama o modelo por abrir a tela.
         .task(id: model.isConnected) { if model.isConnected { await model.loadUsage() } }
+        // Com os Ajustes à vista, a hora dos limites anda e a leitura velha é refeita.
+        .background(WindowVisibility { isVisible in
+            isVisible ? plan?.sourcesDidOpen() : plan?.sourcesDidClose()
+        })
+        .onDisappear { plan?.sourcesDidClose() }
     }
 
     // MARK: Claude Code
@@ -174,5 +182,77 @@ struct CompanySettingsView: View {
 
     private func name(of account: AgentID) -> String {
         account == .lume ? "Lume" : model.agent(account)?.planet ?? "\(account.rawValue) (saiu da equipe)"
+    }
+}
+
+/// Os limites do plano do Claude Code nos Ajustes: conectar, a leitura (as mesmas linhas do painel
+/// da barra de menus), as preferências do anel e desconectar.
+struct PlanLimitsCard: View {
+    let plan: PlanUsageModel
+
+    var body: some View {
+        let state = plan.state
+        FichaCard(
+            "Limites do plano",
+            caption: state.isConnected ? PlanUsagePresentation.connectedText : PlanUsagePresentation.disconnectedText
+        ) {
+            if state.isConnected {
+                PlanUsageReadout(state: state, now: plan.now, isRequesting: plan.isRequesting) {
+                    Task { await plan.refreshNow() }
+                }
+                VStack(spacing: 0) {
+                    SettingRow(title: "Atualizar a cada", detail: "Ler os limites não chama nenhum modelo") {
+                        SegmentedControl(
+                            "Atualizar a cada",
+                            options: PlanUsagePreferences.refreshChoices.map { .init($0, PlanUsagePresentation.interval($0)) },
+                            selection: binding(\.refreshSeconds), fillsWidth: false
+                        )
+                    }
+                    SettingRow(title: "O anel da barra de menus segue", detail: PlanUsagePresentation.ringHint) {
+                        SegmentedControl(
+                            "O anel da barra de menus segue",
+                            options: PlanRingMetric.allCases.map { .init($0, PlanUsagePresentation.ringMetric($0)) },
+                            selection: binding(\.ringMetric), fillsWidth: false
+                        )
+                    }
+                    SettingRow(title: "Porcentagem na barra de menus", detail: "O número ao lado do anel") {
+                        OrbitaToggle(isOn: binding(\.showsPercent), label: "Porcentagem na barra de menus")
+                    }
+                }
+            }
+            if let notice = plan.notice {
+                Text("✕ \(notice)")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: Tokens.Space.s12) {
+                if state.isConnected {
+                    Button("Desconectar") { Task { await plan.disconnect() } }
+                        .buttonStyle(.orbita(.secondary))
+                        .orbitaTip("Para de ler os limites e esquece a última leitura. A equipe segue trabalhando.")
+                } else {
+                    Button("Conectar os limites") { Task { await plan.connect() } }
+                        .buttonStyle(.orbita(.primary))
+                }
+                Text(PlanUsagePresentation.privacyText)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .disabled(plan.isRequesting)
+        }
+    }
+
+    /// Cada mudança vai inteira ao Helper; a tela muda quando ele responde.
+    private func binding<Value>(_ key: WritableKeyPath<PlanUsagePreferences, Value>) -> Binding<Value> {
+        Binding(
+            get: { plan.state.preferences[keyPath: key] },
+            set: { value in
+                var preferences = plan.state.preferences
+                preferences[keyPath: key] = value
+                Task { await plan.setPreferences(preferences) }
+            }
+        )
     }
 }

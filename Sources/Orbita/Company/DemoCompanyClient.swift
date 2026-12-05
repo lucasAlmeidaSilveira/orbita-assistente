@@ -56,6 +56,17 @@ actor DemoCompany {
         ChatSummary(id: "120363000000000003@g.us", name: "Família", isGroup: true, participantCount: 9),
         ChatSummary(id: "5511990000002@s.whatsapp.net", name: "Mãe", isGroup: false),
     ]
+    /// Os limites do plano de mentira, contados da hora de verdade (é dela que a tela faz a conta).
+    static func planReading(age: TimeInterval = 60, now: Date = Date()) -> PlanUsageState {
+        let week = now.addingTimeInterval(2 * 86_400 + 10 * 3600 + 34 * 60)
+        let usage = PlanUsage(limits: [
+            PlanLimit(id: "session", kind: .session, usedPercent: 42, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
+            PlanLimit(id: "weekly", kind: .weekly, usedPercent: 25, resetsAt: week),
+            PlanLimit(id: "weekly:fable", kind: .weeklyModel("Fable"), usedPercent: 46, resetsAt: week),
+        ], plan: "max", fetchedAt: now.addingTimeInterval(-age))
+        return PlanUsageState(isConnected: true, usage: usage, nextReadAt: now.addingTimeInterval(60))
+    }
+
     private let replyDelay: Duration
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
     /// A hora das mensagens de exemplo: hoje às 9h, para as capturas saírem iguais.
@@ -75,6 +86,7 @@ actor DemoCompany {
         conversations = [lume]
         messages[lume.id] = []
         guard sample == .team else { return }
+        plan = Self.planReading()
         whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: start)
         neverRead = [ListenedChat(Self.chats[3]), ListenedChat(Self.chats[4])]
 
@@ -533,7 +545,21 @@ actor DemoCompany {
             return .claudeCode(claudeCode)
         case .claudeCodeLogin:
             return .ok
-        case .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
+        case .planUsageStatus:
+            return .planUsage(plan)
+        case .planUsageConnect, .planUsageRefresh:
+            let preferences = plan.preferences
+            plan = Self.planReading(age: 0)
+            plan.preferences = preferences
+            broadcast(.planUsage(plan))
+            return .planUsage(plan)
+        case .planUsageDisconnect:
+            plan = PlanUsageState(isConnected: false, preferences: plan.preferences)
+            broadcast(.planUsage(plan))
+            return .planUsage(plan)
+        case .setPlanUsagePreferences(let preferences):
+            plan.preferences = preferences
+            broadcast(.planUsage(plan))
             return .planUsage(plan)
         }
     }

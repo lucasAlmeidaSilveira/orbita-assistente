@@ -29,7 +29,6 @@ final class CompanyModel {
     private(set) var usage = UsageReport.empty
     /// `nil` antes de o Helper dizer; `.some(nil)` enquanto ele não leu o estado do Claude Code.
     private(set) var claudeCode: ClaudeCodeStatus??
-    private(set) var planUsage = PlanUsageState.disconnected
     /// O WhatsApp: a conexão, "Nunca ler", a privacidade e se a transcrição pode ligar.
     private(set) var whatsapp = WhatsAppStatus(state: .disconnected)
     private(set) var neverRead: [ListenedChat] = []
@@ -48,6 +47,9 @@ final class CompanyModel {
     @ObservationIgnored private var didRepair = false
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var loop: Task<Void, Never>?
+    /// Quem acompanha os limites do plano (`PlanUsageModel`) e o que roda a cada conexão.
+    @ObservationIgnored private var planSinks: [UUID: AsyncStream<PlanUsageState>.Continuation] = [:]
+    @ObservationIgnored private var connectHandlers: [@MainActor () async -> Void] = []
     /// Chamado a cada proposta nova e a cada conversa que a trava pausa, para as notificações.
     @ObservationIgnored var onProposal: (@MainActor (Proposal) -> Void)?
     @ObservationIgnored var onPaused: (@MainActor (Conversation) -> Void)?
@@ -152,6 +154,7 @@ final class CompanyModel {
             await loadSide()
             connection = .connected
             didRepair = false
+            for handler in connectHandlers { Task { await handler() } }
             // As conversas abertas antes da queda: o Helper pode ter andado sem a janela ver.
             for id in conversations.keys { await reload(id) }
             for await update in updates { apply(update) }
@@ -169,11 +172,11 @@ final class CompanyModel {
         }
     }
 
-    /// O que não vem no estado da empresa: o manual, o Claude Code e os limites do plano.
+    /// O que não vem no estado da empresa: o manual, o Claude Code e o WhatsApp. Os limites do
+    /// plano são do `PlanUsageModel`, que pergunta a cada conexão.
     private func loadSide() async {
         if case .manual(let fresh)? = try? await client.send(.manual) { manual = fresh }
         if case .claudeCode(let status)? = try? await client.send(.claudeCodeStatus) { claudeCode = .some(status) }
-        if case .planUsage(let state)? = try? await client.send(.planUsageStatus) { planUsage = state }
         if case .whatsapp(let status)? = try? await client.send(.whatsappStatus) { whatsapp = status }
         if case .neverRead(let list)? = try? await client.send(.neverRead) { neverRead = list }
         if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
@@ -193,7 +196,7 @@ final class CompanyModel {
         case .claudeCode(let status):
             claudeCode = .some(status)
         case .planUsage(let state):
-            planUsage = state
+            planSinks.values.forEach { $0.yield(state) }
         case .whatsapp(let status):
             whatsapp = status
         }
@@ -241,12 +244,11 @@ final class CompanyModel {
             case .manual(let fresh): manual = fresh
             case .usage(let fresh): usage = fresh
             case .claudeCode(let status): claudeCode = .some(status)
-            case .planUsage(let state): planUsage = state
             case .whatsapp(let status): whatsapp = status
             case .neverRead(let list): neverRead = list
             case .privacy(let settings): privacy = settings
             case .transcription(let status): transcription = status
-            case .ok, .invalid, .chats: break
+            case .ok, .invalid, .chats, .planUsage: break
             }
             return response
         } catch {
@@ -427,5 +429,44 @@ final class CompanyModel {
     func acceptClaudeCodeCredential() async {
         notice = nil
         await request(.confirmClaudeCodeAuth)
+    }
+}
+
+/// Os limites do plano do Claude Code passam por aqui: o `PlanUsageModel` guarda o estado.
+extension CompanyModel: PlanUsageLink {
+    var isHelperConnected: Bool { isConnected }
+
+    func planUsageUpdates() -> AsyncStream<PlanUsageState> {
+        let id = UUID()
+        let (stream, sink) = AsyncStream.makeStream(of: PlanUsageState.self, bufferingPolicy: .bufferingNewest(8))
+        planSinks[id] = sink
+        sink.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.planSinks[id] = nil }
+        }
+        return stream
+    }
+
+    func onHelperConnect(_ handler: @escaping @MainActor () async -> Void) {
+        connectHandlers.append(handler)
+        if isConnected { Task { await handler() } }
+    }
+
+    func sendPlanUsage(_ request: PlanUsageRequest) async -> Result<PlanUsageState, PlanUsageRefusal> {
+        let message: CompanyRequest = switch request {
+        case .status: .planUsageStatus
+        case .connect: .planUsageConnect
+        case .disconnect: .planUsageDisconnect
+        case .refresh(let maxAge): .planUsageRefresh(maxAge: maxAge)
+        case .setPreferences(let preferences): .setPlanUsagePreferences(preferences)
+        }
+        do {
+            switch try await client.send(message) {
+            case .planUsage(let fresh): return .success(fresh)
+            case .failure(let reason): return .failure(PlanUsageRefusal(message: reason))
+            default: return .failure(PlanUsageRefusal(message: "Resposta inesperada do Helper."))
+            }
+        } catch {
+            return .failure(PlanUsageRefusal(message: error.localizedDescription))
+        }
     }
 }

@@ -111,6 +111,17 @@ public enum CompanyPresentation {
     public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Coordenar e Prompts valem nas demandas e nas propostas."
 
 
+    // MARK: Barra de menus
+
+    /// O que o VoiceOver lê no ícone da barra: "Órbita, sessão do Claude Code 42 por cento usada,
+    /// 2 propostas esperam você".
+    public static func menuBarLabel(ring: PlanLimit?, proposals: Int) -> String {
+        var parts = ["Órbita"]
+        if let ring { parts.append(PlanUsagePresentation.spokenRing(ring)) }
+        if proposals > 0 { parts.append(proposals == 1 ? "1 proposta espera você" : "\(proposals) propostas esperam você") }
+        return parts.joined(separator: ", ")
+    }
+
     // MARK: WhatsApp
 
     /// "+55 11 •••• ••42": o número da conta, sem mostrar inteiro.

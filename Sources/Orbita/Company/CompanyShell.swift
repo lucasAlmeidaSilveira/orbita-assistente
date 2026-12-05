@@ -27,6 +27,8 @@ enum CompanyRoute: Hashable, Sendable {
 /// equipe, Demandas, Propostas e as conversas de equipe) e, no meio, a tela escolhida.
 struct CompanyShell: View {
     let model: CompanyModel
+    /// Os limites do plano do Claude Code, os mesmos da barra de menus.
+    let plan: PlanUsageModel?
     /// Pedidos de fora da janela (a barra de menus).
     let router: AppRouter?
     /// As mensagens que a linha de comando manda à conversa aberta (`--lume=`), uma depois da outra.
@@ -49,8 +51,12 @@ struct CompanyShell: View {
         case conversation(UUID)
     }
 
-    init(model: CompanyModel, router: AppRouter? = nil, route: CompanyRoute = .lume, conversation: Int? = nil, script: [String] = []) {
+    init(
+        model: CompanyModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil, route: CompanyRoute = .lume,
+        conversation: Int? = nil, script: [String] = []
+    ) {
         self.model = model
+        self.plan = plan
         self.router = router
         self.script = script
         self._route = State(initialValue: route)
@@ -90,14 +96,15 @@ struct CompanyShell: View {
         return { window in router.attach(window) }
     }
 
-    /// Da barra de menus e das notificações chegam o Lume, as Propostas e uma conversa; os outros
-    /// destinos são da casca antiga.
+    /// Da barra de menus, das notificações e do painel de comando chegam o Lume, as Propostas, uma
+    /// conversa ou outra tela da janela; os outros destinos são da casca antiga.
     private func follow() {
         guard let destination = router?.take() else { return }
         switch destination {
         case .lume: route = .lume
         case .proposals: route = .proposals
         case .conversation(let id): route = .conversation(id)
+        case .company(let wanted): route = wanted
         default: break
         }
     }
@@ -193,7 +200,7 @@ struct CompanyShell: View {
         case .newConversation:
             NewConversationView(model: model, open: open)
         case .settings:
-            CompanySettingsView(model: model, manualDraft: $manualDraft)
+            CompanySettingsView(model: model, plan: plan, manualDraft: $manualDraft)
         }
     }
 
@@ -523,8 +530,12 @@ struct CompanyShell_Previews: PreviewProvider {
         claudeCode: ClaudeCodeStatus? = DemoCompany.connected
     ) -> some View {
         let model = CompanyModel(client: DemoCompanyClient(sample: sample, claudeCode: claudeCode))
-        return CompanyShell(model: model, route: route, conversation: conversation)
-            .task { model.start() }
+        let plan = PlanUsageModel(link: model)
+        return CompanyShell(model: model, plan: plan, route: route, conversation: conversation)
+            .task {
+                plan.start()
+                model.start()
+            }
             .frame(width: Tokens.Size.windowMin.width, height: Tokens.Size.windowMin.height)
     }
 

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import OrbitaCore
+import OrbitaDesign
 import OrbitaProviders
 import OrbitaRuntime
 import OrbitaStore
@@ -195,6 +196,37 @@ struct CompanyModelTests {
         let existing = [AgentRepository(name: "orbita", path: "/a/orbita"), AgentRepository(name: "orbita-2", path: "/b/orbita")]
         #expect(FichaDraft.repositoryName(for: "/Users/x/Dev/loja", among: existing) == "loja")
         #expect(FichaDraft.repositoryName(for: "/c/orbita", among: existing) == "orbita-3")
+        model.stop()
+    }
+
+    @Test("Os limites do plano chegam pelo modelo da empresa: a leitura a cada conexão, o anel da barra, as preferências e o desconectar")
+    func planLimits() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        let plan = PlanUsageModel(link: model)
+        plan.start()
+        #expect(plan.ringFraction == nil && plan.ringText == nil)
+        model.start()
+        await eventually { plan.state.isConnected }
+        #expect(plan.state.usage?.limit(.session)?.usedPercent == 42)
+        #expect(plan.ringFraction == 0.42 && plan.ringText == "42%")
+        #expect(CompanyPresentation.menuBarLabel(ring: plan.ringLimit, proposals: 4) == "Órbita, sessão do Claude Code 42 por cento usada, 4 propostas esperam você")
+        #expect(CompanyPresentation.menuBarLabel(ring: nil, proposals: 0) == "Órbita")
+        #expect(CompanyPresentation.menuBarLabel(ring: nil, proposals: 1) == "Órbita, 1 proposta espera você")
+
+        var preferences = plan.state.preferences
+        preferences.ringMetric = .weekly
+        preferences.showsPercent = false
+        await plan.setPreferences(preferences)
+        #expect(plan.state.preferences == preferences)
+        #expect(plan.ringFraction == 0.25 && plan.ringText == nil)
+
+        await plan.disconnect()
+        #expect(!plan.state.isConnected && plan.ringFraction == nil)
+        // Desconectar não esquece as preferências, e conectar traz a leitura de volta.
+        await plan.connect()
+        #expect(plan.state.isConnected && plan.state.preferences == preferences)
+        await plan.refreshNow()
+        #expect(plan.notice == nil && plan.isRequesting == false)
         model.stop()
     }
 

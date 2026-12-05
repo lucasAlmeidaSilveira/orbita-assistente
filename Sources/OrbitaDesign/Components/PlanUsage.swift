@@ -336,12 +336,15 @@ private struct RefreshButton: View {
     }
 }
 
-/// A fonte desligada: uma linha só, que leva a Fontes.
+/// A fonte desligada: uma linha só, que leva à tela onde ela é conectada.
 public struct PlanUsageDisconnectedRow: View {
+    private let destination: String
     private let open: () -> Void
     @State private var isHovered = false
 
-    public init(open: @escaping () -> Void) {
+    /// - Parameter destination: o nome da tela que conecta ("Ajustes").
+    public init(destination: String = "Fontes", open: @escaping () -> Void) {
+        self.destination = destination
         self.open = open
     }
 
@@ -351,7 +354,7 @@ public struct PlanUsageDisconnectedRow: View {
                 HUDLabel("Claude Code")
                 HUDLabel("○ Desconectado", tracking: Tokens.Tracking.legend)
                 Spacer(minLength: Tokens.Space.s8)
-                Text("Fontes ›")
+                Text("\(destination) ›")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(isHovered ? Tokens.Colors.textPrimary : Tokens.Colors.accent)
             }
@@ -360,8 +363,8 @@ public struct PlanUsageDisconnectedRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .orbitaTip("Conectar o Claude Code em Fontes")
-        .accessibilityLabel("Claude Code desconectado. Abrir Fontes")
+        .orbitaTip("Conectar o Claude Code em \(destination)")
+        .accessibilityLabel("Claude Code desconectado. Abrir \(destination)")
     }
 }
 

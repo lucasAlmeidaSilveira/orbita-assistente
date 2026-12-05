@@ -24,6 +24,8 @@ enum AppDestination: Equatable, Sendable {
     case proposals
     /// Na empresa: uma conversa de equipe.
     case conversation(UUID)
+    /// Na empresa: qualquer tela da janela (Ajustes, Demandas, a ficha de um agente…).
+    case company(CompanyRoute)
 }
 
 /// O app residente (fase 6, decisão 1): fechar a janela não encerra o app. Ele sai do Dock e
