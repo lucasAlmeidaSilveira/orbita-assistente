@@ -1,0 +1,356 @@
+import SwiftUI
+import OrbitaCore
+
+// MARK: Conversa
+
+/// Quem fala numa conversa da empresa, para o avatar e a cor do nome.
+public enum Speaker: Hashable, Sendable {
+    case user
+    case lume
+    case agent(name: String, color: PlanetColor)
+
+    public var name: String {
+        switch self {
+        case .user: "Você"
+        case .lume: "Lume"
+        case .agent(let name, _): name
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .user: Tokens.Colors.textPrimary
+        case .lume: Tokens.Colors.lumeTitle
+        case .agent(_, let color): color.tint
+        }
+    }
+}
+
+/// O avatar de quem fala: a estrela do Lume, a esfera do planeta ou o disco do usuário.
+public struct SpeakerAvatar: View {
+    private let speaker: Speaker
+    private let size: CGFloat
+
+    public init(_ speaker: Speaker, size: CGFloat = Tokens.Size.lumeAvatar) {
+        self.speaker = speaker
+        self.size = size
+    }
+
+    public var body: some View {
+        Group {
+            switch speaker {
+            case .lume:
+                LumeStar(size: size)
+            case .agent(_, let color):
+                PlanetSphere(color: color, size: size)
+            case .user:
+                Circle()
+                    .fill(Tokens.Colors.surfaceRaised)
+                    .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+                    .overlay(Image(systemName: "person.fill").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textTertiary))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Uma fala: o avatar, o nome na cor de quem fala, a hora e o texto. Embaixo vem o que a fala
+/// carrega (o cartão de uma proposta).
+public struct ConversationRow<Accessory: View>: View {
+    private let speaker: Speaker
+    private let time: String
+    private let text: String
+    private let accessory: Accessory
+
+    public init(_ speaker: Speaker, time: String, text: String, @ViewBuilder accessory: () -> Accessory) {
+        self.speaker = speaker
+        self.time = time
+        self.text = text
+        self.accessory = accessory()
+    }
+
+    public var body: some View {
+        HStack(alignment: .top, spacing: Tokens.Space.s12) {
+            SpeakerAvatar(speaker)
+            VStack(alignment: .leading, spacing: Tokens.Space.s6) {
+                HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s8) {
+                    Text(speaker.name).font(Tokens.Fonts.bodySemibold).foregroundStyle(speaker.tint)
+                    Text(time).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+                }
+                .accessibilityHidden(true)
+                if !text.isEmpty {
+                    Text(CompanyPresentation.rich(text))
+                        .font(Tokens.Fonts.bodyLarge)
+                        .lineSpacing(Tokens.chatLineSpacing)
+                        .foregroundStyle(Tokens.Colors.textSecondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel("\(speaker.name), \(time): \(text)")
+                }
+                accessory
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+extension ConversationRow where Accessory == EmptyView {
+    public init(_ speaker: Speaker, time: String, text: String) {
+        self.init(speaker, time: time, text: text) { EmptyView() }
+    }
+}
+
+/// O que o Órbita escreve na conversa (uma falha, um aviso): alinhado com o texto das falas.
+public struct ConversationNotice: View {
+    private let text: String
+    private let isError: Bool
+
+    public init(_ text: String, isError: Bool = false) {
+        self.text = text
+        self.isError = isError
+    }
+
+    public var body: some View {
+        Text(isError ? "✕ \(text)" : text)
+            .font(Tokens.Fonts.caption)
+            .foregroundStyle(isError ? Tokens.Colors.danger : Tokens.Colors.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.leading, Tokens.Size.lumeAvatar + Tokens.Space.s12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: Proposta
+
+/// O cartão de uma proposta: o que muda, escrito em código, com Aprovar e Recusar. Nada muda
+/// antes do Aprovar. O texto inteiro (o contexto do agente, o manual) abre no próprio cartão.
+public struct ProposalCardView: View {
+    private let proposal: Proposal
+    private let isBusy: Bool
+    private let answer: (ProposalAnswer) -> Void
+    @State private var showsText = false
+
+    public init(_ proposal: Proposal, isBusy: Bool = false, answer: @escaping (ProposalAnswer) -> Void) {
+        self.proposal = proposal
+        self.isBusy = isBusy
+        self.answer = answer
+    }
+
+    private var isPending: Bool { proposal.state == .pending }
+
+    private var borderColor: Color {
+        switch proposal.state {
+        case .pending: Tokens.Colors.attentionBorder
+        case .failed: Tokens.Colors.dangerBorder
+        default: Tokens.Colors.borderSubtle
+        }
+    }
+
+    public var body: some View {
+        let state = CompanyPresentation.proposalState(proposal.state)
+        let full = CompanyPresentation.proposalText(proposal.kind)
+        VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+            HStack(spacing: Tokens.Space.s8) {
+                HUDLabel(CompanyPresentation.proposalKind(proposal.kind), color: isPending ? Tokens.Colors.attention : Tokens.Colors.textMuted, tracking: Tokens.Tracking.legend)
+                Spacer(minLength: Tokens.Space.s8)
+                HUDLabel(state.text, color: state.tone.color, tracking: Tokens.Tracking.legend)
+            }
+            Text(proposal.title)
+                .font(Tokens.Fonts.bodyLargeSemibold)
+                .foregroundStyle(isPending || proposal.state == .approved ? Tokens.Colors.textPrimary : Tokens.Colors.textTertiary)
+            if !proposal.detail.isEmpty {
+                Text(proposal.detail)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = proposal.note, proposal.state == .failed || proposal.state == .expired {
+                Text(note)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(proposal.state == .failed ? Tokens.Colors.danger : Tokens.Colors.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if showsText, !full.text.isEmpty {
+                Text(full.text)
+                    .font(Tokens.Fonts.mono12)
+                    .lineSpacing(Tokens.Space.s4)
+                    .foregroundStyle(Tokens.Colors.textSecondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(Tokens.Space.s12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
+                    .accessibilityLabel("\(full.label): \(full.text)")
+            }
+            HStack(spacing: Tokens.Space.s8) {
+                if isPending {
+                    Button("Aprovar") { answer(.approve) }
+                        .buttonStyle(.orbita(.attention, height: Tokens.Size.reply))
+                        .accessibilityLabel("Aprovar: \(proposal.title)")
+                    Button("Recusar") { answer(.reject) }
+                        .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                        .accessibilityLabel("Recusar: \(proposal.title)")
+                }
+                if !full.text.isEmpty {
+                    Button(showsText ? "Esconder o texto" : "Ver o texto") { showsText.toggle() }
+                        .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                        .accessibilityLabel(showsText ? "Esconder o texto de \(proposal.title)" : "Ver o texto de \(proposal.title)")
+                }
+                if isBusy {
+                    Text("◌ gravando…").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary)
+                }
+            }
+            .disabled(isBusy)
+            .padding(.top, Tokens.Space.s4)
+        }
+        .padding(.vertical, Tokens.Space.s14)
+        .padding(.horizontal, Tokens.Space.s16)
+        .frame(maxWidth: Tokens.Size.readingColumn, alignment: .leading)
+        .background(isPending ? Tokens.Colors.attentionCard : Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(borderColor, lineWidth: Tokens.Stroke.hairline))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Proposta \(String(state.text.dropFirst(2)).lowercased()): \(proposal.title)")
+    }
+}
+
+// MARK: Equipe
+
+/// A linha de um agente na barra lateral: a esfera, o nome com o cargo e o estado em texto.
+public struct TeamMemberRow: View {
+    private let agent: Agent
+    private let activity: AgentActivity
+    private let isSelected: Bool
+    private let action: () -> Void
+
+    public init(_ agent: Agent, activity: AgentActivity, isSelected: Bool, action: @escaping () -> Void) {
+        self.agent = agent
+        self.activity = activity
+        self.isSelected = isSelected
+        self.action = action
+    }
+
+    private var isFailing: Bool {
+        if case .failing = activity { return true }
+        return false
+    }
+
+    public var body: some View {
+        let state = CompanyPresentation.activity(activity)
+        Button(action: action) {
+            HStack(alignment: .top, spacing: Tokens.Space.s10) {
+                PlanetSphere(color: agent.color, isFailing: isFailing, size: Tokens.Size.lumeBar)
+                    .frame(width: Tokens.Size.lumeBar, height: Tokens.Size.lumeBar)
+                    .padding(.top, Tokens.Space.s1)
+                VStack(alignment: .leading, spacing: Tokens.Space.s3) {
+                    HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s6) {
+                        Text(agent.planet)
+                            .font(Tokens.Fonts.bodySemibold)
+                            .foregroundStyle(Tokens.Colors.textPrimary)
+                            .layoutPriority(1)
+                        Text(agent.role)
+                            .font(Tokens.Fonts.small)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    HUDLabel(state.text, color: state.tone.color, tracking: Tokens.Tracking.legend)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Tokens.Space.s12)
+            .padding(.vertical, Tokens.Space.s8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isSelected ? Tokens.Colors.surfaceSelected : .clear, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(agent.planet), \(agent.role), \(CompanyPresentation.spokenActivity(activity))")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A chave do expediente no cabeçalho: o texto do estado e o interruptor, numa cápsula.
+public struct ShiftSwitch: View {
+    private let isOn: Bool
+    private let held: Int
+    private let toggle: @MainActor (Bool) -> Void
+
+    public init(isOn: Bool, held: Int, toggle: @escaping @MainActor (Bool) -> Void) {
+        self.isOn = isOn
+        self.held = held
+        self.toggle = toggle
+    }
+
+    public var body: some View {
+        HStack(spacing: Tokens.Space.s10) {
+            Text(CompanyPresentation.shiftLabel(isOn: isOn, held: held))
+                .font(Tokens.Fonts.mono11)
+                .tracking(Tokens.Tracking.status)
+                .foregroundStyle(isOn ? Tokens.Colors.accent : Tokens.Colors.textTertiary)
+                .accessibilityHidden(true)
+            OrbitaToggle(isOn: Binding(get: { isOn }, set: { toggle($0) }), label: "Expediente")
+                .scaleEffect(Tokens.Size.shiftToggleScale)
+                .frame(width: Tokens.Size.toggle.width * Tokens.Size.shiftToggleScale, height: Tokens.Size.toggle.height * Tokens.Size.shiftToggleScale)
+        }
+        .padding(.leading, Tokens.Space.s12)
+        .padding(.trailing, Tokens.Space.s6)
+        .frame(height: Tokens.Size.buttonBar)
+        .overlay(Capsule().strokeBorder(isOn ? Tokens.Colors.accent.opacity(Tokens.Opacity.shiftBorder) : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+        .orbitaTip(CompanyPresentation.shiftTip(isOn: isOn, held: held))
+    }
+}
+
+#if DEBUG
+struct CompanyComponents_Previews: PreviewProvider {
+    static let draft = AgentDraft(
+        planet: "Calisto", role: "Revisão de código",
+        context: "Você é a Calisto, revisora de código. Lê cada proposta do Io e aponta o que pode quebrar.", skills: [.code]
+    )
+    static let conversation = UUID()
+
+    static func proposal(_ state: Proposal.State, note: String? = nil) -> Proposal {
+        Proposal(
+            conversationID: conversation, author: .lume, kind: .createAgent(draft), title: "Criar Calisto",
+            detail: "Revisão de código · Sonnet 5.5 · Código", state: state, note: note
+        )
+    }
+
+    static let tita = Agent(id: AgentID("tita"), planet: "Titã", role: "Engenharia de prompt", context: "…", color: .violet)
+
+    static var previews: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s20) {
+            ConversationRow(.user, time: "09:12", text: "Quero alguém que revise o que o Io propõe.")
+            ConversationRow(.lume, time: "09:13", text: "Proponho a **Calisto**, revisora de código.") {
+                ProposalCardView(proposal(.pending)) { _ in }
+            }
+            ConversationRow(.agent(name: "Titã", color: .violet), time: "09:16", text: "Três problemas:\n- não pergunta o que decide sozinho;\n- não pede exemplo;\n- repete o cargo em `context`.")
+            ProposalCardView(proposal(.approved)) { _ in }
+            ProposalCardView(proposal(.failed, note: "Já existe um agente chamado “Calisto”.")) { _ in }
+            ProposalCardView(proposal(.expired, note: "Uma proposta mais nova tomou o lugar.")) { _ in }
+            ConversationNotice("Limite do plano do Claude Code até 19:07.", isError: true)
+        }
+        .padding(Tokens.Space.s24)
+        .frame(width: Tokens.Size.conversationColumn)
+        .background(Tokens.Colors.bg)
+        .preferredColorScheme(.dark)
+        .previewDisplayName("Empresa · conversa e propostas")
+
+        VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+            ShiftSwitch(isOn: true, held: 0) { _ in }
+            ShiftSwitch(isOn: false, held: 12) { _ in }
+            TeamMemberRow(tita, activity: .working, isSelected: true) {}
+            TeamMemberRow(tita, activity: .idle, isSelected: false) {}
+            TeamMemberRow(tita, activity: .holding(3), isSelected: false) {}
+            TeamMemberRow(tita, activity: .failing("Sem login."), isSelected: false) {}
+        }
+        .padding(Tokens.Space.s16)
+        .frame(width: Tokens.Size.sidebar + Tokens.Space.s32)
+        .background(Tokens.Colors.bgSidebar)
+        .preferredColorScheme(.dark)
+        .previewDisplayName("Empresa · equipe e expediente")
+    }
+}
+#endif

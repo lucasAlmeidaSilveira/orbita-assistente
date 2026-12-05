@@ -5,14 +5,27 @@ import OrbitaCore
 /// eclipse apaga a esfera e deixa só o contorno, "pede você" ganha um arco âmbar pulsando.
 /// O texto do estado fica por conta de `StateLabel`: a esfera sozinha nunca é a única pista.
 public struct PlanetSphere: View {
-    private let orbit: Orbit
+    /// Luz, cor e sombra da esfera, e a cor do brilho em volta.
+    private let colors: [Color]
+    private let tint: Color
     private let status: AgentStatus
     private let size: CGFloat
     private let isSelected: Bool
 
     public init(orbit: Orbit, status: AgentStatus = .orbiting, size: CGFloat = Tokens.Size.planetGraph, isSelected: Bool = false) {
-        self.orbit = orbit
+        self.colors = orbit.sphereColors
+        self.tint = orbit.color
         self.status = status
+        self.size = size
+        self.isSelected = isSelected
+    }
+
+    /// O planeta de um agente da empresa, na cor da ficha. Falhando, ganha o contorno de erro (o
+    /// texto do estado fica ao lado, como sempre).
+    public init(color: PlanetColor, isFailing: Bool = false, size: CGFloat = Tokens.Size.planetGraph, isSelected: Bool = false) {
+        self.colors = color.sphereColors
+        self.tint = color.tint
+        self.status = isFailing ? .failing("") : .orbiting
         self.size = size
         self.isSelected = isSelected
     }
@@ -48,7 +61,6 @@ public struct PlanetSphere: View {
 
     private var lit: some View {
         let glow = isSelected ? Tokens.Glow.planetSelected : Tokens.Glow.planet
-        let colors = orbit.sphereColors
         return Circle()
             .fill(RadialGradient(
                 stops: [
@@ -57,7 +69,7 @@ public struct PlanetSphere: View {
                 ],
                 center: UnitPoint(x: 0.35, y: 0.30), startRadius: 0, endRadius: size * 0.955
             ))
-            .shadow(color: orbit.color.opacity(glow.opacity), radius: glow.radius * size / Tokens.Size.planetGraph)
+            .shadow(color: tint.opacity(glow.opacity), radius: glow.radius * size / Tokens.Size.planetGraph)
     }
 }
 

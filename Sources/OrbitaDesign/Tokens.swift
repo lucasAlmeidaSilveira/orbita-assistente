@@ -432,6 +432,20 @@ public enum Tokens {
         public static let protoplanet = CGSize(width: 220, height: 120)
         /// O painel da conversa com o Lume, por cima da tela; a altura encolhe com a janela.
         public static let lumePanel = CGSize(width: 560, height: 640)
+        // Empresa (`docs/EMPRESA.md`)
+        /// A coluna de leitura de uma conversa: as falas não passam disto numa janela larga.
+        public static let conversationColumn: CGFloat = 760
+        /// A coluna da ficha do agente e dos Ajustes.
+        public static let fichaColumn: CGFloat = 820
+        /// O interruptor do expediente dentro da cápsula do cabeçalho: o de sempre, menor.
+        public static let shiftToggleScale: CGFloat = 0.72
+        /// A altura mínima do editor do contexto e a da memória e do manual.
+        public static let contextEditor: CGFloat = 260
+        public static let memoryEditor: CGFloat = 140
+        /// O campo de escrever de uma conversa cresce até esta altura.
+        public static let composerMax: CGFloat = 140
+        /// A bolinha de cor da ficha.
+        public static let colorSwatch: CGFloat = 22
         public static let protoplanetCore: CGFloat = 14
         public static let protoplanetHalo: CGFloat = 28
         public static let launchPlanet: CGFloat = 32
@@ -490,6 +504,8 @@ public enum Tokens {
         public static let scrim: Double = 0.5
         /// Fundo de item selecionado: a cor de destaque a 12%.
         public static let selectedFill: Double = 0.12
+        /// A borda da cápsula do expediente ligado: a cor de destaque a 45%.
+        public static let shiftBorder: Double = 0.45
         public static let ringComunicacao: Double = 0.35
         public static let ringProjetos: Double = 0.28
         public static let ringMaquina: Double = 0.22
