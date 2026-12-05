@@ -1,5 +1,6 @@
 import Foundation
 import os
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
@@ -34,6 +35,10 @@ public actor Company {
     let assembler: TurnAssembler
     let validator = AgentValidator()
     let now: @Sendable () -> Date
+    /// O estado do Claude Code do Mac; `nil` nos testes que não tratam dele.
+    let claudeCode: (any ClaudeCodeAccessing)?
+    let terminal: any TerminalLauncher
+    let plan: PlanUsageMonitor
 
     var agents: [Agent] = []
     var manual = CompanyManual.empty
@@ -53,12 +58,18 @@ public actor Company {
     private var waitingToChange: [CheckedContinuation<Void, Never>] = []
 
     public init(
-        database: OrbitaDatabase, provider: any LLMProvider, calendar: Calendar = .current,
-        prompts: CompanyPrompts = .bundled, now: @escaping @Sendable () -> Date = { Date() }
+        database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
+        terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
+        calendar: Calendar = .current, prompts: CompanyPrompts = .bundled,
+        now: @escaping @Sendable () -> Date = { Date() },
+        schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
         self.database = database
         self.provider = provider
+        self.claudeCode = claudeCode
+        self.terminal = terminal
         self.now = now
+        plan = PlanUsageMonitor(settings: database.settings, source: planUsage, now: now, sleep: schedulerSleep)
         meter = UsageMeter(store: database.usage, calendar: calendar, now: now)
         assembler = TurnAssembler(prompts: prompts, calendar: calendar)
     }
@@ -78,11 +89,13 @@ public actor Company {
         let limit = now().addingTimeInterval(-Double(Self.retentionDays) * 86_400)
         try? await database.pendings.prune(before: limit)
         try? await database.turns.prune(before: limit)
+        await startClaudeCode()
         await wakeWaiting()
     }
 
     /// Encerra o que está em andamento. As pendências ficam no banco para a próxima subida.
-    public func stop() {
+    public func stop() async {
+        await plan.stop()
         workers.values.forEach { $0.task.cancel() }
         workers.removeAll()
         lumeWork?.task.cancel()
@@ -178,12 +191,14 @@ public actor Company {
     }
 
     func detail(of conversation: Conversation) async throws -> ConversationDetail {
-        let messages = try await database.conversations.messages(of: conversation.id, limit: ConversationDetail.messageLimit)
-        let proposals = try await database.proposals.all(of: conversation.id)
+        // Antes de ler o banco: quem responde só deixa de "responder" depois de gravar tudo, então
+        // um "não está respondendo" lido aqui garante que as mensagens lidas depois estão inteiras.
         let isThinking = switch conversation.kind {
         case .lume: lumeWork != nil
         case .direct(let agent): workers[agent] != nil
         }
+        let messages = try await database.conversations.messages(of: conversation.id, limit: ConversationDetail.messageLimit)
+        let proposals = try await database.proposals.all(of: conversation.id)
         return ConversationDetail(conversation: conversation, messages: messages, proposals: proposals, isThinking: isThinking)
     }
 
@@ -245,7 +260,7 @@ public actor Company {
             return .usage(await usageReport())
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin,
              .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
-            return .failure(message: "Ainda não disponível nesta versão.")
+            return try await respondToClaudeCode(request)
         }
     }
 
