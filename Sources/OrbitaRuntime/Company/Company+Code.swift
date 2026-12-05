@@ -66,27 +66,33 @@ extension Company {
     /// repositórios. Com liberação, cria, edita e roda comandos que escrevem só na pasta de trabalho
     /// (o clone, com o `.git` dele); a pasta original do repositório fica de fora, e a configuração e
     /// os ganchos do git do clone não são de ninguém.
-    static func toolAccess(for code: TurnAssembler.CodeContext, home: String) -> ToolRunAccess {
+    ///
+    /// Com a habilidade Web entram a pesquisa e, quando o turno não traz mensagem de fora, abrir
+    /// página em qualquer site.
+    static func toolAccess(for code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none, home: String) -> ToolRunAccess {
         let denied = ToolRunSetup.protectedPaths(home: home)
-        guard let grant = code.working?.grant else {
-            return ToolRunAccess(readFolders: code.repositories.map(\.path), deniedReads: denied)
+        var access = ToolRunAccess(readFolders: code?.repositories.map(\.path) ?? [], deniedReads: denied)
+        if let code, let grant = code.working?.grant {
+            let original = CodeWorkspace.realPath(grant.repositoryPath)
+            access = ToolRunAccess(
+                readFolders: code.repositories.map(\.path).filter { CodeWorkspace.realPath($0) != original },
+                writeFolders: [grant.folder], sites: grant.sites, edits: true, commands: true, deniedReads: denied,
+                protectedWrites: grant.protectedPaths
+            )
         }
-        let original = CodeWorkspace.realPath(grant.repositoryPath)
-        return ToolRunAccess(
-            readFolders: code.repositories.map(\.path).filter { CodeWorkspace.realPath($0) != original },
-            writeFolders: [grant.folder], sites: grant.sites, edits: true, commands: true, deniedReads: denied,
-            protectedWrites: grant.protectedPaths
-        )
+        access.web = web != .none
+        access.fetchesAnySite = web == .open
+        return access
     }
 
-    /// Roda o turno com as ferramentas de arquivo. A pasta da execução é a pasta de trabalho, no trabalho
-    /// de código; sem liberação, uma pasta vazia que sai no fim.
-    func runCodeTurn(
-        of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext
+    /// Roda o turno com ferramentas (as de arquivo, a web ou as duas). A pasta da execução é a pasta
+    /// de trabalho, no trabalho de código; sem liberação, uma pasta vazia que sai no fim.
+    func runToolTurn(
+        of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none
     ) async throws -> ToolRun<TurnOutput> {
         var folder: URL
         var scratch: URL?
-        if let grant = code.working?.grant {
+        if let grant = code?.working?.grant {
             folder = URL(fileURLWithPath: grant.folder, isDirectory: true)
         } else {
             let root = ToolRunSetup.root()
@@ -96,11 +102,11 @@ extension Company {
             scratch = folder
         }
         defer { if let scratch { ToolRunSetup.remove(scratch) } }
-        let writes = code.working != nil
+        let writes = code?.working != nil
         let request = ToolRunRequest(
             model: agent.model.model, effort: agent.model.effort, system: prompt.system + "\n\n" + prompt.suffix,
             user: prompt.user, schema: TurnOutput.jsonSchema, workingDirectory: folder,
-            access: Self.toolAccess(for: code, home: NSHomeDirectory()),
+            access: Self.toolAccess(for: code, web: web, home: NSHomeDirectory()),
             timeout: writes ? Self.codeTimeout : Self.turnTimeout,
             maxTurns: writes ? Self.codeMaxTurns : ToolRunRequest.defaultMaxTurns
         )

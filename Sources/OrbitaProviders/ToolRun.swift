@@ -51,6 +51,9 @@ public struct ToolRunAccess: Sendable, Hashable {
     public var sites: [String]
     /// Busca na web (e o WebFetch, se houver sites).
     public var web: Bool
+    /// O WebFetch abre página de qualquer site, e não só dos de `sites`. Os comandos seguem
+    /// alcançando só os de `sites`.
+    public var fetchesAnySite: Bool
     /// Criar e editar arquivos nas pastas com escrita, durante a execução.
     public var edits: Bool
     /// Rodar comandos, sempre no sandbox.
@@ -63,7 +66,7 @@ public struct ToolRunAccess: Sendable, Hashable {
     public init(
         readFolders: [String] = [], writeFolders: [String] = [], sites: [String] = [],
         web: Bool = false, edits: Bool = false, commands: Bool = false, deniedReads: [String] = [],
-        protectedWrites: [String] = []
+        protectedWrites: [String] = [], fetchesAnySite: Bool = false
     ) {
         self.readFolders = readFolders
         self.writeFolders = writeFolders
@@ -73,6 +76,7 @@ public struct ToolRunAccess: Sendable, Hashable {
         self.commands = commands
         self.deniedReads = deniedReads
         self.protectedWrites = protectedWrites
+        self.fetchesAnySite = fetchesAnySite
     }
 
     /// As ferramentas que existem na execução, com os nomes do Claude Code: ler e procurar sempre;
@@ -80,7 +84,7 @@ public struct ToolRunAccess: Sendable, Hashable {
     public var toolNames: [String] {
         var tools = ["Read", "Glob", "Grep"]
         if web { tools.append("WebSearch") }
-        if !sites.isEmpty { tools.append("WebFetch") }
+        if !sites.isEmpty || fetchesAnySite { tools.append("WebFetch") }
         if edits, !writeFolders.isEmpty { tools += ["Write", "Edit"] }
         if commands, !writeFolders.isEmpty { tools.append("Bash") }
         return tools

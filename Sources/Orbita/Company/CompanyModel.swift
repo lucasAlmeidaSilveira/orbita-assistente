@@ -30,6 +30,11 @@ final class CompanyModel {
     /// `nil` antes de o Helper dizer; `.some(nil)` enquanto ele não leu o estado do Claude Code.
     private(set) var claudeCode: ClaudeCodeStatus??
     private(set) var planUsage = PlanUsageState.disconnected
+    /// O WhatsApp: a conexão, "Nunca ler", a privacidade e se a transcrição pode ligar.
+    private(set) var whatsapp = WhatsAppStatus(state: .disconnected)
+    private(set) var neverRead: [ListenedChat] = []
+    private(set) var privacy = PrivacySettings()
+    private(set) var transcription = TranscriptionStatus.missing
     /// As propostas com a resposta a caminho do Helper.
     private(set) var answering: Set<UUID> = []
     /// As conversas com uma mensagem a caminho do Helper.
@@ -169,6 +174,9 @@ final class CompanyModel {
         if case .manual(let fresh)? = try? await client.send(.manual) { manual = fresh }
         if case .claudeCode(let status)? = try? await client.send(.claudeCodeStatus) { claudeCode = .some(status) }
         if case .planUsage(let state)? = try? await client.send(.planUsageStatus) { planUsage = state }
+        if case .whatsapp(let status)? = try? await client.send(.whatsappStatus) { whatsapp = status }
+        if case .neverRead(let list)? = try? await client.send(.neverRead) { neverRead = list }
+        if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
     }
 
     private func apply(_ update: CompanyUpdate) {
@@ -186,6 +194,8 @@ final class CompanyModel {
             claudeCode = .some(status)
         case .planUsage(let state):
             planUsage = state
+        case .whatsapp(let status):
+            whatsapp = status
         }
     }
 
@@ -232,7 +242,11 @@ final class CompanyModel {
             case .usage(let fresh): usage = fresh
             case .claudeCode(let status): claudeCode = .some(status)
             case .planUsage(let state): planUsage = state
-            case .ok, .invalid: break
+            case .whatsapp(let status): whatsapp = status
+            case .neverRead(let list): neverRead = list
+            case .privacy(let settings): privacy = settings
+            case .transcription(let status): transcription = status
+            case .ok, .invalid, .chats: break
             }
             return response
         } catch {
@@ -356,6 +370,41 @@ final class CompanyModel {
         notice = nil
         if case .manual? = await request(.updateManual(text)) { return true }
         return false
+    }
+
+    // MARK: WhatsApp
+
+    func connectWhatsApp() async {
+        notice = nil
+        await request(.whatsappConnect)
+    }
+
+    /// Encerra a sessão e apaga as mensagens lidas.
+    func disconnectWhatsApp() async {
+        notice = nil
+        await request(.whatsappDisconnect)
+    }
+
+    /// As conversas do WhatsApp que casam com o texto; sem texto, as mais recentes.
+    func chats(matching query: String) async -> [ChatSummary] {
+        if case .chats(let list)? = await request(.listChats(query: query)) { return list }
+        return []
+    }
+
+    func setNeverRead(_ chats: [ListenedChat]) async {
+        notice = nil
+        await request(.setNeverRead(chats))
+    }
+
+    @discardableResult
+    func setPrivacy(_ settings: PrivacySettings) async -> Bool {
+        notice = nil
+        if case .privacy? = await request(.setPrivacy(settings)) { return true }
+        return false
+    }
+
+    func loadTranscription() async {
+        await request(.transcription)
     }
 
     func loadUsage() async {

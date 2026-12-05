@@ -74,7 +74,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     /// O que o próprio agente anota ao fim de um turno. O usuário lê e edita na ficha.
     public var memory: String
     /// Só com `readWhatsApp`: as conversas que ele recebe.
-    public var listen: [ContactID]
+    public var listen: [ListenedChat]
     /// Só com `code`: as pastas que ele pode ler.
     public var repositories: [AgentRepository]
     /// Cron de 5 campos em que ele acorda sozinho; `nil` sem rotina.
@@ -86,7 +86,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
 
     public init(
         id: AgentID, planet: String, role: String, context: String, skills: Set<Skill> = [],
-        model: ModelRef = ModelCatalog.agentDefault, memory: String = "", listen: [ContactID] = [],
+        model: ModelRef = ModelCatalog.agentDefault, memory: String = "", listen: [ListenedChat] = [],
         repositories: [AgentRepository] = [], routine: String? = nil, color: PlanetColor = .cyan,
         createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1
     ) {
@@ -144,10 +144,15 @@ public struct AgentDraft: Codable, Sendable, Hashable {
     /// `nil`: o padrão ao criar, o de agora ao editar.
     public var model: ModelRef?
     public var color: PlanetColor?
+    /// A rotina, como horário de cron. `nil`: nenhuma ao criar, a de agora ao editar. `"-"` tira.
+    public var routine: String?
+
+    /// O que tira a rotina de um agente que tem uma.
+    public static let noRoutine = "-"
 
     public init(
         planet: String, role: String, context: String, skills: Set<Skill> = [],
-        model: ModelRef? = nil, color: PlanetColor? = nil
+        model: ModelRef? = nil, color: PlanetColor? = nil, routine: String? = nil
     ) {
         self.planet = planet
         self.role = role
@@ -155,6 +160,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         self.skills = skills
         self.model = model
         self.color = color
+        self.routine = routine
     }
 
     /// O agente novo desta ficha. A cor que falta é a menos usada pela equipe.
@@ -165,6 +171,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
             role: role.trimmingCharacters(in: .whitespacesAndNewlines),
             context: context.trimmingCharacters(in: .whitespacesAndNewlines),
             skills: skills, model: model ?? ModelCatalog.agentDefault,
+            routine: routine == Self.noRoutine ? nil : routine,
             color: color ?? Self.leastUsedColor(in: existing), createdAt: now
         )
     }
@@ -179,6 +186,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         edited.skills = skills
         if let model { edited.model = model }
         if let color { edited.color = color }
+        if let routine { edited.routine = routine == Self.noRoutine ? nil : routine }
         if !skills.contains(.readWhatsApp) { edited.listen = [] }
         if !skills.contains(.code) { edited.repositories = [] }
         return edited
@@ -260,6 +268,12 @@ public struct AgentValidator: Sendable {
 
         if !agent.listen.isEmpty, !agent.skills.contains(.readWhatsApp) {
             issues.append(AgentIssue(field: "listen", message: "Só quem tem a habilidade Ler WhatsApp escuta conversas."))
+        }
+        if agent.listen.count > ListenedChat.maxListened {
+            issues.append(AgentIssue(field: "listen", message: "Um agente escuta no máximo \(ListenedChat.maxListened) conversas."))
+        }
+        if Set(agent.listen.map(\.id)).count != agent.listen.count {
+            issues.append(AgentIssue(field: "listen", message: "A mesma conversa está duas vezes na escuta."))
         }
         if !agent.repositories.isEmpty, !agent.skills.contains(.code) {
             issues.append(AgentIssue(field: "repositories", message: "Só quem tem a habilidade Código tem repositórios."))

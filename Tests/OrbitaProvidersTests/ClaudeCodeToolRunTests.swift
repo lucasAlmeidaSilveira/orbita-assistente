@@ -242,4 +242,21 @@ struct ClaudeCodeToolRunTests {
         let plain = Data(try ClaudeCodeInvocation.settings(Self.fullAccess).utf8)
         #expect((try JSONSerialization.jsonObject(with: plain) as? [String: Any])?["permissions"] == nil)
     }
+
+    @Test("A web aberta libera o WebFetch em qualquer site, sem dar rede aos comandos; só a pesquisa não traz o WebFetch")
+    func openWeb() throws {
+        let open = ToolRunAccess(web: true, fetchesAnySite: true)
+        #expect(open.toolNames == ["Read", "Glob", "Grep", "WebSearch", "WebFetch"])
+        #expect(ClaudeCodeInvocation.allowedTools(open) == ["Read", "Glob", "Grep", "WebSearch", "WebFetch"])
+        let settings = try #require(try JSONSerialization.jsonObject(with: Data(ClaudeCodeInvocation.settings(open).utf8)) as? [String: Any])
+        let sandbox = try #require(settings["sandbox"] as? [String: Any])
+        #expect((sandbox["network"] as? [String: [String]])?["allowedDomains"] == [])
+
+        let search = ToolRunAccess(web: true)
+        #expect(search.toolNames == ["Read", "Glob", "Grep", "WebSearch"])
+        #expect(ClaudeCodeInvocation.allowedTools(search) == ["Read", "Glob", "Grep", "WebSearch"])
+        // Com sites e sem a web aberta, o WebFetch segue preso aos domínios.
+        let sites = ToolRunAccess(sites: ["exemplo.com"], web: true)
+        #expect(ClaudeCodeInvocation.allowedTools(sites) == ["Read", "Glob", "Grep", "WebSearch", "WebFetch(domain:exemplo.com)"])
+    }
 }

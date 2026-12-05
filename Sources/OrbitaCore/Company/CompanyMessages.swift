@@ -169,6 +169,20 @@ public enum CompanyRequest: Codable, Sendable {
     case planUsageDisconnect
     case planUsageRefresh(maxAge: TimeInterval)
     case setPlanUsagePreferences(PlanUsagePreferences)
+
+    // WhatsApp (somente leitura): a conexão, as conversas, "Nunca ler" e a privacidade.
+    case whatsappStatus
+    case whatsappConnect
+    /// Encerra a sessão e apaga as mensagens lidas.
+    case whatsappDisconnect
+    /// As conversas do WhatsApp, por nome ou número; sem texto, as mais recentes.
+    case listChats(query: String?)
+    case neverRead
+    /// Troca a lista de "Nunca ler". O que já tinha sido lido dessas conversas é apagado.
+    case setNeverRead([ListenedChat])
+    case privacy
+    case setPrivacy(PrivacySettings)
+    case transcription
 }
 
 public enum CompanyResponse: Codable, Sendable {
@@ -185,6 +199,11 @@ public enum CompanyResponse: Codable, Sendable {
     /// `nil` enquanto o Helper não leu o estado do Claude Code.
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
+    case whatsapp(WhatsAppStatus)
+    case chats([ChatSummary])
+    case neverRead([ListenedChat])
+    case privacy(PrivacySettings)
+    case transcription(TranscriptionStatus)
 }
 
 /// Helper → App: o que mudou sem o app pedir.
@@ -197,4 +216,5 @@ public enum CompanyUpdate: Codable, Sendable {
     case conversationPaused(Conversation)
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
+    case whatsapp(WhatsAppStatus)
 }

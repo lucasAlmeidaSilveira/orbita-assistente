@@ -147,6 +147,7 @@ extension Company {
         return [
             agent.role, ModelCatalog.label(of: agent.model.model) ?? agent.model.model,
             skills.isEmpty ? "Só conversa" : skills,
+            agent.routine.map { "rotina: \(Routine.describe($0).lowercased())" } ?? "",
         ].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -168,6 +169,10 @@ extension Company {
             lines.append("Modelo: \(name(current.model)) → \(name(edited.model))")
         }
         if edited.color != current.color { lines.append("Cor: \(current.color.rawValue) → \(edited.color.rawValue)") }
+        if edited.routine != current.routine {
+            let name = { (routine: String?) in routine.map { Routine.describe($0).lowercased() } ?? "nenhuma" }
+            lines.append("Rotina: \(name(current.routine)) → \(name(edited.routine))")
+        }
         return lines
     }
 
@@ -262,6 +267,7 @@ extension Company {
             }
             try await database.agents.upsert(agent)
             agents.append(agent)
+            await refreshOutside()
             return (.approved, nil)
         case .editAgent(let id, let draft):
             guard let current = agents.first(where: { $0.id == id }) else {

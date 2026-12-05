@@ -8,7 +8,8 @@ import OrbitaRuntime
 import OrbitaStore
 
 /// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
-/// serviço Mach; é o único que abre o banco e roda o `claude`. Aqui mora a empresa
+/// serviço Mach; é o único que abre o banco, roda o `claude` e toca no Keychain (só pela chave
+/// que cifra a sessão do WhatsApp). Aqui mora a empresa
 /// (`docs/EMPRESA.md`): a equipe, as conversas e os turnos.
 @main
 enum OrbitaHelper {
@@ -34,7 +35,10 @@ enum OrbitaHelper {
         // Tudo sai pelo Claude Code deste Mac, com o login do plano: não há chave de API.
         let claudeCode = ClaudeCodeConnection()
         let provider = ClaudeCodeProvider(connection: claudeCode)
-        let company = Company(database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage())
+        let company = Company(
+            database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage(),
+            whatsapp: whatsapp(secrets: KeychainStore())
+        )
         try await company.start()
 
         let listener = NSXPCListener(machServiceName: OrbitaXPC.machServiceName)
@@ -57,6 +61,17 @@ enum OrbitaHelper {
         }
         source.resume()
         return source
+    }
+
+    /// O conector do WhatsApp (somente leitura), se o pacote foi montado com o bridge. Sem ele o
+    /// resto do app funciona, e os Ajustes dizem que o conector não está instalado.
+    private static func whatsapp(secrets: any SecretStore) -> WhatsAppSource? {
+        guard let resources = Bundle.main.resourceURL,
+              let installation = WhatsAppBoot.Installation.find(in: resources) else {
+            log.info("Bridge do WhatsApp ausente do pacote ou Node não encontrado")
+            return nil
+        }
+        return WhatsAppBoot.source(installation, secrets: secrets)
     }
 
     /// Os limites do plano do Claude Code: o login salvo é lido só na hora de cada leitura,

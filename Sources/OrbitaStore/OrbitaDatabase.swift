@@ -29,6 +29,7 @@ public final class OrbitaDatabase: Sendable {
     public let turns: TurnStore
     public let demands: DemandStore
     public let grants: CodeGrantStore
+    public let chatMessages: ChatMessageStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -77,6 +78,7 @@ public final class OrbitaDatabase: Sendable {
         self.turns = TurnStore(queue: queue)
         self.demands = DemandStore(queue: queue)
         self.grants = CodeGrantStore(queue: queue)
+        chatMessages = ChatMessageStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -382,6 +384,22 @@ public final class OrbitaDatabase: Sendable {
                     json TEXT NOT NULL
                 );
                 CREATE INDEX code_grants_demand ON code_grants(demand);
+                """)
+        }
+        migrator.registerMigration("empresa-4") { db in
+            try db.execute(sql: """
+                -- As mensagens do WhatsApp das conversas que algum agente escuta. `settledAt` vazio:
+                -- a conversa ainda não parou, e a mensagem não virou pendência de ninguém.
+                CREATE TABLE chat_messages (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    chat TEXT NOT NULL,
+                    sentAt REAL NOT NULL,
+                    arrivedAt REAL NOT NULL,
+                    isMine INTEGER NOT NULL,
+                    settledAt REAL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX chat_messages_chat ON chat_messages(chat, sentAt);
                 """)
         }
         return migrator

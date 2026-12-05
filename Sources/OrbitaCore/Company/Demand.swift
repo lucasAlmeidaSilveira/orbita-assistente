@@ -61,13 +61,15 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
     public let conversationID: UUID
     /// O PR que o trabalho de código desta demanda abriu.
     public var pullRequest: PullRequestRef?
+    /// A mensagem do WhatsApp de onde a demanda nasceu, quando nasceu de uma.
+    public var quote: DemandQuote?
     public let createdAt: Date
     public var updatedAt: Date
 
     public init(
         id: UUID = UUID(), number: Int = 0, title: String, details: String = "", origin: Author,
         priority: Priority = .normal, assignee: AgentID? = nil, state: State? = nil, conversationID: UUID,
-        pullRequest: PullRequestRef? = nil, createdAt: Date = Date(), updatedAt: Date? = nil
+        pullRequest: PullRequestRef? = nil, quote: DemandQuote? = nil, createdAt: Date = Date(), updatedAt: Date? = nil
     ) {
         self.id = id
         self.number = number
@@ -79,6 +81,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
         self.state = state ?? (assignee == nil ? .new : .queued)
         self.conversationID = conversationID
         self.pullRequest = pullRequest
+        self.quote = quote
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
     }

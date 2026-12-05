@@ -137,10 +137,20 @@ extension Company {
                     applied.refuse("Demanda “\(item.title.prefix(60))”: não existe agente chamado “\(name)”. Ela foi criada sem responsável.")
                 }
             }
+            // A citação é a mensagem do WhatsApp que este turno mostrou com essa referência.
+            var quote: DemandQuote?
+            let reference = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !reference.isEmpty {
+                if let message = prompt.quotes[reference] {
+                    quote = DemandQuote(message)
+                } else {
+                    applied.refuse("Demanda “\(item.title.prefix(60))”: a citação “\(reference.prefix(20))” não é de uma mensagem deste turno. Ela foi criada sem citação.")
+                }
+            }
             do {
                 let (demand, created) = try await createDemand(
                     title: item.title, details: item.details, priority: item.priority, assignee: assignee,
-                    by: .agent(agent.id), turn: turn
+                    by: .agent(agent.id), quote: quote, turn: turn
                 )
                 applied.created.append(demand)
                 applied.touched.insert(created.id)

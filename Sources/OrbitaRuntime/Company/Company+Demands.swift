@@ -36,7 +36,8 @@ extension Company {
     /// quem tem Coordenar. Quem criou não é avisado do que ele mesmo fez.
     @discardableResult
     func createDemand(
-        title: String, details: String, priority: Demand.Priority, assignee: AgentID?, by author: Author, turn: UUID? = nil
+        title: String, details: String, priority: Demand.Priority, assignee: AgentID?, by author: Author,
+        quote: DemandQuote? = nil, turn: UUID? = nil
     ) async throws -> (Demand, Conversation) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let details = details.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,7 +61,7 @@ extension Company {
         let (demand, created) = try await database.demands.create(
             Demand(
                 id: demandID, title: title, details: details, origin: author, priority: priority, assignee: assignee,
-                conversationID: conversation.id, createdAt: now()
+                conversationID: conversation.id, quote: quote, createdAt: now()
             ),
             conversation: conversation
         )

@@ -19,6 +19,11 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         /// O usuário respondeu uma proposta dele. `inDirect`: a proposta estava na conversa direta,
         /// e a resposta roda mesmo com o expediente desligado.
         case proposalAnswered(proposal: UUID, conversation: UUID, inDirect: Bool)
+        /// Mensagens novas numa conversa do WhatsApp que ele escuta, depois de ela parar. A
+        /// `conversation` é a direta dele com o usuário, onde o turno aparece.
+        case whatsapp(conversation: UUID, chat: ContactID, messages: [String])
+        /// A rotina dele venceu.
+        case routine(conversation: UUID, at: Date)
     }
 
     public let id: UUID
@@ -41,7 +46,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .directMessage: true
         case .proposalAnswered(_, _, let inDirect): inDirect
-        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand: false
+        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .routine: false
         }
     }
 
@@ -50,7 +55,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .directMessage(let conversation, _), .mention(let conversation, _), .userMessage(let conversation, _),
              .demandAssigned(_, let conversation), .demandChanged(_, let conversation), .newDemand(_, let conversation),
-             .proposalAnswered(_, let conversation, _):
+             .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _), .routine(let conversation, _):
             conversation
         }
     }
@@ -59,7 +64,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
     public var demandID: UUID? {
         switch reason {
         case .demandAssigned(let demand, _), .demandChanged(let demand, _), .newDemand(let demand, _): demand
-        case .directMessage, .mention, .userMessage, .proposalAnswered: nil
+        case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine: nil
         }
     }
 }
@@ -177,15 +182,18 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         public var priority: Demand.Priority
         /// O nome do responsável; vazio deixa sem. Atribuir pede Coordenar.
         public var assignee: String
+        /// A mensagem do WhatsApp de onde o pedido veio, pela referência do turno (`m4`); vazio: nenhuma.
+        public var quote: String
 
-        public init(title: String, details: String = "", priority: Demand.Priority = .normal, assignee: String = "") {
+        public init(title: String, details: String = "", priority: Demand.Priority = .normal, assignee: String = "", quote: String = "") {
             self.title = title
             self.details = details
             self.priority = priority
             self.assignee = assignee
+            self.quote = quote
         }
 
-        private enum CodingKeys: String, CodingKey { case title, details, priority, assignee }
+        private enum CodingKeys: String, CodingKey { case title, details, priority, assignee, quote }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -193,6 +201,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             details = try container.decodeIfPresent(String.self, forKey: .details) ?? ""
             priority = try TurnOutput.optional(Demand.Priority.self, container, .priority) ?? .normal
             assignee = try container.decodeIfPresent(String.self, forKey: .assignee) ?? ""
+            quote = try container.decodeIfPresent(String.self, forKey: .quote) ?? ""
         }
     }
 
@@ -375,7 +384,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "demand": text, "priority": ["enum": [""] + priorities], "assignee": text,
                 "state": ["enum": [""] + states], "comment": text,
             ]),
-            "newDemands": list(["title": text, "details": text, "priority": ["enum": priorities], "assignee": text]),
+            "newDemands": list(["title": text, "details": text, "priority": ["enum": priorities], "assignee": text, "quote": text]),
             "proposals": list([
                 "kind": ["enum": ["editContext", "createAgent", "decision", "code"]], "conversation": text, "agent": text,
                 "planet": text, "role": text, "context": text,
@@ -440,6 +449,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let skills: [Skill]
         let model: String
         let manual: String
+        let routine: String?
         let demand: String?
         let title: String?
         let details: String?
@@ -473,7 +483,12 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 }
                 model = known
             }
-            let draft = AgentDraft(planet: flat.planet, role: flat.role, context: flat.context, skills: Set(flat.skills), model: model)
+            // "" mantém a rotina (ou cria sem), "-" tira, e um horário de cron põe.
+            let routine = flat.routine?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draft = AgentDraft(
+                planet: flat.planet, role: flat.role, context: flat.context, skills: Set(flat.skills), model: model,
+                routine: (routine ?? "").isEmpty ? nil : routine
+            )
             switch flat.kind {
             case "createAgent": return .createAgent(draft)
             case "editAgent": return .editAgent(name: flat.agent, draft)
@@ -512,7 +527,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand"]],
                 "agent": text, "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
-                "model": ["enum": [""] + aliases], "manual": text,
+                "model": ["enum": [""] + aliases], "manual": text, "routine": text,
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
             ]),

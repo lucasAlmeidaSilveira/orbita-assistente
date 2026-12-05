@@ -17,7 +17,7 @@ struct CompanyTypesTests {
     func roundTrip() throws {
         var agent = Self.agent("Titã", skills: [.prompts, .code, .readWhatsApp])
         agent.repositories = [AgentRepository(name: "orbita", path: "/Users/x/Dev/orbita")]
-        agent.listen = ["5511999999999@s.whatsapp.net"]
+        agent.listen = [ListenedChat(id: "5511999999999@s.whatsapp.net", name: "João", isGroup: false)]
         agent.routine = "0 17 * * 5"
         #expect(AgentValidator().validate(agent, existing: [], mode: .create).isEmpty)
         let back = try OrbitaJSON.decode(Agent.self, from: try OrbitaJSON.encode(agent))
@@ -63,7 +63,7 @@ struct CompanyTypesTests {
     func coherence() {
         let validator = AgentValidator()
         var agent = Self.agent("Europa")
-        agent.listen = ["5511@s.whatsapp.net"]
+        agent.listen = [ListenedChat(id: "5511@s.whatsapp.net", name: "João", isGroup: false)]
         #expect(validator.validate(agent, existing: [], mode: .create).map(\.field) == ["listen"])
         agent.listen = []
         agent.repositories = [AgentRepository(name: "orbita", path: "Dev/orbita")]
@@ -406,5 +406,95 @@ struct CompanyTypesTests {
         text = try OrbitaJSON.encodeString(withRequest)
         #expect(try OrbitaJSON.decode(Demand.self, from: text) == withRequest)
         #expect(withRequest.pullRequest?.title == "PR #12")
+    }
+
+    @Test("A demanda nova cita a mensagem pela referência; a citação guarda quem pediu, onde e o texto cortado; as pendências de fora não rodam com o expediente desligado")
+    func outside() throws {
+        let output = try OrbitaJSON.decode(TurnOutput.self, from: #"""
+            {"messages":[],"newConversations":[],"demandUpdates":[],
+             "newDemands":[{"title":"Orçamento","details":"","priority":"high","assignee":"","quote":"m2"},
+                           {"title":"Sem citação","details":"","priority":"normal","assignee":""}],
+             "proposals":[],"memory":{"update":false,"text":""}}
+            """#)
+        #expect(output.newDemands.map(\.quote) == ["m2", ""])
+        #expect(TurnOutput.jsonSchema.contains(#""quote""#))
+
+        let message = IncomingMessage(
+            id: "A1", chat: "grupo@g.us", chatName: "Grupo da obra", isGroup: true, sender: "joao@s.whatsapp.net", senderName: "João",
+            text: "  " + String(repeating: "a", count: 1_200), sentAt: Date(timeIntervalSince1970: 1_796_212_800)
+        )
+        let quote = DemandQuote(message)
+        #expect(quote.messageID == "A1" && quote.chatName == "Grupo da obra" && quote.senderName == "João" && quote.isGroup)
+        #expect(quote.text.count == DemandQuote.maxText + 1 && quote.text.hasSuffix("…"))
+        #expect(quote.place == "Grupo da obra")
+        var alone = quote
+        alone.chatName = " "
+        #expect(alone.place == "João")
+        // A demanda guarda a citação, e a de antes desta etapa segue sem.
+        var demand = Demand(number: 3, title: "Orçamento", origin: .agent(AgentID("europa")), conversationID: UUID(), createdAt: message.sentAt)
+        demand.quote = quote
+        #expect(try OrbitaJSON.decode(Demand.self, from: OrbitaJSON.encodeString(demand)) == demand)
+
+        let conversation = UUID()
+        for reason in [Pending.Reason.whatsapp(conversation: conversation, chat: "grupo@g.us", messages: ["A1"]), .routine(conversation: conversation, at: message.sentAt)] {
+            let pending = Pending(agent: AgentID("europa"), reason: reason, createdAt: message.sentAt)
+            #expect(try OrbitaJSON.decode(Pending.self, from: OrbitaJSON.encodeString(pending)) == pending)
+            #expect(!pending.isDirect && pending.conversationID == conversation && pending.demandID == nil)
+        }
+    }
+
+    @Test("A escuta tem teto e não repete conversa; “Nunca ler” e a escuta guardam o nome que a tela mostrava")
+    func listening() throws {
+        let validator = AgentValidator()
+        var agent = Self.agent("Europa", skills: [.readWhatsApp])
+        let chat = ListenedChat(ChatSummary(id: "grupo@g.us", name: "Grupo da obra", isGroup: true, participantCount: 7))
+        #expect(chat == ListenedChat(id: "grupo@g.us", name: "Grupo da obra", isGroup: true))
+        agent.listen = [chat, chat]
+        #expect(validator.validate(agent, existing: [], mode: .create).map(\.message) == ["A mesma conversa está duas vezes na escuta."])
+        agent.listen = (0...ListenedChat.maxListened).map { ListenedChat(id: "g\($0)@g.us", name: "Grupo \($0)", isGroup: true) }
+        #expect(validator.validate(agent, existing: [], mode: .create).map(\.message) == ["Um agente escuta no máximo 30 conversas."])
+        agent.listen = [chat]
+        #expect(validator.validate(agent, existing: [], mode: .create).isEmpty)
+        #expect(try OrbitaJSON.decode(Agent.self, from: OrbitaJSON.encodeString(agent)).listen == [chat])
+    }
+
+    @Test("A rotina da tela vira cron e volta; o horário que a tela não mostra é dito como está")
+    func routine() throws {
+        #expect(Routine().cron == "0 9 * * 1-5")
+        #expect(Routine(days: .friday, hour: 17, minute: 0).cron == "0 17 * * 5")
+        #expect(Routine(cron: "0 17 * * 5") == Routine(days: .friday, hour: 17, minute: 0))
+        #expect(Routine(cron: " 30  8 * * 1-5 ") == Routine(days: .weekdays, hour: 8, minute: 30))
+        #expect(Routine(cron: "5 7 * * 7")?.days == .sunday)
+        #expect(Routine(cron: "0 9 * * *")?.label == "Todo dia às 09:00")
+        #expect(Routine.describe("15 14 * * 6") == "Sábados às 14:15")
+        for cron in ["0 9,18 * * *", "*/5 * * * *", "0 9 1 * *", "0 9 * 6 *", "0 9 * * 1,3", "nada"] {
+            #expect(Routine(cron: cron) == nil)
+            #expect(Routine.describe(cron) == "no horário \(cron)")
+        }
+        // Todo cron que a tela escreve é válido para o agendador.
+        for days in Routine.Days.allCases {
+            #expect(CronExpression.isValid(Routine(days: days, hour: 23, minute: 59).cron))
+        }
+
+        let turn = try OrbitaJSON.decode(ReceptionTurn.self, from: #"""
+            {"reply":"Ok.","read":{"kind":"none","agent":"","demand":""},"actions":[
+              {"kind":"createAgent","agent":"","planet":"Titã","role":"Revisão","context":"Você é a Titã.","skills":[],"model":"","manual":"","routine":"0 17 * * 5"},
+              {"kind":"editAgent","agent":"Titã","planet":"Titã","role":"Revisão","context":"Você é a Titã.","skills":[],"model":"","manual":"","routine":""},
+              {"kind":"editAgent","agent":"Titã","planet":"Titã","role":"Revisão","context":"Você é a Titã.","skills":[],"model":"","manual":""}]}
+            """#)
+        guard case .createAgent(let created) = turn.actions[0], case .editAgent(_, let kept) = turn.actions[1],
+              case .editAgent(_, let old) = turn.actions[2] else {
+            Issue.record("ações inesperadas")
+            return
+        }
+        #expect(created.routine == "0 17 * * 5" && kept.routine == nil && old.routine == nil)
+        #expect(ReceptionTurn.jsonSchema.contains(#""routine""#))
+        let agent = created.agent(existing: [], now: Date(timeIntervalSince1970: 0))
+        #expect(agent.routine == "0 17 * * 5")
+        #expect(kept.applied(to: agent).routine == "0 17 * * 5")
+        var removal = kept
+        removal.routine = AgentDraft.noRoutine
+        #expect(removal.applied(to: agent).routine == nil)
+        #expect(removal.agent(existing: [], now: Date(timeIntervalSince1970: 0)).routine == nil)
     }
 }

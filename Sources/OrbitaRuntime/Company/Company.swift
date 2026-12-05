@@ -42,6 +42,9 @@ public actor Company {
     /// O `git` e o `gh` do trabalho de código, sempre fora do sandbox do agente.
     let workspaces: CodeWorkspace
     let pullRequests: PullRequestService
+    /// O WhatsApp (somente leitura); `nil` quando o pacote foi montado sem o bridge.
+    let whatsapp: WhatsAppSource?
+    let calendar: Calendar
 
     var agents: [Agent] = []
     var manual = CompanyManual.empty
@@ -62,6 +65,15 @@ public actor Company {
     /// A conferência dos PRs abertos em andamento.
     var pullRequestCheck: Task<Void, Never>?
     let sleep: @Sendable (Duration) async throws -> Void
+    /// As conversas em "Nunca ler": nada delas é guardado, seja quem for que escute.
+    var neverRead: [ListenedChat] = []
+    var whatsappPump: Task<Void, Never>?
+    /// As conversas do WhatsApp com mensagem esperando a conversa parar, desde quando.
+    var chatWaits: [ContactID: (first: Date, id: UUID, task: Task<Void, Never>)] = [:]
+    var storedSinceCapCheck = 0
+    /// A tarefa que dorme até a próxima rotina de cada agente, com o horário de que ela partiu.
+    var routines: [AgentID: (source: String, task: Task<Void, Never>)] = [:]
+    var housekeeping: Task<Void, Never>?
 
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
     private var isChanging = false
@@ -71,6 +83,7 @@ public actor Company {
         database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
         terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
+        whatsapp: WhatsAppSource? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -79,6 +92,8 @@ public actor Company {
         self.claudeCode = claudeCode
         self.terminal = terminal
         self.now = now
+        self.whatsapp = whatsapp
+        self.calendar = calendar
         workspaces = CodeWorkspace(tools: codeTools)
         pullRequests = PullRequestService(tools: codeTools)
         sleep = schedulerSleep ?? { try await Task.sleep(for: $0) }
@@ -104,6 +119,7 @@ public actor Company {
         try? await database.pendings.prune(before: limit)
         try? await database.turns.prune(before: limit)
         await startClaudeCode()
+        await startOutside()
         await wakeWaiting()
     }
 
@@ -118,6 +134,7 @@ public actor Company {
         planWait = nil
         pullRequestCheck?.cancel()
         pullRequestCheck = nil
+        await stopOutside()
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
     }
@@ -255,7 +272,8 @@ public actor Company {
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
         case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
-             .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest:
+             .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest,
+             .whatsappDisconnect, .setNeverRead, .setPrivacy:
             true
         default:
             false
@@ -314,6 +332,9 @@ public actor Company {
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin,
              .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
             return try await respondToClaudeCode(request)
+        case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .neverRead, .setNeverRead,
+             .privacy, .setPrivacy, .transcription:
+            return try await respondToWhatsApp(request)
         }
     }
 
@@ -411,6 +432,7 @@ public actor Company {
         edited.updatedAt = now()
         try await database.agents.upsert(edited)
         if let index = agents.firstIndex(where: { $0.id == edited.id }) { agents[index] = edited }
+        await refreshOutside()
         await expireProposals(note: "A ficha mudou depois desta proposta.", keeping: proposal) {
             Self.changesAgent($0.kind) == edited.id
         }
@@ -423,6 +445,7 @@ public actor Company {
         failures[id] = nil
         try await database.agents.delete(id)
         agents.removeAll { $0.id == id }
+        await refreshOutside()
         await expireProposals(note: "\(agent.planet) saiu da equipe.") { proposal in
             proposal.author == .agent(id) || Self.changesAgent(proposal.kind) == id
         }

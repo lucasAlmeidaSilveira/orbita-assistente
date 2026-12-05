@@ -74,7 +74,11 @@ extension ClaudeCodeInvocation {
     static func allowedTools(_ access: ToolRunAccess) -> [String] {
         var allowed = ["Read", "Glob", "Grep"]
         if access.web { allowed.append("WebSearch") }
-        allowed += access.sites.map { "WebFetch(domain:\($0))" }
+        if access.fetchesAnySite {
+            allowed.append("WebFetch")
+        } else {
+            allowed += access.sites.map { "WebFetch(domain:\($0))" }
+        }
         if access.edits {
             for folder in access.writeFolders {
                 // `//` marca o caminho absoluto numa regra de permissão.

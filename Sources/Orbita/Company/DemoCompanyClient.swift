@@ -45,6 +45,17 @@ actor DemoCompany {
     private var shiftIsOn = false
     private var claudeCode: ClaudeCodeStatus?
     private var plan = PlanUsageState.disconnected
+    private var whatsapp = WhatsAppStatus(state: .disconnected)
+    private var neverRead: [ListenedChat] = []
+    private var privacy = PrivacySettings()
+    /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
+    static let chats = [
+        ChatSummary(id: "120363000000000001@g.us", name: "Grupo da obra", isGroup: true, participantCount: 7),
+        ChatSummary(id: "120363000000000002@g.us", name: "Clientes · Gráfica", isGroup: true, participantCount: 4),
+        ChatSummary(id: "5511990000001@s.whatsapp.net", name: "João (obra)", isGroup: false),
+        ChatSummary(id: "120363000000000003@g.us", name: "Família", isGroup: true, participantCount: 9),
+        ChatSummary(id: "5511990000002@s.whatsapp.net", name: "Mãe", isGroup: false),
+    ]
     private let replyDelay: Duration
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
     /// A hora das mensagens de exemplo: hoje às 9h, para as capturas saírem iguais.
@@ -64,6 +75,8 @@ actor DemoCompany {
         conversations = [lume]
         messages[lume.id] = []
         guard sample == .team else { return }
+        whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: start)
+        neverRead = [ListenedChat(Self.chats[3]), ListenedChat(Self.chats[4])]
 
         manual = CompanyManual(
             text: "Somos uma equipe pequena que cuida do Órbita. Respostas curtas e diretas. Quem não sabe diz que não sabe. Mudança de código só com proposta aprovada pelo Lucas.",
@@ -78,7 +91,7 @@ actor DemoCompany {
             Agent(
                 id: AgentID("tita"), planet: "Titã", role: "Engenharia de prompt",
                 context: "Você é a Titã, engenheira de prompt. Lê o contexto dos colegas, aponta o que está vago ou contraditório e propõe o texto novo, sempre com o antes e o depois.",
-                skills: [.prompts, .web], memory: "O Lucas prefere exemplos concretos a regras gerais.", color: .violet,
+                skills: [.prompts, .web], memory: "O Lucas prefere exemplos concretos a regras gerais.", routine: "0 17 * * 5", color: .violet,
                 createdAt: start.addingTimeInterval(60)
             ),
             Agent(
@@ -90,7 +103,8 @@ actor DemoCompany {
             Agent(
                 id: AgentID("europa"), planet: "Europa", role: "Demandas",
                 context: "Você é a Europa. Guarda os pedidos que chegam, com quem pediu e quando, e avisa a Ceres do que é novo.",
-                skills: [.readWhatsApp], model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"), color: .green,
+                skills: [.readWhatsApp], model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"),
+                listen: [ListenedChat(Self.chats[0]), ListenedChat(Self.chats[1])], color: .green,
                 createdAt: start.addingTimeInterval(180)
             ),
         ]
@@ -447,6 +461,32 @@ actor DemoCompany {
                 return .failure(message: "Essa conversa não existe mais.")
             }
             return .conversation(detail(conversation))
+        case .whatsappStatus:
+            return .whatsapp(whatsapp)
+        case .whatsappConnect:
+            // Na demonstração não há telefone: a conexão já chega feita.
+            whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: tick())
+            broadcast(.whatsapp(whatsapp))
+            return .whatsapp(whatsapp)
+        case .whatsappDisconnect:
+            whatsapp = WhatsAppStatus(state: .disconnected)
+            broadcast(.whatsapp(whatsapp))
+            return .whatsapp(whatsapp)
+        case .listChats(let query):
+            let text = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return .chats(Self.chats.filter { text.isEmpty || $0.name.lowercased().contains(text) })
+        case .neverRead:
+            return .neverRead(neverRead)
+        case .setNeverRead(let chats):
+            neverRead = chats
+            return .neverRead(neverRead)
+        case .privacy:
+            return .privacy(privacy)
+        case .setPrivacy(let settings):
+            privacy = settings
+            return .privacy(privacy)
+        case .transcription:
+            return .transcription(.ready)
         case .clearLumeConversation:
             let lume = conversations[0]
             messages[lume.id] = []

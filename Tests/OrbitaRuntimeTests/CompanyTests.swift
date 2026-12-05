@@ -86,6 +86,52 @@ struct CompanyTests {
 
     // MARK: Lume
 
+    @Test("O Lume põe, troca e tira a rotina de um agente por proposta; o cartão diz o horário em palavras, e um horário inválido não vale")
+    func lumeSetsRoutine() async throws {
+        func action(_ kind: String, agent: String = "", routine: String) -> String {
+            #"{"kind":"\#(kind)","agent":"\#(agent)","planet":"Titã","role":"Revisão","context":"Você é a Titã. Às sextas, revise os contextos.","skills":[],"model":"","manual":"","routine":"\#(routine)"}"#
+        }
+        let (company, _, _) = try await Self.company([
+            Self.say("Proponho a Titã, que acorda às sextas.", actions: [action("createAgent", routine: "0 17 * * 5")]),
+            Self.say("Mantive a rotina.", actions: [action("editAgent", agent: "Titã", routine: "").replacingOccurrences(of: "Revisão", with: "Revisão semanal")]),
+            Self.say("Passei para os dias úteis.", actions: [action("editAgent", agent: "Titã", routine: "30 8 * * 1-5").replacingOccurrences(of: "Revisão", with: "Revisão semanal")]),
+            Self.say("Tirei a rotina.", actions: [action("editAgent", agent: "Titã", routine: "-").replacingOccurrences(of: "Revisão", with: "Revisão semanal")]),
+            Self.say("Às 25h.", actions: [action("editAgent", agent: "Titã", routine: "0 25 * * *")]),
+        ])
+        let lume = try await Self.lume(company)
+        func ask(_ text: String) async throws -> Proposal {
+            _ = await company.handle(.send(conversation: lume, text: text))
+            let detail = try await Self.settled(company, lume)
+            return try #require(detail.proposal(detail.messages.last?.proposalID))
+        }
+        var proposal = try await ask("Quero alguém que revise os contextos toda sexta às 17h.")
+        #expect(proposal.detail == "Revisão · Sonnet 5.5 · Só conversa · rotina: sextas às 17:00")
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        #expect(try await Self.snapshot(company).agents.first?.routine == "0 17 * * 5")
+        #expect(await company.scheduledRoutines == [AgentID(planet: "Titã"): "0 17 * * 5"])
+
+        // "" mantém a rotina de agora.
+        proposal = try await ask("Muda o cargo.")
+        #expect(proposal.detail == "Cargo: Revisão → Revisão semanal")
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        #expect(try await Self.snapshot(company).agents.first?.routine == "0 17 * * 5")
+
+        proposal = try await ask("Passa para os dias úteis às 8h30.")
+        #expect(proposal.detail == "Rotina: sextas às 17:00 → dias úteis às 08:30")
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        #expect(await company.scheduledRoutines == [AgentID(planet: "Titã"): "30 8 * * 1-5"])
+
+        proposal = try await ask("Tira a rotina.")
+        #expect(proposal.detail == "Rotina: dias úteis às 08:30 → nenhuma")
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        #expect(try await Self.snapshot(company).agents.first?.routine == nil)
+        #expect(await company.scheduledRoutines.isEmpty)
+
+        proposal = try await ask("Põe às 25h.")
+        #expect(proposal.state == .failed && proposal.note == "A rotina não é um horário válido.")
+        await company.stop()
+    }
+
     @Test("O Lume propõe um agente, e ele só entra na equipe com o Aprovar")
     func lumeCreatesAgent() async throws {
         let (company, provider, _) = try await Self.company([

@@ -520,6 +520,20 @@ Etapa 3 (05/12/2026):
 - **Diferenças do desenho (`docs/design/empresa.png`):** o título do cartão de código é o da demanda, e não um título próprio; o cartão ganhou o "Ver o plano"; o cabeçalho diz "aberta por você" em vez de "aberta por Ceres · origem: você, no Lume" (a origem com a conversa entra na etapa 4).
 - **O que não foi conferido:** o `git push` para o GitHub e o `gh` de verdade. Abrir um PR real é com o Lucas, no primeiro uso.
 
+Etapa 4 (05/12/2026):
+
+- **Escuta por agente:** `Agent.listen` guarda as conversas que o agente escuta (`ListenedChat`: o id, o nome que a tela mostrava e se é grupo), no máximo 30, e só vale com a habilidade Ler WhatsApp. "Nunca ler" é uma lista só, da empresa inteira (`settings`, chave `whatsapp.neverRead`, até 200), e vale para a conversa e para o remetente. O bridge segue somente leitura e é configurado com a escuta de todos os agentes; o Helper o sobe de novo (`WhatsAppBoot`), com a chave da sessão no Keychain.
+- **O que é guardado:** uma mensagem só entra no banco (tabela `chat_messages`, migração `empresa-4`, texto até 8.000 caracteres) se algum agente escuta a conversa e nem ela nem o remetente estão em "Nunca ler". A mensagem do próprio Lucas fica só como contexto. Pôr uma conversa em "Nunca ler" apaga na hora o que foi lido dela; Desconectar (ou o telefone remover o dispositivo) apaga tudo. A retenção (os mesmos prazos e a mesma chave `privacy` de antes) roda ao subir, a cada 6 h e quando o prazo muda, com teto de 20.000 mensagens. A tabela `messages` do modelo antigo não é lida e sai na etapa 5: as mensagens antigas não são migradas.
+- **A espera da conversa parar:** a mensagem nova (re)começa a espera da conversa: 3 min sem mensagem nova, e no máximo 30 min desde a primeira que espera. Quando vence, cada agente que escuta ganha uma pendência (`Pending.Reason.whatsapp`, com a conversa direta dele, a conversa do WhatsApp e os ids das mensagens, no máximo as 60 mais recentes). Com o expediente desligado a pendência fica guardada, como as outras. O Helper que reinicia retoma a espera do que ainda não tinha virado pendência.
+- **No turno:** a pendência é conferida de novo (o agente ainda escuta, a conversa não foi para "Nunca ler", as mensagens ainda estão no banco); a que ficou sem mensagem é consumida sem chamar o modelo. As mensagens entram no USER, em `<whatsapp>`, dentro de `<dados_nao_confiaveis>` e escapadas, com as referências `m1`, `m2`… e até 12 mensagens anteriores da conversa para contexto. Nada de fora vai para o SYSTEM nem para `<pendencias>`, nem o nome da conversa.
+- **Demanda com citação:** `newDemands[].quote` leva a referência da mensagem (`m2`). O Helper troca pela mensagem que ele mesmo mostrou naquele turno e grava em `Demand.quote` (`DemandQuote`: a mensagem, a conversa, quem pediu, o texto até 1.000 caracteres e a hora). Referência que não é do turno: a demanda nasce sem citação e o agente recebe o aviso. A citação não vira mensagem da conversa: a tela a mostra a partir da demanda, e no prompt ela abre a conversa da demanda em `<pedido_no_whatsapp>`, dentro de `<dados_nao_confiaveis>`.
+- **Rotina:** `Agent.routine` é um horário de cron, no fuso do Mac. Cada agente com rotina tem uma tarefa que dorme até a próxima hora (em trechos de até 15 min, para acompanhar mudança de relógio). Na hora, ele ganha a pendência `routine`, que roda na conversa direta dele; com o expediente desligado ela fica guardada, e uma rotina que já espera não empilha outra. A tela edita os horários simples (`Routine`: os dias e a hora); o Lume põe, troca e tira pela proposta de agente (`routine`: `""` mantém, `"-"` tira, um cron põe), e o cartão diz o horário em palavras.
+- **Web:** quem tem a habilidade roda o turno com ferramentas (`runTools`), numa pasta vazia que sai no fim, com `WebSearch` e `WebFetch` em qualquer site (`ToolRunAccess.fetchesAnySite`); os comandos seguem sem rede. Texto de fora e `WebFetch` não dividem turno: o turno que traz mensagens do WhatsApp fica só com o `WebSearch`, e o turno que abre páginas não recebe a citação da demanda (recebe uma linha dizendo que ela existe). Motivo: uma mensagem pode pedir para abrir um endereço que leva junto o que o agente sabe.
+- **Risco que fica:** o título e a descrição de uma demanda criada a partir do WhatsApp são escritos por um agente que leu texto de fora, e chegam aos colegas como fala dele. A regra do prompt e a conferência em código de cada item da saída continuam valendo, mas não há como provar que o resumo é neutro. Código só muda com o Aprovar, e o merge é do Lucas.
+- **Contrato XPC:** pedidos `whatsappStatus`, `whatsappConnect`, `whatsappDisconnect`, `listChats`, `neverRead`, `setNeverRead`, `privacy`, `setPrivacy` e `transcription`; respostas `whatsapp`, `chats`, `neverRead`, `privacy` e `transcription`; aviso `whatsapp`, com o estado da conexão (e o QR).
+- **Lume:** o prompt deixou de dizer que as habilidades ainda não dão ferramentas. A escuta é escolhida pelo Lucas na ficha (o Lume não escolhe conversa); a leitura de uma ficha diz a rotina e quantas conversas o agente escuta, sem os nomes.
+- **Testes:** `CompanyOutsideTests` (o que é guardado, a espera com um relógio de teste, a pendência, o turno, a citação, a rotina e a web), mais os do banco, dos tipos e do provedor.
+
 ## Etapas
 
 Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scripts/test.sh` e captura do app de debug.
@@ -549,13 +563,13 @@ Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scrip
 3. **Código.**
    - Leitura dos repositórios.
    - A proposta de alteração.
-   - `WorktreeManager`, o sandbox de escrita e `PullRequestService`.
+   - `CodeWorkspace` (a pasta de trabalho), o sandbox de escrita e `PullRequestService`.
    - O `CLAUDE.md` no SYSTEM.
    - Conferir o PR depois do merge.
 
    *Pronto quando:* um agente propõe, o Lucas aprova, e ele muda, testa, faz commit e abre o PR num repositório de teste; o merge fica com o Lucas.
 
-   *Estado (05/12/2026):* o motor está implementado na branch `empresa`: proposta de código, liberação com clone local, turnos com ferramentas, PR e conferência do merge. Conferido com a suíte e com o `claude` de verdade num repositório de teste com `origin` local e `gh` de mentira (leu, propôs, com o Aprovar criou o arquivo, rodou o teste, fez o commit e o PR saiu). Falta abrir um PR real no GitHub, que é com o Lucas.
+   *Estado (05/12/2026):* implementada na branch `empresa`, com o motor (proposta de código, liberação com clone local, turnos com ferramentas, PR e conferência do merge) e a janela (cartão de código, repositórios na ficha, PR na demanda). Conferida com a suíte, as capturas da demonstração e com o `claude` de verdade num repositório de teste com `origin` local e `gh` de mentira (leu, propôs, com o Aprovar criou o arquivo, rodou o teste, fez o commit e o PR saiu). Falta abrir um PR real no GitHub, que é com o Lucas.
 4. **Mundo de fora.**
    - WhatsApp: escuta por agente, a espera da conversa parar, demanda com citação.
    - Rotinas e a habilidade Web.
@@ -569,7 +583,7 @@ Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scrip
 
 ## A conferir durante a implementação
 
-- **Worktree ou clone.** A worktree escreve objetos e refs no `.git` do repositório original, então o sandbox precisa liberar esse `.git` inteiro. Se isso for largo demais, trocar por um clone local (`git clone --shared`) na pasta irmã, com o `.git` só dele.
+- **Worktree ou clone.** Resolvido na etapa 3: ficou o clone local (`git clone --shared`) na pasta irmã, com o `.git` só dele. Numa worktree o agente alcançava o `.git` do repositório original.
 - **Configuração do git.** Se a identidade do Lucas estiver em `~/.config/git/config` e não em `~/.gitconfig`, o sandbox (que não lê `.config`) faria commit sem nome. Nesse caso, o Helper passa `user.name` e `user.email` por variável de ambiente, lidos da configuração dele. Não é sobrescrever: é a mesma identidade.
 - **Testes com rede.** Os testes de um repositório podem precisar de rede além dos sites aprovados (`pnpm install`). A proposta pede os sites. Se a lista ficar sempre grande, rever com o Lucas.
 - **Cota do plano.** A equipe usa a mesma cota que o Lucas usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.

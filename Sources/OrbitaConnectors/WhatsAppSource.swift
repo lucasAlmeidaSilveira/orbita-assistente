@@ -312,11 +312,4 @@ extension IncomingMessage {
     var isBareAudio: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.contains { $0.type == "audio" }
     }
-
-    func replacingText(_ text: String) -> IncomingMessage {
-        IncomingMessage(
-            id: id, chat: chat, chatName: chatName, isGroup: isGroup, sender: sender, senderName: senderName,
-            text: text, mentionsMe: mentionsMe, quoted: quoted, attachments: attachments, sentAt: sentAt
-        )
-    }
 }

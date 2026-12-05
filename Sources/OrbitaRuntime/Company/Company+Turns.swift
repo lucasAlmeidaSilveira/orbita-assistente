@@ -114,7 +114,12 @@ extension Company {
         let startedAt = now()
         // O turno trabalha numa liberação de código só: as pendências das outras ficam para o seguinte.
         var pendings = waiting
+        // As mensagens do WhatsApp são conferidas de novo; a pendência que ficou sem nenhuma sai aqui.
+        let outside = await outsideChats(for: agent, pendings: &pendings)
+        guard !pendings.isEmpty else { return }
         let code = await codeContext(for: agent, pendings: &pendings)
+        // Com mensagem de fora no turno, a web só pesquisa: abrir página fica para os outros turnos.
+        let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty ? .open : .search)
         if code != nil {
             // Os PRs abertos do agente, como estão agora no GitHub: é assim que ele sabe do merge.
             await beginChange()
@@ -141,14 +146,15 @@ extension Company {
         guard isCurrent(worker, of: agent.id) else { return }
         let prompt = assembler.agentTurn(
             agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
-            demands: demands, linked: linked, code: code, now: startedAt
+            demands: demands, linked: linked, code: code, outside: outside, web: web, now: startedAt
         )
         let result: Result<Completion<TurnOutput>, any Error>
         var uses: [ToolUse] = []
         do {
-            if let code {
-                // Quem tem Código roda com as ferramentas de arquivo; na pasta de trabalho, com a liberação.
-                let run = try await runCodeTurn(of: agent, prompt: prompt, code: code)
+            if code != nil || web != .none {
+                // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
+                // liberação); quem tem Web, com a pesquisa.
+                let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: web)
                 uses = run.uses
                 result = .success(run.completion)
             } else {

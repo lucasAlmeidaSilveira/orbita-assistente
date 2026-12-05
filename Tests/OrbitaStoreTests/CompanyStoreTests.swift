@@ -254,4 +254,44 @@ struct CompanyStoreTests {
         #expect(all.map(\.endedAt) == [end])
         #expect(all.first?.isActive == false)
     }
+
+    @Test("As mensagens do WhatsApp: a repetida não entra, a minha já nasce assentada, as novas esperam até assentar, e a retenção, o teto e “Nunca ler” apagam")
+    func chatMessages() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        func message(_ id: String, _ text: String, chat: ContactID = "grupo@g.us", at offset: TimeInterval) -> IncomingMessage {
+            IncomingMessage(
+                id: id, chat: chat, chatName: "Grupo", isGroup: true, sender: "joao@s.whatsapp.net", senderName: "João", text: text,
+                sentAt: Self.date.addingTimeInterval(offset)
+            )
+        }
+        #expect(try await database.chatMessages.insert(message("m1", "Um", at: 0), isMine: false, arrivedAt: Self.date))
+        #expect(try await database.chatMessages.insert(message("m1", "Um de novo", at: 0), isMine: false, arrivedAt: Self.date) == false)
+        try await database.chatMessages.insert(message("m2", "Minha", at: 10), isMine: true, arrivedAt: Self.date.addingTimeInterval(10))
+        try await database.chatMessages.insert(message("m3", String(repeating: "x", count: 9_000), at: 20), isMine: false, arrivedAt: Self.date.addingTimeInterval(20))
+        try await database.chatMessages.insert(message("o1", "Outra conversa", chat: "outro@g.us", at: 5), isMine: false, arrivedAt: Self.date.addingTimeInterval(30))
+
+        #expect(try await database.chatMessages.unsettled().map(\.message.id) == ["m1", "m3", "o1"])
+        #expect(try await database.chatMessages.unsettled(in: "grupo@g.us").map(\.message.id) == ["m1", "m3"])
+        // O texto longo é cortado ao guardar.
+        let long = try #require(try await database.chatMessages.messages(["m3"]).first)
+        #expect(long.message.text.count == ChatMessageStore.maxText + 1 && long.message.text.hasSuffix("…"))
+        #expect(long.arrivedAt == Self.date.addingTimeInterval(20) && !long.isMine)
+
+        // As anteriores a uma mensagem, sem as que o turno já leva.
+        let earlier = try await database.chatMessages.earlier(in: "grupo@g.us", before: Self.date.addingTimeInterval(20), excluding: ["m3"], limit: 5)
+        #expect(earlier.map(\.message.id) == ["m1", "m2"])
+        #expect(earlier.map(\.isMine) == [false, true])
+        #expect(try await database.chatMessages.earlier(in: "grupo@g.us", before: Self.date.addingTimeInterval(20), excluding: ["m3"], limit: 1).map(\.message.id) == ["m2"])
+
+        try await database.chatMessages.settle(["m1", "m3"], at: Self.date.addingTimeInterval(200))
+        #expect(try await database.chatMessages.unsettled().map(\.message.id) == ["o1"])
+        #expect(try await database.chatMessages.messages(["m3", "m1", "nada"]).map(\.message.id) == ["m1", "m3"])
+
+        #expect(try await database.chatMessages.purge(chats: ["outro@g.us"]) == 1)
+        #expect(try await database.chatMessages.purge(olderThan: Self.date.addingTimeInterval(5)) == 1)
+        #expect(try await database.chatMessages.enforceCap(1) == 1)
+        #expect(try await database.chatMessages.messages(["m1", "m2", "m3"]).map(\.message.id) == ["m3"])
+        #expect(try await database.chatMessages.purgeAll() == 1)
+        #expect(try await database.chatMessages.count() == 0)
+    }
 }
