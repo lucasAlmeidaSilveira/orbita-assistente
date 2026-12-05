@@ -21,8 +21,9 @@ enum RuntimeClientError: LocalizedError, Equatable {
     }
 }
 
-/// Cliente XPC do Helper. Mantém uma conexão, reaberta sob demanda depois de uma queda.
-final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
+/// A conexão XPC com o Helper, em JSON: mantém uma conexão, reaberta sob demanda depois de uma
+/// queda. O `XPCRuntimeClient` e o `XPCCompanyClient` falam por ela, cada um com os tipos dele.
+final class XPCTransport: @unchecked Sendable {
     enum Target: @unchecked Sendable {
         /// O LaunchAgent registrado pelo app.
         case machService(String)
@@ -35,11 +36,11 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
     private let lock = NSLock()
     private var connection: NSXPCConnection?
     private var generation = 0
-    private var sinks: [UUID: AsyncStream<RuntimeUpdate>.Continuation] = [:]
+    private var sinks: [UUID: AsyncStream<Data>.Continuation] = [:]
 
     /// - Parameter timeout: quanto esperar uma resposta. Quase todo pedido é rápido (as decisões dos
     ///   agentes correm dentro do Helper, fora do pedido); passar disso é Helper travado.
-    ///   As exceções estão em `patience(for:)`.
+    ///   As exceções passam o prazo delas em `send`.
     init(target: Target = .machService(OrbitaXPC.machServiceName), timeout: Duration = .seconds(10)) {
         self.target = target
         self.timeout = timeout
@@ -49,40 +50,18 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
         connection?.invalidate()
     }
 
-    func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
-        let payload = try OrbitaJSON.encode(request)
-        let reply: Data = try await call(timeout: Self.patience(for: request) ?? timeout) { proxy, answer in
+    /// Manda um pedido já codificado e devolve a resposta como veio. `patience`: o prazo deste
+    /// pedido, quando ele espera mais que o normal.
+    func send(_ payload: Data, patience: Duration? = nil) async throws -> Data {
+        try await call(timeout: patience ?? timeout) { proxy, answer in
             proxy.send(payload) { answer.succeed($0) }
         }
-        do {
-            return try OrbitaJSON.decode(RuntimeResponse.self, from: reply)
-        } catch {
-            throw RuntimeClientError.badReply
-        }
     }
 
-    /// Os poucos pedidos que esperam um modelo, o bridge ou a rede dentro do próprio pedido.
-    /// `nil` = o prazo normal.
-    static func patience(for request: RuntimeRequest) -> Duration? {
-        switch request {
-        case .previewRules, .correct: .seconds(90)
-        case .testOnHistory: .seconds(120)
-        case .proposeRule: .seconds(45)
-        case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
-        // Atualizar os limites lê o login e pede o uso pela rede, com folga sobre os dois prazos.
-        case .planUsageRefresh: .seconds(PlanUsageTimeouts.read + 10)
-        // Ler o estado do Claude Code roda o `claude` duas vezes (e às vezes o shell de login) dentro do pedido;
-        // o login lê de novo quando o caminho guardado não serve mais.
-        case .refreshClaudeCode, .setAnthropicAccess(.claudeCode), .claudeCodeLogin: .seconds(ClaudeCodeTimeouts.read + 10)
-        // Ligar a transcrição pode esperar a pessoa responder ao pedido de permissão do macOS.
-        case .setPrivacy(let settings) where settings.transcribeAudio: .seconds(90)
-        default: nil
-        }
-    }
-
-    func subscribe() async throws -> AsyncStream<RuntimeUpdate> {
+    /// Passa a receber os avisos do Helper, como chegam. A sequência termina quando a conexão cai.
+    func subscribe() async throws -> AsyncStream<Data> {
         let id = UUID()
-        let (stream, sink) = AsyncStream.makeStream(of: RuntimeUpdate.self, bufferingPolicy: .bufferingNewest(200))
+        let (stream, sink) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(200))
         sink.onTermination = { [weak self] _ in self?.removeSink(id) }
         do {
             // O destino dos avisos é registrado junto com a conexão em uso: se ela cair, ele é encerrado.
@@ -107,7 +86,7 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
 
     /// Faz um pedido e espera a resposta, o erro da conexão ou o tempo limite: o que vier primeiro.
     private func call<Value: Sendable>(
-        register sink: (UUID, AsyncStream<RuntimeUpdate>.Continuation)? = nil,
+        register sink: (UUID, AsyncStream<Data>.Continuation)? = nil,
         timeout: Duration? = nil,
         _ body: (any OrbitaHelperXPC, Answer<Value>) -> Void
     ) async throws -> Value {
@@ -126,7 +105,7 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
 
     @discardableResult
     private func withProxy(
-        register sink: (UUID, AsyncStream<RuntimeUpdate>.Continuation)? = nil,
+        register sink: (UUID, AsyncStream<Data>.Continuation)? = nil,
         onError: @escaping @Sendable (any Error) -> Void,
         _ body: (any OrbitaHelperXPC) -> Void
     ) -> Int {
@@ -163,7 +142,7 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
     }
 
     private func drop(_ dead: Int) {
-        let (old, finished): (NSXPCConnection?, [AsyncStream<RuntimeUpdate>.Continuation]) = lock.withLock {
+        let (old, finished): (NSXPCConnection?, [AsyncStream<Data>.Continuation]) = lock.withLock {
             guard generation == dead, let connection else { return (nil, []) }
             self.connection = nil
             let finished = Array(sinks.values)
@@ -177,13 +156,77 @@ final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
     }
 
     private func receive(_ data: Data) {
-        guard let update = try? OrbitaJSON.decode(RuntimeUpdate.self, from: data) else { return }
         let targets = lock.withLock { Array(sinks.values) }
-        targets.forEach { $0.yield(update) }
+        targets.forEach { $0.yield(data) }
     }
 
     private func removeSink(_ id: UUID) {
         lock.withLock { _ = sinks.removeValue(forKey: id) }
+    }
+}
+
+/// Cliente XPC do runtime antigo: os tipos dele por cima do `XPCTransport`.
+final class XPCRuntimeClient: RuntimeClient, @unchecked Sendable {
+    typealias Target = XPCTransport.Target
+
+    private let transport: XPCTransport
+
+    init(target: Target = .machService(OrbitaXPC.machServiceName), timeout: Duration = .seconds(10)) {
+        transport = XPCTransport(target: target, timeout: timeout)
+    }
+
+    func send(_ request: RuntimeRequest) async throws -> RuntimeResponse {
+        let reply = try await transport.send(try OrbitaJSON.encode(request), patience: Self.patience(for: request))
+        do {
+            return try OrbitaJSON.decode(RuntimeResponse.self, from: reply)
+        } catch {
+            throw RuntimeClientError.badReply
+        }
+    }
+
+    /// Os poucos pedidos que esperam um modelo, o bridge ou a rede dentro do próprio pedido.
+    /// `nil` = o prazo normal.
+    static func patience(for request: RuntimeRequest) -> Duration? {
+        switch request {
+        case .previewRules, .correct: .seconds(90)
+        case .testOnHistory: .seconds(120)
+        case .proposeRule: .seconds(45)
+        case .whatsappConnect, .whatsappDisconnect, .listChats: .seconds(30)
+        // Atualizar os limites lê o login e pede o uso pela rede, com folga sobre os dois prazos.
+        case .planUsageRefresh: .seconds(PlanUsageTimeouts.read + 10)
+        // Ler o estado do Claude Code roda o `claude` duas vezes (e às vezes o shell de login) dentro do pedido;
+        // o login lê de novo quando o caminho guardado não serve mais.
+        case .refreshClaudeCode, .setAnthropicAccess(.claudeCode), .claudeCodeLogin: .seconds(ClaudeCodeTimeouts.read + 10)
+        // Ligar a transcrição pode esperar a pessoa responder ao pedido de permissão do macOS.
+        case .setPrivacy(let settings) where settings.transcribeAudio: .seconds(90)
+        default: nil
+        }
+    }
+
+    func subscribe() async throws -> AsyncStream<RuntimeUpdate> {
+        XPCTransport.decoded(try await transport.subscribe())
+    }
+
+    /// Encerra a conexão atual; a próxima chamada abre outra.
+    func disconnect() {
+        transport.disconnect()
+    }
+}
+
+extension XPCTransport {
+    /// Os avisos decodificados. O que esta versão não entende é pulado; a sequência termina com a
+    /// conexão, e encerrar o que sai encerra a leitura do que entra.
+    static func decoded<Update: Decodable & Sendable>(_ pushes: AsyncStream<Data>) -> AsyncStream<Update> {
+        let (stream, sink) = AsyncStream.makeStream(of: Update.self, bufferingPolicy: .bufferingNewest(200))
+        let pump = Task {
+            for await data in pushes {
+                guard let update = try? OrbitaJSON.decode(Update.self, from: data) else { continue }
+                sink.yield(update)
+            }
+            sink.finish()
+        }
+        sink.onTermination = { _ in pump.cancel() }
+        return stream
     }
 }
 

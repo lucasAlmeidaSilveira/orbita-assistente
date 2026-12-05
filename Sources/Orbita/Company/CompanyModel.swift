@@ -1,0 +1,301 @@
+import Foundation
+import Observation
+import OrbitaCore
+
+/// O estado da empresa na janela: a equipe, o expediente, as conversas abertas e a conexão com o
+/// Helper. Há uma assinatura só dos avisos; as telas leem daqui. Nada aqui chama o modelo por
+/// efeito de tela: só o enviar de uma mensagem.
+@Observable
+@MainActor
+final class CompanyModel {
+    enum Connection: Equatable {
+        case connecting
+        case connected
+        case unavailable(String)
+    }
+
+    private(set) var snapshot = CompanySnapshot.empty
+    private(set) var connection = Connection.connecting
+    /// As conversas que a janela já abriu, como o Helper as mandou por último.
+    private(set) var conversations: [UUID: ConversationDetail] = [:]
+    /// A conversa com o Lume e a direta de cada agente, depois de abertas.
+    private(set) var lumeConversation: UUID?
+    private(set) var directConversations: [AgentID: UUID] = [:]
+    private(set) var manual = CompanyManual.empty
+    private(set) var usage = UsageReport.empty
+    /// `nil` antes de o Helper dizer; `.some(nil)` enquanto ele não leu o estado do Claude Code.
+    private(set) var claudeCode: ClaudeCodeStatus??
+    private(set) var planUsage = PlanUsageState.disconnected
+    /// As propostas com a resposta a caminho do Helper.
+    private(set) var answering: Set<UUID> = []
+    /// As conversas com uma mensagem a caminho do Helper.
+    private(set) var sending: Set<UUID> = []
+    /// A última ação que não deu certo, em frase.
+    var notice: String?
+
+    @ObservationIgnored let client: any CompanyClient
+    @ObservationIgnored private let registerHelper: @MainActor () async -> String?
+    @ObservationIgnored private let repairHelper: (@MainActor () async -> Void)?
+    @ObservationIgnored private var didRepair = false
+    @ObservationIgnored private let retryDelay: Duration
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    /// Chamado a cada proposta nova (as notificações, na etapa das propostas da equipe).
+    @ObservationIgnored var onProposal: (@MainActor (Proposal) -> Void)?
+
+    init(
+        client: any CompanyClient,
+        registerHelper: @escaping @MainActor () async -> String? = { nil },
+        repairHelper: (@MainActor () async -> Void)? = nil,
+        retryDelay: Duration = .seconds(2)
+    ) {
+        self.client = client
+        self.registerHelper = registerHelper
+        self.repairHelper = repairHelper
+        self.retryDelay = retryDelay
+    }
+
+    // MARK: Leitura
+
+    var agents: [Agent] { snapshot.agents }
+    var isConnected: Bool { connection == .connected }
+
+    func agent(_ id: AgentID) -> Agent? { snapshot.agent(id) }
+
+    func activity(of id: AgentID) -> AgentActivity { snapshot.activity[id] ?? .idle }
+
+    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 AGENTES · 1 TRABALHANDO".
+    var statusLine: String {
+        switch connection {
+        case .connecting:
+            return "CONECTANDO AO HELPER"
+        case .unavailable:
+            return "HELPER INDISPONÍVEL"
+        case .connected:
+            var parts = ["LUME ONLINE", agents.count == 1 ? "1 AGENTE" : "\(agents.count) AGENTES"]
+            let working = snapshot.activity.values.filter { $0 == .working }.count
+            if working > 0 { parts.append("\(working) TRABALHANDO") }
+            if !snapshot.proposals.isEmpty {
+                parts.append(snapshot.proposals.count == 1 ? "1 PROPOSTA" : "\(snapshot.proposals.count) PROPOSTAS")
+            }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    // MARK: Conexão
+
+    /// Liga ao Helper e fica ouvindo os avisos; se a conexão cair, tenta de novo com espera crescente.
+    func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            var attempt = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                let connected = await self.session()
+                attempt = connected ? 0 : attempt + 1
+                let wait = self.retryDelay * min(1 << min(attempt, 4), 15)
+                try? await Task.sleep(for: wait)
+            }
+        }
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+    }
+
+    /// Uma conexão do começo ao fim. Devolve se chegou a conectar.
+    private func session() async -> Bool {
+        if let problem = await registerHelper() {
+            connection = .unavailable(problem)
+            return false
+        }
+        do {
+            // Assina antes de pedir o estado, para não perder mudança entre um e outro.
+            let updates = try await client.subscribe()
+            guard case .snapshot(let fresh) = try await client.send(.snapshot) else { throw RuntimeClientError.badReply }
+            snapshot = fresh
+            connection = .connected
+            didRepair = false
+            await loadSide()
+            // As conversas abertas antes da queda: o Helper pode ter andado sem a janela ver.
+            for id in conversations.keys { await reload(id) }
+            for await update in updates { apply(update) }
+            connection = .unavailable("A conexão com o Helper caiu. Tentando de novo.")
+            return true
+        } catch {
+            connection = .unavailable(error.localizedDescription)
+            // Registrado e sem resposta: conserta o registro uma vez e tenta de novo na hora.
+            if let repairHelper, !didRepair {
+                didRepair = true
+                await repairHelper()
+                return await session()
+            }
+            return false
+        }
+    }
+
+    /// O que não vem no estado da empresa: o manual, o Claude Code e os limites do plano.
+    private func loadSide() async {
+        if case .manual(let fresh)? = try? await client.send(.manual) { manual = fresh }
+        if case .claudeCode(let status)? = try? await client.send(.claudeCodeStatus) { claudeCode = .some(status) }
+        if case .planUsage(let state)? = try? await client.send(.planUsageStatus) { planUsage = state }
+    }
+
+    private func apply(_ update: CompanyUpdate) {
+        switch update {
+        case .snapshot(let fresh):
+            snapshot = fresh
+            drop(missingFrom: fresh)
+        case .conversation(let detail):
+            adopt(detail)
+        case .proposalAdded(let proposal):
+            onProposal?(proposal)
+        case .claudeCode(let status):
+            claudeCode = .some(status)
+        case .planUsage(let state):
+            planUsage = state
+        }
+    }
+
+    /// Guarda a conversa se a janela a acompanha (já abriu) ou se é a do Lume ou a de um agente.
+    private func adopt(_ detail: ConversationDetail) {
+        let id = detail.conversation.id
+        switch detail.conversation.kind {
+        case .lume: lumeConversation = id
+        case .direct(let agent): directConversations[agent] = id
+        }
+        // Uma resposta de pedido pode chegar depois do aviso mais novo: a mais curta não pisa na mais longa.
+        if let known = conversations[id], known.messages.count > detail.messages.count,
+           known.messages.first?.id == detail.messages.first?.id, !detail.messages.isEmpty {
+            return
+        }
+        conversations[id] = detail
+    }
+
+    /// As conversas de quem saiu da equipe saem da janela.
+    private func drop(missingFrom fresh: CompanySnapshot) {
+        for (agent, id) in directConversations where fresh.agent(agent) == nil {
+            directConversations[agent] = nil
+            conversations[id] = nil
+        }
+    }
+
+    // MARK: Pedidos
+
+    /// Manda o pedido e trata o que é comum: a falha vira `notice`, o estado novo é adotado.
+    @discardableResult
+    private func request(_ request: CompanyRequest) async -> CompanyResponse? {
+        do {
+            let response = try await client.send(request)
+            switch response {
+            case .failure(let message): notice = message
+            case .snapshot(let fresh):
+                snapshot = fresh
+                drop(missingFrom: fresh)
+            case .conversation(let detail): adopt(detail)
+            case .manual(let fresh): manual = fresh
+            case .usage(let fresh): usage = fresh
+            case .claudeCode(let status): claudeCode = .some(status)
+            case .planUsage(let state): planUsage = state
+            case .ok, .invalid: break
+            }
+            return response
+        } catch {
+            notice = error.localizedDescription
+            return nil
+        }
+    }
+
+    func setShift(_ isOn: Bool) async {
+        notice = nil
+        await request(.setShift(isOn))
+    }
+
+    /// Abre (criando na primeira vez) a conversa com o Lume. Devolve o id dela.
+    @discardableResult
+    func openLume() async -> UUID? {
+        if case .conversation(let detail)? = await request(.lumeConversation) { return detail.conversation.id }
+        return nil
+    }
+
+    @discardableResult
+    func openDirect(_ agent: AgentID) async -> UUID? {
+        if case .conversation(let detail)? = await request(.directConversation(agent)) { return detail.conversation.id }
+        return nil
+    }
+
+    func reload(_ conversation: UUID) async {
+        if case .conversation(let detail)? = try? await client.send(.conversation(conversation)) {
+            conversations[conversation] = detail
+        }
+    }
+
+    /// Devolve se a mensagem foi aceita (o campo esvazia).
+    @discardableResult
+    func send(_ text: String, to conversation: UUID) async -> Bool {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty, !sending.contains(conversation) else { return false }
+        sending.insert(conversation)
+        defer { sending.remove(conversation) }
+        notice = nil
+        if case .conversation? = await request(.send(conversation: conversation, text: message)) { return true }
+        return false
+    }
+
+    func clearLume() async {
+        notice = nil
+        await request(.clearLumeConversation)
+    }
+
+    func answer(_ proposal: Proposal, with answer: ProposalAnswer) async {
+        guard !answering.contains(proposal.id) else { return }
+        answering.insert(proposal.id)
+        defer { answering.remove(proposal.id) }
+        notice = nil
+        await request(.answerProposal(proposal.id, answer))
+    }
+
+    /// Grava a ficha. Devolve os problemas que o Helper achou; vazio se gravou ou se a falha foi outra
+    /// (que vai para `notice`).
+    func update(_ agent: Agent) async -> (saved: Bool, issues: [AgentIssue]) {
+        notice = nil
+        switch await request(.updateAgent(agent)) {
+        case .snapshot?: return (true, [])
+        case .invalid(let issues)?: return (false, issues)
+        default: return (false, [])
+        }
+    }
+
+    @discardableResult
+    func delete(_ agent: AgentID) async -> Bool {
+        notice = nil
+        if case .snapshot? = await request(.deleteAgent(agent)) { return true }
+        return false
+    }
+
+    @discardableResult
+    func saveManual(_ text: String) async -> Bool {
+        notice = nil
+        if case .manual? = await request(.updateManual(text)) { return true }
+        return false
+    }
+
+    func loadUsage() async {
+        await request(.usage)
+    }
+
+    func refreshClaudeCode() async {
+        notice = nil
+        await request(.refreshClaudeCode)
+    }
+
+    func loginToClaudeCode() async {
+        notice = nil
+        await request(.claudeCodeLogin)
+    }
+
+    func acceptClaudeCodeCredential() async {
+        notice = nil
+        await request(.confirmClaudeCodeAuth)
+    }
+}
