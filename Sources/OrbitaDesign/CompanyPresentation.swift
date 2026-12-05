@@ -104,6 +104,42 @@ public enum CompanyPresentation {
         "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
     }
 
+    // MARK: Menções
+
+    /// O "@" que está sendo escrito no fim do campo: o que já veio depois dele ("" logo depois do
+    /// "@"). `nil` quando o fim do texto não é um "@" em andamento (um e-mail, por exemplo).
+    public static func mentionQuery(in text: String) -> String? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        if at > text.startIndex {
+            let before = text[text.index(before: at)]
+            if before.isLetter || before.isNumber { return nil }
+        }
+        let tail = text[text.index(after: at)...]
+        return tail.allSatisfy { $0.isLetter || $0.isNumber } ? String(tail) : nil
+    }
+
+    /// Os nomes que começam com o que foi escrito depois do "@", sem contar acento nem caixa.
+    public static func mentionMatches(_ query: String, in names: [String]) -> [String] {
+        func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        let wanted = fold(query)
+        return names.filter { wanted.isEmpty || fold($0).hasPrefix(wanted) }
+    }
+
+    /// O texto com o "@" em andamento trocado pelo nome escolhido.
+    public static func completingMention(in text: String, with name: String) -> String {
+        guard mentionQuery(in: text) != nil, let at = text.lastIndex(of: "@") else { return text }
+        return text[..<at] + "@" + name + " "
+    }
+
+    /// "Titã está escrevendo", "Titã e Io estão escrevendo".
+    public static func writing(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: nil
+        case 1: "\(names[0]) está escrevendo"
+        default: "\(names.dropLast().joined(separator: ", ")) e \(names[names.count - 1]) estão escrevendo"
+        }
+    }
+
     // MARK: Diferença de texto
 
     public enum Change: Sendable, Equatable { case same, removed, added }

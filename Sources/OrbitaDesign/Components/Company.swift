@@ -276,19 +276,12 @@ public struct ProposalCardView: View {
 
     private var commentField: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            TextField(
-                "", text: $comment,
-                prompt: Text("O que falta ou o que muda").foregroundStyle(Tokens.Colors.textMuted), axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(Tokens.Fonts.body)
-            .lineLimit(1...5)
+            PromptField("Comentário sobre \(proposal.title)", text: $comment, prompt: "O que falta ou o que muda", lines: 1...5)
             .focused($commentIsFocused)
             .onSubmit(sendComment)
             .padding(Tokens.Space.s10)
             .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
             .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
-            .accessibilityLabel("Comentário sobre \(proposal.title)")
             HStack(spacing: Tokens.Space.s8) {
                 Button("Enviar comentário", action: sendComment)
                     .buttonStyle(.orbita(.primary, height: Tokens.Size.reply))

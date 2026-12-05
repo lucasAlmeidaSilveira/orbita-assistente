@@ -23,8 +23,8 @@ struct CompanyMenuBarLabel: View {
 struct CompanyMenuBarPanel: View {
     let model: CompanyModel
     let loginItem: LoginItemModel
-    /// Abre a janela; com `true`, na conversa com o Lume.
-    var open: (_ atLume: Bool) -> Void = { _ in }
+    /// Abre a janela; com um destino, já na tela dele.
+    var open: (AppDestination?) -> Void = { _ in }
     var quit: () -> Void = { NSApp.terminate(nil) }
 
     var body: some View {
@@ -57,7 +57,7 @@ struct CompanyMenuBarPanel: View {
                 .accessibilityValue(shiftText(snapshot))
                 .accessibilityAddTraits(.isToggle)
                 if !snapshot.proposals.isEmpty {
-                    MenuRow(help: "Abrir a conversa com o Lume, onde estão os cartões") { open(true) } label: {
+                    MenuRow(help: "Abrir as Propostas, onde estão os cartões") { open(.proposals) } label: {
                         Text(snapshot.proposals.count == 1 ? "◐ 1 proposta espera você" : "◐ \(snapshot.proposals.count) propostas esperam você")
                             .font(Tokens.Fonts.body)
                             .foregroundStyle(Tokens.Colors.attention)
@@ -68,7 +68,7 @@ struct CompanyMenuBarPanel: View {
             .padding(.vertical, Tokens.Space.s6)
             Hairline(axis: .horizontal)
             VStack(alignment: .leading, spacing: 0) {
-                MenuRow(help: "Abrir a janela do Órbita") { open(false) } label: {
+                MenuRow(help: "Abrir a janela do Órbita") { open(nil) } label: {
                     Text("Abrir Órbita").font(Tokens.Fonts.body)
                     Spacer(minLength: 0)
                 }

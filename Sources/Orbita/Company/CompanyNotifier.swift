@@ -1,0 +1,132 @@
+import Foundation
+import Observation
+import OrbitaCore
+import OrbitaDesign
+
+/// As notificações da empresa: uma proposta nova (com Aprovar e Recusar) e uma conversa que a
+/// trava pausou. O que já esperava quando o app abriu não notifica: está na barra lateral e na
+/// barra de menus. Aprovar e Recusar mandam a mesma resposta do cartão.
+@MainActor
+final class CompanyNotifier {
+    private let model: CompanyModel
+    private let navigate: @MainActor (AppDestination) -> Void
+    private var center: (any NotificationCenterClient)?
+    /// As propostas que notificaram e ainda esperam.
+    private var posted: Set<UUID> = []
+    /// Dessas, as que o retrato já mostrou esperando: o aviso da proposta chega antes do retrato
+    /// que a traz, e só a que já foi vista some quando deixa de esperar.
+    private var seen: Set<UUID> = []
+    private var isRunning = false
+    /// Quanto esperar o Helper quando a resposta chega antes da conexão (app recém-aberto pela notificação).
+    private let connectTimeout: Duration
+
+    static func id(of proposal: UUID) -> String { "proposta:\(proposal.uuidString)" }
+    static func id(ofPaused conversation: UUID) -> String { "pausa:\(conversation.uuidString)" }
+
+    init(model: CompanyModel, connectTimeout: Duration = .seconds(15), navigate: @escaping @MainActor (AppDestination) -> Void) {
+        self.model = model
+        self.connectTimeout = connectTimeout
+        self.navigate = navigate
+    }
+
+    /// Pede a permissão e passa a ouvir as propostas e as pausas.
+    func start(center: any NotificationCenterClient) {
+        guard !isRunning else { return }
+        isRunning = true
+        self.center = center
+        Task { _ = await center.requestAuthorization() }
+        model.onProposal = { [weak self] proposal in self?.raise(proposal) }
+        model.onPaused = { [weak self] conversation in self?.raise(paused: conversation) }
+        watch()
+    }
+
+    func stop() {
+        isRunning = false
+        model.onProposal = nil
+        model.onPaused = nil
+    }
+
+    // MARK: O que notifica
+
+    private func raise(_ proposal: Proposal) {
+        guard isRunning, proposal.state == .pending else { return }
+        let author = CompanyPresentation.origin(proposal.author) { self.model.agent($0)?.planet }
+        // Na decisão o título é fixo e a pergunta está no detalhe.
+        let isDecision: Bool = if case .decision = proposal.kind { true } else { false }
+        posted.insert(proposal.id)
+        center?.post(OrbitaNotification(
+            id: Self.id(of: proposal.id), category: .approval, title: "\(author) pede você",
+            body: isDecision ? proposal.detail : proposal.title,
+            info: ["conversa": proposal.conversationID.uuidString]
+        ))
+    }
+
+    private func raise(paused conversation: Conversation) {
+        guard isRunning else { return }
+        center?.post(OrbitaNotification(
+            id: Self.id(ofPaused: conversation.id), category: .alert, title: "Conversa pausada",
+            body: "# \(conversation.topic ?? "Conversa"): \(Conversation.streakLimit) mensagens seguidas da equipe sem proposta. Escreva nela ou continue.",
+            info: ["conversa": conversation.id.uuidString]
+        ))
+    }
+
+    /// Proposta respondida em outro lugar (o cartão, a tela Propostas): a notificação sai.
+    private func watch() {
+        withObservationTracking {
+            _ = model.snapshot.proposals
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isRunning else { return }
+                self.sync()
+                self.watch()
+            }
+        }
+    }
+
+    private func sync() {
+        guard model.isConnected else { return }
+        let pending = Set(model.snapshot.proposals.map(\.id))
+        seen.formUnion(posted.intersection(pending))
+        let gone = seen.subtracting(pending)
+        guard !gone.isEmpty else { return }
+        posted.subtract(gone)
+        seen.subtract(gone)
+        center?.remove(gone.map(Self.id(of:)).sorted())
+    }
+
+    // MARK: Respostas
+
+    /// Você respondeu a uma notificação: pelo botão (Aprovar, Recusar) ou clicando no corpo.
+    func respond(to id: String, action: NotificationAction, info: [String: String] = [:]) async {
+        let conversation = info["conversa"].flatMap { UUID(uuidString: $0) }
+        if id.hasPrefix("proposta:"), let proposal = UUID(uuidString: String(id.dropFirst("proposta:".count))) {
+            switch action {
+            case .open: navigate(.proposals)
+            case .approve, .reject: await answer(proposal, with: action == .approve ? .approve : .reject)
+            }
+        } else if id.hasPrefix("pausa:"), action == .open, let conversation {
+            navigate(.conversation(conversation))
+        }
+    }
+
+    private func answer(_ id: UUID, with answer: ProposalAnswer) async {
+        // O app pode ter acabado de abrir por causa da notificação: espera o Helper.
+        let deadline = ContinuousClock.now + connectTimeout
+        while !model.isConnected, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard let proposal = model.snapshot.proposals.first(where: { $0.id == id }) else {
+            // Já respondida em outro lugar (ou o Helper não respondeu): a notificação não vale mais.
+            posted.remove(id)
+            seen.remove(id)
+            center?.remove([Self.id(of: id)])
+            if !model.isConnected { navigate(.proposals) }
+            return
+        }
+        await model.answer(proposal, with: answer)
+        // A resposta do Helper traz a conversa com a proposta como ficou (o retrato chega depois,
+        // por aviso). Recusou, ou a aprovação não deu: a janela abre nas propostas, com o motivo.
+        let state = model.conversations[proposal.conversationID]?.proposal(id)?.state
+        if state == nil || state == .pending || state == .failed { navigate(.proposals) }
+    }
+}

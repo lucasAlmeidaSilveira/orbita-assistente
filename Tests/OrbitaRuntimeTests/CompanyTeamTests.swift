@@ -347,7 +347,7 @@ struct CompanyTeamTests {
         #expect(created.demand?.ref == "d1")
         #expect(created.demand?.state == .new)
         #expect(created.conversation.demandID == created.demand?.id)
-        #expect(created.messages.map(\.text) == ["Demanda d1 aberta por o usuário · prioridade normal · sem responsável."])
+        #expect(created.messages.map(\.text) == ["Demanda d1 aberta pelo usuário · prioridade normal · sem responsável."])
         let snapshot = try await Self.quiet(company)
 
         let demand = try #require(snapshot.demands.first)
@@ -356,7 +356,7 @@ struct CompanyTeamTests {
         #expect(demand.state == .inProgress)
         let detail = try await Self.detail(company, created.conversation.id)
         #expect(detail.messages.map(\.text) == [
-            "Demanda d1 aberta por o usuário · prioridade normal · sem responsável.",
+            "Demanda d1 aberta pelo usuário · prioridade normal · sem responsável.",
             "Demanda d1 · prioridade normal → alta · responsável Io · estado nova → na fila · por Ceres.",
             "Io, é com você.",
             "Começo agora.",
@@ -602,7 +602,7 @@ struct CompanyTeamTests {
         let second = try #require(provider.requests.last)
         #expect(second.user.contains("Demandas abertas (1), na ordem de prioridade:\n- d1 · Alta · Na fila · responsável Io · “Trocar o ícone”"))
         #expect(second.user.contains("<leituras>\n<demanda ref=\"d1\">"))
-        #expect(second.user.contains("Órbita (aviso): Demanda d1 aberta por o Lume · prioridade alta · responsável Io."))
+        #expect(second.user.contains("Órbita (aviso): Demanda d1 aberta pelo Lume · prioridade alta · responsável Io."))
 
         _ = await company.handle(.send(conversation: lume, text: "Pode concluir."))
         snapshot = try await Self.quiet(company)

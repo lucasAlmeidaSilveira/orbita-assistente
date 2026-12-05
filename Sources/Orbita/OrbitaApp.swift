@@ -21,7 +21,10 @@ struct OrbitaApp: App {
         Window(AppRouter.windowTitle, id: AppRouter.windowID) {
             switch root {
             case .company(let company):
-                CompanyShell(model: company.model, router: router, route: options.companyRoute, script: options.lume)
+                CompanyShell(
+                    model: company.model, router: router, route: options.companyRoute,
+                    conversation: options.companyConversation, script: options.lume
+                )
                     .environment(\.orbitaMotionDisabled, options.still)
                     .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }
             case .legacy(let legacy):
@@ -71,6 +74,8 @@ enum AppRoot {
 final class CompanyRoot {
     let model: CompanyModel
     let loginItem: LoginItemModel
+    /// As notificações de proposta e de conversa pausada. Fora do pacote `.app` não há central.
+    private let notifier: CompanyNotifier
 
     init(options: LaunchOptions) {
         let client: any CompanyClient
@@ -89,6 +94,14 @@ final class CompanyRoot {
         )
         // A demonstração não mexe nos itens de início do Mac.
         loginItem = isDemo ? .inMemory() : .system()
+        let notifier = CompanyNotifier(model: model) { AppRouter.shared.open($0) }
+        self.notifier = notifier
+        // A demonstração não notifica.
+        if !isDemo, let center = SystemNotificationCenter.make(onResponse: { [notifier] id, action, info in
+            await notifier.respond(to: id, action: action, info: info)
+        }) {
+            notifier.start(center: center)
+        }
         // O app é residente: a conexão com o Helper nasce com o app, não com a janela.
         model.start()
     }
@@ -213,9 +226,9 @@ private struct CompanyMenuBarContent: View {
     @State private var dismisser = MenuBarDismisser.Holder()
 
     var body: some View {
-        CompanyMenuBarPanel(model: model, loginItem: loginItem) { atLume in
+        CompanyMenuBarPanel(model: model, loginItem: loginItem) { destination in
             dismisser.dismiss()
-            router.open(atLume ? .lume([]) : nil)
+            router.open(destination)
         }
         .background(MenuBarDismisser(holder: dismisser))
         .background(WindowOpenerLink(router: router))

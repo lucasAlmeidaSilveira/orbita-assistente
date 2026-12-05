@@ -9,6 +9,12 @@ enum CompanyRoute: Hashable, Sendable {
     /// A conversa com o Lume: a recepção.
     case lume
     case agent(AgentID, AgentTab)
+    /// O quadro de demandas.
+    case demands
+    case proposals
+    /// Uma conversa de equipe.
+    case conversation(UUID)
+    case newConversation
     case settings
 
     var agent: AgentID? {
@@ -17,8 +23,8 @@ enum CompanyRoute: Hashable, Sendable {
     }
 }
 
-/// A janela da empresa (`docs/EMPRESA.md`): o cabeçalho com o expediente, a equipe na barra lateral
-/// e, no meio, a conversa com o Lume, um agente (conversa ou ficha) ou os Ajustes.
+/// A janela da empresa (`docs/EMPRESA.md`): o cabeçalho com o expediente, a barra lateral (a
+/// equipe, Demandas, Propostas e as conversas de equipe) e, no meio, a tela escolhida.
 struct CompanyShell: View {
     let model: CompanyModel
     /// Pedidos de fora da janela (a barra de menus).
@@ -27,19 +33,28 @@ struct CompanyShell: View {
     private let script: [String]
 
     @State private var route: CompanyRoute
-    /// O que está escrito e não enviado em cada conversa; `nil` é a do Lume.
-    @State private var messageDrafts: [AgentID?: String] = [:]
+    /// A conversa pedida na abertura pelo número (`--screen=conversa:3`), até o retrato chegar.
+    @State private var wantedConversation: Int?
+    /// O que está escrito e não enviado em cada conversa.
+    @State private var messageDrafts: [DraftKey: String] = [:]
     /// As fichas em edição.
     @State private var fichas: [AgentID: FichaDraft] = [:]
     @State private var manualDraft: String?
     @State private var didRunScript = false
     @State private var confirmsClearing = false
 
-    init(model: CompanyModel, router: AppRouter? = nil, route: CompanyRoute = .lume, script: [String] = []) {
+    enum DraftKey: Hashable {
+        case lume
+        case agent(AgentID)
+        case conversation(UUID)
+    }
+
+    init(model: CompanyModel, router: AppRouter? = nil, route: CompanyRoute = .lume, conversation: Int? = nil, script: [String] = []) {
         self.model = model
         self.router = router
         self.script = script
         self._route = State(initialValue: route)
+        self._wantedConversation = State(initialValue: conversation)
     }
 
     var body: some View {
@@ -60,6 +75,7 @@ struct CompanyShell: View {
         // Abre a conversa da tela no Helper: ao chegar nela e de novo quando a conexão volta.
         .task(id: Opening(route: route, isConnected: model.isConnected)) { await openConversation() }
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
+        .onChange(of: model.snapshot.conversations.map(\.id), initial: true) { openWanted() }
         .onChange(of: router?.pending, initial: true) { follow() }
     }
 
@@ -74,10 +90,41 @@ struct CompanyShell: View {
         return { window in router.attach(window) }
     }
 
-    /// Da barra de menus só chega "abrir no Lume"; os outros destinos são da casca antiga.
+    /// Da barra de menus e das notificações chegam o Lume, as Propostas e uma conversa; os outros
+    /// destinos são da casca antiga.
     private func follow() {
         guard let destination = router?.take() else { return }
-        if case .lume = destination { route = .lume }
+        switch destination {
+        case .lume: route = .lume
+        case .proposals: route = .proposals
+        case .conversation(let id): route = .conversation(id)
+        default: break
+        }
+    }
+
+    /// A conversa pedida pelo número abre quando o retrato a traz.
+    private func openWanted() {
+        guard let number = wantedConversation,
+              let found = model.snapshot.conversations.first(where: { $0.conversation.number == number })?.conversation else { return }
+        wantedConversation = nil
+        route = CompanyShell.route(to: found)
+    }
+
+    /// A tela de uma conversa: a do Lume, a direta na aba do agente, a de equipe.
+    static func route(to conversation: Conversation) -> CompanyRoute {
+        switch conversation.kind {
+        case .lume: .lume
+        case .direct(let agent): .agent(agent, .chat)
+        case .team: .conversation(conversation.id)
+        }
+    }
+
+    private func open(_ conversation: UUID) {
+        if let known = model.snapshot.conversations.first(where: { $0.id == conversation })?.conversation {
+            route = CompanyShell.route(to: known)
+        } else {
+            route = .conversation(conversation)
+        }
     }
 
     private func openConversation() async {
@@ -86,7 +133,10 @@ struct CompanyShell: View {
         switch route {
         case .lume: conversation = await model.openLume()
         case .agent(let id, _): conversation = await model.openDirect(id)
-        case .settings: return
+        case .conversation(let id):
+            await model.reload(id)
+            conversation = model.conversations[id] == nil ? nil : id
+        case .demands, .proposals, .newConversation, .settings: return
         }
         guard let conversation, !didRunScript, !script.isEmpty else { return }
         didRunScript = true
@@ -103,13 +153,16 @@ struct CompanyShell: View {
     private func dropDeleted() {
         let alive = Set(model.agents.map(\.id))
         fichas = fichas.filter { alive.contains($0.key) }
-        messageDrafts = messageDrafts.filter { $0.key.map(alive.contains) ?? true }
+        messageDrafts = messageDrafts.filter { entry in
+            if case .agent(let id) = entry.key { return alive.contains(id) }
+            return true
+        }
         // Antes de conectar a equipe ainda não chegou: a tela pedida na abertura espera.
         if model.isConnected, let agent = route.agent, !alive.contains(agent) { route = .lume }
     }
 
-    private func messageDraft(_ agent: AgentID?) -> Binding<String> {
-        Binding(get: { messageDrafts[agent] ?? "" }, set: { messageDrafts[agent] = $0.isEmpty ? nil : $0 })
+    private func messageDraft(_ key: DraftKey) -> Binding<String> {
+        Binding(get: { messageDrafts[key] ?? "" }, set: { messageDrafts[key] = $0.isEmpty ? nil : $0 })
     }
 
     private func ficha(_ agent: Agent) -> Binding<FichaDraft> {
@@ -129,6 +182,16 @@ struct CompanyShell: View {
             } else {
                 missingAgent
             }
+        case .demands:
+            DemandsView(model: model, open: open)
+        case .proposals:
+            ProposalsView(model: model) { open($0.conversationID) }
+        case .conversation(let id):
+            TeamConversationScreen(model: model, conversation: id, draft: messageDraft(.conversation(id)))
+                // O campo e a rolagem são desta conversa: outra conversa, outra tela.
+                .id(id)
+        case .newConversation:
+            NewConversationView(model: model, open: open)
         case .settings:
             CompanySettingsView(model: model, manualDraft: $manualDraft)
         }
@@ -161,7 +224,7 @@ struct CompanyShell: View {
                     text: "O Lume é a recepção da empresa: cria agentes, ajusta a ficha de cada um e o manual, e responde sobre a equipe. O que ele propõe vira um cartão, e nada muda antes do seu Aprovar.",
                     suggestions: ["Quero criar um agente", "Quem está na equipe?", "O que você consegue fazer?"]
                 ),
-                draft: messageDraft(nil)
+                draft: messageDraft(.lume)
             )
         }
         .alert("Limpar a conversa com o Lume?", isPresented: $confirmsClearing) {
@@ -218,7 +281,7 @@ struct CompanyShell: View {
                         title: "Converse com \(agent.planet)",
                         text: "A conversa direta responde mesmo com o expediente desligado. Para mudar como \(agent.planet) trabalha, edite a ficha ou peça ao Lume."
                     ),
-                    draft: messageDraft(agent.id)
+                    draft: messageDraft(.agent(agent.id))
                 )
                 // O campo e a rolagem são desta conversa: outra conversa, outra tela.
                 .id(agent.id)
@@ -289,47 +352,45 @@ struct CompanySidebar: View {
         return !status.isReady
     }
 
+    private var pending: Int { model.snapshot.proposals.count }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-            SidebarRow(isSelected: route == .lume, label: lumeLabel) { route = .lume } content: {
+            SidebarRow(isSelected: route == .lume, label: model.snapshot.lumeIsThinking ? "Lume, recepção, escrevendo" : "Lume, recepção") { route = .lume } content: {
                 LumeStar(size: Tokens.Size.lumeBar)
                 Text("Lume").font(Tokens.Fonts.bodySemibold)
                 Spacer(minLength: 0)
-                if model.snapshot.proposals.isEmpty {
-                    Text(model.snapshot.lumeIsThinking ? "escrevendo…" : "recepção")
-                        .font(Tokens.Fonts.small)
-                        .foregroundStyle(Tokens.Colors.textMuted)
-                } else {
-                    Text("\(model.snapshot.proposals.count)")
-                        .font(Tokens.Fonts.badge)
-                        .foregroundStyle(Tokens.Colors.onAttention)
-                        .padding(.horizontal, Tokens.Space.s6)
-                        .frame(minWidth: Tokens.Size.badge.width, minHeight: Tokens.Size.badge.height)
-                        .background(Tokens.Colors.attention, in: Capsule())
-                }
+                Text(model.snapshot.lumeIsThinking ? "escrevendo…" : "recepção")
+                    .font(Tokens.Fonts.small)
+                    .foregroundStyle(Tokens.Colors.textMuted)
             }
 
-            HUDLabel("Equipe")
-                .padding(.horizontal, Tokens.Space.s12)
-                .padding(.top, Tokens.Space.s16)
-                .padding(.bottom, Tokens.Space.s4)
-                .accessibilityAddTraits(.isHeader)
-            if model.agents.isEmpty {
-                Text(model.isConnected ? "Ainda não há agentes. Peça o primeiro ao Lume." : "A equipe aparece quando o Helper responder.")
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, Tokens.Space.s12)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                        ForEach(model.agents) { agent in
-                            TeamMemberRow(agent, activity: model.activity(of: agent.id), isSelected: route.agent == agent.id) {
-                                // Já neste agente, o clique não troca a aba.
-                                if route.agent != agent.id { route = .agent(agent.id, .chat) }
-                            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                    HUDLabel("Equipe")
+                        .padding(.horizontal, Tokens.Space.s12)
+                        .padding(.top, Tokens.Space.s12)
+                        .padding(.bottom, Tokens.Space.s4)
+                        .accessibilityAddTraits(.isHeader)
+                    if model.agents.isEmpty {
+                        Text(model.isConnected ? "Ainda não há agentes. Peça o primeiro ao Lume." : "A equipe aparece quando o Helper responder.")
+                            .font(Tokens.Fonts.caption)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, Tokens.Space.s12)
+                    }
+                    ForEach(model.agents) { agent in
+                        TeamMemberRow(
+                            agent, activity: model.activity(of: agent.id), needsUser: model.snapshot.needsUser(agent.id),
+                            isSelected: route.agent == agent.id
+                        ) {
+                            // Já neste agente, o clique não troca a aba.
+                            if route.agent != agent.id { route = .agent(agent.id, .chat) }
                         }
                     }
+
+                    board
+                    conversations
                 }
             }
 
@@ -351,10 +412,84 @@ struct CompanySidebar: View {
         .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
     }
 
-    private var lumeLabel: String {
-        let count = model.snapshot.proposals.count
-        if count > 0 { return "Lume, recepção, \(count == 1 ? "1 proposta espera você" : "\(count) propostas esperam você")" }
-        return model.snapshot.lumeIsThinking ? "Lume, recepção, escrevendo" : "Lume, recepção"
+    /// Demandas e Propostas, com quantas estão abertas e quantas esperam você.
+    @ViewBuilder
+    private var board: some View {
+        let open = model.snapshot.demands.count
+        SidebarRow(
+            isSelected: route == .demands,
+            label: open == 1 ? "Demandas, 1 aberta" : "Demandas, \(open) abertas"
+        ) { route = .demands } content: {
+            Text("Demandas").font(route == .demands ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
+            Spacer(minLength: 0)
+            Text("\(open)").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+        }
+        .padding(.top, Tokens.Space.s12)
+        SidebarRow(
+            isSelected: route == .proposals,
+            label: pending == 0 ? "Propostas, nenhuma espera você" : pending == 1 ? "Propostas, 1 espera você" : "Propostas, \(pending) esperam você"
+        ) { route = .proposals } content: {
+            Text("Propostas").font(route == .proposals ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
+            Spacer(minLength: 0)
+            if pending == 0 {
+                Text("0").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+            } else {
+                Text("\(pending)")
+                    .font(Tokens.Fonts.badge)
+                    .foregroundStyle(Tokens.Colors.onAttention)
+                    .padding(.horizontal, Tokens.Space.s6)
+                    .frame(minWidth: Tokens.Size.badge.width, minHeight: Tokens.Size.badge.height)
+                    .background(Tokens.Colors.attention, in: Capsule())
+            }
+        }
+    }
+
+    /// As conversas de equipe, da mais recente para a mais antiga, e o botão de abrir uma.
+    @ViewBuilder
+    private var conversations: some View {
+        HStack(spacing: Tokens.Space.s8) {
+            HUDLabel("Conversas").accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Button { route = .newConversation } label: {
+                Image(systemName: "plus")
+                    .font(Tokens.Fonts.iconArrow)
+                    .foregroundStyle(route == .newConversation ? Tokens.Colors.accent : Tokens.Colors.textTertiary)
+                    .frame(width: Tokens.Size.avatarSmall, height: Tokens.Size.avatarSmall)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.isConnected)
+            .orbitaTip("Nova conversa de equipe")
+            .accessibilityLabel("Nova conversa de equipe")
+        }
+        .padding(.leading, Tokens.Space.s12)
+        .padding(.trailing, Tokens.Space.s6)
+        .padding(.top, Tokens.Space.s12)
+        let team = model.snapshot.teamConversations
+        if team.isEmpty {
+            Text("As conversas de equipe aparecem aqui: as de cada demanda e as que você ou os agentes abrirem.")
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, Tokens.Space.s12)
+        }
+        ForEach(team) { summary in
+            let conversation = summary.conversation
+            let isPaused = conversation.state == .paused
+            SidebarRow(
+                isSelected: route == .conversation(conversation.id),
+                label: "Conversa \(conversation.topic ?? "")\(isPaused ? ", pausada" : "")"
+            ) { route = .conversation(conversation.id) } content: {
+                Text("#").font(Tokens.Fonts.mono12).foregroundStyle(Tokens.Colors.textMuted)
+                Text(conversation.topic ?? "Conversa")
+                    .font(route == .conversation(conversation.id) ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if isPaused {
+                    Text("◐ PAUSADA").font(Tokens.Fonts.hudLabel).foregroundStyle(Tokens.Colors.attention)
+                }
+            }
+        }
     }
 }
 
@@ -383,9 +518,12 @@ private struct SidebarRow<Content: View>: View {
 #if DEBUG
 struct CompanyShell_Previews: PreviewProvider {
     @MainActor
-    static func shell(_ sample: DemoCompanyClient.Sample, route: CompanyRoute = .lume, claudeCode: ClaudeCodeStatus? = DemoCompany.connected) -> some View {
+    static func shell(
+        _ sample: DemoCompanyClient.Sample, route: CompanyRoute = .lume, conversation: Int? = nil,
+        claudeCode: ClaudeCodeStatus? = DemoCompany.connected
+    ) -> some View {
         let model = CompanyModel(client: DemoCompanyClient(sample: sample, claudeCode: claudeCode))
-        return CompanyShell(model: model, route: route)
+        return CompanyShell(model: model, route: route, conversation: conversation)
             .task { model.start() }
             .frame(width: Tokens.Size.windowMin.width, height: Tokens.Size.windowMin.height)
     }
@@ -402,6 +540,11 @@ struct CompanyShell_Previews: PreviewProvider {
         shell(.team).previewDisplayName("Empresa · Lume com proposta")
         shell(.team, route: .agent(AgentID("tita"), .chat)).previewDisplayName("Empresa · conversa direta")
         shell(.team, route: .agent(AgentID("tita"), .ficha)).previewDisplayName("Empresa · ficha")
+        shell(.team, route: .demands).previewDisplayName("Empresa · Demandas")
+        shell(.team, route: .proposals).previewDisplayName("Empresa · Propostas")
+        shell(.team, route: .newConversation).previewDisplayName("Empresa · nova conversa")
+        shell(.team, conversation: 3).previewDisplayName("Empresa · conversa de equipe")
+        shell(.team, conversation: 8).previewDisplayName("Empresa · conversa pausada pela trava")
         shell(.team, route: .settings).previewDisplayName("Empresa · Ajustes")
         shell(.team, route: .settings, claudeCode: ClaudeCodeStatus(state: .signedOut, version: "2.1.337"))
             .previewDisplayName("Empresa · Ajustes sem login")

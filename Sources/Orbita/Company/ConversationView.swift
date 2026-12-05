@@ -3,7 +3,7 @@ import OrbitaCore
 import OrbitaDesign
 
 /// Uma conversa da empresa: as falas, os cartões de proposta e o campo de escrever. Serve à
-/// conversa com o Lume e à direta com um agente; as mensagens ficam no Helper.
+/// conversa com o Lume, à direta com um agente e à de equipe; as mensagens ficam no Helper.
 struct ConversationView: View {
     /// O que a conversa mostra antes da primeira mensagem.
     struct Opening {
@@ -18,6 +18,10 @@ struct ConversationView: View {
     /// Quem responde aqui: o nome vai no campo e no "está escrevendo".
     let speaker: Speaker
     let opening: Opening
+    /// Conversa de equipe: o campo ensina o "@", sugere quem chamar, e cada cartão diz quem propôs.
+    var isTeam = false
+    /// Um aviso em cima do campo ("o expediente está desligado…").
+    var hint: String?
     @Binding var draft: String
 
     @FocusState private var isInputFocused: Bool
@@ -29,7 +33,20 @@ struct ConversationView: View {
     private var scrollAnimation: Animation? { reduceMotion ? nil : .default }
     /// "o Lume" ou o nome do agente: de um nome de planeta o app não sabe o gênero.
     private var addressee: String { speaker == .lume ? "o Lume" : speaker.name }
-    private var writing: String { speaker == .lume ? "O Lume está escrevendo" : "\(speaker.name) está escrevendo" }
+    private var mentionNames: [String] { model.agents.map(\.planet) }
+
+    /// Quem está num turno por esta conversa; sem a lista, quem responde nela.
+    private func writing(_ detail: ConversationDetail) -> String {
+        if let names = CompanyPresentation.writing(detail.working.compactMap { model.agent($0)?.planet }) { return names }
+        if speaker == .lume { return "O Lume está escrevendo" }
+        return isTeam ? "A equipe está escrevendo" : "\(speaker.name) está escrevendo"
+    }
+
+    /// Quem da equipe casa com o "@" que está sendo escrito.
+    private var mentionCandidates: [String] {
+        guard isTeam, let query = CompanyPresentation.mentionQuery(in: draft) else { return [] }
+        return CompanyPresentation.mentionMatches(query, in: mentionNames)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,6 +71,7 @@ struct ConversationView: View {
                         row(message, in: detail).id(message.id)
                     }
                     if detail.isThinking {
+                        let writing = writing(detail)
                         Shimmer {
                             Text("\(writing)…")
                                 .font(Tokens.Fonts.mono11)
@@ -92,14 +110,17 @@ struct ConversationView: View {
         let time = CompanyPresentation.time(message.createdAt)
         if let proposal = detail.proposal(message.proposalID) {
             // A proposta vem logo depois da fala que a explica: só o cartão, na coluna do texto.
-            ProposalCardView(proposal, isBusy: model.answering.contains(proposal.id)) { answer in
+            ProposalCardView(
+                proposal, author: isTeam ? self.speaker(of: proposal.author).name : nil,
+                isBusy: model.answering.contains(proposal.id)
+            ) { answer in
                 Task { await model.answer(proposal, with: answer) }
             }
             .padding(.leading, Tokens.Size.lumeAvatar + Tokens.Space.s12)
         } else if message.isError || message.author == .system {
             ConversationNotice(message.text, isError: message.isError)
         } else {
-            ConversationRow(self.speaker(of: message.author), time: time, text: message.text)
+            ConversationRow(self.speaker(of: message.author), time: time, text: message.text, mentions: mentionNames)
         }
     }
 
@@ -159,11 +180,27 @@ struct ConversationView: View {
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.attention)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if let hint {
+                Text("◐ \(hint)")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !mentionCandidates.isEmpty {
+                FlowLayout(spacing: Tokens.Space.s6) {
+                    ForEach(mentionCandidates, id: \.self) { name in
+                        ChoiceChip("@\(name)", isSelected: false) {
+                            draft = CompanyPresentation.completingMention(in: draft, with: name)
+                            isInputFocused = true
+                        }
+                        .accessibilityLabel("Chamar \(name)")
+                    }
+                }
             }
             HStack(alignment: .bottom, spacing: Tokens.Space.s8) {
                 TextField(
                     "", text: $draft,
-                    prompt: Text("Escreva para \(addressee)").foregroundStyle(Tokens.Colors.textMuted),
+                    prompt: Text(isTeam ? "Escreva… @ para chamar alguém" : "Escreva para \(addressee)").foregroundStyle(Tokens.Colors.textMuted),
                     axis: .vertical
                 )
                 .textFieldStyle(.plain)
@@ -172,7 +209,7 @@ struct ConversationView: View {
                 .focused($isInputFocused)
                 .onSubmit { send(draft) }
                 .padding(.vertical, Tokens.Space.s10)
-                .accessibilityLabel("Mensagem para \(addressee)")
+                .accessibilityLabel(isTeam ? "Mensagem para a conversa, arroba chama alguém" : "Mensagem para \(addressee)")
                 MicButton(text: $draft)
                     .padding(.bottom, Tokens.Space.s4)
                 Button { send(draft) } label: {

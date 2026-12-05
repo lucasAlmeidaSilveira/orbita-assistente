@@ -260,6 +260,9 @@ struct AppShell: View {
             tasks.tab = .open
             tasks.selection = id
             route = .tarefas
+        case .proposals, .conversation:
+            // Destinos da empresa: a casca antiga não tem essas telas.
+            break
         }
     }
 

@@ -203,8 +203,28 @@ actor DemoCompany {
         let (tone, toneTalk) = demand(
             5, "Definir o tom das respostas", "", by: .user, .normal, titan, .done, with: [titan]
         )
+        // Uma conversa sem demanda, que a trava pausou.
+        let weekly = Conversation(
+            number: 8, kind: .team(topic: "Revisão semanal dos contextos"), state: .paused, participants: [titan, europa],
+            openedBy: .agent(titan), agentStreak: Conversation.streakLimit, createdAt: step()
+        )
+        opening[weekly.id] = [
+            ConversationMessage(
+                conversationID: weekly.id, author: .agent(titan),
+                text: "@Europa, o seu contexto fala de orçamento mas não de prazo. Quer que eu proponha uma linha?", mentions: [europa], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: weekly.id, author: .agent(europa),
+                text: "@Titã, prazo depende do cliente. Me mostra antes como ficaria?", mentions: [titan], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: weekly.id, author: .system,
+                text: "Conversa pausada: \(Conversation.streakLimit) mensagens seguidas da equipe sem proposta, mudança de demanda nem mensagem do usuário. A mensagem dele ou o Continuar destrava.",
+                createdAt: step()
+            ),
+        ]
         demands = [vague, budget, review, repositories, tone]
-        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk]
+        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk, weekly]
         messages.merge(opening) { _, new in new }
         for index in conversations.indices {
             if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
@@ -358,7 +378,7 @@ actor DemoCompany {
             conversations.append(conversation)
             append(ConversationMessage(
                 conversationID: conversation.id, author: .system,
-                text: "Demanda \(demand.ref) aberta por o usuário · prioridade \(demand.priority.label.lowercased()).", createdAt: clock
+                text: "Demanda \(demand.ref) aberta pelo usuário · prioridade \(demand.priority.label.lowercased()).", createdAt: clock
             ))
             publish(conversation.id)
             return .conversation(detail(conversation))

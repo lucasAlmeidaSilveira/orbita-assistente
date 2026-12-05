@@ -111,4 +111,24 @@ struct CompanyPresentationTests {
         #expect(painted == ["@Titã", "@io"])
         #expect(CompanyPresentation.rich("@Titã", mentions: []).runs.allSatisfy { $0.foregroundColor == nil })
     }
+
+    @Test("O @ em andamento no fim do campo sugere quem chamar e é trocado pelo nome escolhido")
+    func mentionCompletion() {
+        #expect(CompanyPresentation.mentionQuery(in: "Oi @") == "")
+        #expect(CompanyPresentation.mentionQuery(in: "Oi @ti") == "ti")
+        #expect(CompanyPresentation.mentionQuery(in: "@Io") == "Io")
+        #expect(CompanyPresentation.mentionQuery(in: "Oi @Titã, olha") == nil)
+        #expect(CompanyPresentation.mentionQuery(in: "lucas@exemplo") == nil)
+        #expect(CompanyPresentation.mentionQuery(in: "sem arroba") == nil)
+        let names = ["Ceres", "Titã", "Io", "Europa"]
+        #expect(CompanyPresentation.mentionMatches("", in: names) == names)
+        #expect(CompanyPresentation.mentionMatches("tita", in: names) == ["Titã"])
+        #expect(CompanyPresentation.mentionMatches("E", in: names) == ["Europa"])
+        #expect(CompanyPresentation.mentionMatches("x", in: names).isEmpty)
+        #expect(CompanyPresentation.completingMention(in: "Oi @ti", with: "Titã") == "Oi @Titã ")
+        #expect(CompanyPresentation.completingMention(in: "Oi @Titã, olha", with: "Io") == "Oi @Titã, olha")
+        #expect(CompanyPresentation.writing([]) == nil)
+        #expect(CompanyPresentation.writing(["Titã"]) == "Titã está escrevendo")
+        #expect(CompanyPresentation.writing(["Titã", "Io", "Ceres"]) == "Titã, Io e Ceres estão escrevendo")
+    }
 }

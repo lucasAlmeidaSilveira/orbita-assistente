@@ -486,6 +486,16 @@ Etapa 2 (05/12/2026):
 - **Lume e demandas:** `createDemand` e `updateDemand` valem na hora, sem cartão, porque é o Lucas que está pedindo; o resultado (ou o motivo de não ter dado) fica como aviso na conversa com o Lume. A leitura ganhou `demand` (a demanda com as últimas mensagens da conversa dela), e as leituras chegam em `<leituras>`.
 - **Contrato XPC:** pedidos `openConversation`, `resumeConversation`, `demands`, `createDemand`, `updateDemand` e `proposals`; aviso `conversationPaused`. O estado da empresa leva as demandas abertas e `planPausedUntil`; a conversa aberta leva a demanda dela e quem está num turno por causa dela (`working`).
 - **Processos do Claude Code:** seguem 2 ao mesmo tempo. Passar para 3 mexe em testes do provedor que contam com 2 e fica para a etapa das ferramentas.
+- **Barra lateral:** a contagem do que espera você sai do Lume e fica em Propostas (o selo âmbar); Demandas mostra quantas estão abertas. Quem tem proposta esperando ou demanda em "pede você" mostra `◐ PEDE VOCÊ` no lugar de "em espera". Em CONVERSAS entram só as de equipe (a direta abre pelo nome do agente), com `◐ PAUSADA` na que a trava segurou e um `+` que abre a tela Nova conversa (tema, primeira mensagem e um chip `@Nome` por agente).
+- **Demanda muda no cabeçalho da conversa dela:** os selos de prioridade, responsável e estado são menus. O quadro só lista (por prioridade, com as concluídas e descartadas recolhidas embaixo) e cria: a Nova demanda pede título, descrição, prioridade e responsável. "Pede você" é do responsável; no menu só aparece quando é o estado atual.
+- **Cartão de proposta:** o Comentar abre um campo no próprio cartão. A proposta de contexto mostra "Ver a diferença": o texto novo com o que entra em ciano e o que sai riscado, palavra por palavra. Na decisão, a pergunta é o título do cartão. Na conversa de equipe e em Propostas o cartão diz quem propôs.
+- **Tela Propostas:** as que esperam em cima e as respondidas embaixo (as últimas 100, pedidas ao Helper quando a tela abre). Embaixo de cada cartão, a conversa em que ela nasceu, que o clique abre.
+- **Campo da conversa de equipe:** ao escrever `@`, aparecem os nomes que casam, e o clique completa. Quem "está escrevendo" é quem está num turno por causa daquela conversa. Com o expediente desligado, o campo avisa que a equipe guarda e responde quando ele ligar. Todo `@Nome` de alguém da equipe sai em ciano nas falas.
+- **Notificações (`CompanyNotifier`):** proposta nova notifica com "<quem> pede você" e os botões Aprovar e Recusar, que mandam a mesma resposta do cartão; o clique no corpo abre Propostas. Conversa pausada notifica e o clique abre a conversa. O que já esperava quando o app abriu não notifica, a notificação sai quando a proposta é respondida em outro lugar, e o Comentar fica só no cartão. Só o app montado notifica (fora do pacote não há central); a demonstração não.
+- **Barra de menus:** a linha das propostas abre a tela Propostas.
+- **Demonstração:** `--demo=empresa` passa a abrir com o expediente ligado, cinco demandas (uma concluída), três propostas (um agente novo pelo Lume, uma decisão do Io e um contexto pela Titã) e uma conversa pausada pela trava. `--screen=` ganha `demandas`, `propostas`, `nova-conversa` e `conversa:<número da conversa>`.
+- **Diferenças do desenho (`docs/design/empresa.png`):** o cabeçalho segue sem o ⌘K; a origem de uma demanda é só quem criou (a conversa e o WhatsApp de origem entram com a escuta, na etapa 4); a segunda linha da demanda é "d4 · aberta 09:12"; o selo "IO · EM ANDAMENTO" virou dois menus e o "origem:" do cabeçalho virou "aberta por"; o cartão de alteração de código é da etapa 3.
+- **Teste com o `claude` de verdade:** `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests/stageTwo` roda o "pronto quando" desta etapa (demanda nova, quem coordena atribui e chama, o outro agente responde e propõe uma decisão) num banco em memória. Conta no limite do plano: só a pedido.
 
 ## Etapas
 
@@ -511,6 +521,8 @@ Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scrip
    - A habilidade Prompts.
 
    *Pronto quando:* com o expediente ligado, um tech lead recebe uma demanda nova, atribui e conversa com outro agente, e uma proposta chega ao Lucas.
+
+   *Estado (05/12/2026):* implementada na branch `empresa`. Conferida com a suíte, as capturas da demonstração (Demandas, Propostas, conversa de equipe, conversa pausada, Nova conversa) e o "pronto quando" com o `claude` de verdade: a Ceres recebeu a demanda nova, atribuiu ao Io e chamou com `@`; o Io pôs em andamento e a proposta de decisão chegou. Falta o Lucas usar no app montado, que é também onde as notificações aparecem.
 3. **Código.**
    - Leitura dos repositórios.
    - A proposta de alteração.

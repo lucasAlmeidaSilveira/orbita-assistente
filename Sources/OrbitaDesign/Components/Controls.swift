@@ -135,27 +135,38 @@ public struct PromptField: View {
     @Binding private var text: String
     private let prompt: String
     private let font: Font
+    private let lines: ClosedRange<Int>?
 
-    public init(_ label: String, text: Binding<String>, prompt: String, font: Font = Tokens.Fonts.body) {
+    /// `lines`: o campo cresce para baixo entre esses limites de linhas; sem ele, uma linha só.
+    public init(_ label: String, text: Binding<String>, prompt: String, font: Font = Tokens.Fonts.body, lines: ClosedRange<Int>? = nil) {
         self.label = label
         self._text = text
         self.prompt = prompt
         self.font = font
+        self.lines = lines
     }
 
     public var body: some View {
-        ZStack(alignment: .leading) {
+        ZStack(alignment: .topLeading) {
             if text.isEmpty {
                 Text(prompt)
                     .foregroundStyle(Tokens.Colors.textMuted)
-                    .lineLimit(1)
+                    .lineLimit(lines == nil ? 1 : nil)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            TextField("", text: $text)
-                .textFieldStyle(.plain)
-                .foregroundStyle(Tokens.Colors.textPrimary)
-                .accessibilityLabel(label)
+            if let lines {
+                TextField("", text: $text, axis: .vertical)
+                    .lineLimit(lines)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Tokens.Colors.textPrimary)
+                    .accessibilityLabel(label)
+            } else {
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Tokens.Colors.textPrimary)
+                    .accessibilityLabel(label)
+            }
         }
         .font(font)
     }

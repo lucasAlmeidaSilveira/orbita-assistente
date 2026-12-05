@@ -66,7 +66,7 @@ extension Company {
         )
         let owner = assignee.map { "responsável \(name(of: .agent($0)))" } ?? "sem responsável"
         await notice(
-            "Demanda \(demand.ref) aberta por \(name(of: author)) · prioridade \(priority.label.lowercased()) · \(owner).",
+            "Demanda \(demand.ref) aberta \(by(author)) · prioridade \(priority.label.lowercased()) · \(owner).",
             in: created.id, turn: turn
         )
         // A descrição é de quem criou: entra como fala dele, não como aviso do Órbita.
@@ -118,7 +118,7 @@ extension Company {
         try await database.demands.update(edited)
 
         let parts = Self.changes(from: demand, to: edited) { self.name(of: .agent($0)) }
-        await notice("Demanda \(edited.ref) · \(parts.joined(separator: " · ")) · por \(name(of: author)).", in: edited.conversationID, turn: turn)
+        await notice("Demanda \(edited.ref) · \(parts.joined(separator: " · ")) · \(by(author)).", in: edited.conversationID, turn: turn)
         await progress(in: edited.conversationID)
 
         if edited.assignee != demand.assignee {

@@ -17,6 +17,16 @@ extension Company {
         }
     }
 
+    /// "pelo usuário", "pelo Lume", "por Ceres": de um nome de planeta o app não sabe o gênero.
+    func by(_ author: Author) -> String {
+        switch author {
+        case .user: "pelo usuário"
+        case .lume: "pelo Lume"
+        case .system: "pelo Órbita"
+        case .agent: "por \(name(of: author))"
+        }
+    }
+
     /// Quem o texto chama com `@`, na ordem da equipe. O nome vale sem acento e sem caixa, e
     /// "@Io" não é "@Iolanda".
     func mentions(in text: String) -> [AgentID] {

@@ -57,6 +57,75 @@ struct CompanyModelTests {
         model.stop()
     }
 
+    @Test("Na demonstração, a janela mostra o quadro, cria e muda demanda, comenta proposta, abre conversa de equipe e destrava a pausada")
+    func team() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+
+        // O quadro vem no retrato, por prioridade; as fechadas, só quando a tela pede.
+        #expect(model.snapshot.demands.map(\.ref) == ["d2", "d1", "d3", "d4"])
+        #expect(model.closedDemands.isEmpty)
+        await model.loadDemands()
+        #expect(model.closedDemands.map(\.ref) == ["d5"])
+        #expect(model.snapshot.needsUser(AgentID("io")))
+        #expect(model.snapshot.needsUser(AgentID("tita")))
+        #expect(!model.snapshot.needsUser(AgentID("ceres")))
+
+        // Demanda nova: ganha conversa e entra no quadro; sem título, o Helper recusa.
+        #expect(await model.createDemand(DemandDraft(title: "  ", details: "", priority: .normal, assignee: nil)) == nil)
+        #expect(model.notice == "A demanda precisa de um título.")
+        let talk = try #require(await model.createDemand(DemandDraft(title: "Trocar o ícone", details: "", priority: .urgent, assignee: AgentID("io"))))
+        #expect(model.notice == nil)
+        // A conversa já traz a demanda; o quadro novo chega pelo aviso do Helper.
+        #expect(model.conversations[talk]?.demand?.title == "Trocar o ícone")
+        await eventually { model.snapshot.demands.contains { $0.conversationID == talk } }
+        let created = try #require(model.snapshot.demands.first { $0.conversationID == talk })
+        #expect(created.ref == "d6")
+        #expect(created.state == .queued)
+        #expect(model.conversations[talk]?.demand?.id == created.id)
+        #expect(model.snapshot.teamConversations.first?.id == talk)
+
+        // Mudar pelo cabeçalho da conversa: o estado sem responsável é recusado com o motivo.
+        #expect(await model.updateDemand(created.id, DemandChange(priority: .low, state: .inProgress)))
+        #expect(model.snapshot.demand(created.id)?.priority == .low)
+        #expect(model.snapshot.demand(created.id)?.state == .inProgress)
+        let orphan = try #require(model.snapshot.demands.first { $0.ref == "d2" })
+        #expect(await model.updateDemand(orphan.id, DemandChange(state: .inProgress)) == false)
+        #expect(model.notice == "Uma demanda em andamento precisa de responsável.")
+        #expect(await model.updateDemand(created.id, DemandChange(state: .done)))
+        await eventually { model.snapshot.demand(created.id) == nil }
+        await model.loadDemands()
+        #expect(model.closedDemands.map(\.ref).contains("d6"))
+
+        // Propostas: as três esperam; comentar tira a de decisão da fila e guarda o comentário.
+        await model.loadProposals()
+        #expect(model.recentProposals.count == 3)
+        let decision = try #require(model.snapshot.proposals.first { if case .decision = $0.kind { true } else { false } })
+        await model.answer(decision, with: .comment("E as fichas antigas?"))
+        #expect(model.conversations[decision.conversationID]?.proposal(decision.id)?.state == .commented)
+        await eventually { !model.snapshot.proposals.contains { $0.id == decision.id } }
+        await model.loadProposals()
+        let commented = try #require(model.recentProposals.first { $0.id == decision.id })
+        #expect(commented.state == .commented)
+        #expect(commented.note == "E as fichas antigas?")
+
+        // Conversa de equipe: sem @ o Helper recusa; com @, abre e quem foi chamado responde.
+        #expect(await model.openConversation(topic: "Ícone", text: "Alguém vê isso?") == nil)
+        #expect(model.notice == "Chame alguém com @nome para abrir a conversa.")
+        let opened = try #require(await model.openConversation(topic: "Ícone", text: "@Io, vê o ícone novo?"))
+        #expect(model.conversations[opened]?.conversation.topic == "Ícone")
+        await eventually { model.conversations[opened]?.messages.count == 2 }
+        #expect(model.conversations[opened]?.messages.last?.author == .agent(AgentID("io")))
+
+        // A pausada pela trava volta com o Continuar.
+        let paused = try #require(model.snapshot.teamConversations.first { $0.conversation.state == .paused })
+        await model.resume(paused.id)
+        #expect(model.conversations[paused.id]?.conversation.state == .open)
+        await eventually { !model.snapshot.teamConversations.contains { $0.conversation.state == .paused } }
+        model.stop()
+    }
+
     @Test("Sem o Helper, a janela diz que ele está indisponível e nenhuma ação derruba o app")
     func offline() async {
         let model = CompanyModel(client: DeadCompanyClient(), retryDelay: .milliseconds(20))

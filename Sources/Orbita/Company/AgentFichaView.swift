@@ -291,7 +291,7 @@ struct FichaCard<Content: View>: View {
 }
 
 /// Um campo de uma linha com o rótulo em cima, na caixa dos cartões de leitura.
-private struct FichaField<Content: View>: View {
+struct FichaField<Content: View>: View {
     private let label: String
     private let content: Content
 

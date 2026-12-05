@@ -76,6 +76,8 @@ struct LaunchOptions: Sendable {
     var companyDemo: DemoCompanyClient.Sample?
     /// Onde a janela da empresa abre.
     var companyRoute = CompanyRoute.lume
+    /// `--screen=conversa:<número>`: a conversa que a janela abre quando o retrato chegar.
+    var companyConversation: Int?
     /// A demonstração da casca antiga. Sem ela, o app é a empresa.
     var demo = false
     var usesLegacyShell: Bool { demo }
@@ -157,6 +159,11 @@ struct LaunchOptions: Sendable {
             case ("--demo", let name?) where DemoCompanyClient.Sample(rawValue: name) != nil:
                 companyDemo = DemoCompanyClient.Sample(rawValue: name)
             case ("--screen", "ajustes"?): companyRoute = .settings
+            case ("--screen", "demandas"?): companyRoute = .demands
+            case ("--screen", "propostas"?): companyRoute = .proposals
+            case ("--screen", "nova-conversa"?): companyRoute = .newConversation
+            case ("--screen", let name?) where name.hasPrefix("conversa:"):
+                companyConversation = Int(name.dropFirst("conversa:".count))
             case ("--screen", let name?) where name.hasPrefix("agente:"):
                 companyRoute = .agent(AgentID(String(name.dropFirst("agente:".count))), .chat)
             case ("--screen", let name?) where name.hasPrefix("ficha:"):

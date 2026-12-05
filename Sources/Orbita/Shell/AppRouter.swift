@@ -20,6 +20,10 @@ enum AppDestination: Equatable, Sendable {
     case chat(AgentID)
     /// Tarefas, com esta tarefa aberta.
     case task(TaskItem.ID)
+    /// Na empresa: a tela Propostas.
+    case proposals
+    /// Na empresa: uma conversa de equipe.
+    case conversation(UUID)
 }
 
 /// O app residente (fase 6, decisão 1): fechar a janela não encerra o app. Ele sai do Dock e
