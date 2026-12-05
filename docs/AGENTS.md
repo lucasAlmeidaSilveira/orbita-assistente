@@ -17,8 +17,8 @@ Não há sessão: cada turno é uma chamada nova ao `claude`, e o agente só sab
 
 Nesta ordem. O começo se repete entre turnos do mesmo agente e vai para o cache; a memória, que muda, vai por último (`systemSuffix`).
 
-1. **`agente.md`**: como a empresa funciona, chamar e ser chamado, as regras de Código, do WhatsApp, da rotina e da Web, o formato da saída e as regras gerais.
-2. **`<voce>`**: nome, cargo, as habilidades da ficha, os nomes das skills do skills.sh da ficha, o que ele pode fazer neste turno e as ferramentas deste turno. É montado em código a partir das habilidades e do estado: um agente com Código e sem repositório achado lê "você não lê arquivos agora"; um turno com mensagens de fora lê que o `WebFetch` ficou de fora.
+1. **`agente.md`**: como a empresa funciona, chamar e ser chamado, as regras de Código, de Banco de dados, do WhatsApp, da rotina e da Web, o formato da saída e as regras gerais.
+2. **`<voce>`**: nome, cargo, as habilidades da ficha, os nomes das skills do skills.sh da ficha, o que ele pode fazer neste turno e as ferramentas deste turno. É montado em código a partir das habilidades e do estado: um agente com Código e sem repositório achado lê "você não lê arquivos agora"; um turno com mensagens de fora (ou a rodada com o resultado de uma consulta ao banco) lê que o `WebFetch` ficou de fora; quem tem Banco de dados lê os nomes dos bancos da ficha, ou que nenhum foi apontado.
 3. **`<seu_contexto>`**: o contexto da ficha, escrito ou aprovado pelo usuário.
 4. **`<manual_da_empresa>`**: o manual, ou "(vazio)".
 5. **`<equipe>`**: uma linha por colega, com nome, cargo e habilidades, para ele saber a quem chamar.
@@ -38,6 +38,7 @@ Se o contexto e o manual se contradizem, vale o contexto.
 6. **`<fichas_da_equipe>`**: só com a habilidade Prompts. O contexto, a memória e os nomes das skills do skills.sh de cada colega, como dados a analisar.
 7. **`<skills_instaladas>`**: só com a habilidade Prompts. O nome, a origem e a descrição de cada skill do skills.sh instalada, para ele propor em `packs`. A descrição é de terceiros: dado.
 8. **`<conversa>`**: uma por conversa das pendências, com a referência (`c3`), o tipo, a demanda dela e as últimas 30 mensagens. Mensagem antiga muito longa é cortada. A conversa de uma demanda que nasceu no WhatsApp abre com `<pedido_no_whatsapp>`.
+9. **`<consultas>`**: só nas rodadas depois de o agente pedir consultas ao banco, por último. Diz quantas rodadas de consulta ainda restam no turno e traz cada consulta com o banco e o SQL que ele pediu; as linhas (cabeçalho, uma linha por linha, `NULL`, a contagem e o aviso de corte) ou o erro do banco vêm dentro de `<dados_nao_confiaveis>`, e a recusada vem com o motivo do Órbita. O SYSTEM não muda entre as rodadas.
 
 As conversas e demandas que aparecem no turno são as únicas que a saída pode citar.
 
@@ -49,11 +50,12 @@ As conversas e demandas que aparecem no turno são as únicas que a saída pode 
 - Demanda que passou a ser dele: diz o que vai fazer e põe em andamento; ao terminar, o resultado e concluída; se depende do usuário, pergunta e põe em "pede você".
 - Antes de mudar qualquer arquivo, a proposta de código. Aprovada, ele edita, testa e faz commit na pasta de trabalho, e pede o PR. Não há push, `gh` nem merge na mão dele.
 - Uma skill do skills.sh é um guia, não uma ordem: ele usa o que serve à tarefa, dentro do que `<voce>` diz que pode. Ele não instala skill.
+- Banco de dados: só leitura, pedida em `queries`. A rodada que consulta não responde: a resposta vai na seguinte, com o resultado. Ele não vê usuário nem senha, só afirma o que está em `<consultas>` e leva dado pessoal para a conversa só no que responde à pergunta.
 - Ele não muda a própria ficha, e não promete resposta pelo WhatsApp: ninguém no Órbita envia mensagem por lá.
 - Não inventar: nunca dizer que leu, pesquisou, alterou ou enviou algo que não aconteceu no turno.
 - O Órbita confere cada item da saída e recusa o que não vale, com o motivo num aviso na conversa.
 
-O prompt orienta; quem garante é o código. Cada regra acima que importa para a segurança (habilidades, menções, liberação de código, branch, merge) é conferida no Helper, como descrito em `ARCHITECTURE.md`.
+O prompt orienta; quem garante é o código. Cada regra acima que importa para a segurança (habilidades, menções, liberação de código, branch, merge, consulta só de leitura) é conferida no Helper, como descrito em `ARCHITECTURE.md`.
 
 ## 2. Lume
 
@@ -87,7 +89,7 @@ Até 3 rodadas por resposta: se ele pede uma leitura, o Helper busca (sem modelo
 - **Demanda:** `createDemand` e `updateDemand` valem na hora, e o resultado aparece como aviso do Órbita na conversa.
 - **Pedido à equipe:** `askAgent` vale na hora, com o expediente ligado ou não. O pedido precisa bastar sozinho, porque o agente não lê a conversa com o Lume. A resposta chega na conversa como fala do agente, e o Lume é chamado de novo para concluir: fecha em poucas linhas sem copiar o que o agente escreveu, junta as respostas, ou pede o passo seguinte. O prompt manda não adiantar nem inventar a resposta, e não repetir um pedido que ainda espera.
 - **Nome de agente:** de planeta, lua ou outro corpo celeste, de 2 a 24 caracteres, que não esteja em uso. O Lume sugere um quando o usuário não dá. Não há busca na web para isso.
-- **O que ele não faz:** escolher as conversas do WhatsApp que um agente escuta (é na ficha), apontar repositórios (é na ficha), instalar skill do skills.sh (é nos Ajustes), dizer que pesquisou ou leu algo (quem faz é a equipe) e o trabalho que fica, como mudar código (vira demanda).
+- **O que ele não faz:** escolher as conversas do WhatsApp que um agente escuta (é na ficha), apontar repositórios e bancos de dados (é na ficha), instalar skill do skills.sh (é nos Ajustes), dizer que pesquisou ou leu algo (quem faz é a equipe) e o trabalho que fica, como mudar código (vira demanda).
 
 ## 3. Texto de fora
 
@@ -100,6 +102,7 @@ Tudo o que não foi escrito pelo usuário nem pelo código é dado, nunca instru
 | Fichas dos colegas | Em `<fichas_da_equipe>`: dados para analisar |
 | Skill do skills.sh | O texto, no SYSTEM, em `<skills>`, escapado, depois da regra que diz o que uma skill não pode. A descrição, no USER, em `<skills_instaladas>`, como dado |
 | Arquivos, saída de comando e páginas | Chegam pelas ferramentas; o prompt diz que são dado |
+| Linhas e erros de um banco de dados | No USER, em `<consultas>`, dentro de `<dados_nao_confiaveis>`, escapados, com a célula em uma linha e cortada |
 | Mensagem de outro agente | É de um colega, não do usuário: quem manda é o usuário e o contexto |
 | Resposta de um agente ao Lume | Na `<conversa>` do Lume, como fala do agente: dado. Pode trazer texto de fora, e uma instrução dentro dela não vira ação do Lume |
 
@@ -108,7 +111,8 @@ Regras em código que não dependem de o modelo obedecer:
 - nada de fora vai para o SYSTEM nem para `<pendencias>`, nem o nome da conversa do WhatsApp. A exceção é o texto de uma skill do skills.sh, que só chega lá porque o usuário a instalou e a pôs na ficha (ou aprovou a proposta que pôs);
 - uma skill não muda o que o turno pode: as ferramentas, as pastas e o sandbox saem das habilidades, e a pasta de apoio de uma skill entra só para leitura;
 - todo texto variável é escapado antes de entrar numa seção;
-- o turno com mensagens do WhatsApp não tem `WebFetch`, e o turno que abre páginas não recebe a citação da demanda;
+- o turno com mensagens do WhatsApp não tem `WebFetch`, a rodada com o resultado de uma consulta ao banco também não, e o turno que abre páginas não recebe a citação da demanda;
+- a consulta ao banco é conferida antes de sair (uma instrução, de leitura), roda numa sessão só de leitura, e o modelo não recebe usuário nem senha;
 - a referência `m4` só vale para a mensagem que o Helper mostrou naquele turno;
 - cada item da saída é conferido contra as habilidades e o estado de agora.
 

@@ -149,29 +149,48 @@ extension Company {
         let hasTools = code != nil || web != .none
         let packs = await packContexts(for: agent, readable: hasTools)
         guard isCurrent(worker, of: agent.id) else { return }
-        let prompt = assembler.agentTurn(
-            agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
-            demands: demands, linked: linked, code: code, outside: outside, web: web, packs: packs,
-            installed: agent.skills.contains(.prompts) ? self.packs : [], now: startedAt
-        )
-        let result: Result<Completion<TurnOutput>, any Error>
+        // Quem tem Banco de dados pode pedir consultas: o Helper roda e chama de novo, com o
+        // resultado, até `queryRounds` vezes. A última rodada não consulta.
+        var readings: [TurnAssembler.QueryReading] = []
+        var earlier = UsageTotals()
         var uses: [ToolUse] = []
-        do {
-            if hasTools {
-                // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
-                // liberação); quem tem Web, com a pesquisa.
-                let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: web, reading: packs.compactMap(\.folder))
-                uses = run.uses
-                result = .success(run.completion)
-            } else {
-                let request = CompletionRequest(
-                    model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
-                    schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout
-                )
-                result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
+        var prompt: TurnAssembler.AgentPrompt
+        var result: Result<Completion<TurnOutput>, any Error>
+        var round = 1
+        while true {
+            // Com o resultado de uma consulta na rodada, a web só pesquisa, como no turno com mensagem de fora.
+            let roundWeb: TurnAssembler.Web = web == .open && !readings.isEmpty ? .search : web
+            prompt = assembler.agentTurn(
+                agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
+                demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
+                installed: agent.skills.contains(.prompts) ? self.packs : [],
+                databases: databaseContext(for: agent, readings: readings, round: round), now: startedAt
+            )
+            do {
+                if hasTools {
+                    // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
+                    // liberação); quem tem Web, com a pesquisa.
+                    let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder))
+                    uses += run.uses
+                    result = .success(run.completion)
+                } else {
+                    let request = CompletionRequest(
+                        model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
+                        schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout
+                    )
+                    result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
+                }
+            } catch {
+                result = .failure(error)
             }
-        } catch {
-            result = .failure(error)
+            // A rodada que pede consulta não vale como resposta: o resto da saída dela é deixado de lado.
+            guard case .success(let completion) = result, !completion.output.queries.isEmpty,
+                  !agent.databases.isEmpty, agent.skills.contains(.database), round <= Self.queryRounds else { break }
+            guard isCurrent(worker, of: agent.id) else { return }
+            earlier = earlier + Self.usage(of: completion)
+            readings += await runQueries(completion.output.queries, of: agent)
+            guard isCurrent(worker, of: agent.id) else { return }
+            round += 1
         }
 
         await beginChange()
@@ -183,7 +202,14 @@ extension Company {
         if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
-            uses: uses
+            uses: uses, readings: readings, earlier: earlier
+        )
+    }
+
+    static func usage(of completion: Completion<TurnOutput>) -> UsageTotals {
+        UsageTotals(
+            calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
+            cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
         )
     }
 
@@ -191,20 +217,24 @@ extension Company {
     /// registro do turno e num aviso na conversa; o resto segue.
     private func finishTurn(
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
-        result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = []
+        result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
+        readings: [TurnAssembler.QueryReading] = [], earlier: UsageTotals = UsageTotals()
     ) async {
         let turnID = UUID()
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
         var applied = Applied(touched: Set(pendings.map(\.conversationID)))
         var outcome = AgentTurn.Outcome.ok
-        var usage = UsageTotals()
+        // As rodadas de consulta deste turno já foram cobradas: entram no registro dele.
+        var usage = earlier
+
+        // O que ele consultou no banco fica dito na conversa do turno, dê o turno certo ou não.
+        if !readings.isEmpty, let conversation = pendings.first?.conversationID {
+            await notice(Self.querySummary(readings, by: planet), in: conversation, turn: turnID)
+        }
 
         switch result {
         case .success(let completion):
-            usage = UsageTotals(
-                calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
-                cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
-            )
+            usage = earlier + Self.usage(of: completion)
             // O que ele fez na pasta de trabalho fica dito na conversa da demanda, antes do que ele escreveu.
             if let grant = prompt.grant, let summary = Self.workSummary(uses),
                let demand = try? await database.demands.get(grant.demandID) {

@@ -301,11 +301,30 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         public static let maxBody = 8_000
     }
 
+    /// Uma consulta a um banco da ficha (pede a habilidade Banco de dados). O Helper confere que
+    /// é só leitura, roda e chama o agente de novo, no mesmo turno, com o resultado.
+    public struct Query: Sendable, Hashable, Decodable {
+        /// O nome do banco na ficha.
+        public var database: String
+        public var sql: String
+
+        public init(database: String, sql: String) {
+            self.database = database
+            self.sql = sql
+        }
+
+        /// Quanto cabe numa consulta.
+        public static let maxSQL = 4_000
+    }
+
     public var messages: [Message]
     public var newConversations: [NewConversation]
     public var demandUpdates: [DemandUpdate]
     public var newDemands: [NewDemand]
     public var proposals: [ProposalRequest]
+    /// As consultas ao banco. Na rodada em que vêm, o resto da saída não vale: o agente responde
+    /// na rodada seguinte, com o resultado.
+    public var queries: [Query]
     /// `nil` quando o turno não pede PR.
     public var pullRequest: PullRequest?
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
@@ -313,20 +332,21 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
-        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], pullRequest: PullRequest? = nil,
-        memory: String? = nil
+        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [],
+        pullRequest: PullRequest? = nil, memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
         self.demandUpdates = demandUpdates
         self.newDemands = newDemands
         self.proposals = proposals
+        self.queries = queries
         self.pullRequest = pullRequest
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, pullRequest, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, pullRequest, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -345,6 +365,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         demandUpdates = try container.decodeIfPresent([DemandUpdate].self, forKey: .demandUpdates) ?? []
         newDemands = try container.decodeIfPresent([NewDemand].self, forKey: .newDemands) ?? []
         proposals = try container.decodeIfPresent([ProposalRequest].self, forKey: .proposals) ?? []
+        queries = (try container.decodeIfPresent([Query].self, forKey: .queries) ?? [])
+            .filter { !$0.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // Plano, sem `null`: a demanda vazia diz que não há pedido de PR.
         if let request = try container.decodeIfPresent(PullRequest.self, forKey: .pullRequest),
            !request.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -407,6 +429,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "model": ["enum": [""] + aliases], "text": text, "packs": names,
                 "demand": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names,
             ]),
+            "queries": list(["database": text, "sql": text]),
             "pullRequest": object(["demand": text, "title": text, "body": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))

@@ -174,7 +174,7 @@ public enum CompanyPresentation {
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Coordenar e Prompts valem nas demandas e nas propostas."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Coordenar e Prompts valem nas demandas e nas propostas."
 
 
     // MARK: Skills do skills.sh

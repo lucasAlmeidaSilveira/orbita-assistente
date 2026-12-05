@@ -55,6 +55,8 @@ public actor Company {
     let whatsapp: WhatsAppSource?
     /// O CLI do skills.sh, por onde o usuário procura, instala e remove skills.
     let skillsCLI: SkillsCLI
+    /// Quem roda as consultas aos bancos (somente leitura); `nil` quando o pacote foi montado sem o conector.
+    let databaseRunner: (any DatabaseQuerying)?
     let calendar: Calendar
 
     var agents: [Agent] = []
@@ -100,7 +102,7 @@ public actor Company {
         database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
         terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
-        whatsapp: WhatsAppSource? = nil, skills: SkillsCLI? = nil,
+        whatsapp: WhatsAppSource? = nil, skills: SkillsCLI? = nil, databases: (any DatabaseQuerying)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -115,6 +117,7 @@ public actor Company {
             runner: codeTools.runner, npx: nil,
             folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbita-skills-\(UUID().uuidString)", isDirectory: true)
         )
+        databaseRunner = databases
         self.calendar = calendar
         workspaces = CodeWorkspace(tools: codeTools)
         pullRequests = PullRequestService(tools: codeTools)
@@ -473,12 +476,20 @@ public actor Company {
         // Uma habilidade que sai leva junto o que só ela usa.
         if !edited.skills.contains(.readWhatsApp) { edited.listen = [] }
         if !edited.skills.contains(.code) { edited.repositories = [] }
+        if !edited.skills.contains(.database) { edited.databases = [] }
+        edited.databases = edited.databases.map {
+            AgentDatabase(
+                name: $0.name.trimmingCharacters(in: .whitespacesAndNewlines), envFile: $0.envFile,
+                host: $0.host.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
         edited.createdAt = current.createdAt
         guard edited != current else { return .snapshot(await snapshot()) }
 
         let issues = issues(in: edited, mode: .update)
         guard issues.isEmpty else { return .invalid(issues) }
         if let issue = await repositoryProblem(in: edited, from: current) { return .invalid([issue]) }
+        if let issue = databaseProblem(in: edited, from: current) { return .invalid([issue]) }
         try await store(edited, replacing: current)
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))

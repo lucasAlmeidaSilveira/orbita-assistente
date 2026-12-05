@@ -37,7 +37,7 @@ enum OrbitaHelper {
         let provider = ClaudeCodeProvider(connection: claudeCode)
         let company = Company(
             database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage(),
-            whatsapp: whatsapp(secrets: KeychainStore()), skills: .system
+            whatsapp: whatsapp(secrets: KeychainStore()), skills: .system, databases: databases()
         )
         try await company.start()
 
@@ -72,6 +72,17 @@ enum OrbitaHelper {
             return nil
         }
         return WhatsAppBoot.source(installation, secrets: secrets)
+    }
+
+    /// O conector de banco de dados (somente leitura), se o pacote foi montado com ele. Sem ele, a
+    /// consulta de um agente volta com o aviso de que o conector não está instalado.
+    private static func databases() -> NodeDatabaseRunner? {
+        guard let resources = Bundle.main.resourceURL,
+              let installation = NodeDatabaseRunner.Installation.find(in: resources) else {
+            log.info("Conector de banco de dados ausente do pacote ou Node não encontrado")
+            return nil
+        }
+        return NodeDatabaseRunner(installation)
     }
 
     /// Os limites do plano do Claude Code: o login salvo é lido só na hora de cada leitura,
