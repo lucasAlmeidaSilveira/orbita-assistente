@@ -662,6 +662,109 @@ struct CompanyTeamTests {
         #expect(detail.messages.last?.isError == true)
     }
 
+    /// Uma resposta do Lume e um pedido dele a um agente, no formato plano da saída.
+    private static func lume(_ reply: String, asking: [(agent: String, request: String)] = []) -> FixtureProvider.Reply {
+        let actions = asking.map {
+            #"{"kind":"askAgent","agent":"\#($0.agent)","planet":"","role":"","context":"","skills":[],"model":"","manual":"","routine":"","demand":"","title":"","details":"","priority":"","state":"","request":"\#($0.request)"}"#
+        }
+        return .json(#"{"reply":"\#(reply)","read":{"kind":"none","agent":"","demand":""},"actions":[\#(actions.joined(separator: ","))]}"#)
+    }
+
+    private static func isLume(_ request: CompletionRequest) -> Bool { request.system.hasPrefix("Você é o Lume") }
+
+    @Test("O Lume pede a um agente com o expediente desligado: o turno é só do pedido, a resposta volta para a conversa com o Lume, e ele conclui")
+    func lumeAsksAgent() async throws {
+        let counter = Counter()
+        let (company, provider, database) = try await Self.company(shift: false, route: { request in
+            guard Self.isLume(request) else { return Self.output(messages: [Self.message("Achei três fontes.", in: "c3")]) }
+            return counter.next() == 1
+                ? Self.lume("Vou pedir ao Io.", asking: [("Io", "Pesquise o preço e responda em três linhas.")])
+                : Self.lume("Fechado: são três fontes.")
+        })
+        // O Io já tinha uma menção guardada: ela continua guardada.
+        _ = try await Self.open(company, "Depois", "@Io, para depois.")
+        let lume = try Self.conversation(await company.handle(.lumeConversation)).conversation.id
+        _ = await company.handle(.send(conversation: lume, text: "Quanto custa?"))
+        let snapshot = try await Self.quiet(company)
+
+        let detail = try await Self.detail(company, lume)
+        #expect(detail.messages.map(\.text) == [
+            "Quanto custa?", "Vou pedir ao Io.",
+            "O Lume pediu a Io: “Pesquise o preço e responda em três linhas.” A resposta chega aqui.",
+            "Achei três fontes.", "Fechado: são três fontes.",
+        ])
+        #expect(detail.messages.map(\.author) == [.user, .lume, .system, .agent(Self.io), .lume])
+        #expect(!detail.isThinking && detail.working.isEmpty)
+        // O pedido e a resposta ficam na conversa direta do Io.
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io)))
+        #expect(direct.messages.map(\.author) == [.lume, .agent(Self.io)])
+        #expect(direct.messages.first?.text == "Pesquise o preço e responda em três linhas.")
+
+        #expect(provider.requests.count == 3)
+        let turn = try #require(provider.requests.first { Self.isTurn(of: "Io", $0) })
+        #expect(turn.user.contains("Expediente: desligado."))
+        #expect(turn.user.contains("- O Lume pediu algo a você, pelo usuário, na conversa direta c3"))
+        #expect(turn.user.contains("Lume: Pesquise o preço e responda em três linhas."))
+        #expect(!turn.user.contains("tema=\"Depois\""))
+        let closing = try #require(provider.requests.last)
+        #expect(Self.isLume(closing))
+        #expect(closing.user.contains("Io: Achei três fontes."))
+        #expect(closing.user.hasSuffix("Se ele escreveu depois da sua última fala, responda a isso também."))
+        // A menção de antes não rodou.
+        #expect(snapshot.activity[Self.io] == .holding(1))
+        #expect(try await database.pendings.waiting().count == 1)
+    }
+
+    @Test("Com dois pedidos, o Lume só conclui depois dos dois; quem falha ou não existe vira aviso na conversa com ele")
+    func lumeAsksTwo() async throws {
+        let counter = Counter()
+        let (company, provider, _) = try await Self.company(shift: false, route: { request in
+            if Self.isLume(request) {
+                return counter.next() == 1
+                    ? Self.lume("Pedi aos dois.", asking: [("Io", "Pesquise."), ("Titã", "Revise."), ("Vênus", "Some.")])
+                    : Self.lume("Só o Io respondeu.")
+            }
+            if Self.isTurn(of: "Titã", request) { return .failure(.network("caiu")) }
+            return Self.output(messages: [Self.message("Pesquisei.", in: "c2")])
+        })
+        let lume = try Self.conversation(await company.handle(.lumeConversation)).conversation.id
+        _ = await company.handle(.send(conversation: lume, text: "Preciso dos dois."))
+        try await Self.quiet(company)
+
+        // Uma conclusão só, com o que veio de cada um.
+        #expect(counter.count == 2)
+        let closing = try #require(provider.requests.last { Self.isLume($0) })
+        #expect(closing.user.contains("Io: Pesquisei."))
+        #expect(closing.user.contains("Órbita (aviso): Titã não atendeu o pedido do Lume:"))
+        #expect(closing.user.contains("Órbita (aviso): O pedido à equipe não saiu: não existe agente chamado “Vênus”."))
+        #expect(!closing.user.contains("ainda esperam resposta"))
+        #expect(try await Self.detail(company, lume).messages.last?.text == "Só o Io respondeu.")
+    }
+
+    @Test("A trava do Lume: sem o usuário escrever, ele vai à equipe um número certo de vezes, e a fala do usuário recomeça a contagem")
+    func lumeAskLimit() async throws {
+        let lumeCalls = Counter(), ioTurns = Counter()
+        let (company, _, _) = try await Self.company(shift: false, route: { request in
+            if Self.isLume(request) {
+                _ = lumeCalls.next()
+                return Self.lume("De novo.", asking: [("Io", "Mais uma vez.")])
+            }
+            _ = ioTurns.next()
+            return Self.output(messages: [Self.message("Feito.", in: "c2")])
+        })
+        let lume = try Self.conversation(await company.handle(.lumeConversation)).conversation.id
+        _ = await company.handle(.send(conversation: lume, text: "Comece."))
+        try await Self.quiet(company)
+        #expect(ioTurns.count == Company.lumeAskRounds)
+        #expect(lumeCalls.count == Company.lumeAskRounds + 1)
+        let last = try #require(try await Self.detail(company, lume).messages.last)
+        #expect(last.text == Company.lumeHeldBack && last.isError)
+
+        _ = await company.handle(.send(conversation: lume, text: "Pode continuar."))
+        try await Self.quiet(company)
+        #expect(ioTurns.count == Company.lumeAskRounds * 2)
+    }
+
     // MARK: Plano esgotado
 
     @Test("Com o plano esgotado, as pendências esperam a volta em vez de falhar, e a conversa direta avisa")

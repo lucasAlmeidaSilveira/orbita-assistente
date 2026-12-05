@@ -101,6 +101,14 @@ struct TurnAssembler: Sendable {
         var user: String
     }
 
+    /// O que fez o Lume responder agora.
+    enum ReceptionCue: Sendable, Equatable {
+        /// O usuário escreveu (ou comentou uma proposta).
+        case user
+        /// Chegou o que ele pediu à equipe.
+        case team
+    }
+
     let prompts: CompanyPrompts
     let calendar: Calendar
 
@@ -239,6 +247,10 @@ struct TurnAssembler: Sendable {
             case .routine(_, let at):
                 line = "- A sua rotina venceu (\(shortDate(at))): faça o que o seu contexto diz para esse horário. "
                     + "O que for para o usuário ler vai na conversa direta \(conversation.ref)."
+            case .lumeRequest:
+                line = "- O Lume pediu algo a você, pelo usuário, na conversa direta \(conversation.ref): é a fala mais recente do Lume ali. "
+                    + "Faça o que ele pede com o que você pode neste turno e responda nessa conversa, por inteiro: "
+                    + "a sua resposta vai para a conversa do usuário com o Lume."
             }
             if seen.insert(line).inserted { pendingLines.append(line) }
         }
@@ -247,7 +259,7 @@ struct TurnAssembler: Sendable {
             "Agora: \(longDate(now)).",
             shiftIsOn
                 ? "Expediente: ligado."
-                : "Expediente: desligado. Este turno é só da conversa direta com o usuário; o resto da equipe não está trabalhando.",
+                : "Expediente: desligado. Este turno é só da conversa direta; o resto da equipe não está trabalhando.",
             tag("pendencias", pendingLines.joined(separator: "\n")),
         ]
         var quotes: [String: IncomingMessage] = [:]
@@ -416,7 +428,8 @@ struct TurnAssembler: Sendable {
 
     func reception(
         team: [Agent], activity: [AgentID: AgentActivity], manual: CompanyManual, shiftIsOn: Bool,
-        pending: [Proposal], demands: [Demand] = [], conversation: ConversationContext, readings: [String], now: Date
+        pending: [Proposal], demands: [Demand] = [], conversation: ConversationContext, readings: [String],
+        asked: [Agent] = [], cue: ReceptionCue = .user, now: Date
     ) -> ReceptionPrompt {
         let skills = Skill.allCases.map { "- \($0.rawValue) (\($0.label)): \($0.note)" }.joined(separator: "\n")
         let models = ModelCatalog.entries.compactMap { entry -> String? in
@@ -431,7 +444,7 @@ struct TurnAssembler: Sendable {
         var company = [
             shiftIsOn
                 ? "Expediente: ligado."
-                : "Expediente: desligado (os agentes só respondem ao usuário na conversa direta; o resto fica guardado).",
+                : "Expediente: desligado (os agentes só atendem o usuário na conversa direta e o que você pede por ele; o resto fica guardado).",
         ]
         if team.isEmpty {
             company.append("Equipe: ainda não há agentes.")
@@ -440,6 +453,12 @@ struct TurnAssembler: Sendable {
             company += team.map { agent in
                 "\(Self.teamLine(agent)) · modelo \(ModelCatalog.alias(of: agent.model.model) ?? agent.model.model) · \(Self.activityText(activity[agent.id] ?? .idle))"
             }
+        }
+        if !asked.isEmpty {
+            company.append(
+                "Pedidos seus à equipe que ainda esperam resposta: " + asked.map { Self.escape($0.planet) }.joined(separator: ", ")
+                    + ". A resposta chega nesta conversa: não peça de novo."
+            )
         }
         if !pending.isEmpty {
             company.append("Propostas esperando o usuário: " + pending.map { "“\(Self.escape($0.title))”" }.joined(separator: "; ") + ".")
@@ -460,7 +479,15 @@ struct TurnAssembler: Sendable {
             user.append(tag("leituras", readings.joined(separator: "\n")))
         }
         user.append(tag("conversa", history(conversation, team: team, viewer: nil)))
-        user.append("Responda à última fala do Usuário.")
+        switch cue {
+        case .user:
+            user.append("Responda à última fala do Usuário.")
+        case .team:
+            user.append(
+                "Chegou o que você pediu à equipe: está no fim de <conversa>, na fala de cada agente (ou no aviso de que ele não respondeu). "
+                    + "Conclua o pedido do Usuário com o que veio. Se ele escreveu depois da sua última fala, responda a isso também."
+            )
+        }
         return ReceptionPrompt(system: system, user: user.joined(separator: "\n\n"))
     }
 

@@ -22,7 +22,7 @@ extension Company {
     ///
     /// O turno trabalha numa liberação só: a da demanda cuja conversa o trouxe (a primeira do
     /// quadro, se vieram várias; as pendências das outras ficam para o turno seguinte). Um turno
-    /// que veio só da conversa direta com o usuário trabalha na primeira liberação do agente.
+    /// que veio só da conversa direta (do usuário, ou de um pedido do Lume) trabalha na primeira liberação do agente.
     func codeContext(for agent: Agent, pendings: inout [Pending]) async -> TurnAssembler.CodeContext? {
         guard agent.skills.contains(.code) else { return nil }
         var isFolder: ObjCBool = false
@@ -44,7 +44,7 @@ extension Company {
         if matching.count > 1 {
             let later = Set(matching.dropFirst().map(\.demand.conversationID))
             pendings.removeAll { later.contains($0.conversationID) }
-        } else if working == nil, pendings.contains(where: { if case .directMessage = $0.reason { true } else { false } }) {
+        } else if working == nil, pendings.contains(where: { if case .directMessage = $0.reason { true } else { $0.isLumeRequest } }) {
             working = grants.first
         }
         var context = TurnAssembler.CodeContext(

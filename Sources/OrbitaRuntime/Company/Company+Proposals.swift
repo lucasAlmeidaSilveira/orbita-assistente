@@ -88,7 +88,7 @@ extension Company {
 
     /// A proposta de uma ação, já conferida: a que não pode valer nasce como "não deu", com o
     /// motivo, e fica na conversa para quem propôs corrigir.
-    /// `nil` para o que não é proposta (as ações de demanda, que valem na hora).
+    /// `nil` para o que não é proposta (as ações de demanda e o pedido a um agente, que valem na hora).
     func proposal(for action: ReceptionTurn.Action, in conversation: UUID, author: Author) -> Proposal? {
         func make(_ kind: Proposal.Kind, _ title: String, _ detail: String, problem: String? = nil, base: Int? = nil) -> Proposal {
             Proposal(
@@ -132,7 +132,7 @@ extension Company {
                 trimmed.isEmpty ? "O manual fica vazio." : "Texto novo com \(UsageMeter.grouped(trimmed.count)) caracteres.",
                 problem: problem
             )
-        case .createDemand, .updateDemand:
+        case .createDemand, .updateDemand, .askAgent:
             return nil
         }
     }

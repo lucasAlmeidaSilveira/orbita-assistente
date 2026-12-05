@@ -1,6 +1,6 @@
 # Órbita — Arquitetura
 
-O Órbita é uma empresa de agentes de IA que roda no Mac. Cada agente é um planeta, com cargo, contexto e habilidades; o Lume, a estrela, é a recepção. Os agentes conversam entre si, dividem demandas e fazem propostas ao usuário. Tudo sai pelo Claude Code instalado no Mac, no limite do plano: não há chave de API.
+O Órbita é uma empresa de agentes de IA que roda no Mac. Cada agente é um planeta, com cargo, contexto e habilidades; o Lume, a estrela, é o agente principal: a recepção, e quem aciona a equipe quando o usuário pede algo a ele. Os agentes conversam entre si, dividem demandas e fazem propostas ao usuário. Tudo sai pelo Claude Code instalado no Mac, no limite do plano: não há chave de API.
 
 Os nomes, campos e protocolos exatos estão em `CONTRACTS.md`, que prevalece em caso de conflito. Os prompts estão em `AGENTS.md` e o visual em `DESIGN.md`.
 
@@ -96,7 +96,7 @@ A criação e cada mudança viram um aviso do Órbita na conversa da demanda, es
 ### Conversa
 
 - **Com o Lume:** uma só.
-- **Direta:** o usuário e um agente, uma por agente. Sempre responde, com o expediente ligado ou não.
+- **Direta:** o usuário e um agente, uma por agente. Sempre responde, com o expediente ligado ou não. O Lume também escreve nela, quando pede algo ao agente pelo usuário.
 - **De equipe:** um tema e os participantes chamados. A conversa de uma demanda é de equipe também.
 
 Quem é chamado com `@nome` entra na conversa e acorda. Mensagem sem `@` não acorda ninguém: é o que impede o "obrigado" → "de nada" sem fim. Um agente não acorda a si mesmo. Na conversa direta, a menção de um agente a um colega é recusada: ele abre uma conversa de equipe.
@@ -124,7 +124,7 @@ Uma proposta que não pode valer (nome repetido, ficha inválida, falta a habili
 
 A chave geral do trabalho da equipe, no cabeçalho e na barra de menus. Nasce desligada.
 
-- **Desligado:** ninguém trabalha por conta própria. O que chega fica guardado como pendência de cada agente. O Lume e as conversas diretas respondem; o turno de uma conversa direta leva só essa conversa, e o resto continua guardado.
+- **Desligado:** ninguém trabalha por conta própria. O que chega fica guardado como pendência de cada agente. O Lume e as conversas diretas respondem, e o que o Lume pede a um agente pelo usuário roda também; o turno de uma conversa direta leva só essa conversa, e o resto continua guardado.
 - **Ligado:** cada agente com pendência ganha um turno com tudo o que acumulou (não um turno por mensagem) e segue com o que vier.
 
 ### Trava contra conversa em círculo
@@ -153,9 +153,10 @@ A contagem de uma conversa de equipe sobe a cada fala de agente e zera com propo
 - demanda nova sem responsável, para quem tem Coordenar (`newDemand`);
 - uma proposta dele respondida (`proposalAnswered`);
 - mensagens do WhatsApp que ele escuta, depois de a conversa parar (`whatsapp`);
-- a rotina (`routine`).
+- a rotina (`routine`);
+- um pedido do Lume, pelo usuário (`lumeRequest`).
 
-**Um turno por vez.** Não há trabalhador por agente: a `Company` guarda uma tarefa por agente em turno. O turno leva todas as pendências do agente (com o expediente desligado, só as da conversa direta). Antes de ler as pendências, ele espera a mudança em curso terminar: um turno que chama o agente e ainda muda a demanda dele vira um turno só. Quem recebe pendência enquanto trabalha olha de novo antes de parar.
+**Um turno por vez.** Não há trabalhador por agente: a `Company` guarda uma tarefa por agente em turno. O turno leva todas as pendências do agente (com o expediente desligado, só as da conversa direta: a fala do usuário, o pedido do Lume e a resposta a uma proposta feita ali). Antes de ler as pendências, ele espera a mudança em curso terminar: um turno que chama o agente e ainda muda a demanda dele vira um turno só. Quem recebe pendência enquanto trabalha olha de novo antes de parar.
 
 **Contexto, montado em código a cada turno (`TurnAssembler`).** Não há sessão do Claude Code: nada se acumula em `~/.claude`, e o agente não se lembra do turno anterior. O que precisa durar vai para a memória.
 
@@ -181,15 +182,26 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 
 ## Lume
 
-A estrela: recepção e RH da empresa. Responde sempre, com o expediente ligado ou não, com o modelo mais capaz do catálogo.
+A estrela: o agente principal. É a recepção e o RH da empresa, e é quem aciona a equipe para atender o que o usuário pede a ele. Responde sempre, com o expediente ligado ou não, com o modelo mais capaz do catálogo.
 
 - **Cria e muda agentes** conversando. Antes de propor, faz uma entrevista curta: pelo que o agente responde, o que decide sozinho, com quem fala, um exemplo de trabalho bem feito.
 - **Muda o manual.**
 - **Põe e muda demandas** quando o usuário pede.
 - **Responde sobre a empresa** com o estado montado em código (`<empresa>`) e as leituras que pede.
-- **Não faz o trabalho da equipe:** o que é trabalho vira demanda.
+- **Aciona a equipe.** O Lume não tem ferramentas: não pesquisa, não lê arquivo nem WhatsApp. Quando o pedido do usuário precisa do que um agente sabe fazer, ele pede a esse agente (`askAgent`) e traz a resposta. Trabalho que fica (leva dias, muda código) continua indo para o quadro, como demanda.
 
-Agente e manual o Lume só propõe: cada ação vira uma `Proposal` de autoria dele, com Aprovar, Recusar e Comentar. Demanda vale na hora, sem cartão, porque é o usuário que está pedindo; o resultado (ou o motivo de não ter dado) fica como aviso na conversa.
+Agente e manual o Lume só propõe: cada ação vira uma `Proposal` de autoria dele, com Aprovar, Recusar e Comentar. Demanda e pedido à equipe valem na hora, sem cartão, porque é o usuário que está pedindo; o resultado (ou o motivo de não ter dado) fica como aviso na conversa.
+
+**O pedido a um agente, passo a passo** (`Company+Lume.swift`):
+
+1. O Helper grava o pedido como fala do Lume na conversa direta do agente, dá a ele a pendência `lumeRequest` e avisa na conversa com o Lume ("O Lume pediu a Io: …").
+2. O agente atende num turno comum, com o expediente ligado ou não: o contexto, a memória, as ferramentas das habilidades dele e cada item da saída conferido em código, como em qualquer turno. Com o expediente desligado, o turno leva só a conversa direta, e o resto dele continua guardado.
+3. Quando o turno termina, o que o agente escreveu na conversa direta é copiado, como fala dele, para a conversa com o Lume. Se ele falhou, não respondeu ou saiu da equipe, vai um aviso com o motivo; se deixou uma proposta, o aviso diz que ela espera o usuário na conversa direta.
+4. Quando não há mais pedido esperando, o Lume responde de novo e conclui: resume, junta as respostas ou pede o passo seguinte a outro agente. Com dois pedidos abertos, a primeira resposta só aparece; a conclusão vem depois da última.
+
+O pedido é uma pendência no banco: sobrevive a reinício, espera o agente terminar o turno em que está e espera a volta do plano, como as outras. O Lume não fica preso à espera: se o usuário escreve antes de a resposta chegar, ele responde, e `<empresa>` diz de quem ele ainda espera.
+
+**A trava do Lume.** Sem o usuário escrever, até 6 respostas seguidas do Lume podem pedir algo à equipe (`Company.lumeAskRounds`). Na sétima os pedidos não saem, e a conversa ganha um aviso. A fala do usuário recomeça a contagem. Como a trava das conversas de equipe, não é limite de consumo: impede o Lume e a equipe de andarem em círculo sozinhos.
 
 A resposta do Lume (`ReceptionTurn`) tem até 3 rodadas e até 3 ações. Numa rodada ele pode pedir uma leitura (a ficha de um agente ou uma demanda com as últimas mensagens), que volta na seguinte em `<leituras>`, sem usar o modelo para buscar. A escuta do WhatsApp o Lume não escolhe: é o usuário, na ficha. A rotina ele põe, troca e tira pela proposta de agente.
 
@@ -217,7 +229,7 @@ A resposta do Lume (`ReceptionTurn`) tem até 3 rodadas e até 3 ações. Numa r
 
 **Por que clone, e não worktree.** Numa worktree o Claude Code libera sozinho o `.git` do repositório original para os comandos, e um agente conseguiu mover a `main` local com `git update-ref`. Com o clone, nada do agente escreve no repositório do usuário. Depois de entregar o clone ao agente, o Helper não roda o `git` dentro dele, e a branch aberta na pasta do usuário não é mexida por baixo dele.
 
-**Qual liberação o turno usa.** A da demanda cuja conversa trouxe o turno. Com pendências de duas demandas com liberação, o turno fica com a primeira do quadro e as da outra esperam o turno seguinte. Um turno que veio só da conversa direta trabalha na primeira liberação do agente.
+**Qual liberação o turno usa.** A da demanda cuja conversa trouxe o turno. Com pendências de duas demandas com liberação, o turno fica com a primeira do quadro e as da outra esperam o turno seguinte. Um turno que veio só da conversa direta (a fala do usuário, ou um pedido do Lume) trabalha na primeira liberação do agente.
 
 O `git` e o `gh` rodam pelo caminho absoluto, com os argumentos numa lista, nunca por um shell e nunca com texto do modelo virando comando (`CommandRunner`).
 
@@ -309,7 +321,7 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 **Testes (Swift Testing).** Rodar com `Scripts/test.sh`: só com as Command Line Tools, `swift test` puro compila e sai com 0 sem executar nada.
 
 - **Core:** a saída do turno e as referências, a validação do agente, as transições da demanda.
-- **Runtime:** a `Company` com um provedor de mentira (`ScriptedProvider`, `FixtureProvider`): habilidades, menções, trava, expediente, propostas, demandas, WhatsApp com relógio de teste, rotina. O trabalho de código usa o `git` de verdade em pastas temporárias, com um `origin` local e um `gh` de mentira.
+- **Runtime:** a `Company` com um provedor de mentira (`ScriptedProvider`, `FixtureProvider`): habilidades, menções, trava, expediente, propostas, demandas, o pedido do Lume à equipe, WhatsApp com relógio de teste, rotina. O trabalho de código usa o `git` de verdade em pastas temporárias, com um `origin` local e um `gh` de mentira.
 - **Providers:** os argumentos do `claude` com fixtures, sem rede.
 - **Testes que leem o código:** nada chama merge nem push forçado (`MergeSourceTests`), nada encerra processo pelo nome (`ProcessByNameSourceTests`), nada lê a credencial do Claude Code para chamar a API, e a superfície do bridge não ganha método.
 - **App:** os modelos com clientes de mentira; cada View tem prévia (`PreviewProvider`: a macro `#Preview` não compila sem o Xcode).
@@ -318,6 +330,7 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 ## Riscos e limites conhecidos
 
 - **Resumo de texto de fora.** O título e a descrição de uma demanda criada a partir do WhatsApp são escritos por um agente que leu texto de fora, e chegam aos colegas como fala dele. A regra do prompt e a conferência em código de cada item continuam valendo, mas não há como provar que o resumo é neutro. Código só muda com o Aprovar, e o merge é do usuário.
+- **Resposta de agente ao Lume.** A resposta de um agente que leu páginas ou mensagens chega ao Lume como fala dele, e o Lume pode levá-la no pedido seguinte a outro agente. É o mesmo risco do item acima, por outro caminho: o prompt do Lume trata a resposta como dado, o Lume não tem ferramentas, o turno de cada agente segue conferido em código, e a trava do Lume segura uma sequência que não para.
 - **Identidade do git.** O Helper lê `user.name` e `user.email` do repositório e grava no clone. Sem os dois, a liberação não nasce.
 - **Testes com rede.** Os testes de um repositório podem precisar de rede além dos sites aprovados (`pnpm install`). A proposta pede os sites; se a lista ficar sempre grande, rever.
 - **Cota do plano.** A equipe usa a mesma cota que o usuário usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.

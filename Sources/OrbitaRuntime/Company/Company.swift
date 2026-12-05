@@ -24,6 +24,15 @@ public actor Company {
     static let lumeRounds = 3
     /// Ações que uma resposta do Lume pode propor.
     static let lumeActions = 3
+    /// Quantas respostas seguidas do Lume podem pedir algo à equipe sem o usuário escrever. Não é
+    /// limite de consumo: é a trava que impede o Lume e a equipe de andarem em círculo sozinhos.
+    static let lumeAskRounds = 6
+    static let lumeHeldBack = "O Lume já foi à equipe \(lumeAskRounds) vezes seguidas sem você escrever: os pedidos novos não saíram. "
+        + "Escreva para ele continuar."
+    /// Quanto do pedido aparece no aviso da conversa com o Lume; o texto inteiro fica na conversa direta do agente.
+    static let lumeRequestPreview = 240
+    /// Em quantas das últimas mensagens da conversa direta se procura o que o turno escreveu.
+    static let lumeReportWindow = 40
     /// Prazo de um turno de agente.
     static let turnTimeout: TimeInterval = 300
     /// Dias de turnos e de pendências já consumidas que ficam no banco.
@@ -58,6 +67,8 @@ public actor Company {
     var failures: [AgentID: String] = [:]
     /// A resposta do Lume em andamento.
     var lumeWork: (id: UUID, task: Task<Void, Never>)?
+    /// Quantas respostas do Lume pediram algo à equipe desde a última fala do usuário.
+    var lumeAsked = 0
     /// As conversas pausadas pela trava: as pendências delas esperam o usuário destravar.
     var paused: Set<UUID> = []
     /// O plano do Claude Code esgotou: os turnos esperam até a hora da volta, e a tarefa acorda todos.
@@ -190,12 +201,29 @@ public actor Company {
     }
 
     public func snapshot() async -> CompanySnapshot {
-        var held: [AgentID: Int] = [:]
         let waiting = (try? await database.pendings.waiting()) ?? []
+        // Quem escreveu cada menção que espera, para o retrato dizer quem chamou quem.
+        let mentioned = waiting.compactMap { pending -> UUID? in
+            if case .mention(_, let message) = pending.reason { message } else { nil }
+        }
+        let authors = mentioned.isEmpty ? [:] : ((try? await database.conversations.authors(of: mentioned)) ?? [:])
+        let last = (try? await database.conversations.lastMessages()) ?? [:]
+        let conversations = ((try? await database.conversations.all()) ?? []).map { conversation in
+            let message = last[conversation.id]
+            return ConversationSummary(
+                conversation: conversation, lastAuthor: message?.author,
+                lastText: message.map { PromptText.oneLine($0.text, limit: 120) }
+            )
+        }
+        let proposals = (try? await database.proposals.pending()) ?? []
+        let demands = (try? await database.demands.open()) ?? []
+        // Daqui para baixo, nenhum `await`: quem trabalha e se o Lume responde saem do mesmo instante.
+        // Lidos em momentos diferentes, o retrato podia dizer que ninguém trabalha bem na hora em que
+        // o Lume passa o pedido a um agente.
+        var held: [AgentID: Int] = [:]
         for pending in waiting where !isEligible(pending) {
             held[pending.agent, default: 0] += 1
         }
-        let calls = await calls(in: waiting)
         var activity: [AgentID: AgentActivity] = [:]
         for agent in agents {
             if workers[agent.id] != nil {
@@ -208,39 +236,24 @@ public actor Company {
                 activity[agent.id] = .idle
             }
         }
-        let last = (try? await database.conversations.lastMessages()) ?? [:]
-        let conversations = ((try? await database.conversations.all()) ?? []).map { conversation in
-            let message = last[conversation.id]
-            return ConversationSummary(
-                conversation: conversation, lastAuthor: message?.author,
-                lastText: message.map { PromptText.oneLine($0.text, limit: 120) }
-            )
-        }
         return CompanySnapshot(
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: conversations,
-            proposals: (try? await database.proposals.pending()) ?? [], demands: (try? await database.demands.open()) ?? [],
+            proposals: proposals, demands: demands,
             lumeIsThinking: lumeWork != nil, planPausedUntil: planWait.flatMap { $0.until > now() ? $0.until : nil },
-            calls: calls
+            calls: calls(in: waiting, authors: authors)
         )
     }
 
     /// Quem está num turno porque um colega o chamou: tem trabalhador e uma menção de outro
     /// agente que ainda espera (a pendência só é consumida depois de o turno gravar tudo). A
-    /// chamada do usuário não entra: o sinal é entre planetas.
-    private func calls(in waiting: [Pending]) async -> [AgentCall] {
-        var mentions: [(to: AgentID, conversation: UUID, message: UUID)] = []
-        for pending in waiting where workers[pending.agent] != nil && isEligible(pending) {
-            if case .mention(let conversation, let message) = pending.reason {
-                mentions.append((pending.agent, conversation, message))
-            }
-        }
-        guard !mentions.isEmpty else { return [] }
-        let authors = (try? await database.conversations.authors(of: mentions.map(\.message))) ?? [:]
+    /// chamada do usuário não entra: o sinal é entre planetas. `authors` diz quem escreveu cada menção.
+    private func calls(in waiting: [Pending], authors: [UUID: Author]) -> [AgentCall] {
         var calls: [AgentCall] = []
-        for mention in mentions {
-            guard case .agent(let from)? = authors[mention.message], from != mention.to,
+        for pending in waiting where workers[pending.agent] != nil && isEligible(pending) {
+            guard case .mention(let conversation, let message) = pending.reason,
+                  case .agent(let from)? = authors[message], from != pending.agent,
                   agents.contains(where: { $0.id == from }) else { continue }
-            let call = AgentCall(from: from, to: mention.to, conversation: mention.conversation)
+            let call = AgentCall(from: from, to: pending.agent, conversation: conversation)
             if !calls.contains(call) { calls.append(call) }
         }
         return calls
@@ -265,7 +278,10 @@ public actor Company {
         var isThinking = false
         switch conversation.kind {
         case .lume:
-            isThinking = lumeWork != nil
+            // Quem atende um pedido do Lume aparece aqui: é nesta conversa que a resposta chega.
+            let asked = await askedByLume()
+            working = agents.map(\.id).filter { workers[$0] != nil && asked.contains($0) }
+            isThinking = lumeWork != nil || !working.isEmpty
         case .direct, .team:
             working = await workingAgents(in: conversation.id)
             isThinking = !working.isEmpty
@@ -465,6 +481,7 @@ public actor Company {
 
     private func deleteAgent(_ id: AgentID) async throws -> CompanyResponse {
         guard let agent = agents.first(where: { $0.id == id }) else { return .failure(message: Self.unknownAgent) }
+        let owedLume = await askedByLume().contains(id)
         workers.removeValue(forKey: id)?.task.cancel()
         rewake.remove(id)
         failures[id] = nil
@@ -476,6 +493,7 @@ public actor Company {
         }
         await endGrants(of: agent)
         await releaseDemands(of: agent)
+        if owedLume { await lumeLost(agent.planet) }
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))
         return .snapshot(snapshot)
@@ -516,6 +534,7 @@ public actor Company {
     private func clearLumeConversation() async throws -> CompanyResponse {
         lumeWork?.task.cancel()
         lumeWork = nil
+        lumeAsked = 0
         let conversation = try await database.conversations.open(.lume, now: now())
         try await database.conversations.clear(conversation.id)
         let detail = try await detail(of: conversation)
