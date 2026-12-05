@@ -1,5 +1,5 @@
 // O bridge é somente leitura por construção. Estes testes travam a superfície RPC na lista
-// de docs/CONTRACTS.md (seção 9) e falham se aparecer qualquer método a mais. Não desative.
+// de docs/CONTRACTS.md (seção 8) e falham se aparecer qualquer método a mais. Não desative.
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,9 +24,9 @@ const sources = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf
 /** Nomes da primeira coluna de uma tabela do contrato, dentro da seção do whatsapp-bridge. */
 function contractTable(heading: string): string[] {
   const contract = readFileSync(join(root, '..', '..', 'docs', 'CONTRACTS.md'), 'utf8')
-  const start = contract.indexOf('### `whatsapp-bridge`')
+  const start = contract.indexOf('JSON-RPC com o `whatsapp-bridge`')
   assert.notEqual(start, -1, 'seção do whatsapp-bridge não encontrada em CONTRACTS.md')
-  const section = contract.slice(start, contract.indexOf('### `agent-bridge`'))
+  const section = contract.slice(start)
   const table = section.slice(section.indexOf(`| ${heading} |`))
   const names: string[] = []
   for (const line of table.split('\n').slice(2)) {

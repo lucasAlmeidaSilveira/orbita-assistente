@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<!-- Desenho do Órbita como empresa (docs/DESIGN.md): a conversa de equipe com uma proposta, as Demandas
+     e a ficha de um agente. Feito à mão com os tokens do DESIGN.md; não há .dc.html: este arquivo é a fonte.
+     Os nomes dos agentes são de exemplo. -->
+<meta charset="utf-8">
+<title>Órbita · empresa</title>
+<style>
+@font-face{font-family:"Space Grotesk";src:url("../../../Sources/OrbitaDesign/Fonts/SpaceGrotesk.ttf")}
+@font-face{font-family:"JetBrains Mono";src:url("../../../Sources/OrbitaDesign/Fonts/JetBrainsMono.ttf")}
+:root{
+  --bg:#04070C;--bgChrome:#060A10;--bgSidebar:#05090E;--surface:#070C12;--surfaceRaised:#0A1017;--surfaceSelected:#0E1822;
+  --borderSubtle:#121B25;--border:#1E2A37;--borderStrong:#2A3A4C;--windowBorder:#1A2430;
+  --textPrimary:#E6EDF3;--textSecondary:#C9D4E0;--textTertiary:#A9B6C6;--textMuted:#8796A8;
+  --accent:#5FD4E6;--onAccent:#031317;--attention:#F2B04C;--onAttention:#1B1203;--attentionBg:#15110A;--attentionBorder:#5C4518;
+  --danger:#FF9B8A;--success:#7CE3A6;--violet:#B49BFF;--violetText:#C9B8FF;--violetBorder:#3D3366;--codeTagBorder:#2A4A55;--codeTagText:#8FE3EF;
+  --mono:"JetBrains Mono",ui-monospace,monospace;--grotesk:"Space Grotesk",sans-serif;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:24px;background:#020407;color:var(--textPrimary);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column;gap:32px;align-items:flex-start}
+.caption{font-family:var(--mono);font-size:11px;letter-spacing:1px;color:var(--textMuted);text-transform:uppercase;margin:0 0 -20px 4px}
+.hud{font-family:var(--mono);font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--textMuted)}
+.state{font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:uppercase}
+.window{width:1440px;background:var(--bg);border:1px solid var(--windowBorder);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+header{height:52px;display:flex;align-items:center;gap:16px;padding:0 16px;border-bottom:1px solid var(--borderSubtle);background:var(--bgChrome)}
+.lights{display:flex;gap:8px}.lights span{width:12px;height:12px;border-radius:50%}
+.brand{display:flex;align-items:center;gap:10px;margin-left:12px;font-family:var(--grotesk);font-weight:700;font-size:16px}
+.shift{display:flex;align-items:center;gap:10px;margin-left:8px;height:32px;padding:0 6px 0 12px;border:1px solid var(--codeTagBorder);border-radius:16px;background:#071419}
+.shift .label{font-family:var(--mono);font-size:11px;letter-spacing:.9px;color:var(--codeTagText)}
+.toggle{width:36px;height:20px;border-radius:10px;background:var(--accent);position:relative}
+.toggle::after{content:"";position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--onAccent)}
+.toggle.off{background:var(--borderStrong)}.toggle.off::after{left:2px;right:auto;background:var(--textMuted)}
+.status{font-family:var(--mono);font-size:11px;letter-spacing:.88px;color:var(--textMuted)}
+.search{margin-left:auto;width:260px;height:32px;border:1px solid var(--border);background:var(--surfaceRaised);border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--textMuted)}
+.search .k{margin-left:auto;font-family:var(--mono);font-size:11px}
+.main{display:flex}
+aside{width:244px;flex-shrink:0;background:var(--bgSidebar);border-right:1px solid var(--borderSubtle);padding:14px 12px;display:flex;flex-direction:column;gap:2px}
+.nav{min-height:36px;border-radius:8px;display:flex;align-items:center;gap:10px;padding:0 12px;color:var(--textTertiary)}
+.nav.sel{background:var(--surfaceSelected);color:var(--textPrimary);font-weight:500}
+.nav .badge{margin-left:auto;min-width:20px;height:18px;border-radius:9px;background:var(--attention);color:var(--onAttention);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;padding:0 6px}
+.nav .count{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--textMuted)}
+.section{margin:14px 12px 6px}
+.member{min-height:44px;border-radius:8px;display:flex;align-items:center;gap:10px;padding:4px 12px}
+.member.sel{background:var(--surfaceSelected)}
+.member .who{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.member .top{display:flex;align-items:baseline;gap:6px;min-width:0}
+.member .name{font-family:var(--grotesk);font-weight:600;font-size:13px;color:var(--textPrimary)}
+.member .role{font-size:11px;color:var(--textMuted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thread{height:30px;border-radius:8px;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--textTertiary);font-size:12px;white-space:nowrap;overflow:hidden}
+.thread.sel{background:var(--surfaceSelected);color:var(--textPrimary)}
+.thread .hash{font-family:var(--mono);color:var(--textMuted)}
+.planet{flex-shrink:0;border-radius:50%}
+.p-cyan{background:radial-gradient(circle at 35% 30%,#DFFBFF,#5FD4E6 45%,#0E5866)}
+.p-violet{background:radial-gradient(circle at 35% 30%,#EEE6FF,#B49BFF 45%,#4B3596)}
+.p-green{background:radial-gradient(circle at 35% 30%,#E6FFF0,#7CE3A6 45%,#1D6B45)}
+.p-amber{background:radial-gradient(circle at 35% 30%,#FFF4E0,#F2B04C 45%,#7A3D0A)}
+.s22{width:22px;height:22px}.s28{width:28px;height:28px}.s44{width:44px;height:44px}
+.star{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle,#FFF6DA,#FFD27A 45%,rgba(255,210,122,0) 72%)}
+.on{color:var(--accent)}.ask{color:var(--attention)}.idle{color:var(--textMuted)}.ok{color:var(--success)}
+.content{flex:1;display:flex;flex-direction:column;min-width:0}
+.convhead{padding:18px 32px 14px;border-bottom:1px solid var(--borderSubtle);display:flex;align-items:center;gap:16px}
+.convhead h1{font-family:var(--grotesk);font-weight:600;font-size:20px;margin:0}
+.convhead .meta{display:flex;gap:10px;align-items:center;margin-top:6px}
+.tag{font-family:var(--mono);font-size:10px;letter-spacing:.6px;text-transform:uppercase;border:1px solid var(--borderStrong);border-radius:4px;height:18px;padding:0 6px;display:inline-flex;align-items:center;color:var(--textSecondary)}
+.tag.high{border-color:var(--attentionBorder);color:var(--attention)}
+.tag.urgent{border-color:#4A2A2A;color:var(--danger)}
+.tag.code{border-color:var(--codeTagBorder);color:var(--codeTagText)}
+.people{margin-left:auto;display:flex;align-items:center}
+.people .planet{border:2px solid var(--bg);margin-left:-6px}
+.feed{flex:1;padding:22px 32px 8px;display:flex;flex-direction:column;gap:18px;max-width:840px}
+.msg{display:flex;gap:12px}
+.msg .body{display:flex;flex-direction:column;gap:4px;min-width:0}
+.msg .line{display:flex;align-items:baseline;gap:8px}
+.msg .author{font-family:var(--grotesk);font-weight:600;font-size:14px}
+.msg .time{font-family:var(--mono);font-size:11px;color:var(--textMuted)}
+.msg p{margin:0;color:var(--textSecondary);font-size:13.5px;line-height:1.55}
+.msg ol{margin:2px 0 0;padding-left:18px;color:var(--textSecondary);font-size:13.5px;line-height:1.55}
+.mention{color:var(--accent);font-weight:500}
+.you .author{color:var(--textPrimary)}
+.avatar-you{width:28px;height:28px;border-radius:50%;background:var(--surfaceRaised);border:1px solid var(--borderStrong);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:var(--textSecondary);flex-shrink:0}
+.proposal{margin:6px 0 0 40px;background:var(--attentionBg);border:1px solid var(--attentionBorder);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px;max-width:640px}
+.proposal .top{display:flex;align-items:center;gap:8px}
+.proposal h3{margin:0;font-family:var(--grotesk);font-weight:600;font-size:15px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:12.5px;line-height:1.5}
+.kv .k{font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--textMuted);padding-top:2px}
+.kv .v{color:var(--textSecondary)}
+code{font-family:var(--mono);font-size:11.5px;color:var(--codeTagText)}
+.actions{display:flex;gap:8px;margin-top:4px}
+.btn{height:32px;border-radius:8px;padding:0 14px;font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.btn.attention{background:var(--attention);color:var(--onAttention)}
+.btn.primary{background:var(--accent);color:var(--onAccent)}
+.btn.secondary{border:1px solid var(--borderStrong);color:var(--textPrimary);font-weight:500}
+.btn.text{color:var(--textTertiary);font-weight:500;padding:0 6px}
+.system{margin-left:40px;font-family:var(--mono);font-size:11px;color:var(--textMuted);letter-spacing:.4px}
+.composer{margin:8px 32px 20px;max-width:776px;height:48px;border:1px solid var(--border);background:var(--surfaceRaised);border-radius:10px;display:flex;align-items:center;gap:10px;padding:0 10px 0 16px;color:var(--textMuted);font-size:13px}
+.composer .send{margin-left:auto;width:30px;height:30px;border-radius:8px;background:var(--accent);color:var(--onAccent);display:flex;align-items:center;justify-content:center;font-weight:700}
+.mic{width:30px;height:30px;border-radius:8px;border:1px solid var(--borderStrong);display:flex;align-items:center;justify-content:center;color:var(--textTertiary);font-size:12px}
+.page{padding:28px 32px;display:flex;flex-direction:column;gap:20px;max-width:900px}
+.page h1{font-family:var(--grotesk);font-weight:600;font-size:22px;margin:0}
+.lede{color:var(--textTertiary);font-size:13px;line-height:1.5;margin:4px 0 0}
+.group{display:flex;flex-direction:column;gap:6px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 210px 150px 130px;align-items:center;gap:16px;min-height:52px;padding:8px 14px;background:var(--surface);border:1px solid var(--borderSubtle);border-radius:10px}
+.row .t{font-weight:500;color:var(--textPrimary);font-size:13.5px}
+.row .o{font-size:11.5px;color:var(--textMuted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .src{font-size:12px;color:var(--textTertiary)}
+.row .resp{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--textSecondary)}
+.row .none{color:var(--textMuted);font-style:italic}
+.card{background:var(--surface);border:1px solid var(--borderSubtle);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.card h2{font-family:var(--grotesk);font-weight:600;font-size:15px;margin:0}
+.card .hint{font-size:12px;color:var(--textMuted);line-height:1.45}
+.text{background:var(--surfaceRaised);border:1px solid var(--border);border-radius:8px;padding:12px 14px;color:var(--textSecondary);font-size:13px;line-height:1.6;white-space:pre-wrap}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{height:30px;border-radius:15px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;border:1px solid var(--borderStrong);color:var(--textTertiary)}
+.chip.sel{background:#0B1D24;border-color:var(--codeTagBorder);color:var(--codeTagText)}
+.chip.fixed{background:var(--surfaceRaised);color:var(--textSecondary)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ficha-head{display:flex;align-items:center;gap:16px}
+.ficha-head .right{margin-left:auto;display:flex;gap:8px}
+</style>
+</head>
+<body>
+
+<!-- ───────────── 1. Conversa de equipe com proposta ───────────── -->
+<p class="caption">1 · Conversa de equipe · a proposta de alteração de código pede você</p>
+<div class="window" style="height:900px">
+  <header>
+    <div class="lights"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></div>
+    <div class="brand">
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"/><circle cx="11" cy="11" r="4" fill="#FFD27A"/><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"/></svg>
+      Órbita
+    </div>
+    <div class="shift"><span class="label">EXPEDIENTE LIGADO</span><span class="toggle"></span></div>
+    <span class="status">4 NA EQUIPE · 2 TRABALHANDO · 1 PEDE VOCÊ</span>
+    <div class="search">Buscar ou pedir ao Lume<span class="k">⌘K</span></div>
+  </header>
+  <div class="main" style="flex:1;min-height:0">
+    <aside>
+      <div class="nav"><span class="star"></span><span style="font-family:var(--grotesk);font-weight:600;color:var(--textPrimary)">Lume</span><span class="count">recepção</span></div>
+      <div class="hud section">Equipe</div>
+      <div class="member"><span class="planet p-violet s22"></span><span class="who"><span class="top"><span class="name">Ceres</span><span class="role">Tech lead</span></span><span class="state on">● trabalhando</span></span></div>
+      <div class="member"><span class="planet p-cyan s22"></span><span class="who"><span class="top"><span class="name">Titã</span><span class="role">Engenharia de prompt</span></span><span class="state on">● trabalhando</span></span></div>
+      <div class="member"><span class="planet p-green s22"></span><span class="who"><span class="top"><span class="name">Io</span><span class="role">Desenvolvimento</span></span><span class="state ask">◐ pede você</span></span></div>
+      <div class="member"><span class="planet p-amber s22"></span><span class="who"><span class="top"><span class="name">Europa</span><span class="role">Demandas e mensagens</span></span><span class="state idle">○ em espera</span></span></div>
+      <div style="height:10px"></div>
+      <div class="nav">Demandas<span class="count">7</span></div>
+      <div class="nav">Propostas<span class="badge">2</span></div>
+      <div class="hud section">Conversas</div>
+      <div class="thread sel"><span class="hash">#</span>Lume cria agentes vagos</div>
+      <div class="thread"><span class="hash">#</span>Resumo diário do grupo da obra</div>
+      <div class="thread"><span class="planet p-violet" style="width:12px;height:12px"></span>Ceres</div>
+      <div class="thread"><span class="hash">#</span>Revisão semanal dos contextos</div>
+      <div style="flex:1"></div>
+      <div class="nav">Ajustes</div>
+    </aside>
+    <div class="content">
+      <div class="convhead">
+        <div>
+          <h1># Lume cria agentes vagos</h1>
+          <div class="meta"><span class="tag">D4</span><span class="tag high">Alta</span><span class="tag">Io · em andamento</span><span class="hud" style="letter-spacing:.6px">aberta por Ceres · origem: você, no Lume</span></div>
+        </div>
+        <div class="people"><span class="planet p-violet s28"></span><span class="planet p-cyan s28"></span><span class="planet p-green s28"></span></div>
+      </div>
+      <div class="feed">
+        <div class="msg"><span class="planet p-violet s28"></span><div class="body">
+          <div class="line"><span class="author">Ceres</span><span class="time">09:14</span></div>
+          <p>Subi a d4 para alta: afeta todo agente novo. <span class="mention">@Titã</span>, olha o prompt do Lume e diz o que falta. <span class="mention">@Io</span>, vê se a ficha segura o que a Titã propuser.</p>
+        </div></div>
+        <div class="msg"><span class="planet p-cyan s28"></span><div class="body">
+          <div class="line"><span class="author">Titã</span><span class="time">09:16</span></div>
+          <p>Três problemas no prompt do Lume:</p>
+          <ol><li>não pergunta o que o agente decide sozinho e o que passa adiante;</li><li>não pede um exemplo de trabalho bem feito;</li><li>quando falta informação, repete o cargo como contexto.</li></ol>
+          <p>Proponho uma entrevista curta, de até 4 perguntas, antes do cartão de criar.</p>
+        </div></div>
+        <div class="msg"><span class="planet p-green s28"></span><div class="body">
+          <div class="line"><span class="author">Io</span><span class="time">09:19</span></div>
+          <p>A ficha segura. Muda o prompt do Lume e o teste dele, e o turno ganha um campo para as perguntas. Preciso mexer no código:</p>
+        </div></div>
+        <div class="proposal">
+          <div class="top"><span class="hud" style="color:var(--attention)">◐ Proposta · alteração de código</span><span class="hud" style="margin-left:auto">Io · 09:19</span></div>
+          <h3>Entrevista do Lume antes de criar agente</h3>
+          <div class="kv">
+            <span class="k">Repositório</span><span class="v">orbita-assistente → branch <code>orbita/io/d4</code></span>
+            <span class="k">O que muda</span><span class="v">Prompt do Lume com a entrevista proposta pela Titã; o turno do Lume ganha <code>perguntas</code>; o teste do prompt cobre os três casos.</span>
+            <span class="k">Como testa</span><span class="v"><code>Scripts/test.sh --filter Lume</code></span>
+            <span class="k">Rede</span><span class="v">Nenhuma</span>
+          </div>
+          <div class="actions"><span class="btn attention">Aprovar</span><span class="btn secondary">Recusar</span><span class="btn text">Comentar</span></div>
+          <span class="hud" style="letter-spacing:.5px">Aprovado, o Io trabalha na branch, faz commit e abre o PR. O merge é seu.</span>
+        </div>
+        <div class="msg you"><span class="avatar-you">L</span><div class="body">
+          <div class="line"><span class="author">Você</span><span class="time">09:24</span></div>
+          <p>Gostei. <span class="mention">@Titã</span>, a quarta pergunta pode ser sobre quem ele chama quando trava?</p>
+        </div></div>
+        <div class="system">Titã está escrevendo…</div>
+      </div>
+      <div class="composer"><span>Escreva… <span style="font-family:var(--mono)">@</span> para chamar alguém</span><span class="mic" style="margin-left:auto"><svg width="12" height="14" viewBox="0 0 12 14" fill="none" stroke="#A9B6C6" stroke-width="1.3"><rect x="3.5" y="0.8" width="5" height="8" rx="2.5"/><path d="M1 6.5a5 5 0 0 0 10 0M6 11.5v2"/></svg></span><span class="send" style="margin-left:0">↑</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 2. Demandas ───────────── -->
+<p class="caption">2 · Demandas · o quadro da empresa, por prioridade</p>
+<div class="window" style="height:640px">
+  <header>
+    <div class="lights"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></div>
+    <div class="brand"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"/><circle cx="11" cy="11" r="4" fill="#FFD27A"/><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"/></svg>Órbita</div>
+    <div class="shift"><span class="label">EXPEDIENTE LIGADO</span><span class="toggle"></span></div>
+    <span class="status">4 NA EQUIPE · 2 TRABALHANDO · 1 PEDE VOCÊ</span>
+    <div class="search">Buscar ou pedir ao Lume<span class="k">⌘K</span></div>
+  </header>
+  <div class="main" style="flex:1;min-height:0">
+    <aside>
+      <div class="nav"><span class="star"></span><span style="font-family:var(--grotesk);font-weight:600;color:var(--textPrimary)">Lume</span><span class="count">recepção</span></div>
+      <div class="hud section">Equipe</div>
+      <div class="member"><span class="planet p-violet s22"></span><span class="who"><span class="top"><span class="name">Ceres</span><span class="role">Tech lead</span></span><span class="state on">● trabalhando</span></span></div>
+      <div class="member"><span class="planet p-cyan s22"></span><span class="who"><span class="top"><span class="name">Titã</span><span class="role">Engenharia de prompt</span></span><span class="state on">● trabalhando</span></span></div>
+      <div class="member"><span class="planet p-green s22"></span><span class="who"><span class="top"><span class="name">Io</span><span class="role">Desenvolvimento</span></span><span class="state ask">◐ pede você</span></span></div>
+      <div class="member"><span class="planet p-amber s22"></span><span class="who"><span class="top"><span class="name">Europa</span><span class="role">Demandas e mensagens</span></span><span class="state idle">○ em espera</span></span></div>
+      <div style="height:10px"></div>
+      <div class="nav sel">Demandas<span class="count">7</span></div>
+      <div class="nav">Propostas<span class="badge">2</span></div>
+    </aside>
+    <div class="content">
+      <div class="page">
+        <div><h1>Demandas</h1><p class="lede">A Ceres prioriza e distribui. Cada agente pega as suas por ordem e decide o caminho na conversa da demanda.</p></div>
+        <div class="group">
+          <span class="hud">Urgente</span>
+          <div class="row"><div><div class="t">Helper cai ao desconectar o WhatsApp</div><div class="o">d6 · aberta há 40 min</div></div><span class="src">Você, na conversa com a Ceres</span><span class="resp"><span class="planet p-green" style="width:14px;height:14px"></span>Io</span><span class="state on">● em andamento</span></div>
+        </div>
+        <div class="group">
+          <span class="hud">Alta</span>
+          <div class="row"><div><div class="t">Lume cria agentes vagos</div><div class="o">d4 · proposta de alteração de código</div></div><span class="src">Você, no Lume</span><span class="resp"><span class="planet p-green" style="width:14px;height:14px"></span>Io</span><span class="state ask">◐ pede você</span></div>
+          <div class="row"><div><div class="t">Resumo diário do grupo da obra</div><div class="o">“Marcos: dá pra me mandar todo dia o que ficou combinado?”</div></div><span class="src">WhatsApp · Obra Vila Nova</span><span class="resp"><span class="planet p-amber" style="width:14px;height:14px"></span>Europa</span><span class="state idle">○ na fila</span></div>
+        </div>
+        <div class="group">
+          <span class="hud">Normal</span>
+          <div class="row"><div><div class="t">Revisar o contexto da Europa</div><div class="o">d5 · demanda criada pela Titã</div></div><span class="src">Titã</span><span class="resp"><span class="planet p-cyan" style="width:14px;height:14px"></span>Titã</span><span class="state idle">○ na fila</span></div>
+          <div class="row"><div><div class="t">Ver por que o anel da barra de menus pisca</div><div class="o">d7 · sem responsável: a Ceres decide no próximo turno</div></div><span class="src">Lume</span><span class="resp none">ninguém</span><span class="state ask">◌ nova</span></div>
+        </div>
+        <span class="hud">Concluídas e descartadas (3) ›</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 3. Ficha do agente ───────────── -->
+<p class="caption">3 · Ficha do agente · o contexto é o que define o agente</p>
+<div class="window" style="height:760px">
+  <header>
+    <div class="lights"><span style="background:#FF5F57"></span><span style="background:#FEBC2E"></span><span style="background:#28C840"></span></div>
+    <div class="brand"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><ellipse cx="11" cy="11" rx="10" ry="4.5" fill="none" stroke="#5FD4E6" stroke-width="1.2" transform="rotate(-20 11 11)"/><circle cx="11" cy="11" r="4" fill="#FFD27A"/><circle cx="19.5" cy="7.6" r="1.6" fill="#5FD4E6"/></svg>Órbita</div>
+    <div class="shift" style="border-color:var(--borderStrong);background:var(--surfaceRaised)"><span class="label" style="color:var(--textMuted)">EXPEDIENTE DESLIGADO · 12 GUARDADAS</span><span class="toggle off"></span></div>
+    <span class="status">4 NA EQUIPE · SÓ O LUME E AS CONVERSAS DIRETAS RESPONDEM</span>
+    <div class="search">Buscar ou pedir ao Lume<span class="k">⌘K</span></div>
+  </header>
+  <div class="main" style="flex:1;min-height:0">
+    <aside>
+      <div class="nav"><span class="star"></span><span style="font-family:var(--grotesk);font-weight:600;color:var(--textPrimary)">Lume</span><span class="count">recepção</span></div>
+      <div class="hud section">Equipe</div>
+      <div class="member"><span class="planet p-violet s22"></span><span class="who"><span class="top"><span class="name">Ceres</span><span class="role">Tech lead</span></span><span class="state idle">3 guardadas</span></span></div>
+      <div class="member sel"><span class="planet p-cyan s22"></span><span class="who"><span class="top"><span class="name">Titã</span><span class="role">Engenharia de prompt</span></span><span class="state idle">1 guardada</span></span></div>
+      <div class="member"><span class="planet p-green s22"></span><span class="who"><span class="top"><span class="name">Io</span><span class="role">Desenvolvimento</span></span><span class="state idle">○ em espera</span></span></div>
+      <div class="member"><span class="planet p-amber s22"></span><span class="who"><span class="top"><span class="name">Europa</span><span class="role">Demandas e mensagens</span></span><span class="state idle">8 guardadas</span></span></div>
+      <div style="height:10px"></div>
+      <div class="nav">Demandas<span class="count">7</span></div>
+      <div class="nav">Propostas<span class="count">0</span></div>
+    </aside>
+    <div class="content">
+      <div class="page" style="max-width:960px">
+        <div class="ficha-head">
+          <span class="planet p-cyan s44"></span>
+          <div><h1>Titã</h1><p class="lede" style="margin:2px 0 0">Engenharia de prompt · Sonnet, esforço médio · rotina: sextas 17h</p></div>
+          <div class="right"><span class="btn primary">Conversa direta</span><span class="btn secondary">Pedir mudança ao Lume</span></div>
+        </div>
+        <div class="card">
+          <h2>Contexto</h2>
+          <span class="hint">O texto que define a Titã. Ela lê isto, o manual da empresa e a própria memória em todo turno.</span>
+          <div class="text">Você cuida da qualidade dos prompts da empresa: o do Lume e o contexto de cada agente.
+
+- Toda sexta, leia o que cada agente fez na semana e procure onde ele errou por falta de instrução.
+- Proponha a menor mudança que resolve, com o antes, o depois e o motivo.
+- Nunca mude nada sozinha: toda mudança é proposta para o Lucas.
+- Antes de mexer no contexto de quem está numa demanda urgente, combine com a @Ceres.
+- Mudança que exige código vai para o @Io, como demanda.</div>
+        </div>
+        <div class="two">
+          <div class="card">
+            <h2>Habilidades</h2>
+            <div class="chips">
+              <span class="chip fixed">Conversar · sempre</span>
+              <span class="chip sel">✓ Prompts</span>
+              <span class="chip sel">✓ Código · leitura</span>
+              <span class="chip sel">✓ Web</span>
+              <span class="chip">Coordenar</span>
+              <span class="chip">Ler WhatsApp</span>
+            </div>
+            <span class="hint">Repositórios que lê: <code>orbita-assistente</code>. Alterar código sempre passa por proposta.</span>
+          </div>
+          <div class="card">
+            <h2>Memória</h2>
+            <span class="hint">Ela reescreve ao fim de um turno. Você pode editar.</span>
+            <div class="text" style="font-size:12.5px">- O Lucas prefere frases curtas, sem jargão.
+- 02/12: a Europa criava demanda para “bom dia”; a regra proposta foi aprovada.
+- O Lume ignora exemplos depois do 3º; manter no máximo 3.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

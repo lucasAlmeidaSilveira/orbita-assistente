@@ -1,0 +1,263 @@
+import Foundation
+import Testing
+import OrbitaCore
+import OrbitaDesign
+import OrbitaProviders
+import OrbitaRuntime
+import OrbitaStore
+@testable import Orbita
+
+@MainActor
+@Suite("Empresa: modelo da janela")
+struct CompanyModelTests {
+    @Test("Na demonstração, a janela conecta, conversa com um agente e aprova uma proposta do Lume")
+    func demo() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        #expect(model.agents.map(\.planet) == ["Ceres", "Titã", "Io", "Europa"])
+        #expect(model.statusLine == "4 NA EQUIPE · 5 PEDEM VOCÊ")
+        #expect(model.manual.text.hasPrefix("Somos uma equipe pequena"))
+        #expect(model.claudeCode??.isReady == true)
+
+        // A conversa direta abre, a mensagem vai e a resposta chega por aviso.
+        let direct = try #require(await model.openDirect(AgentID("io")))
+        #expect(model.directConversations[AgentID("io")] == direct)
+        #expect(await model.send("  Oi.  ", to: direct))
+        #expect(model.conversations[direct]?.messages.map(\.text) == ["Oi."])
+        await eventually { model.conversations[direct]?.messages.count == 2 }
+        #expect(model.conversations[direct]?.isThinking == false)
+        #expect(model.conversations[direct]?.messages.last?.author == .agent(AgentID("io")))
+        #expect(await model.send("   ", to: direct) == false)
+
+        // A proposta do Lume vira agente com o Aprovar.
+        let lume = try #require(await model.openLume())
+        let proposal = try #require(model.conversations[lume]?.proposals.first)
+        await model.answer(proposal, with: .approve)
+        #expect(model.conversations[lume]?.proposal(proposal.id)?.state == .approved)
+        // A equipe nova chega pelo aviso do Helper.
+        await eventually { model.agents.map(\.planet).contains("Calisto") }
+        #expect(!model.snapshot.proposals.contains { $0.id == proposal.id })
+        #expect(model.statusLine == "5 NA EQUIPE · 4 PEDEM VOCÊ")
+
+        // A ficha: o Helper devolve o problema, e o que vale é gravado.
+        var io = try #require(model.agent(AgentID("io")))
+        io.role = ""
+        let refused = await model.update(io)
+        #expect(refused.saved == false)
+        #expect(refused.issues.map(\.field) == ["role"])
+        io.role = "Dev"
+        #expect(await model.update(io).saved)
+        #expect(model.agent(AgentID("io"))?.role == "Dev")
+
+        // Apagado, o agente e a conversa dele saem da janela.
+        #expect(await model.delete(AgentID("io")))
+        #expect(model.agent(AgentID("io")) == nil)
+        #expect(model.directConversations[AgentID("io")] == nil)
+        #expect(model.conversations[direct] == nil)
+        model.stop()
+    }
+
+    @Test("Na demonstração, a janela mostra o quadro, cria e muda demanda, comenta proposta, abre conversa de equipe e destrava a pausada")
+    func team() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+
+        // O quadro vem no retrato, por prioridade; as fechadas, só quando a tela pede.
+        #expect(model.snapshot.demands.map(\.ref) == ["d2", "d1", "d3", "d6", "d4"])
+        #expect(model.closedDemands.isEmpty)
+        await model.loadDemands()
+        #expect(model.closedDemands.map(\.ref) == ["d5"])
+        #expect(model.snapshot.needsUser(AgentID("io")))
+        #expect(model.snapshot.needsUser(AgentID("tita")))
+        #expect(!model.snapshot.needsUser(AgentID("ceres")))
+
+        // Demanda nova: ganha conversa e entra no quadro; sem título, o Helper recusa.
+        #expect(await model.createDemand(DemandDraft(title: "  ", details: "", priority: .normal, assignee: nil)) == nil)
+        #expect(model.notice == "A demanda precisa de um título.")
+        let talk = try #require(await model.createDemand(DemandDraft(title: "Trocar o ícone", details: "", priority: .urgent, assignee: AgentID("io"))))
+        #expect(model.notice == nil)
+        // A conversa já traz a demanda; o quadro novo chega pelo aviso do Helper.
+        #expect(model.conversations[talk]?.demand?.title == "Trocar o ícone")
+        await eventually { model.snapshot.demands.contains { $0.conversationID == talk } }
+        let created = try #require(model.snapshot.demands.first { $0.conversationID == talk })
+        #expect(created.ref == "d7")
+        #expect(created.state == .queued)
+        #expect(model.conversations[talk]?.demand?.id == created.id)
+        #expect(model.snapshot.teamConversations.first?.id == talk)
+
+        // Mudar pelo cabeçalho da conversa: o estado sem responsável é recusado com o motivo.
+        #expect(await model.updateDemand(created.id, DemandChange(priority: .low, state: .inProgress)))
+        #expect(model.snapshot.demand(created.id)?.priority == .low)
+        #expect(model.snapshot.demand(created.id)?.state == .inProgress)
+        let orphan = try #require(model.snapshot.demands.first { $0.ref == "d2" })
+        #expect(await model.updateDemand(orphan.id, DemandChange(state: .inProgress)) == false)
+        #expect(model.notice == "Uma demanda em andamento precisa de responsável.")
+        #expect(await model.updateDemand(created.id, DemandChange(state: .done)))
+        await eventually { model.snapshot.demand(created.id) == nil }
+        await model.loadDemands()
+        #expect(model.closedDemands.map(\.ref).contains("d7"))
+
+        // Propostas: as quatro esperam; comentar tira a de decisão da fila e guarda o comentário.
+        await model.loadProposals()
+        #expect(model.recentProposals.count == 4)
+        let decision = try #require(model.snapshot.proposals.first { if case .decision = $0.kind { true } else { false } })
+        await model.answer(decision, with: .comment("E a Calisto?"))
+        #expect(model.conversations[decision.conversationID]?.proposal(decision.id)?.state == .commented)
+        await eventually { !model.snapshot.proposals.contains { $0.id == decision.id } }
+        await model.loadProposals()
+        let commented = try #require(model.recentProposals.first { $0.id == decision.id })
+        #expect(commented.state == .commented)
+        #expect(commented.note == "E a Calisto?")
+
+        // Conversa de equipe: sem @ o Helper recusa; com @, abre e quem foi chamado responde.
+        #expect(await model.openConversation(topic: "Ícone", text: "Alguém vê isso?") == nil)
+        #expect(model.notice == "Chame alguém com @nome para abrir a conversa.")
+        let opened = try #require(await model.openConversation(topic: "Ícone", text: "@Io, vê o ícone novo?"))
+        #expect(model.conversations[opened]?.conversation.topic == "Ícone")
+        await eventually { model.conversations[opened]?.messages.count == 2 }
+        #expect(model.conversations[opened]?.messages.last?.author == .agent(AgentID("io")))
+
+        // A pausada pela trava volta com o Continuar.
+        let paused = try #require(model.snapshot.teamConversations.first { $0.conversation.state == .paused })
+        await model.resume(paused.id)
+        #expect(model.conversations[paused.id]?.conversation.state == .open)
+        await eventually { !model.snapshot.teamConversations.contains { $0.conversation.state == .paused } }
+        model.stop()
+    }
+
+    @Test("Sem o Helper, a janela diz que ele está indisponível e nenhuma ação derruba o app")
+    func offline() async {
+        let model = CompanyModel(client: DeadCompanyClient(), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.connection != .connecting }
+        #expect(model.isConnected == false)
+        #expect(model.statusLine == "HELPER INDISPONÍVEL")
+        #expect(model.agents.isEmpty)
+        #expect(await model.openLume() == nil)
+        #expect(model.notice != nil)
+        await model.setShift(true)
+        #expect(model.snapshot.shiftIsOn == false)
+        model.stop()
+    }
+
+    @Test("Pelo XPC, a janela fala com a empresa de verdade: expediente, manual e conversa direta")
+    func overXPC() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        try await database.agents.upsert(Agent(id: AgentID("tita"), planet: "Titã", role: "Prompts", context: "Você é a Titã."))
+        let provider = ScriptedProvider(#"{"messages":[{"conversation":"c1","text":"Oi, Lucas.","mentions":[]}],"memory":{"update":false,"text":""}}"#)
+        let company = Company(database: database, provider: provider)
+        try await company.start()
+        let server = RuntimeXPCServer(port: company, listener: .anonymous())
+        server.resume()
+        defer { server.invalidate() }
+
+        let model = CompanyModel(client: XPCCompanyClient(target: .endpoint(server.endpoint)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        #expect(model.agents.map(\.planet) == ["Titã"])
+        #expect(model.snapshot.shiftIsOn == false)
+
+        await model.setShift(true)
+        #expect(model.snapshot.shiftIsOn)
+        #expect(await model.saveManual("Somos diretos."))
+        #expect(model.manual.text == "Somos diretos.")
+
+        let direct = try #require(await model.openDirect(AgentID("tita")))
+        #expect(await model.send("Oi.", to: direct))
+        await eventually { model.conversations[direct]?.messages.count == 2 && model.conversations[direct]?.isThinking == false }
+        #expect(model.conversations[direct]?.messages.last?.text == "Oi, Lucas.")
+        // A resposta chega antes de o agente voltar a "em espera": o aviso do estado vem logo depois.
+        await eventually { model.activity(of: AgentID("tita")) == .idle }
+        #expect(model.activity(of: AgentID("tita")) == .idle)
+        #expect(model.snapshot.conversations.first?.lastText == "Oi, Lucas.")
+
+        // Sem o Claude Code nesta montagem, o pedido volta com o motivo, sem derrubar a janela.
+        await model.refreshClaudeCode()
+        #expect(model.notice == "O Claude Code não está disponível nesta cópia do Órbita.")
+        model.stop()
+        await company.stop()
+    }
+
+    @Test("Na demonstração, o Io tem o repositório na ficha, a demanda com PR mostra o estado e o Conferir lê de novo; a pasta nova entra com o nome dela")
+    func code() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        #expect(model.agent(AgentID("io"))?.repositories.map(\.name) == ["orbita-assistente"])
+        #expect(model.snapshot.proposals.contains { if case .code = $0.kind { true } else { false } })
+        let demand = try #require(model.snapshot.demands.first { $0.pullRequest != nil })
+        #expect(demand.pullRequest?.state == .open)
+        await model.refreshPullRequest(demand.id)
+        await eventually { model.snapshot.demand(demand.id)?.pullRequest?.state == .merged }
+        #expect(model.conversations[demand.conversationID]?.messages.last?.text.contains("PR #12") == true)
+
+        let existing = [AgentRepository(name: "orbita", path: "/a/orbita"), AgentRepository(name: "orbita-2", path: "/b/orbita")]
+        #expect(FichaDraft.repositoryName(for: "/Users/x/Dev/loja", among: existing) == "loja")
+        #expect(FichaDraft.repositoryName(for: "/c/orbita", among: existing) == "orbita-3")
+        model.stop()
+    }
+
+    @Test("Os limites do plano chegam pelo modelo da empresa: a leitura a cada conexão, o anel da barra, as preferências e o desconectar")
+    func planLimits() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        let plan = PlanUsageModel(link: model)
+        plan.start()
+        #expect(plan.ringFraction == nil && plan.ringText == nil)
+        model.start()
+        await eventually { plan.state.isConnected }
+        #expect(plan.state.usage?.limit(.session)?.usedPercent == 42)
+        #expect(plan.ringFraction == 0.42 && plan.ringText == "42%")
+        #expect(CompanyPresentation.menuBarLabel(ring: plan.ringLimit, proposals: 4) == "Órbita, sessão do Claude Code 42 por cento usada, 4 propostas esperam você")
+        #expect(CompanyPresentation.menuBarLabel(ring: nil, proposals: 0) == "Órbita")
+        #expect(CompanyPresentation.menuBarLabel(ring: nil, proposals: 1) == "Órbita, 1 proposta espera você")
+
+        var preferences = plan.state.preferences
+        preferences.ringMetric = .weekly
+        preferences.showsPercent = false
+        await plan.setPreferences(preferences)
+        #expect(plan.state.preferences == preferences)
+        #expect(plan.ringFraction == 0.25 && plan.ringText == nil)
+
+        await plan.disconnect()
+        #expect(!plan.state.isConnected && plan.ringFraction == nil)
+        // Desconectar não esquece as preferências, e conectar traz a leitura de volta.
+        await plan.connect()
+        #expect(plan.state.isConnected && plan.state.preferences == preferences)
+        await plan.refreshNow()
+        #expect(plan.notice == nil && plan.isRequesting == false)
+        model.stop()
+    }
+
+    @Test("Na demonstração, o WhatsApp está conectado, a Europa escuta dois grupos, a busca acha conversas, “Nunca ler” e a privacidade mudam, e a demanda da gráfica guarda o pedido")
+    func outside() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected && model.whatsapp.state == .connected }
+        #expect(model.agent(AgentID("europa"))?.listen.map(\.name) == ["Grupo da obra", "Clientes · Gráfica"])
+        #expect(model.agent(AgentID(planet: "Titã"))?.routine == "0 17 * * 5")
+        #expect(model.neverRead.map(\.name) == ["Família", "Mãe"])
+        #expect(await model.chats(matching: "obra").map(\.name) == ["Grupo da obra", "João (obra)"])
+        #expect(await model.chats(matching: "").count == 5)
+
+        await model.setNeverRead(model.neverRead.filter { $0.name != "Mãe" })
+        #expect(model.neverRead.map(\.name) == ["Família"])
+        var privacy = model.privacy
+        privacy.retentionDays = 14
+        #expect(await model.setPrivacy(privacy))
+        #expect(model.privacy.retentionDays == 14)
+        await model.loadTranscription()
+        #expect(model.transcription == .ready)
+
+        let demand = try #require(model.snapshot.demands.first { $0.quote != nil })
+        #expect(demand.title == "Responder o orçamento da gráfica")
+        #expect(demand.quote?.chatName == "Clientes · Gráfica" && demand.quote?.senderName == "Marina")
+
+        await model.disconnectWhatsApp()
+        #expect(model.whatsapp.state == .disconnected)
+        await model.connectWhatsApp()
+        #expect(model.whatsapp.state == .connected)
+        model.stop()
+    }
+}

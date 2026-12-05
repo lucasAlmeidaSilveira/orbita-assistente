@@ -74,7 +74,11 @@ extension ClaudeCodeInvocation {
     static func allowedTools(_ access: ToolRunAccess) -> [String] {
         var allowed = ["Read", "Glob", "Grep"]
         if access.web { allowed.append("WebSearch") }
-        allowed += access.sites.map { "WebFetch(domain:\($0))" }
+        if access.fetchesAnySite {
+            allowed.append("WebFetch")
+        } else {
+            allowed += access.sites.map { "WebFetch(domain:\($0))" }
+        }
         if access.edits {
             for folder in access.writeFolders {
                 // `//` marca o caminho absoluto numa regra de permissão.
@@ -86,9 +90,13 @@ extension ClaudeCodeInvocation {
     }
 
     /// As configurações da execução, em JSON: o sandbox dos comandos. Pastas só de leitura entram em
-    /// `denyWrite`, porque o `--add-dir` também deixaria os comandos escreverem nelas.
+    /// `denyWrite`, porque o `--add-dir` também deixaria os comandos escreverem nelas. Os caminhos
+    /// protegidos ficam negados nos comandos e em criar e editar. Commit e PR saem sem a assinatura
+    /// do Claude Code.
     static func settings(_ access: ToolRunAccess) throws -> String {
-        let settings: [String: Any] = [
+        var settings: [String: Any] = [
+            "attribution": ["commit": "", "pr": ""],
+            "includeCoAuthoredBy": false,
             "sandbox": [
                 "enabled": true,
                 "failIfUnavailable": true,
@@ -96,12 +104,17 @@ extension ClaudeCodeInvocation {
                 "allowUnsandboxedCommands": false,
                 "filesystem": [
                     "allowWrite": access.writeFolders,
-                    "denyWrite": access.readFolders,
+                    "denyWrite": access.readFolders + access.protectedWrites,
                     "denyRead": access.deniedReads,
                 ] as [String: Any],
                 "network": ["allowedDomains": access.sites] as [String: Any],
             ] as [String: Any],
         ]
+        if !access.protectedWrites.isEmpty {
+            // `//` marca o caminho absoluto numa regra de permissão.
+            let rules = access.protectedWrites.flatMap { ["Write(/\($0))", "Edit(/\($0))", "Write(/\($0)/**)", "Edit(/\($0)/**)"] }
+            settings["permissions"] = ["deny": rules]
+        }
         // Sem as configurações não há sandbox: melhor não rodar.
         guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys, .withoutEscapingSlashes]),
               let text = String(data: data, encoding: .utf8) else {

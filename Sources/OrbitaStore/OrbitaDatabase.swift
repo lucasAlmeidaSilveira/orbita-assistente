@@ -4,23 +4,22 @@ import OrbitaCore
 
 /// O banco único do Órbita: um arquivo SQLite aberto só pelo Helper.
 ///
-/// Manifestos, trajetórias, tarefas e aprovações são editáveis. Eventos e decisões são
-/// só de inserção, e gatilhos do próprio SQLite recusam qualquer alteração neles.
+/// A equipe, as demandas, as propostas e as preferências são editáveis. As mensagens das conversas
+/// e os turnos são só de inserção, e gatilhos do próprio SQLite recusam qualquer alteração neles.
 public final class OrbitaDatabase: Sendable {
     let queue: DatabaseQueue
 
-    public let manifests: ManifestStore
-    public let trajectories: TrajectoryStore
-    public let tasks: TaskStore
-    public let approvals: ApprovalStore
-    public let events: EventStore
-    public let decisions: DecisionStore
     public let settings: SettingsStore
-    public let messages: MessageStore
-    public let projects: ProjectStore
-    public let corrections: CorrectionStore
-    public let deliveries: DeliveryStore
     public let usage: UsageStore
+    // A empresa (`docs/ARCHITECTURE.md`).
+    public let agents: AgentStore
+    public let conversations: ConversationStore
+    public let proposals: ProposalStore
+    public let pendings: PendingStore
+    public let turns: TurnStore
+    public let demands: DemandStore
+    public let grants: CodeGrantStore
+    public let chatMessages: ChatMessageStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -28,8 +27,51 @@ public final class OrbitaDatabase: Sendable {
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
-        try self.init(queue: DatabaseQueue(path: url.path))
+        let queue = try DatabaseQueue(path: url.path)
+        try Self.keepOldModel(of: queue, beside: url)
+        try self.init(queue: queue)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// O nome da cópia que guarda o banco de antes da empresa, na mesma pasta.
+    public static let oldModelCopyName = "orbita-antes-da-empresa.sqlite"
+    /// As tabelas do sistema de planetas, que a migração `empresa-5` apaga.
+    static let oldModelTables = [
+        "manifests", "trajectories", "tasks", "approvals", "events", "decisions", "messages", "projects",
+        "corrections", "deliveries", "published", "prompt_versions",
+        // De uma branch que não entrou no `main` (`v10`), em bancos de desenvolvimento: só ids.
+        "exchanges",
+    ]
+    /// As preferências que só o sistema de planetas lia, apagadas junto com as tabelas dele.
+    static let oldModelSettings = [
+        "anthropic.access", "lumeBudget", "planUsage.lastSamples", "planUsage.migrated", "seedRevision", "seeded",
+    ]
+    /// Dessas, as que guardavam mensagens do WhatsApp: têm prazo de retenção e não vão para a cópia.
+    static let oldMessageTables = ["messages", "deliveries"]
+
+    /// Antes de a migração `empresa-5` apagar as tabelas do sistema de planetas, o banco que as
+    /// tem é copiado para `orbita-antes-da-empresa.sqlite` (uma vez só). A cópia fica sem as
+    /// mensagens do WhatsApp, que têm prazo de retenção e saem ao desconectar.
+    static func keepOldModel(of queue: DatabaseQueue, beside url: URL) throws {
+        let copy = url.deletingLastPathComponent().appendingPathComponent(oldModelCopyName)
+        guard !FileManager.default.fileExists(atPath: copy.path) else { return }
+        let hasOldModel = try queue.read { db in try db.tableExists("manifests") }
+        guard hasOldModel else { return }
+        do {
+            try queue.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO ?", arguments: [copy.path]) }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            let kept = try DatabaseQueue(path: copy.path)
+            try kept.writeWithoutTransaction { db in
+                for table in oldMessageTables where try db.tableExists(table) {
+                    try db.execute(sql: "DROP TABLE \(table)")
+                }
+                try db.execute(sql: "VACUUM")
+            }
+        } catch {
+            // Cópia pela metade não fica: a próxima subida tenta de novo, e as tabelas não saem sem ela.
+            try? FileManager.default.removeItem(at: copy)
+            throw error
+        }
     }
 
     /// Banco em memória, para testes e prévias.
@@ -50,18 +92,16 @@ public final class OrbitaDatabase: Sendable {
         } else {
             try Self.migrator.migrate(queue)
         }
-        self.manifests = ManifestStore(queue: queue)
-        self.trajectories = TrajectoryStore(queue: queue)
-        self.tasks = TaskStore(queue: queue)
-        self.approvals = ApprovalStore(queue: queue)
-        self.events = EventStore(queue: queue)
-        self.decisions = DecisionStore(queue: queue)
         self.settings = SettingsStore(queue: queue)
-        self.messages = MessageStore(queue: queue)
-        self.projects = ProjectStore(queue: queue)
-        self.corrections = CorrectionStore(queue: queue)
-        self.deliveries = DeliveryStore(queue: queue)
         self.usage = UsageStore(queue: queue)
+        self.agents = AgentStore(queue: queue)
+        self.conversations = ConversationStore(queue: queue)
+        self.proposals = ProposalStore(queue: queue)
+        self.pendings = PendingStore(queue: queue)
+        self.turns = TurnStore(queue: queue)
+        self.demands = DemandStore(queue: queue)
+        self.grants = CodeGrantStore(queue: queue)
+        chatMessages = ChatMessageStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -271,6 +311,128 @@ public final class OrbitaDatabase: Sendable {
                 UPDATE messages SET receivedAt = sentAt;
                 CREATE INDEX messages_chat_received ON messages(chat, receivedAt);
                 """)
+        }
+        // A empresa. O nome não segue o `vN` de propósito: uma branch que não
+        // entrou no main já usou "v10" em bancos de desenvolvimento.
+        migrator.registerMigration("empresa-1") { db in
+            try db.execute(sql: """
+                CREATE TABLE agents (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+
+                -- `state` e `updatedAt` valem pela coluna: o JSON guarda o resto.
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    number INTEGER NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    agent TEXT,
+                    state TEXT NOT NULL,
+                    updatedAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                -- Uma conversa com o Lume e uma direta por agente.
+                CREATE UNIQUE INDEX conversations_single ON conversations(kind, IFNULL(agent, ''))
+                    WHERE kind IN ('lume', 'direct');
+
+                -- A ordem é a de inserção (rowid). Nada altera uma mensagem; apagar só junto com a conversa.
+                CREATE TABLE conversation_messages (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    conversation TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX conversation_messages_conversation ON conversation_messages(conversation);
+                CREATE TRIGGER conversation_messages_no_update BEFORE UPDATE ON conversation_messages
+                BEGIN SELECT RAISE(ABORT, 'conversation_messages é só de inserção'); END;
+
+                -- `state`, `note` e `resolvedAt` valem pela coluna.
+                CREATE TABLE proposals (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    conversation TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    note TEXT,
+                    createdAt REAL NOT NULL,
+                    resolvedAt REAL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX proposals_state ON proposals(state, createdAt);
+
+                -- `turn` vale pela coluna: NULL enquanto a pendência espera.
+                CREATE TABLE pendings (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    agent TEXT NOT NULL,
+                    turn TEXT,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX pendings_agent ON pendings(agent, turn);
+
+                CREATE TABLE turns (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    agent TEXT NOT NULL,
+                    startedAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX turns_agent ON turns(agent, startedAt);
+                CREATE TRIGGER turns_no_update BEFORE UPDATE ON turns
+                BEGIN SELECT RAISE(ABORT, 'turns é só de inserção'); END;
+                """)
+        }
+        migrator.registerMigration("empresa-2") { db in
+            try db.execute(sql: """
+                -- `state` e `assignee` repetem o JSON, para filtrar.
+                CREATE TABLE demands (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    number INTEGER NOT NULL UNIQUE,
+                    state TEXT NOT NULL,
+                    assignee TEXT,
+                    conversation TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX demands_state ON demands(state);
+                """)
+        }
+        migrator.registerMigration("empresa-3") { db in
+            try db.execute(sql: """
+                -- As liberações de código. `endedAt` vale pela coluna: vazia, a liberação está ativa.
+                CREATE TABLE code_grants (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    demand TEXT NOT NULL,
+                    agent TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    endedAt REAL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX code_grants_demand ON code_grants(demand);
+                """)
+        }
+        migrator.registerMigration("empresa-4") { db in
+            try db.execute(sql: """
+                -- As mensagens do WhatsApp das conversas que algum agente escuta. `settledAt` vazio:
+                -- a conversa ainda não parou, e a mensagem não virou pendência de ninguém.
+                CREATE TABLE chat_messages (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    chat TEXT NOT NULL,
+                    sentAt REAL NOT NULL,
+                    arrivedAt REAL NOT NULL,
+                    isMine INTEGER NOT NULL,
+                    settledAt REAL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX chat_messages_chat ON chat_messages(chat, sentAt);
+                """)
+        }
+        migrator.registerMigration("empresa-5") { db in
+            // O sistema de planetas saiu do app. No banco em disco, `keepOldModel` já guardou a cópia.
+            for table in oldModelTables where try db.tableExists(table) {
+                try db.execute(sql: "DROP TABLE \(table)")
+            }
+            for key in oldModelSettings {
+                try db.execute(sql: "DELETE FROM settings WHERE key = ?", arguments: [key])
+            }
         }
         return migrator
     }

@@ -2,19 +2,9 @@ import Foundation
 
 /// Para que uma chamada ao modelo serviu. O consumo do dia é somado por conta, finalidade e modelo.
 public enum UsagePurpose: String, Codable, Sendable, CaseIterable {
-    /// A decisão de um agente sobre um evento, inclusive ao refazer depois de uma correção.
-    case decision
-    /// A prévia da tela de configuração.
-    case preview
-    /// O teste no histórico, antes de lançar.
-    case test
-    /// A regra proposta a partir de uma correção.
-    case rule
     /// Uma rodada da conversa com o Lume.
     case lume
-    /// A busca de nomes de planetas.
-    case names
-    /// Uma mensagem no chat de um agente.
+    /// Um turno de um agente, numa conversa.
     case chat
 }
 
@@ -73,10 +63,10 @@ public struct ModelPrice: Sendable, Hashable {
     }
 }
 
-/// O consumo de hoje de cada agente e do Lume, para a tela Modelos.
+/// O consumo de hoje de cada agente e do Lume, para os Ajustes.
 public struct UsageReport: Codable, Sendable, Hashable {
     public struct Line: Codable, Sendable, Hashable, Identifiable {
-        /// O agente, ou `AgentID.lume` para o Lume (conversa, busca de nomes e teste de rascunho).
+        /// O agente, ou `AgentID.lume` para o Lume.
         public let account: AgentID
         public let tokens: Int
         public let calls: Int

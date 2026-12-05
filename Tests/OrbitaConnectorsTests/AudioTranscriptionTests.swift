@@ -29,10 +29,10 @@ private struct AudioHarness {
         )
     }
 
-    /// Conecta escutando a Ana e, no grupo, só o Thiago.
+    /// Conecta escutando a Ana e o grupo.
     func start(transcribing: Bool = true) async throws {
         await source.configure(
-            listeners: [.init(agent: proxima, filters: [.chat(ana), .chat(grupo), .groupSenders(group: grupo, senders: [thiago])])],
+            listeners: [.init(agent: proxima, chats: [ana, grupo])],
             blocked: []
         )
         Task { [events, source] in for await event in source.events { await events.add(event) } }
@@ -92,9 +92,9 @@ struct AudioTranscriptionTests {
         let harness = AudioHarness()
         try await harness.start()
         for id in ["F1", "G1", "C1"] { harness.bridge.setAudio(id, Data("segredo".utf8)) }
-        // Conversa fora do filtro, pessoa não escutada num grupo escutado e um contato qualquer.
+        // Dois grupos fora da escuta e um contato qualquer.
         harness.bridge.emit(wireAudio("F1", chat: familia, chatName: "Família", isGroup: true, sender: ana))
-        harness.bridge.emit(wireAudio("G1", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: ana))
+        harness.bridge.emit(wireAudio("G1", chat: "120363000000000077@g.us", chatName: "Vizinhos", isGroup: true, sender: ana))
         harness.bridge.emit(wireAudio("C1", chat: "5511900000077@s.whatsapp.net", chatName: "Carlos", senderName: "Carlos"))
         harness.bridge.emit(wireMessage("M1", text: "mensagem escutada, para saber que as outras já passaram"))
 
@@ -115,7 +115,6 @@ struct AudioTranscriptionTests {
 
         let delivered = await harness.waitForDeliveries(1)
         #expect(delivered.map(\.text) == [""])
-        #expect(!delivered[0].hasReadableContent)
         #expect(harness.audioRequests == 0)
 
         // Ligou e desligou: volta a não baixar.
@@ -226,7 +225,6 @@ struct AudioTranscriptionTests {
         let delivered = await harness.waitForDeliveries(2)
         #expect(delivered.map(\.id) == ["A1", "A2"])
         #expect(delivered.map(\.text) == ["", ""])
-        #expect(delivered.allSatisfy { !$0.hasReadableContent && $0.emptyContentLabel == "Áudio sem transcrição" })
         #expect(harness.audioRequests == 2)
         #expect(harness.leftovers.isEmpty)
         await harness.stop()
@@ -275,7 +273,7 @@ struct AudioTranscriptionTests {
         harness.bridge.emit(wireAudio("A1"))
         #expect(await eventually { harness.transcriber.files.count == 1 })
 
-        await harness.source.configure(listeners: [.init(agent: proxima, filters: [.chat(ana)])], blocked: [ana])
+        await harness.source.configure(listeners: [.init(agent: proxima, chats: [ana])], blocked: [ana])
         harness.transcriber.open()
         #expect(await eventually { await harness.source.discarded == 1 })
         #expect(await harness.delivered().isEmpty)
@@ -296,7 +294,7 @@ struct AudioTranscriptionTests {
 
         // O áudio do grupo ainda espera a vez quando o grupo entra em "Nunca ler".
         await harness.source.configure(
-            listeners: [.init(agent: proxima, filters: [.chat(ana), .chat(grupo), .groupSenders(group: grupo, senders: [thiago])])],
+            listeners: [.init(agent: proxima, chats: [ana, grupo])],
             blocked: [grupo]
         )
         harness.transcriber.open()

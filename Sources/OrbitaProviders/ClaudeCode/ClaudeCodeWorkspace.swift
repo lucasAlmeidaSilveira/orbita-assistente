@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// A pasta de passagem do acesso pelo Claude Code (fase 8): `0700`, só com os arquivos do SYSTEM de
+/// A pasta de passagem do acesso pelo Claude Code: `0700`, só com os arquivos do SYSTEM de
 /// cada chamada (`<uuid>.md`, `0600`, apagado quando o processo termina) e o script do login. É
 /// também a pasta de trabalho do `claude`, para nenhum `CLAUDE.md` ou configuração de projeto entrar.
 public struct ClaudeCodeWorkspace: Sendable {

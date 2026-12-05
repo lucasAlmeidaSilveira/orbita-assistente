@@ -3,7 +3,7 @@ import Testing
 import OrbitaCore
 @testable import OrbitaProviders
 
-/// O que o processo `claude` recebe (fase 8, etapa 2). Os critérios de aceite da spec: argumentos
+/// O que o processo `claude` recebe. Os critérios de aceite da spec: argumentos
 /// sempre com `--tools ""`, `--no-session-persistence` e `--safe-mode`; o texto das mensagens fora
 /// dos argumentos; o ambiente sem variável de chave.
 @Suite("Acesso pelo Claude Code · a chamada")
@@ -111,7 +111,7 @@ struct ClaudeCodeInvocationTests {
             "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "4000",
         ])
-        // A leitura do estado (etapa 5) usa o mesmo ambiente, sem o teto de saída.
+        // A leitura do estado usa o mesmo ambiente, sem o teto de saída.
         let probe = ClaudeCodeInvocation.environment(maxOutputTokens: nil, user: Self.user)
         #expect(probe.keys.sorted() == invocation.environment.keys.filter { $0 != "CLAUDE_CODE_MAX_OUTPUT_TOKENS" }.sorted())
     }

@@ -6,14 +6,14 @@ import OrbitaCore
 /// algum agente escuta. O que não passa no `ListenFilter` é descartado aqui, em memória:
 /// não sai deste actor, não é gravado e não chega a nenhum modelo.
 public actor WhatsAppSource {
-    /// Um agente ativo que escuta o WhatsApp, com os filtros do manifesto dele.
+    /// Um agente que escuta o WhatsApp, com as conversas da ficha dele.
     public struct Listener: Sendable, Hashable {
         public let agent: AgentID
-        public let filters: [Filter]
+        public let chats: Set<ContactID>
 
-        public init(agent: AgentID, filters: [Filter]) {
+        public init(agent: AgentID, chats: Set<ContactID>) {
             self.agent = agent
-            self.filters = filters
+            self.chats = chats
         }
     }
 
@@ -103,10 +103,10 @@ public actor WhatsAppSource {
         sink.finish()
     }
 
-    /// Quem escuta o quê. Chamado pelo runtime sempre que um manifesto ou trajetória muda.
+    /// Quem escuta o quê. Chamado pelo runtime sempre que a escuta de um agente ou o "Nunca ler" muda.
     public func configure(listeners: [Listener], blocked: Set<ContactID>) {
         self.blocked = blocked
-        self.listeners = listeners.map { ($0.agent, ListenFilter($0.filters, blocked: blocked)) }
+        self.listeners = listeners.map { ($0.agent, ListenFilter(chats: $0.chats, blocked: blocked)) }
     }
 
     // MARK: Transcrição
@@ -163,25 +163,6 @@ public actor WhatsAppSource {
 
     public func listChats(query: String?, limit: Int = 50) async throws -> [ChatSummary] {
         try await supervisor.client().listChats(query: query, limit: limit)
-    }
-
-    /// Mensagens recentes das conversas que `filters` escuta, já filtradas e sem as do próprio usuário.
-    /// Serve à prévia ao vivo: nada daqui é gravado.
-    public func history(filters: [Filter], since: Date, limit: Int = 200) async throws -> [IncomingMessage] {
-        let filter = ListenFilter(filters, blocked: blocked)
-        var chats: [ContactID] = []
-        for case .chat(let chat) in filters where filter.listens(to: chat) && !chats.contains(chat) {
-            chats.append(chat)
-        }
-        let client = try await supervisor.client()
-        var found: [IncomingMessage] = []
-        for chat in chats {
-            let messages = try await client.history(chat: chat, since: since, limit: limit)
-            for message in messages.map(\.incoming) where filter.allows(message) && !isMine(message) {
-                found.append(message)
-            }
-        }
-        return Array(found.sorted { $0.sentAt < $1.sentAt }.suffix(limit))
     }
 
     // MARK: Bridge
@@ -311,12 +292,5 @@ extension IncomingMessage {
     /// Um áudio sem texto nenhum: o que a transcrição pode preencher.
     var isBareAudio: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.contains { $0.type == "audio" }
-    }
-
-    func replacingText(_ text: String) -> IncomingMessage {
-        IncomingMessage(
-            id: id, chat: chat, chatName: chatName, isGroup: isGroup, sender: sender, senderName: senderName,
-            text: text, mentionsMe: mentionsMe, quoted: quoted, attachments: attachments, sentAt: sentAt
-        )
     }
 }

@@ -27,11 +27,11 @@ enum ClaudeCodeRunFailure: Error, Equatable {
     case outputTooLarge
 }
 
-/// Sobe e acompanha os processos `claude` de um provedor (fase 8).
+/// Sobe e acompanha os processos `claude` de um provedor.
 ///
 /// Cada um nasce por `posix_spawn`, sem grupo de processos novo: fica no grupo do Helper, que o
 /// launchd encerra inteiro se o Helper morrer. O `Process` da Foundation põe o filho num grupo
-/// próprio, que sobreviveria (medido na etapa 3). O filho recebe só a entrada, a saída e a saída de
+/// próprio, que sobreviveria (medido). O filho recebe só a entrada, a saída e a saída de
 /// erro, com todos os sinais no padrão: o Helper ignora o SIGTERM para tratá-lo, e o filho herdaria
 /// isso. Encerrar é sempre pelo PID, e só enquanto o processo não foi recolhido. Nenhuma thread fica
 /// presa esperando: a saída chega pelo `DispatchIO` e o fim do processo, pelo kqueue.

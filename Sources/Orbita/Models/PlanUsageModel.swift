@@ -1,16 +1,40 @@
 import Foundation
 import Observation
 import OrbitaCore
+import OrbitaDesign
 
-/// Os limites do Claude Code no app (fase 7): o estado que o Helper lê, a hora que os textos e o
-/// ícone usam e os pedidos da barra e de Fontes. Leve por construção: nenhum relógio roda com o
-/// painel e Fontes fechados. A hora só anda numa leitura nova, ao abrir um dos dois, a cada 30 s
+/// O que o `PlanUsageModel` pede a quem fala com o Helper.
+enum PlanUsageRequest: Sendable, Hashable {
+    case status, connect, disconnect
+    case refresh(maxAge: TimeInterval)
+    case setPreferences(PlanUsagePreferences)
+}
+
+/// O modelo que fala com o Helper, visto pelos limites do plano: se está conectado, os avisos de
+/// leitura nova, o que rodar a cada conexão e os pedidos.
+@MainActor
+protocol PlanUsageLink: AnyObject {
+    var isHelperConnected: Bool { get }
+    func planUsageUpdates() -> AsyncStream<PlanUsageState>
+    /// Roda `handler` a cada conexão com o Helper, e já agora se estiver conectado.
+    func onHelperConnect(_ handler: @escaping @MainActor () async -> Void)
+    /// O estado novo, ou o motivo da recusa.
+    func sendPlanUsage(_ request: PlanUsageRequest) async -> Result<PlanUsageState, PlanUsageRefusal>
+}
+
+struct PlanUsageRefusal: Error, Hashable {
+    let message: String
+}
+
+/// Os limites do Claude Code no app: o estado que o Helper lê, a hora que os textos e o
+/// ícone usam e os pedidos da barra e dos Ajustes. Leve por construção: nenhum relógio roda com o
+/// painel e os Ajustes fechados. A hora só anda numa leitura nova, ao abrir um dos dois, a cada 30 s
 /// com um deles aberto e uma vez na hora em que um limite zera (para o anel esvaziar sem esperar
 /// a leitura).
 @Observable
 @MainActor
 final class PlanUsageModel {
-    @ObservationIgnored let system: SystemModel
+    @ObservationIgnored private let link: any PlanUsageLink
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
@@ -37,11 +61,11 @@ final class PlanUsageModel {
     static let staleAfter: TimeInterval = 30
 
     init(
-        system: SystemModel,
+        link: any PlanUsageLink,
         clock: @escaping @MainActor () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
-        self.system = system
+        self.link = link
         self.clock = clock
         self.sleep = sleep
         now = clock()
@@ -50,24 +74,22 @@ final class PlanUsageModel {
     /// Passa a ouvir os avisos do Helper e pede o estado a cada conexão.
     func start() {
         guard listener == nil else { return }
-        let updates = system.hub.stream()
+        let updates = link.planUsageUpdates()
         listener = Task { [weak self] in
-            for await update in updates {
-                if case .planUsage(let fresh) = update { self?.adopt(fresh) }
-            }
+            for await fresh in updates { self?.adopt(fresh) }
         }
-        system.onConnect { [weak self] in await self?.load() }
+        link.onHelperConnect { [weak self] in await self?.load() }
     }
 
     func load() async {
-        await send(.planUsageStatus, marksBusy: false)
+        await send(.status, marksBusy: false)
     }
 
     // MARK: Leitura
 
     /// O limite que o anel segue agora; `nil` sem leitura, desconectado ou com o Helper fora.
     var ringLimit: PlanLimit? {
-        guard system.connection == .connected else { return nil }
+        guard link.isHelperConnected else { return nil }
         return state.ringLimit(at: now)
     }
 
@@ -77,13 +99,13 @@ final class PlanUsageModel {
         scheduleResetTick()
     }
 
-    // MARK: Painel e Fontes
+    // MARK: Painel e Ajustes
 
     /// O painel da barra abriu: o texto acerta a hora, a leitura velha é refeita e o relógio de
-    /// 30 s anda até ele (e Fontes) fechar.
+    /// 30 s anda até ele (e os Ajustes) fechar.
     func panelDidOpen() { open(.panel) }
     func panelDidClose() { close(.panel) }
-    /// O mesmo para a tela Fontes.
+    /// O mesmo para os Ajustes.
     func sourcesDidOpen() { open(.sources) }
     func sourcesDidClose() { close(.sources) }
 
@@ -115,44 +137,38 @@ final class PlanUsageModel {
 
     /// Lê de novo se a última leitura passou de 30 s (ou falhou). Desconectada, nem pergunta.
     func refreshIfStale() async {
-        guard state.isConnected, system.connection == .connected else { return }
+        guard state.isConnected, link.isHelperConnected else { return }
         if state.error == nil, let usage = state.usage, clock().timeIntervalSince(usage.fetchedAt) < Self.staleAfter { return }
-        await send(.planUsageRefresh(maxAge: Self.staleAfter))
+        await send(.refresh(maxAge: Self.staleAfter))
     }
 
     /// "Atualizar agora" e "Tentar de novo".
     func refreshNow() async {
         guard state.isConnected else { return }
-        await send(.planUsageRefresh(maxAge: 0))
+        await send(.refresh(maxAge: 0))
     }
 
     func connect() async {
-        await send(.planUsageConnect)
+        await send(.connect)
     }
 
     func disconnect() async {
-        await send(.planUsageDisconnect)
+        await send(.disconnect)
     }
 
     func setPreferences(_ preferences: PlanUsagePreferences) async {
-        await send(.setPlanUsagePreferences(preferences), marksBusy: false)
+        await send(.setPreferences(preferences), marksBusy: false)
     }
 
-    private func send(_ request: RuntimeRequest, marksBusy: Bool = true) async {
+    private func send(_ request: PlanUsageRequest, marksBusy: Bool = true) async {
         if marksBusy { isRequesting = true }
         defer { if marksBusy { isRequesting = false } }
-        do {
-            switch try await system.client.send(request) {
-            case .planUsage(let fresh):
-                notice = nil
-                adopt(fresh)
-            case .failure(let message):
-                notice = message
-            default:
-                break
-            }
-        } catch {
-            notice = error.localizedDescription
+        switch await link.sendPlanUsage(request) {
+        case .success(let fresh):
+            notice = nil
+            adopt(fresh)
+        case .failure(let refusal):
+            notice = refusal.message
         }
     }
 
@@ -175,6 +191,15 @@ final class PlanUsageModel {
             self.scheduleResetTick()
         }
         resetTick = (target, task)
+    }
+
+    /// De 0 a 1, para o anel do ícone da barra; `nil` mostra a estrela sem anel.
+    var ringFraction: Double? { ringLimit.map { min(max($0.fraction, 0), 1) } }
+
+    /// "42%" ao lado do anel, se a preferência pede.
+    var ringText: String? {
+        guard let ringLimit, state.preferences.showsPercent else { return nil }
+        return PlanUsagePresentation.ringText(ringLimit)
     }
 
     /// Para os testes: a hora em que o anel vai se refazer sozinho.

@@ -3,15 +3,15 @@ import Foundation
 /// Serviço que o Helper expõe ao app. As mensagens são JSON (`Data`) para manter
 /// o protocolo Objective-C mínimo e os tipos Swift livres.
 @objc public protocol OrbitaHelperXPC {
-    /// `RuntimeRequest` → `RuntimeResponse`.
+    /// `CompanyRequest` → `CompanyResponse`.
     func send(_ request: Data, reply: @escaping @Sendable (Data) -> Void)
-    /// Passa a receber pushes (`RuntimeUpdate`) pela mesma conexão.
+    /// Passa a receber pushes (`CompanyUpdate`) pela mesma conexão.
     func subscribe(reply: @escaping @Sendable (Bool) -> Void)
 }
 
 /// Interface que o app exporta na mesma conexão para receber avisos do Helper.
 @objc public protocol OrbitaAppXPC {
-    /// `RuntimeUpdate`.
+    /// `CompanyUpdate`.
     func push(_ update: Data)
 }
 

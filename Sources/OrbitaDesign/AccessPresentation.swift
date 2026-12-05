@@ -1,44 +1,8 @@
 import Foundation
 import OrbitaCore
 
-/// Como a tela Modelos diz o acesso da Anthropic (fase 8): o selo do cartão, o painel do Claude
-/// Code, o aviso do menu de modelo e a nota dos preços. O texto mora aqui para os testes lerem o
-/// mesmo que a tela mostra.
-public enum AccessTone: Sendable, Equatable {
-    /// Pronto para chamar: a cor da órbita Máquina.
-    case ready
-    /// Falta algo que você resolve: âmbar.
-    case attention
-    /// Sem adaptador ou ainda lendo: apagado.
-    case muted
-}
-
-extension ProviderStatus {
-    /// O selo do canto do cartão, que segue o acesso escolhido: "● Chave no Keychain",
-    /// "● Claude Code conectado", "◐ Sem login".
-    public var badge: (text: String, tone: AccessTone) {
-        guard isAvailable else { return ("○ Indisponível", .muted) }
-        guard access == .claudeCode else {
-            return hasKey ? ("● Chave no Keychain", .ready) : ("◐ Sem chave", .attention)
-        }
-        guard let claudeCode else { return ("◐ Verificando o Claude Code", .muted) }
-        switch claudeCode.state {
-        case .connected: return ("● Claude Code conectado", .ready)
-        case .otherCredential where claudeCode.isOtherCredentialAccepted: return ("● Outra credencial aceita", .ready)
-        case .otherCredential: return ("◐ Outra credencial", .attention)
-        case .signedOut: return ("◐ Sem login", .attention)
-        case .loginExpired: return ("◐ Login vencido", .attention)
-        case .notInstalled: return ("◐ Claude Code não instalado", .attention)
-        }
-    }
-
-    /// O aviso no menu de modelo de um agente deste provedor quando o acesso escolhido não está
-    /// pronto: "Falta a chave da Anthropic" ou "O Claude Code não está pronto".
-    public var accessWarning: String? {
-        if access == .claudeCode { return isReady ? nil : AccessTexts.claudeCodeNotReady }
-        return hasKey ? nil : provider.missingKeyText
-    }
-}
+// Como os Ajustes dizem o estado do Claude Code. O texto mora aqui para os testes lerem o mesmo
+// que a tela mostra.
 
 extension ClaudeCodeStatus {
     /// "Versão 2.1.336 · login até 21/12": o que o `claude` disse da versão e da validade do login.
@@ -90,27 +54,10 @@ extension ClaudeCodeStatus {
     }
 }
 
-/// Os textos fixos do acesso da Anthropic em Modelos.
+/// Os textos fixos do Claude Code nos Ajustes.
 public enum AccessTexts {
-    public static let apiKey = "Chave de API"
-    public static let claudeCode = "Claude Code"
-    public static let claudeCodeNotReady = "O Claude Code não está pronto"
-    /// O aviso de sempre no painel do Claude Code: a cota é a mesma do seu uso.
+    /// O aviso de sempre no cartão do Claude Code: a cota é a mesma do seu uso.
     public static let sharedLimit = "As chamadas dos agentes e do Lume contam no mesmo limite do seu uso do Claude Code (sessão de 5 h e semanal)."
-    /// A nota dos preços com o Claude Code escolhido (decisão 13).
-    public static let claudeCodePricing = "Pelo Claude Code, as chamadas não custam por token: contam no limite do plano (sessão de 5 h e semanal). O custo mostrado é o que elas custariam pela chave."
-    /// A nota dos preços com a chave.
-    public static let apiKeyPricing = "O custo mostrado é uma estimativa por esses preços; o que vale é a fatura do provedor."
     /// Depois de "Entrar no Claude Code".
     public static let loginOpened = "O Terminal abriu com o login do Claude Code. Quando terminar, toque em Verificar de novo."
-
-    /// A nota embaixo de "Modelo de cada agente": os preços de tabela e o que o custo quer dizer
-    /// pelo acesso escolhido (decisão 13).
-    public static func priceNote(access: AnthropicAccess) -> String {
-        let prices = ModelCatalog.entries
-            .map { "\($0.label) \(UsagePresentation.price($0.price, unit: false))" }
-            .joined(separator: " · ")
-        return "Preço por milhão de tokens, entrada / saída: \(prices). "
-            + (access == .claudeCode ? claudeCodePricing : apiKeyPricing)
-    }
 }

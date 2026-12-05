@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import OrbitaCore
 
-/// Os tipos do acesso pelo Claude Code (fase 8, etapa 1).
-@Suite("Acesso pelo Claude Code · domínio e contrato")
+/// O estado do Claude Code, como o Helper lê e as telas mostram.
+@Suite("Claude Code · estado")
 struct ClaudeCodeAccessTests {
     private func json<Value: Encodable>(_ value: Value) throws -> String {
         try OrbitaJSON.encodeString(value)
@@ -13,19 +13,6 @@ struct ClaudeCodeAccessTests {
         state: .connected, version: "2.1.336", authMethod: "claude.ai", plan: "max",
         loginExpiresAt: Date(timeIntervalSince1970: 1_797_877_112)
     )
-
-    @Test("O acesso vai como o nome do caso, e o padrão é a chave")
-    func accessJSON() throws {
-        #expect(try json(AnthropicAccess.apiKey) == #""apiKey""#)
-        #expect(try json(AnthropicAccess.claudeCode) == #""claudeCode""#)
-        for access in AnthropicAccess.allCases {
-            #expect(try OrbitaJSON.decode(AnthropicAccess.self, from: try json(access)) == access)
-            // É assim que ele fica em `settings` (`anthropic.access`).
-            #expect(AnthropicAccess(rawValue: access.rawValue) == access)
-        }
-        #expect(AnthropicAccess.standard == .apiKey)
-        #expect(throws: DecodingError.self) { try OrbitaJSON.decode(AnthropicAccess.self, from: #""plano""#) }
-    }
 
     @Test("Cada estado do Claude Code diz se está instalado, logado e pronto")
     func statusFlags() {
@@ -64,53 +51,6 @@ struct ClaudeCodeAccessTests {
         for word in ["email", "mail", "org", "account", "token", "uuid"] {
             #expect(!lowered.contains(word), "o estado não pode levar \(word)")
         }
-    }
-
-    @Test("Pronto segue o acesso escolhido: a chave com a chave, o Claude Code com o estado dele")
-    func providerReadiness() {
-        let anthropic = { (hasKey: Bool, access: AnthropicAccess?, status: ClaudeCodeStatus?) in
-            ProviderStatus(provider: .anthropic, isAvailable: true, hasKey: hasKey, access: access, claudeCode: status)
-        }
-        #expect(anthropic(true, .apiKey, nil).isReady)
-        #expect(!anthropic(false, .apiKey, connected).isReady)
-        // Com o Claude Code escolhido, a chave salva não basta, e falta de chave não atrapalha.
-        #expect(!anthropic(true, .claudeCode, nil).isReady)
-        #expect(!anthropic(true, .claudeCode, ClaudeCodeStatus(state: .signedOut)).isReady)
-        #expect(anthropic(false, .claudeCode, connected).isReady)
-        // Sem escolha (os outros provedores), vale a chave, e só com adaptador.
-        #expect(ProviderStatus(provider: .openai, isAvailable: true, hasKey: true).isReady)
-        #expect(!ProviderStatus(provider: .openai, isAvailable: false, hasKey: true).isReady)
-        #expect(!ProviderStatus(provider: .anthropic, isAvailable: false, hasKey: false, access: .claudeCode, claudeCode: connected).isReady)
-    }
-
-    @Test("Os pedidos e o aviso do acesso vão e voltam pelo XPC")
-    func runtimeMessages() throws {
-        for access in AnthropicAccess.allCases {
-            guard case .setAnthropicAccess(let back) = try OrbitaJSON.decode(RuntimeRequest.self, from: try json(RuntimeRequest.setAnthropicAccess(access))) else {
-                Issue.record("pedido decodificado para outro caso"); return
-            }
-            #expect(back == access)
-        }
-        guard case .refreshClaudeCode = try OrbitaJSON.decode(RuntimeRequest.self, from: try json(RuntimeRequest.refreshClaudeCode)),
-              case .confirmClaudeCodeAuth = try OrbitaJSON.decode(RuntimeRequest.self, from: try json(RuntimeRequest.confirmClaudeCodeAuth)),
-              case .claudeCodeLogin = try OrbitaJSON.decode(RuntimeRequest.self, from: try json(RuntimeRequest.claudeCodeLogin))
-        else {
-            Issue.record("pedido decodificado para outro caso"); return
-        }
-
-        let list = [
-            ProviderStatus(provider: .anthropic, isAvailable: true, hasKey: true, access: .claudeCode, claudeCode: connected),
-            ProviderStatus(provider: .openai, isAvailable: false, hasKey: false),
-        ]
-        guard case .providers(let response) = try OrbitaJSON.decode(RuntimeResponse.self, from: try json(RuntimeResponse.providers(list))) else {
-            Issue.record("resposta decodificada para outro caso"); return
-        }
-        #expect(response == list)
-        #expect(response.first?.isReady == true)
-        guard case .providers(let update) = try OrbitaJSON.decode(RuntimeUpdate.self, from: try json(RuntimeUpdate.providers(list))) else {
-            Issue.record("aviso decodificado para outro caso"); return
-        }
-        #expect(update == list)
     }
 
     @Test("Ler o estado cabe no prazo que o app espera, e o Lume tem mais tempo que as decisões")

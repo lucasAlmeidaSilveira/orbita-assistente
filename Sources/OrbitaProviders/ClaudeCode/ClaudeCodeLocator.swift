@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import OrbitaCore
 
-/// Acha o `claude` (fase 8, decisão 6): o caminho gravado; sem ele, as pastas de sempre; por último,
+/// Acha o `claude`: o caminho gravado; sem ele, as pastas de sempre; por último,
 /// o shell de login, porque o Helper sobe pelo launchd sem o `PATH` do Terminal. O caminho achado
 /// não é resolvido: o link de `~/.local/bin` acompanha as atualizações do Claude Code.
 struct ClaudeCodeLocator: Sendable {

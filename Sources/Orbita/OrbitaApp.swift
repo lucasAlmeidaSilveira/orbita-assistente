@@ -6,99 +6,24 @@ import OrbitaDesign
 @main
 struct OrbitaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model: SystemModel
-    /// As ligações entre planetas no Sistema: arrastar, o inspetor da trajetória e o "Ligar" do ⌘K.
-    @State private var links: TrajectoryModel
-    @State private var providers: ProvidersModel
-    @State private var menuBar: MenuBarModel
-    /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
-    @State private var plan: PlanUsageModel
-    /// O Orbita antigo, enquanto estiver instalado (fase 7, decisão 9).
-    @State private var legacy: LegacyAppModel
+    private let company: CompanyRoot
     private let router = AppRouter.shared
     private let options = LaunchOptions.current
-    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
-    private let commandPanel: CommandPanelController
-    private let hotKey: GlobalHotKey
-    /// As notificações. `nil` sem pacote `.app` e na demonstração.
-    private let notifier: Notifier?
-    /// Onde o app guarda as preferências da janela; a demonstração usa um domínio só dela.
-    private let defaults: UserDefaults
 
     init() {
         FontRegistry.registerBundledFonts()
         let options = LaunchOptions.current
-        let client: any RuntimeClient = options.demo
-            ? DemoRuntimeClient(sample: options.demoSample)
-            : XPCRuntimeClient()
-        let isDemo = options.demo
-        let register: @MainActor () async -> String? = { isDemo ? nil : await HelperRegistration.ensureRegistered() }
-        let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
-        let repair = isDemo ? nil : repairRegistration
-        let system = SystemModel(client: client, registerHelper: register, repairHelper: repair)
-        _model = State(initialValue: system)
-        let plan = PlanUsageModel(system: system)
-        plan.start()
-        _plan = State(initialValue: plan)
-        let links = TrajectoryModel(system: system, plan: plan)
-        _links = State(initialValue: links)
-        defaults = isDemo ? Self.demoDefaults() : .standard
-        _providers = State(initialValue: ProvidersModel(client: client))
-        // A demonstração não mexe nos itens de início do Mac.
-        let menuBar = MenuBarModel(system: system, plan: plan, loginItem: isDemo ? .inMemory() : .system())
-        _menuBar = State(initialValue: menuBar)
-        // O Orbita antigo de verdade só fora da demonstração. A demonstração e as capturas não
-        // guardam "Agora não" nem "o aviso já apareceu".
-        let legacy = isDemo
-            ? options.demoLegacy()
-            : LegacyAppModel(control: SystemLegacyApp(), defaults: options.snapshot == nil ? .standard : nil)
-        _legacy = State(initialValue: legacy)
-        // Na abertura (não pelo login nem numa captura), enquanto o aviso do Orbita antigo não
-        // apareceu, a janela abre em Fontes.
-        if options.snapshot == nil {
-            AppDelegate.onLaunch = { atLogin in
-                if !atLogin, legacy.opensSourcesAtLaunch() { AppRouter.shared.open(.route(.fontes)) }
-            }
-        }
-
-        let panel = CommandPanelController(model: CommandPaletteModel(system: system, links: links) { AppRouter.shared.open($0) })
-        commandPanel = panel
-        let hotKey = GlobalHotKey { panel.toggle() }
-        self.hotKey = hotKey
-        // A captura de tela não toma o ⌥Espaço da máquina: quem abre o painel nela é `--screen=painel`.
-        if options.snapshot == nil || options.forcesHotKey {
-            Task { @MainActor in menuBar.shortcutUnavailable = !hotKey.register() }
-        }
-        // Sem notificação na demonstração e na captura de tela; sem pacote `.app` não há central.
-        notifier = isDemo || options.snapshot != nil ? nil : Self.makeNotifier(system: system)
-        notifier?.start()
-        // O app é residente: a conexão com o Helper nasce com o app, não com a janela. Com a
-        // janela fechada, a barra de menus (e depois as notificações) continuam recebendo os avisos.
-        system.start()
-    }
-
-    /// Liga as notificações do sistema ao app. A resposta (Aprovar, Recusar, clique) volta para o
-    /// mesmo `Notifier`, que só passa a existir depois da central: daí a caixa.
-    private static func makeNotifier(system: SystemModel) -> Notifier? {
-        final class Box { weak var notifier: Notifier? }
-        let box = Box()
-        guard let center = SystemNotificationCenter.make(onResponse: { [box] id, action, info in
-            await box.notifier?.respond(to: id, action: action, info: info)
-        }) else { return nil }
-        let notifier = Notifier(system: system, center: center) { AppRouter.shared.open($0) }
-        box.notifier = notifier
-        return notifier
+        company = CompanyRoot(options: options)
     }
 
     var body: some Scene {
         Window(AppRouter.windowTitle, id: AppRouter.windowID) {
-            AppShell(
-                model: model, links: links, providers: providers, plan: plan, router: router, defaults: defaults,
-                legacy: legacy, loginItem: menuBar.loginItem, route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette,
-                showsLume: options.showsLume, chat: options.chat
+            CompanyShell(
+                model: company.model, plan: company.plan, router: router, route: options.route,
+                conversation: options.conversation, script: options.lume, showsPalette: options.showsPalette
             )
             .environment(\.orbitaMotionDisabled, options.still)
-            .task { await SnapshotRunner.run(options, model: model, links: links, router: router, commandPanel: commandPanel) }
+            .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
@@ -109,24 +34,98 @@ struct OrbitaApp: App {
         }
 
         MenuBarExtra {
-            MenuBarContent(model: menuBar, router: router, commandPanel: commandPanel)
+            CompanyMenuBarContent(
+                model: company.model, plan: company.plan, loginItem: company.loginItem, router: router,
+                commandPanel: company.commandPanel
+            )
         } label: {
-            MenuBarLabel(model: menuBar)
+            CompanyMenuBarLabel(model: company.model, plan: company.plan)
         }
         .menuBarExtraStyle(.window)
     }
 }
 
-/// O painel dentro do `MenuBarExtra`: fecha o painel quando a ação leva à janela.
-private struct MenuBarContent: View {
-    let model: MenuBarModel
+/// O que vive enquanto o app viver, com ou sem janela: o modelo da empresa, ligado ao Helper ou à
+/// demonstração, os limites do plano, o painel ⌥Espaço e as notificações.
+@MainActor
+final class CompanyRoot {
+    let model: CompanyModel
+    /// Os limites do Claude Code: os mesmos na barra de menus e nos Ajustes.
+    let plan: PlanUsageModel
+    let loginItem: LoginItemModel
+    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
+    let commandPanel: CommandPanelController
+    private let hotKey: GlobalHotKey
+    /// As notificações de proposta e de conversa pausada. Fora do pacote `.app` não há central.
+    private let notifier: CompanyNotifier
+
+    init(options: LaunchOptions) {
+        let client: any CompanyClient
+        if let sample = options.demo {
+            let claudeCode = options.claudeCode.map { DemoCompany.claudeCode($0) } ?? DemoCompany.connected
+            client = DemoCompanyClient(sample: sample, claudeCode: claudeCode, plan: options.plan.map { DemoCompany.plan($0) })
+        } else {
+            client = XPCCompanyClient()
+        }
+        let isDemo = options.demo != nil
+        let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
+        model = CompanyModel(
+            client: client,
+            registerHelper: { isDemo ? nil : await HelperRegistration.ensureRegistered() },
+            repairHelper: isDemo ? nil : repairRegistration
+        )
+        let plan = PlanUsageModel(link: model)
+        plan.start()
+        self.plan = plan
+        // A demonstração não mexe nos itens de início do Mac.
+        loginItem = isDemo ? .inMemory() : .system()
+        let notifier = CompanyNotifier(model: model) { AppRouter.shared.open($0) }
+        self.notifier = notifier
+        // A demonstração não notifica.
+        if !isDemo, let center = SystemNotificationCenter.make(onResponse: { [notifier] id, action, info in
+            await notifier.respond(to: id, action: action, info: info)
+        }) {
+            notifier.start(center: center)
+        }
+        let commands = CommandPaletteModel(company: model) { AppRouter.shared.open($0) }
+        let panel = CommandPanelController(model: commands)
+        commandPanel = panel
+        let hotKey = GlobalHotKey { panel.toggle() }
+        self.hotKey = hotKey
+        // A captura de tela não toma o ⌥Espaço da máquina: quem abre o painel nela é `--screen=painel`.
+        if options.snapshot == nil || options.forcesHotKey {
+            Task { @MainActor in commands.shortcutUnavailable = !hotKey.register() }
+        }
+        // O app é residente: a conexão com o Helper nasce com o app, não com a janela.
+        model.start()
+    }
+
+    var snapshotHost: SnapshotRunner.Host {
+        let model = model
+        return SnapshotRunner.Host(
+            isConnected: { model.isConnected },
+            watch: {
+                let before = (model.snapshot, model.conversations)
+                return { model.snapshot != before.0 || model.conversations != before.1 }
+            },
+            commandPanel: commandPanel
+        )
+    }
+}
+
+/// O painel da empresa dentro do `MenuBarExtra`: fecha quando a ação leva à janela.
+private struct CompanyMenuBarContent: View {
+    let model: CompanyModel
+    let plan: PlanUsageModel
+    let loginItem: LoginItemModel
     let router: AppRouter
     let commandPanel: CommandPanelController
     @State private var dismisser = MenuBarDismisser.Holder()
 
     var body: some View {
-        MenuBarPanel(
-            model: model,
+        CompanyMenuBarPanel(
+            model: model, plan: plan, loginItem: loginItem,
+            shortcutUnavailable: commandPanel.model.shortcutUnavailable,
             open: { destination in
                 dismisser.dismiss()
                 router.open(destination)
@@ -141,39 +140,23 @@ private struct MenuBarContent: View {
     }
 }
 
-extension OrbitaApp {
-    /// Preferências só desta sessão de demonstração (as sugestões dispensadas no editor do planeta).
-    private static func demoDefaults() -> UserDefaults {
-        let name = "orbita-assistente.demo"
-        let defaults = UserDefaults(suiteName: name) ?? .standard
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// O que o app faz quando termina de abrir, sabendo se foi pelo login. Preenchido pelo
-    /// `OrbitaApp`, que nasce antes.
-    @MainActor static var onLaunch: ((_ atLogin: Bool) -> Void)?
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Fora do pacote .app (swift run) o processo nasce sem Dock nem foco.
         if Bundle.main.bundleIdentifier == nil {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
         }
-        // Aberto pelo login (fase 7, decisão 8): só a barra de menus, sem janela. O evento de
-        // abertura só é o atual aqui dentro.
-        let atLogin = LoginLaunch.isLoginLaunch()
-        if atLogin {
+        // Aberto pelo login: só a barra de menus, sem janela. O evento de abertura só é o atual
+        // aqui dentro.
+        if LoginLaunch.isLoginLaunch() {
             AppRouter.shared.startHidden()
         } else if !LaunchOptions.current.startsClosed {
             AppRouter.shared.showAtLaunch()
         }
-        Self.onLaunch?(atLogin)
     }
 
-    /// O app é residente (fase 6): fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e
+    /// O app é residente: fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e
     /// fica na barra de menus; ⌘Q ou "Encerrar" no painel é que encerram. O Helper segue no ar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false

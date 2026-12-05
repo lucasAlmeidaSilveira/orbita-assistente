@@ -16,69 +16,29 @@ private func message(_ id: String = "M1", chat: ContactID, sender: ContactID? = 
 
 @Suite("ListenFilter")
 struct ListenFilterTests {
-    @Test("sem a conversa em chat, nada passa")
+    @Test("sem a conversa entre as escutadas, nada passa; o grupo escutado ouve todos")
     func requiresChat() {
-        let filter = ListenFilter([.chat(ana)])
+        let filter = ListenFilter(chats: [ana, grupo])
         #expect(filter.allows(message(chat: ana)))
-        #expect(!filter.allows(message(chat: thiago)))
-        #expect(!filter.allows(message(chat: grupo, sender: ana)))
-        #expect(!ListenFilter([]).allows(message(chat: ana)))
-    }
-
-    @Test("grupo escutado sem groupSenders ouve todos")
-    func wholeGroup() {
-        let filter = ListenFilter([.chat(grupo)])
-        #expect(filter.allows(message(chat: grupo, sender: ana)))
         #expect(filter.allows(message(chat: grupo, sender: carlos)))
+        #expect(!filter.allows(message(chat: thiago)))
+        #expect(!filter.allows(message(chat: familia, sender: ana)))
+        #expect(!ListenFilter(chats: []).allows(message(chat: ana)))
     }
 
-    @Test("groupSenders restringe o grupo às pessoas listadas")
-    func groupSenders() {
-        let filter = ListenFilter([.chat(grupo), .groupSenders(group: grupo, senders: [thiago, ana])])
-        #expect(filter.allows(message(chat: grupo, sender: thiago)))
-        #expect(filter.allows(message(chat: grupo, sender: ana)))
-        #expect(!filter.allows(message(chat: grupo, sender: carlos)))
-    }
-
-    @Test("groupSenders sozinho não libera o grupo: chat vem antes")
-    func groupSendersNeedsChat() {
-        let filter = ListenFilter([.groupSenders(group: grupo, senders: [thiago])])
-        #expect(!filter.allows(message(chat: grupo, sender: thiago)))
-    }
-
-    @Test("groupSenders de um grupo não afeta outro nem conversa direta")
-    func groupSendersIsPerGroup() {
-        let filter = ListenFilter([.chat(grupo), .chat(familia), .chat(carlos), .groupSenders(group: grupo, senders: [thiago])])
-        #expect(filter.allows(message(chat: familia, sender: carlos)))
-        #expect(filter.allows(message(chat: carlos)))
-        #expect(!filter.allows(message(chat: grupo, sender: carlos)))
-    }
-
-    @Test("never vence chat e groupSenders, para a conversa e para o remetente")
+    @Test("Nunca ler vence a escuta, para a conversa e para o remetente, e vale para todos os agentes")
     func neverWins() {
-        let blockedChat = ListenFilter([.chat(familia), .never(familia)])
+        let blockedChat = ListenFilter(chats: [familia], blocked: [familia])
         #expect(!blockedChat.allows(message(chat: familia, sender: ana)))
         #expect(!blockedChat.listens(to: familia))
 
-        let blockedSender = ListenFilter([.chat(grupo), .groupSenders(group: grupo, senders: [carlos, ana]), .never(carlos)])
+        let blockedSender = ListenFilter(chats: [grupo], blocked: [carlos])
         #expect(!blockedSender.allows(message(chat: grupo, sender: carlos)))
         #expect(blockedSender.allows(message(chat: grupo, sender: ana)))
-
-        let blockedPerson = ListenFilter([.chat(carlos), .never(carlos)])
-        #expect(!blockedPerson.allows(message(chat: carlos)))
+        // A conversa segue escutada, ainda que um remetente dela esteja bloqueado.
+        #expect(blockedSender.listens(to: grupo))
     }
 
-    @Test("bloqueio de outro agente vale para todos")
-    func globalBlock() {
-        let filter = ListenFilter([.chat(familia)], blocked: [familia])
-        #expect(!filter.allows(message(chat: familia, sender: ana)))
-    }
-
-    @Test("keyword não libera conversa nenhuma")
-    func keywordDoesNotOpen() {
-        let filter = ListenFilter([.keyword("orçamento")])
-        #expect(!filter.allows(message(chat: ana, text: "manda o orçamento")))
-    }
 }
 
 @Suite("WhatsAppSource")
@@ -156,7 +116,7 @@ struct WhatsAppSourceTests {
         let bridge = FakeBridge()
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-fonte-\(UUID().uuidString)")
         let source = WhatsAppSource(supervisor: SidecarSupervisor(launcher: bridge.launcher, sleep: { _ in }), sessionDirectory: folder)
-        await source.configure(listeners: [.init(agent: AgentID("proxima"), filters: [.chat(ana)])], blocked: [])
+        await source.configure(listeners: [.init(agent: AgentID("proxima"), chats: [ana])], blocked: [])
         // Ninguém lê a fila da fonte: é o runtime parado numa rajada.
         await source.start()
         try await source.connect()
@@ -183,7 +143,7 @@ struct WhatsAppSourceTests {
 
     @Test("mensagem de conversa não escutada é descartada em memória")
     func dropsUnlistened() async throws {
-        let (source, bridge, events, _) = try await makeSource(listeners: [.init(agent: AgentID("proxima"), filters: [.chat(ana)])])
+        let (source, bridge, events, _) = try await makeSource(listeners: [.init(agent: AgentID("proxima"), chats: [ana])])
         bridge.emit(wireMessage("M1", chat: thiago, senderName: "Thiago", text: "segredo que ninguém escuta"))
         bridge.emit(wireMessage("M2", chat: ana, text: "Consegue me mandar o orçamento?"))
         #expect(await eventually { await self.deliveries(events).count == 1 })
@@ -198,12 +158,12 @@ struct WhatsAppSourceTests {
     func routesPerAgent() async throws {
         let proxima = AgentID("proxima"), hypatia = AgentID("hypatia")
         let (source, bridge, events, _) = try await makeSource(listeners: [
-            .init(agent: proxima, filters: [.chat(ana), .chat(grupo), .groupSenders(group: grupo, senders: [thiago])]),
-            .init(agent: hypatia, filters: [.chat(ana)]),
+            .init(agent: proxima, chats: [ana, grupo]),
+            .init(agent: hypatia, chats: [ana]),
         ])
         bridge.emit(wireMessage("M1", chat: ana, text: "oi"))
         bridge.emit(wireMessage("M2", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: thiago, senderName: "Thiago", text: "subi o layout"))
-        bridge.emit(wireMessage("M3", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: ana, text: "não sou escutada no grupo"))
+        bridge.emit(wireMessage("M3", chat: familia, chatName: "Família", isGroup: true, sender: ana, text: "ninguém escuta este grupo"))
         #expect(await eventually { await self.deliveries(events).count == 2 })
         let delivered = await deliveries(events)
         #expect(delivered.map(\.agents) == [[proxima, hypatia], [proxima]])
@@ -214,7 +174,7 @@ struct WhatsAppSourceTests {
     @Test("bloqueio global descarta mesmo com a conversa em chat")
     func globalBlockDrops() async throws {
         let (source, bridge, events, _) = try await makeSource(
-            listeners: [.init(agent: AgentID("hypatia"), filters: [.chat(familia)])], blocked: [familia]
+            listeners: [.init(agent: AgentID("hypatia"), chats: [familia])], blocked: [familia]
         )
         bridge.emit(wireMessage("M1", chat: familia, chatName: "Família", isGroup: true, sender: ana, text: "almoço domingo"))
         #expect(await eventually { await source.discarded == 1 })
@@ -224,7 +184,7 @@ struct WhatsAppSourceTests {
 
     @Test("mensagem minha em conversa escutada é só contexto; fora dela, some")
     func ownMessages() async throws {
-        let (source, bridge, events, _) = try await makeSource(listeners: [.init(agent: AgentID("proxima"), filters: [.chat(ana)])])
+        let (source, bridge, events, _) = try await makeSource(listeners: [.init(agent: AgentID("proxima"), chats: [ana])])
         bridge.emit(wireMessage("M1", chat: ana, sender: me, senderName: "Você", text: "mando amanhã"))
         bridge.emit(wireMessage("M2", chat: thiago, chatName: "Thiago", sender: me, senderName: "Você", text: "conversa que ninguém escuta"))
         #expect(await eventually { await self.deliveries(events).count == 1 })
@@ -233,25 +193,6 @@ struct WhatsAppSourceTests {
         #expect(delivered[0].agents.isEmpty)
         // M2 pode chegar depois de M1 ser entregue: espera o descarte em vez de conferir na hora.
         #expect(await eventually { await source.discarded == 1 })
-        await source.stop()
-    }
-
-    @Test("history só devolve o que o filtro do rascunho escuta")
-    func historyIsFiltered() async throws {
-        let (source, bridge, _, _) = try await makeSource(listeners: [])
-        bridge.setHistory(grupo, [
-            wireMessage("G1", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: thiago, senderName: "Thiago", text: "Bom dia pessoal!", sentAt: "2026-12-02T10:03:00.000Z"),
-            wireMessage("G2", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: "5511900000009@s.whatsapp.net", senderName: "Bruno", text: "não escutado", sentAt: "2026-12-02T10:04:00.000Z"),
-            wireMessage("G3", chat: grupo, chatName: "Grupo Produção", isGroup: true, sender: me, senderName: "Você", text: "minha resposta", sentAt: "2026-12-02T10:05:00.000Z"),
-        ])
-        bridge.setHistory(ana, [wireMessage("A1", chat: ana, text: "orçamento?", sentAt: "2026-12-02T09:12:00.000Z")])
-        bridge.setHistory(familia, [wireMessage("F1", chat: familia, isGroup: true, sender: ana, text: "bloqueada")])
-
-        let filters: [Filter] = [.chat(ana), .chat(grupo), .groupSenders(group: grupo, senders: [thiago]), .chat(familia), .never(familia)]
-        let history = try await source.history(filters: filters, since: noon.addingTimeInterval(-12 * 3600))
-        #expect(history.map(\.id) == ["A1", "G1"])
-        // A conversa bloqueada nem é pedida ao bridge.
-        #expect(bridge.requests.filter { $0 == "history" }.count == 2)
         await source.stop()
     }
 

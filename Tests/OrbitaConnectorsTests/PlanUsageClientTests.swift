@@ -3,7 +3,7 @@ import Testing
 import OrbitaCore
 @testable import OrbitaConnectors
 
-// Testes do conector do Claude Code (fase 7). Os de cliente, login e decodificação vieram do
+// Testes do conector do Claude Code. Os de cliente, login e decodificação vieram do
 // Orbita antigo (`../orbita`, commit 88f558e); as fixtures são uma resposta real de dezembro de 2026.
 
 enum PlanFixtures {

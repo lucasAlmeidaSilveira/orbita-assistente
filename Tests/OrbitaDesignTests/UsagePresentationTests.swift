@@ -51,24 +51,9 @@ struct UsagePresentationTests {
         #expect(ModelCatalog.price(of: "modelo-desconhecido") == nil)
     }
 
-    @Test("O esforço tem nome e uma dica do que muda; o padrão sai do que o agente produz")
+    @Test("O esforço tem nome e uma dica do que muda")
     func effort() {
         #expect(Effort.allCases.map(\.displayName) == ["Baixo", "Médio", "Alto"])
         #expect(Effort.allCases.allSatisfy { !$0.hint.isEmpty })
-
-        let now = Date(timeIntervalSince1970: 1_796_212_800)
-        var agent = AgentManifest(
-            id: AgentID("proxima"), planet: "Proxima", planetMeaning: "", role: "Escuta WhatsApp", summary: "",
-            orbit: .comunicacao, trigger: .event(.message),
-            model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"), outputs: [.task],
-            isEnabled: true, createdAt: now, updatedAt: now
-        )
-        #expect(agent.defaultEffort == .low && agent.effectiveEffort == .low)
-        // Escrever prompt de código pede mais do que classificar uma mensagem.
-        agent.outputs = [.codePrompt]
-        #expect(agent.defaultEffort == .medium && agent.effectiveEffort == .medium)
-        // O que foi escolhido em Modelos vence o padrão.
-        agent.model.effort = .high
-        #expect(agent.defaultEffort == .medium && agent.effectiveEffort == .high)
     }
 }

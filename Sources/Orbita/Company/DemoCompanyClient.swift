@@ -1,0 +1,763 @@
+import Foundation
+import OrbitaCore
+
+/// A empresa de demonstração (`--demo=empresa`): tudo em memória, sem Helper e sem modelo. Serve
+/// para conferir as telas e para as prévias; as respostas são frases prontas.
+final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
+    enum Sample: String, Sendable {
+        /// A equipe do desenho: Ceres, Titã, Io e Europa, com demandas, conversas e propostas esperando.
+        case team = "empresa"
+        /// O primeiro dia: só o Lume.
+        case empty = "empresa-vazia"
+    }
+
+    private let company: DemoCompany
+
+    /// - Parameter plan: os limites do plano num estado escolhido (`--plano=`); sem ele, a equipe
+    ///   do desenho tem a leitura normal e a empresa vazia começa desconectada.
+    init(
+        sample: Sample = .team, claudeCode: ClaudeCodeStatus? = DemoCompany.connected, plan: PlanUsageState? = nil,
+        replyDelay: Duration = .milliseconds(500)
+    ) {
+        company = DemoCompany(sample: sample, claudeCode: claudeCode, plan: plan, replyDelay: replyDelay)
+    }
+
+    func send(_ request: CompanyRequest) async throws -> CompanyResponse {
+        await company.handle(request)
+    }
+
+    func subscribe() async throws -> AsyncStream<CompanyUpdate> {
+        await company.updates()
+    }
+}
+
+/// Cliente que sempre falha: o que as telas mostram sem o Helper (prévias e testes).
+struct DeadCompanyClient: CompanyClient {
+    func send(_ request: CompanyRequest) async throws -> CompanyResponse { throw HelperClientError.unavailable }
+    func subscribe() async throws -> AsyncStream<CompanyUpdate> { throw HelperClientError.unavailable }
+}
+
+actor DemoCompany {
+    static let connected = ClaudeCodeStatus(state: .connected, version: "2.1.337", authMethod: ClaudeCodeStatus.planAuthMethod, plan: "max")
+
+    private var agents: [Agent] = []
+    private var conversations: [Conversation] = []
+    private var messages: [UUID: [ConversationMessage]] = [:]
+    private var proposals: [Proposal] = []
+    private var demands: [Demand] = []
+    private var thinking: Set<UUID> = []
+    private var manual = CompanyManual.empty
+    private var shiftIsOn = false
+    private var claudeCode: ClaudeCodeStatus?
+    private var plan = PlanUsageState.disconnected
+    private var whatsapp = WhatsAppStatus(state: .disconnected)
+    private var neverRead: [ListenedChat] = []
+    private var privacy = PrivacySettings()
+    /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
+    static let chats = [
+        ChatSummary(id: "120363000000000001@g.us", name: "Grupo da obra", isGroup: true, participantCount: 7),
+        ChatSummary(id: "120363000000000002@g.us", name: "Clientes · Gráfica", isGroup: true, participantCount: 4),
+        ChatSummary(id: "5511990000001@s.whatsapp.net", name: "João (obra)", isGroup: false),
+        ChatSummary(id: "120363000000000003@g.us", name: "Família", isGroup: true, participantCount: 9),
+        ChatSummary(id: "5511990000002@s.whatsapp.net", name: "Mãe", isGroup: false),
+    ]
+    /// Os limites do plano de mentira, contados da hora de verdade (é dela que a tela faz a conta).
+    static func planReading(age: TimeInterval = 60, now: Date = Date()) -> PlanUsageState {
+        plan(.normal, age: age, now: now)
+    }
+
+    /// Os estados do Claude Code que as prévias e as capturas mostram.
+    enum ClaudeCodeSample: String, CaseIterable, Sendable {
+        case connected, signedOut, loginExpired, notInstalled, otherCredential, accepted, planLimit
+
+        /// O nome em `--claude-code=`: "conectado", "sem-login", "vencido", "nao-instalado",
+        /// "outra-credencial", "aceita", "limite".
+        init?(option: String) {
+            let names: [String: ClaudeCodeSample] = [
+                "conectado": .connected, "sem-login": .signedOut, "vencido": .loginExpired, "nao-instalado": .notInstalled,
+                "outra-credencial": .otherCredential, "aceita": .accepted, "limite": .planLimit,
+            ]
+            guard let sample = names[option] else { return nil }
+            self = sample
+        }
+    }
+
+    /// O Claude Code com o login do plano Max válido por mais duas semanas e meia, em cada estado.
+    /// No limite do plano, a volta é daqui a 2 h 14 min, com o texto do Helper
+    /// (`ProviderError.planExhaustedText`): "até 19:07" hoje, "até amanhã às 01:07" depois da meia-noite.
+    static func claudeCode(_ sample: ClaudeCodeSample, now: Date = Date(), calendar: Calendar = .current) -> ClaudeCodeStatus {
+        let version = "2.1.337"
+        let expires = now.addingTimeInterval(17 * 86_400)
+        switch sample {
+        case .connected:
+            return ClaudeCodeStatus(state: .connected, version: version, authMethod: ClaudeCodeStatus.planAuthMethod, plan: "max", loginExpiresAt: expires)
+        case .signedOut:
+            return ClaudeCodeStatus(state: .signedOut, version: version)
+        case .loginExpired:
+            return ClaudeCodeStatus(
+                state: .loginExpired, version: version, authMethod: ClaudeCodeStatus.planAuthMethod, plan: "max",
+                loginExpiresAt: now.addingTimeInterval(-86_400)
+            )
+        case .notInstalled:
+            return ClaudeCodeStatus(state: .notInstalled)
+        case .otherCredential, .accepted:
+            return ClaudeCodeStatus(
+                state: .otherCredential, version: version, authMethod: "api_key", isOtherCredentialAccepted: sample == .accepted
+            )
+        case .planLimit:
+            var status = claudeCode(.connected, now: now, calendar: calendar)
+            let back = now.addingTimeInterval(2 * 3600 + 14 * 60)
+            let time = DayLabel.time(back, calendar: calendar)
+            let when = calendar.isDate(back, inSameDayAs: now)
+                ? time : "\(DayLabel.text(for: back, relativeTo: now, calendar: calendar)) às \(time)"
+            status.lastError = "Limite do plano do Claude Code até \(when)"
+            return status
+        }
+    }
+
+    /// Os estados dos limites do plano que as prévias e as capturas mostram.
+    enum PlanSample: String, CaseIterable, Sendable {
+        case normal, elevated, critical, errorWithNumbers, error, loading, disconnected
+
+        /// O nome em `--plano=`: "normal", "elevado", "critico", "erro-numeros", "erro",
+        /// "carregando", "desconectado".
+        init?(option: String) {
+            let names: [String: PlanSample] = [
+                "normal": .normal, "elevado": .elevated, "critico": .critical, "erro-numeros": .errorWithNumbers,
+                "erro": .error, "carregando": .loading, "desconectado": .disconnected,
+            ]
+            guard let sample = names[option] else { return nil }
+            self = sample
+        }
+    }
+
+    /// Uma leitura como a do desenho (`docs/design/limites.png`): sessão a 2 h 14 min de reiniciar,
+    /// semana a 2 d 10 h. Os números mudam com o estado.
+    static func plan(_ sample: PlanSample, age: TimeInterval = 60, now: Date = Date()) -> PlanUsageState {
+        func reading(session: Double, weekly: Double, fable: Double, age: TimeInterval = age) -> PlanUsage {
+            let week = now.addingTimeInterval(2 * 86_400 + 10 * 3600 + 34 * 60)
+            return PlanUsage(limits: [
+                PlanLimit(id: "session", kind: .session, usedPercent: session, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
+                PlanLimit(id: "weekly", kind: .weekly, usedPercent: weekly, resetsAt: week),
+                PlanLimit(id: "weekly:fable", kind: .weeklyModel("Fable"), usedPercent: fable, resetsAt: week),
+            ], plan: "max", fetchedAt: now.addingTimeInterval(-age))
+        }
+        let next = now.addingTimeInterval(60)
+        switch sample {
+        case .normal:
+            return PlanUsageState(isConnected: true, usage: reading(session: 42, weekly: 25, fable: 46), nextReadAt: next)
+        case .elevated:
+            return PlanUsageState(isConnected: true, usage: reading(session: 74, weekly: 25, fable: 46), nextReadAt: next)
+        case .critical:
+            return PlanUsageState(isConnected: true, usage: reading(session: 93, weekly: 71, fable: 46), nextReadAt: next)
+        case .errorWithNumbers:
+            return PlanUsageState(
+                isConnected: true, usage: reading(session: 42, weekly: 25, fable: 46, age: 24 * 60), error: .network,
+                nextReadAt: now.addingTimeInterval(240)
+            )
+        case .error:
+            return PlanUsageState(isConnected: true, error: .sessionExpired, nextReadAt: now.addingTimeInterval(120))
+        case .loading:
+            return PlanUsageState(isConnected: true, isRefreshing: true, nextReadAt: now)
+        case .disconnected:
+            return .disconnected
+        }
+    }
+
+    private let replyDelay: Duration
+    private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
+    /// A hora das mensagens de exemplo: hoje às 9h, para as capturas saírem iguais.
+    private var clock = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600)
+
+    init(sample: DemoCompanyClient.Sample, claudeCode: ClaudeCodeStatus?, plan chosen: PlanUsageState? = nil, replyDelay: Duration) {
+        self.claudeCode = claudeCode
+        if let chosen { plan = chosen }
+        self.replyDelay = replyDelay
+        // No `init` o relógio é uma variável daqui: o do actor só anda depois.
+        let start = clock
+        var time = start
+        func step() -> Date {
+            time.addTimeInterval(45)
+            return time
+        }
+        let lume = Conversation(number: 1, kind: .lume, createdAt: start)
+        conversations = [lume]
+        messages[lume.id] = []
+        guard sample == .team else { return }
+        plan = chosen ?? Self.planReading()
+        whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: start)
+        neverRead = [ListenedChat(Self.chats[3]), ListenedChat(Self.chats[4])]
+
+        manual = CompanyManual(
+            text: "Somos uma equipe pequena que cuida do Órbita. Respostas curtas e diretas. Quem não sabe diz que não sabe. Mudança de código só com proposta aprovada pelo Lucas.",
+            updatedAt: start
+        )
+        agents = [
+            Agent(
+                id: AgentID("ceres"), planet: "Ceres", role: "Tech lead",
+                context: "Você é a Ceres, tech lead da equipe. Recebe as demandas, decide a prioridade e diz quem cuida de cada uma. Quando uma demanda é vaga, pergunta antes de distribuir.",
+                skills: [.coordinate], model: ModelRef(provider: .anthropic, model: "claude-fable-5-2"), color: .amber, createdAt: start
+            ),
+            Agent(
+                id: AgentID("tita"), planet: "Titã", role: "Engenharia de prompt",
+                context: "Você é a Titã, engenheira de prompt. Lê o contexto dos colegas, aponta o que está vago ou contraditório e propõe o texto novo, sempre com o antes e o depois.",
+                skills: [.prompts, .web], memory: "O Lucas prefere exemplos concretos a regras gerais.", routine: "0 17 * * 5", color: .violet,
+                createdAt: start.addingTimeInterval(60)
+            ),
+            Agent(
+                id: AgentID("io"), planet: "Io", role: "Desenvolvimento",
+                context: "Você é o Io, desenvolvedor. Lê o código antes de opinar, propõe a mudança com o plano e os testes, e só altera depois da aprovação.",
+                skills: [.code], repositories: [AgentRepository(name: "orbita-assistente", path: NSHomeDirectory() + "/Dev/orbita-assistente")],
+                color: .cyan, createdAt: start.addingTimeInterval(120)
+            ),
+            Agent(
+                id: AgentID("europa"), planet: "Europa", role: "Demandas",
+                context: "Você é a Europa. Guarda os pedidos que chegam, com quem pediu e quando, e avisa a Ceres do que é novo.",
+                skills: [.readWhatsApp], model: ModelRef(provider: .anthropic, model: "claude-haiku-5-5"),
+                listen: [ListenedChat(Self.chats[0]), ListenedChat(Self.chats[1])], color: .green,
+                createdAt: start.addingTimeInterval(180)
+            ),
+        ]
+        let tita = Conversation(number: 2, kind: .direct(AgentID("tita")), createdAt: start)
+        conversations.append(tita)
+        messages[tita.id] = [
+            ConversationMessage(conversationID: tita.id, author: .user, text: "O contexto do Io está bom?", createdAt: step()),
+            ConversationMessage(
+                conversationID: tita.id, author: .agent(AgentID("tita")),
+                text: "Está curto, e isso é bom. Falta dizer o que ele faz quando o teste falha: hoje ele não sabe se tenta de novo ou se te chama. Sugiro uma linha: \"Teste que falha duas vezes vira pergunta para o Lucas\".",
+                createdAt: step()
+            ),
+        ]
+        let draft = AgentDraft(
+            planet: "Calisto", role: "Revisão de código",
+            context: "Você é a Calisto, revisora de código. Lê cada proposta do Io antes de ela chegar ao Lucas e aponta o que pode quebrar, em até cinco linhas. Não reescreve: aponta.",
+            skills: [.code]
+        )
+        let proposal = Proposal(
+            conversationID: lume.id, author: .lume, kind: .createAgent(draft), title: "Criar Calisto",
+            detail: "Revisão de código · Sonnet 5.5 · Código", createdAt: start
+        )
+        proposals = [proposal]
+        messages[lume.id] = [
+            ConversationMessage(conversationID: lume.id, author: .user, text: "Quero alguém que revise o que o Io propõe antes de chegar em mim.", createdAt: step()),
+            ConversationMessage(
+                conversationID: lume.id, author: .lume,
+                text: "Proponho a Calisto, revisora de código. Ela lê cada proposta do Io e aponta o que pode quebrar, sem reescrever. Fica com a habilidade Código, só para ler.",
+                createdAt: step()
+            ),
+            ConversationMessage(conversationID: lume.id, author: .lume, text: proposal.title, proposalID: proposal.id, createdAt: time),
+        ]
+
+        // O quadro: uma demanda em andamento com a conversa da equipe e o pedido de código, uma nova
+        // sem responsável, uma que pede o usuário, uma na fila, uma concluída e uma com o PR aberto.
+        shiftIsOn = true
+        let ceres = AgentID("ceres"), titan = AgentID("tita"), io = AgentID("io"), europa = AgentID("europa")
+        let planets = [ceres: "Ceres", titan: "Titã", io: "Io", europa: "Europa"]
+        var opening: [UUID: [ConversationMessage]] = [:]
+        func demand(
+            _ number: Int, _ title: String, _ details: String, by origin: Author, _ priority: Demand.Priority,
+            _ assignee: AgentID?, _ state: Demand.State, with participants: [AgentID]
+        ) -> (Demand, Conversation) {
+            let created = step()
+            let id = UUID()
+            let conversation = Conversation(
+                number: number + 2, kind: .team(topic: title), participants: participants, demandID: id, openedBy: origin, createdAt: created
+            )
+            let demand = Demand(
+                id: id, number: number, title: title, details: details, origin: origin, priority: priority, assignee: assignee,
+                state: state, conversationID: conversation.id, createdAt: created
+            )
+            let owner = assignee.flatMap { planets[$0] }.map { "responsável \($0)" } ?? "sem responsável"
+            opening[conversation.id] = [ConversationMessage(
+                conversationID: conversation.id, author: .system,
+                text: "Demanda d\(number) aberta · prioridade \(priority.label.lowercased()) · \(owner).", createdAt: created
+            )]
+            return (demand, conversation)
+        }
+        let (vague, vagueTalk) = demand(
+            1, "Lume cria agentes vagos", "Os agentes que o Lume propõe saem com contexto de três linhas, sem exemplo de trabalho bem feito.",
+            by: .user, .high, io, .inProgress, with: [ceres, titan, io]
+        )
+        let code = Proposal(
+            conversationID: vagueTalk.id, demandID: vague.id, author: .agent(io),
+            kind: .code(CodeChange(
+                repository: "orbita-assistente",
+                summary: "Prompt do Lume com a entrevista proposta pela Titã; a validação da ficha passa a exigir os três pontos; o teste do prompt cobre os três casos.",
+                plan: "1. Acrescentar a entrevista (até 4 perguntas) em Prompts/empresa/lume.md.\n2. AgentValidator: avisar quando o contexto não diz o que o agente decide sozinho, não traz exemplo ou repete o cargo.\n3. Testes: um caso por ponto em LumePromptTests e AgentValidatorTests.\n4. Rodar a suíte, fazer o commit e pedir o PR.",
+                testing: "Scripts/test.sh --filter Lume"
+            )),
+            title: vague.title, detail: "orbita-assistente → branch orbita/io/d1", createdAt: start
+        )
+        opening[vagueTalk.id]? += [
+            ConversationMessage(
+                conversationID: vagueTalk.id, author: .agent(ceres), text: "@Titã, olha o prompt do Lume: os agentes que ele cria saem com contexto de três linhas.",
+                mentions: [titan], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: vagueTalk.id, author: .agent(titan),
+                text: "Três problemas: ele não pede um exemplo de trabalho bem feito, não pergunta o que o agente decide sozinho e aceita cargo sem responsabilidade. @Io, a entrevista está no prompt ou no código?",
+                mentions: [io], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: vagueTalk.id, author: .agent(io),
+                text: "No prompt. A ficha só confere o tamanho dos textos. Para exigir os três pontos eu preciso mexer na validação:",
+                createdAt: step()
+            ),
+            ConversationMessage(conversationID: vagueTalk.id, author: .agent(io), text: code.title, proposalID: code.id, createdAt: time),
+        ]
+        var (budget, budgetTalk) = demand(
+            2, "Responder o orçamento da gráfica", "A gráfica pediu a confirmação das medidas até sexta.",
+            by: .agent(europa), .urgent, nil, .new, with: [europa]
+        )
+        // A Europa escuta o grupo da gráfica: a demanda guarda o pedido de onde nasceu.
+        budget.quote = DemandQuote(
+            messageID: "demo-1", chat: Self.chats[1].id, chatName: Self.chats[1].name, isGroup: true, senderName: "Marina",
+            text: "Oi! Preciso que confirmem as medidas do banner até sexta, senão a gráfica não entrega no prazo.",
+            sentAt: start.addingTimeInterval(-540)
+        )
+        let (review, reviewTalk) = demand(
+            3, "Revisar o contexto do Io", "", by: .agent(ceres), .normal, titan, .needsYou, with: [ceres, titan]
+        )
+        let before = agents[2].context
+        let after = before + " Teste que falha duas vezes vira pergunta para o Lucas, com a saída do teste."
+        let context = Proposal(
+            conversationID: reviewTalk.id, demandID: review.id, author: .agent(titan), kind: .editContext(io, before: before, after: after),
+            title: "Mudar o contexto de Io", detail: "Contexto: \(before.count) → \(after.count) caracteres", baseVersion: 1, createdAt: start
+        )
+        opening[reviewTalk.id]? += [
+            ConversationMessage(
+                conversationID: reviewTalk.id, author: .agent(titan),
+                text: "O contexto do Io não diz o que fazer quando o teste falha. Proponho uma linha a mais:", createdAt: step()
+            ),
+            ConversationMessage(conversationID: reviewTalk.id, author: .agent(titan), text: context.title, proposalID: context.id, createdAt: time),
+        ]
+        let question = "Vale a mesma linha para os outros agentes que rodam teste, ou só para o Io?"
+        let decision = Proposal(
+            conversationID: reviewTalk.id, demandID: review.id, author: .agent(titan), kind: .decision(question),
+            title: "Decisão", detail: question, createdAt: start
+        )
+        opening[reviewTalk.id]? += [
+            ConversationMessage(conversationID: reviewTalk.id, author: .agent(titan), text: decision.title, proposalID: decision.id, createdAt: step()),
+        ]
+        let (repositories, repositoriesTalk) = demand(
+            4, "Pôr os repositórios no manual", "", by: .lume, .low, ceres, .queued, with: [ceres]
+        )
+        let (tone, toneTalk) = demand(
+            5, "Definir o tom das respostas", "", by: .user, .normal, titan, .done, with: [titan]
+        )
+        var (shortcut, shortcutTalk) = demand(
+            6, "Corrigir o atalho da busca", "O ⌘K não abre a busca quando o foco está no campo de mensagem.",
+            by: .user, .normal, io, .needsYou, with: [io]
+        )
+        let folder = NSHomeDirectory() + "/Dev/orbita-assistente-io-d6"
+        opening[shortcutTalk.id]? += [
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .system,
+                text: "Liberação de código para Io: orbita-assistente, na branch orbita/io/d6 (a partir de main), pasta de trabalho \(folder). Sem rede. O merge continua seu, no GitHub.",
+                createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .system,
+                text: "Io trabalhou na pasta de trabalho da d6: 2 criações e edições de arquivo, 4 comandos.", createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .agent(io),
+                text: "O atalho estava preso ao foco da lista. Passei para a janela e acrescentei o teste do campo de mensagem. A suíte passou; pedi o PR.",
+                createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .system,
+                text: "PR #12 aberto por Io: https://github.com/lucas/orbita-assistente/pull/12\norbita/io/d6 → main, 1 commit. O merge é seu, no GitHub.",
+                createdAt: step()
+            ),
+        ]
+        shortcut.pullRequest = PullRequestRef(
+            url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6", checkedAt: time
+        )
+        // Uma conversa sem demanda, que a trava pausou.
+        let weekly = Conversation(
+            number: 9, kind: .team(topic: "Revisão semanal dos contextos"), state: .paused, participants: [titan, europa],
+            openedBy: .agent(titan), agentStreak: Conversation.streakLimit, createdAt: step()
+        )
+        opening[weekly.id] = [
+            ConversationMessage(
+                conversationID: weekly.id, author: .agent(titan),
+                text: "@Europa, o seu contexto fala de orçamento mas não de prazo. Quer que eu proponha uma linha?", mentions: [europa], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: weekly.id, author: .agent(europa),
+                text: "@Titã, prazo depende do cliente. Me mostra antes como ficaria?", mentions: [titan], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: weekly.id, author: .system,
+                text: "Conversa pausada: \(Conversation.streakLimit) mensagens seguidas da equipe sem proposta, mudança de demanda nem mensagem do usuário. A mensagem dele ou o Continuar destrava.",
+                createdAt: step()
+            ),
+        ]
+        demands = [vague, budget, review, repositories, tone, shortcut]
+        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk, weekly, shortcutTalk]
+        messages.merge(opening) { _, new in new }
+        for index in conversations.indices {
+            if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
+        }
+        proposals += [code, context, decision]
+        clock = time
+    }
+
+    private func tick() -> Date {
+        clock.addTimeInterval(45)
+        return clock
+    }
+
+    // MARK: Avisos
+
+    func updates() -> AsyncStream<CompanyUpdate> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: CompanyUpdate.self, bufferingPolicy: .bufferingNewest(100))
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in Task { await self?.unsubscribe(id) } }
+        return stream
+    }
+
+    private func unsubscribe(_ id: UUID) { subscribers[id] = nil }
+
+    private func broadcast(_ update: CompanyUpdate) {
+        subscribers.values.forEach { $0.yield(update) }
+    }
+
+    private func snapshot() -> CompanySnapshot {
+        var activity: [AgentID: AgentActivity] = [:]
+        for agent in agents {
+            let direct = conversations.first { $0.agent == agent.id }
+            activity[agent.id] = direct.map { thinking.contains($0.id) } == true ? .working : .idle
+        }
+        let summaries = conversations.sorted { $0.updatedAt > $1.updatedAt }.map { conversation in
+            let last = messages[conversation.id]?.last
+            return ConversationSummary(conversation: conversation, lastAuthor: last?.author, lastText: last.map { String($0.text.prefix(120)) })
+        }
+        return CompanySnapshot(
+            agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: summaries,
+            proposals: proposals.filter { $0.state == .pending },
+            demands: demands.filter(\.state.isOpen).sorted(by: Demand.boardOrder),
+            lumeIsThinking: conversations.first.map { thinking.contains($0.id) } ?? false
+        )
+    }
+
+    /// Quem responde numa conversa de equipe de mentira: quem o texto chama, o responsável da
+    /// demanda, ou o primeiro participante.
+    private func responder(in conversation: Conversation, to text: String) -> AgentID? {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if let called = agents.first(where: { folded.contains("@" + $0.handle) }) { return called.id }
+        if let assignee = demands.first(where: { $0.id == conversation.demandID })?.assignee { return assignee }
+        return conversation.participants.first
+    }
+
+    private func detail(_ conversation: Conversation) -> ConversationDetail {
+        let isThinking = thinking.contains(conversation.id)
+        var working: [AgentID] = []
+        if isThinking {
+            switch conversation.kind {
+            case .lume: break
+            case .direct(let agent): working = [agent]
+            case .team: working = responder(in: conversation, to: messages[conversation.id]?.last?.text ?? "").map { [$0] } ?? []
+            }
+        }
+        return ConversationDetail(
+            conversation: conversation, messages: messages[conversation.id] ?? [],
+            proposals: proposals.filter { $0.conversationID == conversation.id }, isThinking: isThinking,
+            working: working, demand: demands.first { $0.id == conversation.demandID }
+        )
+    }
+
+    private func nextConversationNumber() -> Int { (conversations.map(\.number).max() ?? 0) + 1 }
+
+    private func append(_ message: ConversationMessage) {
+        messages[message.conversationID, default: []].append(message)
+        if let index = conversations.firstIndex(where: { $0.id == message.conversationID }) {
+            conversations[index].updatedAt = message.createdAt
+        }
+    }
+
+    private func publish(_ conversation: UUID) {
+        if let found = conversations.first(where: { $0.id == conversation }) { broadcast(.conversation(detail(found))) }
+        broadcast(.snapshot(snapshot()))
+    }
+
+    // MARK: Pedidos
+
+    func handle(_ request: CompanyRequest) -> CompanyResponse {
+        switch request {
+        case .snapshot:
+            return .snapshot(snapshot())
+        case .setShift(let isOn):
+            shiftIsOn = isOn
+            broadcast(.snapshot(snapshot()))
+            return .snapshot(snapshot())
+        case .lumeConversation:
+            return .conversation(detail(conversations[0]))
+        case .directConversation(let agent):
+            guard agents.contains(where: { $0.id == agent }) else { return .failure(message: "Esse agente não existe mais.") }
+            if let existing = conversations.first(where: { $0.agent == agent }) { return .conversation(detail(existing)) }
+            let conversation = Conversation(number: nextConversationNumber(), kind: .direct(agent), createdAt: tick())
+            conversations.append(conversation)
+            broadcast(.snapshot(snapshot()))
+            return .conversation(detail(conversation))
+        case .conversation(let id):
+            guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            return .conversation(detail(conversation))
+        case .send(let id, let text):
+            guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            append(ConversationMessage(conversationID: id, author: .user, text: text, createdAt: tick()))
+            if let index = conversations.firstIndex(where: { $0.id == id }) { conversations[index].state = .open }
+            thinking.insert(id)
+            publish(id)
+            Task { await self.reply(in: conversation, to: text) }
+            return .conversation(detail(conversation))
+        case .openConversation(let topic, let text):
+            guard responder(in: Conversation(kind: .team(topic: topic)), to: text) != nil else {
+                return .failure(message: "Chame alguém com @nome para abrir a conversa.")
+            }
+            let conversation = Conversation(number: nextConversationNumber(), kind: .team(topic: topic), openedBy: .user, createdAt: tick())
+            conversations.append(conversation)
+            append(ConversationMessage(conversationID: conversation.id, author: .user, text: text, createdAt: clock))
+            thinking.insert(conversation.id)
+            publish(conversation.id)
+            Task { await self.reply(in: conversation, to: text) }
+            return .conversation(detail(conversation))
+        case .resumeConversation(let id):
+            guard let index = conversations.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            conversations[index].state = .open
+            publish(id)
+            return .conversation(detail(conversations[index]))
+        case .demands:
+            return .demands(demands.sorted { $0.number > $1.number })
+        case .proposals:
+            return .proposals(proposals.reversed())
+        case .createDemand(let draft):
+            let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return .failure(message: "A demanda precisa de um título.") }
+            let id = UUID()
+            let conversation = Conversation(
+                number: nextConversationNumber(), kind: .team(topic: title), participants: draft.assignee.map { [$0] } ?? [],
+                demandID: id, openedBy: .user, createdAt: tick()
+            )
+            let demand = Demand(
+                id: id, number: (demands.map(\.number).max() ?? 0) + 1, title: title, details: draft.details, origin: .user,
+                priority: draft.priority, assignee: draft.assignee, conversationID: conversation.id, createdAt: clock
+            )
+            demands.append(demand)
+            conversations.append(conversation)
+            append(ConversationMessage(
+                conversationID: conversation.id, author: .system,
+                text: "Demanda \(demand.ref) aberta pelo usuário · prioridade \(demand.priority.label.lowercased()).", createdAt: clock
+            ))
+            publish(conversation.id)
+            return .conversation(detail(conversation))
+        case .updateDemand(let id, let change):
+            guard let index = demands.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa demanda não existe mais.") }
+            if let problem = demands[index].apply(change, at: tick()) { return .failure(message: problem) }
+            publish(demands[index].conversationID)
+            return .snapshot(snapshot())
+        case .refreshPullRequest(let id):
+            // Na demonstração, conferir o PR é ver o merge feito.
+            guard let index = demands.firstIndex(where: { $0.id == id }), var request = demands[index].pullRequest else {
+                return .failure(message: "Essa demanda não tem PR.")
+            }
+            if request.state == .open {
+                request.state = .merged
+                request.checkedAt = tick()
+                demands[index].pullRequest = request
+                append(ConversationMessage(
+                    conversationID: demands[index].conversationID, author: .system,
+                    text: "O \(request.title) foi aceito no GitHub: o merge está feito.", createdAt: clock
+                ))
+            }
+            publish(demands[index].conversationID)
+            guard let conversation = conversations.first(where: { $0.id == demands[index].conversationID }) else {
+                return .failure(message: "Essa conversa não existe mais.")
+            }
+            return .conversation(detail(conversation))
+        case .whatsappStatus:
+            return .whatsapp(whatsapp)
+        case .whatsappConnect:
+            // Na demonstração não há telefone: a conexão já chega feita.
+            whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: tick())
+            broadcast(.whatsapp(whatsapp))
+            return .whatsapp(whatsapp)
+        case .whatsappDisconnect:
+            whatsapp = WhatsAppStatus(state: .disconnected)
+            broadcast(.whatsapp(whatsapp))
+            return .whatsapp(whatsapp)
+        case .listChats(let query):
+            let text = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return .chats(Self.chats.filter { text.isEmpty || $0.name.lowercased().contains(text) })
+        case .neverRead:
+            return .neverRead(neverRead)
+        case .setNeverRead(let chats):
+            neverRead = chats
+            return .neverRead(neverRead)
+        case .privacy:
+            return .privacy(privacy)
+        case .setPrivacy(let settings):
+            privacy = settings
+            return .privacy(privacy)
+        case .transcription:
+            return .transcription(.ready)
+        case .clearLumeConversation:
+            let lume = conversations[0]
+            messages[lume.id] = []
+            proposals.removeAll { $0.conversationID == lume.id }
+            thinking.remove(lume.id)
+            publish(lume.id)
+            return .conversation(detail(lume))
+        case .answerProposal(let id, let answer):
+            guard let index = proposals.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa proposta não existe mais.") }
+            if proposals[index].state == .pending { resolve(index, with: answer) }
+            publish(proposals[index].conversationID)
+            return conversations.first { $0.id == proposals[index].conversationID }.map { .conversation(detail($0)) } ?? .ok
+        case .updateAgent(let incoming):
+            guard let index = agents.firstIndex(where: { $0.id == incoming.id }) else { return .failure(message: "Esse agente não existe mais.") }
+            let issues = AgentValidator().validate(incoming, existing: agents, mode: .update)
+            guard issues.isEmpty else { return .invalid(issues) }
+            var edited = incoming
+            edited.version = agents[index].version + 1
+            agents[index] = edited
+            broadcast(.snapshot(snapshot()))
+            return .snapshot(snapshot())
+        case .deleteAgent(let id):
+            agents.removeAll { $0.id == id }
+            for conversation in conversations where conversation.agent == id { messages[conversation.id] = nil }
+            conversations.removeAll { $0.agent == id }
+            broadcast(.snapshot(snapshot()))
+            return .snapshot(snapshot())
+        case .manual:
+            return .manual(manual)
+        case .updateManual(let text):
+            manual = CompanyManual(text: text.trimmingCharacters(in: .whitespacesAndNewlines), updatedAt: tick())
+            return .manual(manual)
+        case .usage:
+            let lines = [UsageReport.Line(account: .lume, tokens: 18_400, calls: 3, costUSD: nil)]
+                + agents.enumerated().map { UsageReport.Line(account: $1.id, tokens: 6_200 * ($0 + 1), calls: $0 + 1, costUSD: nil) }
+            return .usage(UsageReport(lines: lines))
+        case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth:
+            return .claudeCode(claudeCode)
+        case .claudeCodeLogin:
+            return .ok
+        case .planUsageStatus:
+            return .planUsage(plan)
+        case .planUsageConnect, .planUsageRefresh:
+            let preferences = plan.preferences
+            plan = Self.planReading(age: 0)
+            plan.preferences = preferences
+            broadcast(.planUsage(plan))
+            return .planUsage(plan)
+        case .planUsageDisconnect:
+            plan = PlanUsageState(isConnected: false, preferences: plan.preferences)
+            broadcast(.planUsage(plan))
+            return .planUsage(plan)
+        case .setPlanUsagePreferences(let preferences):
+            plan.preferences = preferences
+            broadcast(.planUsage(plan))
+            return .planUsage(plan)
+        }
+    }
+
+    private func resolve(_ index: Int, with answer: ProposalAnswer) {
+        proposals[index].resolvedAt = tick()
+        switch answer {
+        case .approve:
+            break
+        case .reject:
+            proposals[index].state = .rejected
+            return
+        case .comment(let text):
+            proposals[index].state = .commented
+            proposals[index].note = text
+            append(ConversationMessage(conversationID: proposals[index].conversationID, author: .user, text: text, createdAt: clock))
+            return
+        }
+        proposals[index].state = .approved
+        switch proposals[index].kind {
+        case .createAgent(let draft):
+            let agent = draft.agent(existing: agents, now: clock)
+            if let issue = AgentValidator().validate(agent, existing: agents, mode: .create).first {
+                proposals[index].state = .failed
+                proposals[index].note = issue.message
+            } else {
+                agents.append(agent)
+            }
+        case .editAgent(let id, let draft):
+            if let position = agents.firstIndex(where: { $0.id == id }) {
+                var edited = draft.applied(to: agents[position])
+                edited.version += 1
+                agents[position] = edited
+            }
+        case .editManual(let text):
+            manual = CompanyManual(text: text, updatedAt: clock)
+        case .editContext(let id, _, let context):
+            if let position = agents.firstIndex(where: { $0.id == id }) {
+                agents[position].context = context
+                agents[position].version += 1
+            }
+        case .decision, .code:
+            break
+        }
+    }
+
+    /// A resposta pronta: o Lume propõe um agente quando pedem para criar; os agentes respondem
+    /// dizendo que são de demonstração.
+    private func reply(in conversation: Conversation, to text: String) async {
+        try? await Task.sleep(for: replyDelay)
+        guard thinking.contains(conversation.id) else { return }
+        thinking.remove(conversation.id)
+        switch conversation.kind {
+        case .lume:
+            if text.lowercased().contains("cri") {
+                let draft = AgentDraft(
+                    planet: "Ganimedes", role: "Pesquisa",
+                    context: "Você é o Ganimedes, pesquisador. Recebe uma pergunta, procura, e devolve o que achou em até dez linhas, com a fonte de cada afirmação.",
+                    skills: [.web]
+                )
+                let proposal = Proposal(
+                    conversationID: conversation.id, author: .lume, kind: .createAgent(draft), title: "Criar Ganimedes",
+                    detail: "Pesquisa · Sonnet 5.5 · Web", createdAt: tick()
+                )
+                proposals.append(proposal)
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .lume,
+                    text: "Proponho o Ganimedes, pesquisador. Ele devolve o que achou em até dez linhas, com a fonte.", createdAt: proposal.createdAt
+                ))
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .lume, text: proposal.title, proposalID: proposal.id, createdAt: proposal.createdAt
+                ))
+                broadcast(.proposalAdded(proposal))
+            } else {
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .lume,
+                    text: "Esta é a demonstração: aqui eu só mostro como a conversa fica. Peça para criar um agente e eu proponho um.",
+                    createdAt: tick()
+                ))
+            }
+        case .direct(let agent):
+            let planet = agents.first { $0.id == agent }?.planet ?? agent.rawValue
+            append(ConversationMessage(
+                conversationID: conversation.id, author: .agent(agent),
+                text: "Sou \(planet), na demonstração. Com o Helper no ar, eu respondo de verdade pelo Claude Code.",
+                createdAt: tick()
+            ))
+        case .team:
+            if let agent = responder(in: conversation, to: text) {
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .agent(agent),
+                    text: "Recebi. Na demonstração eu só mostro como a conversa de equipe fica.", createdAt: tick()
+                ))
+            } else {
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .system,
+                    text: "Ninguém foi chamado. Use @nome para chamar alguém da equipe.", createdAt: tick()
+                ))
+            }
+        }
+        publish(conversation.id)
+    }
+}

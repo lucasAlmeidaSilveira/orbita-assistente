@@ -1,6 +1,6 @@
 import Foundation
 
-/// A fila das chamadas pelo Claude Code (fase 8): no máximo `capacity` ao mesmo tempo, por ordem
+/// A fila das chamadas pelo Claude Code: no máximo `capacity` ao mesmo tempo, por ordem
 /// de chegada. Quem é cancelado enquanto espera sai da fila sem rodar; ao liberar, a vaga passa
 /// direto para o primeiro da fila.
 final class ClaudeCodeSlots: @unchecked Sendable {

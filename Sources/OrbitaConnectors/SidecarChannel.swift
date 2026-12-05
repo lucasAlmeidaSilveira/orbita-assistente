@@ -82,7 +82,7 @@ public enum SidecarProcess {
                 }
                 for line in splitter.feed(chunk) { sink.yield(line) }
             }
-            // O `stderr` do sidecar é log sem conteúdo de mensagens (ver CONTRACTS.md, seção 9).
+            // O `stderr` do sidecar é log sem conteúdo de mensagens (ver CONTRACTS.md, seção 8).
             let errorSplitter = LineSplitter()
             errors.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData

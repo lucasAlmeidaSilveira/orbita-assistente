@@ -19,7 +19,7 @@ private func text(_ data: Data) -> String {
     String(decoding: data, as: UTF8.self)
 }
 
-/// O plano esgotado no adaptador (fase 8, etapa 4), com o relógio na mão do teste.
+/// O plano esgotado no adaptador, com o relógio na mão do teste.
 @Suite("Acesso pelo Claude Code · plano esgotado")
 struct ClaudeCodePlanTests {
     @Test("Critério de aceite: com o plano esgotado, nenhuma chamada sai antes da hora de volta, e a primeira depois dela sai")

@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-// Leitura do uso do plano (fase 7). Veio do Orbita antigo (`../orbita`, commit 88f558e, licença
+// Leitura do uso do plano. Veio do Orbita antigo (`../orbita`, commit 88f558e, licença
 // MIT em `LICENSES/orbita-MIT.txt`): `AnthropicUsageClient`. Um GET por leitura; nada é gravado.
 
 /// Lê os limites da conta no mesmo endereço que o `/usage` do Claude Code usa. O endereço não é

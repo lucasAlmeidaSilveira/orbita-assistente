@@ -36,7 +36,7 @@ enum DictationError: Error, Equatable, LocalizedError {
     }
 }
 
-/// O ditado do app: um microfone por vez, que escreve no campo que o ligou (fase 6, decisão 8).
+/// O ditado do app: um microfone por vez, que escreve no campo que o ligou.
 /// A fala vira texto no próprio Mac; aqui nada chama modelo nem o Helper.
 @Observable @MainActor
 final class Dictation {
@@ -62,7 +62,7 @@ final class Dictation {
 
     /// Só o app aberto por uma pessoa ouve o microfone: `--demo` e `--snapshot` usam o ouvinte de mentira.
     static func usesMicrophone(_ options: LaunchOptions) -> Bool {
-        !options.demo && options.snapshot == nil
+        options.demo == nil && options.snapshot == nil
     }
 
     /// - Parameter limit: o microfone nunca fica aberto mais que isto, mesmo esquecido.

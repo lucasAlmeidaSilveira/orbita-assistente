@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-/// O resultado de `claude -p --output-format json`, lido da saída padrão (fase 8). Vale o JSON, não
+/// O resultado de `claude -p --output-format json`, lido da saída padrão. Vale o JSON, não
 /// o código de saída: uma falha dentro da rodada (sem login, por exemplo) também sai como resultado.
 /// Só os campos abaixo são lidos; o resto (custo estimado, sessão, estatísticas) é ignorado.
 struct ClaudeCodeResult: Sendable, Equatable {

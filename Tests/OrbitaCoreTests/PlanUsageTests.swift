@@ -95,30 +95,6 @@ struct PlanUsageTests {
         #expect(PlanUsageState(isConnected: true).ringLimit(at: now) == nil)
     }
 
-    @Test("Nome de cada limite no barramento", arguments: [
-        (PlanLimit.Kind.session, "plan.session"),
-        (.weekly, "plan.weekly"),
-        (.weeklyModel("Fable"), "plan.weekly.fable"),
-        (.weeklyModel("Ópus 5"), "plan.weekly.opus-5"),
-        (.other("weekly_oauth_apps"), "plan.weekly_oauth_apps"),
-        (.other("!!"), "plan.outro"),
-    ])
-    func metricNames(kind: PlanLimit.Kind, expected: String) {
-        #expect(kind.metricName == expected)
-    }
-
-    @Test("Preferências do app antigo: iguais quando reconhecidas, o padrão quando não")
-    func legacySettings() {
-        let old = LegacyPlanSettings(isConnected: true, refreshIntervalSeconds: 900, menuBarMetric: "highest", showsPercentInMenuBar: false)
-        #expect(old.connectsHere)
-        #expect(old.preferences == PlanUsagePreferences(refreshSeconds: 900, ringMetric: .highest, showsPercent: false))
-        let odd = LegacyPlanSettings(refreshIntervalSeconds: 30, menuBarMetric: "Weekly")
-        #expect(!odd.connectsHere)
-        #expect(odd.preferences == .standard)
-        #expect(LegacyPlanSettings().preferences == PlanUsagePreferences(refreshSeconds: 120, ringMetric: .session, showsPercent: true))
-        #expect(LegacyPlanSettings.Key.all == ["isConnected", "refreshIntervalSeconds", "menuBarMetric", "showsPercentInMenuBar"])
-    }
-
     @Test("Preferências: padrão, intervalo fora da lista e forma em JSON")
     func preferences() throws {
         #expect(PlanUsagePreferences.standard == PlanUsagePreferences(refreshSeconds: 120, ringMetric: .session, showsPercent: true))
@@ -180,10 +156,4 @@ struct PlanUsageTests {
         #expect(try OrbitaJSON.decode(PlanLimit.self, from: OrbitaJSON.encode(limit)) == limit)
     }
 
-    @Test("A fonte Claude Code tem o id do contrato")
-    func sourceID() throws {
-        #expect(SourceID.claudeCode.rawValue == "claude-code")
-        #expect(EmitterID.source(.claudeCode).wireValue == "source:claude-code")
-        #expect(EmitterID(wireValue: "source:claude-code") == .source(.claudeCode))
-    }
 }

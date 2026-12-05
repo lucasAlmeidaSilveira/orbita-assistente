@@ -22,7 +22,7 @@ private var readingEnvironment: [String: String] {
     ClaudeCodeInvocation.environment(maxOutputTokens: nil, user: .current)
 }
 
-/// Achar o `claude` e ler o estado dele (fase 8, etapa 5), com o `claude` falso.
+/// Achar o `claude` e ler o estado dele, com o `claude` falso.
 @Suite("Acesso pelo Claude Code · o estado")
 struct ClaudeCodeConnectionTests {
     @Test("Critério de aceite: não instalado, sem login, login vencido e entrando com chave de API viram, cada um, um estado com texto")
@@ -298,16 +298,17 @@ struct ClaudeCodeConnectionTests {
     @Test("Critério de aceite: nenhum caminho de código lê a credencial do Claude Code para chamar modelo")
     func neverReadsTheCredential() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        // O adaptador, a leitura do estado, o roteador da chave e do Claude Code e a escolha no runtime.
+        // O adaptador e a leitura do estado, e no runtime o que a empresa grava e pede do Claude Code.
         let files = try ["Sources/OrbitaProviders", "Sources/OrbitaRuntime"].flatMap { module in
             try FileManager.default.subpathsOfDirectory(atPath: root.appendingPathComponent(module).path)
-                .filter { $0.hasSuffix(".swift") && ($0.hasPrefix("ClaudeCode/") || $0.contains("AnthropicAccess")) }
+                .filter { $0.hasSuffix(".swift") && ($0.hasPrefix("ClaudeCode/") || $0.contains("ClaudeCode")) }
                 .map { "\(module)/\($0)" }
         }
-        #expect(files.count >= 12)
+        #expect(files.count >= 13)
+        #expect(files.contains("Sources/OrbitaRuntime/Company/Company+ClaudeCode.swift"))
         let folder = root
         let forbidden = [
-            // O item do Keychain, o arquivo de reserva e o comando que os lê (fase 7).
+            // O item do Keychain, o arquivo de reserva e o comando que os lê.
             "Claude Code-credentials", ".credentials.json", "/usr/bin/security", "\"security\"", "find-generic-password",
             "SecItemCopyMatching", "kSecClass", "ClaudeCodeCredentials", "OrbitaConnectors",
             // Um cabeçalho de chave, ou a chave e o token passados ao `claude`.
@@ -403,7 +404,7 @@ struct ClaudeCodeConnectionTests {
         #expect(script.pathExtension == "command")
         #expect(try String(contentsOf: script, encoding: .utf8) == """
             #!/bin/sh
-            # Gerado pelo Órbita: entra no Claude Code. Depois, toque em Verificar de novo, em Modelos.
+            # Gerado pelo Órbita: entra no Claude Code. Depois, toque em Verificar de novo, em Ajustes.
             rm -f -- "$0"
             exec '\(fake.executable.path)' auth login
 

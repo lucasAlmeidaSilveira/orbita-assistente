@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import OrbitaProviders
 
-/// O `claude` de mentira dos testes (fase 8): um script de shell numa pasta temporária. A cada
+/// O `claude` de mentira dos testes: um script de shell numa pasta temporária. A cada
 /// processo, grava em `runs/<pid>/` os argumentos, o ambiente, a entrada, o SYSTEM e as permissões do
 /// arquivo e da pasta dele, e anota no `log` quando começou e terminou. Enquanto existir o arquivo
 /// `hold`, espera; depois devolve `response` (se houver), escreve `stderr` na saída de erro e sai com

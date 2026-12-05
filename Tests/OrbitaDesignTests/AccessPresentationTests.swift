@@ -16,42 +16,9 @@ private func status(
     )
 }
 
-private func anthropic(_ access: AnthropicAccess, hasKey: Bool = true, _ claudeCode: ClaudeCodeStatus? = nil) -> ProviderStatus {
-    ProviderStatus(provider: .anthropic, isAvailable: true, hasKey: hasKey, access: access, claudeCode: claudeCode)
-}
-
-/// Os textos do acesso da Anthropic em Modelos (fase 8, etapa 7).
-@Suite("Modelos · textos do acesso")
+/// Os textos do Claude Code nos Ajustes.
+@Suite("Ajustes · textos do Claude Code")
 struct AccessPresentationTests {
-    @Test("O selo do cartão segue o acesso escolhido, com texto em cada estado")
-    func badges() {
-        let cases: [(ProviderStatus, String, AccessTone)] = [
-            (anthropic(.apiKey), "● Chave no Keychain", .ready),
-            (anthropic(.apiKey, hasKey: false), "◐ Sem chave", .attention),
-            // Pelo Claude Code, a chave salva não conta.
-            (anthropic(.claudeCode, hasKey: true, nil), "◐ Verificando o Claude Code", .muted),
-            (anthropic(.claudeCode, status(.connected, method: "claude.ai")), "● Claude Code conectado", .ready),
-            (anthropic(.claudeCode, status(.signedOut)), "◐ Sem login", .attention),
-            (anthropic(.claudeCode, status(.loginExpired)), "◐ Login vencido", .attention),
-            (anthropic(.claudeCode, status(.notInstalled)), "◐ Claude Code não instalado", .attention),
-            (anthropic(.claudeCode, status(.otherCredential, method: "api_key")), "◐ Outra credencial", .attention),
-            (anthropic(.claudeCode, status(.otherCredential, method: "api_key", accepted: true)), "● Outra credencial aceita", .ready),
-            (ProviderStatus(provider: .openai, isAvailable: false, hasKey: false), "○ Indisponível", .muted),
-        ]
-        for (provider, text, tone) in cases {
-            #expect(provider.badge.text == text)
-            #expect(provider.badge.tone == tone)
-        }
-    }
-
-    @Test("O aviso do menu de modelo é o do acesso escolhido")
-    func menuWarning() {
-        #expect(anthropic(.apiKey, hasKey: false).accessWarning == "Falta a chave da Anthropic")
-        #expect(anthropic(.apiKey).accessWarning == nil)
-        #expect(anthropic(.claudeCode, hasKey: true, status(.signedOut)).accessWarning == "O Claude Code não está pronto")
-        #expect(anthropic(.claudeCode, hasKey: true, nil).accessWarning == "O Claude Code não está pronto")
-        #expect(anthropic(.claudeCode, hasKey: false, status(.connected, method: "claude.ai")).accessWarning == nil)
-    }
 
     @Test("Critério de aceite: cada estado do Claude Code tem texto, o que fazer e os botões certos")
     func states() {
@@ -101,13 +68,4 @@ struct AccessPresentationTests {
         #expect(status(.notInstalled).versionLine(now: now, calendar: calendar) == nil)
     }
 
-    @Test("A nota dos preços diz, pelo Claude Code, que as chamadas contam no limite do plano")
-    func priceNote() {
-        let key = AccessTexts.priceNote(access: .apiKey)
-        let code = AccessTexts.priceNote(access: .claudeCode)
-        #expect(key.hasPrefix("Preço por milhão de tokens, entrada / saída: "))
-        #expect(key.hasSuffix("O custo mostrado é uma estimativa por esses preços; o que vale é a fatura do provedor."))
-        #expect(code.hasSuffix("Pelo Claude Code, as chamadas não custam por token: contam no limite do plano (sessão de 5 h e semanal). O custo mostrado é o que elas custariam pela chave."))
-        #expect(key.dropLast(AccessTexts.apiKeyPricing.count) == code.dropLast(AccessTexts.claudeCodePricing.count))
-    }
 }

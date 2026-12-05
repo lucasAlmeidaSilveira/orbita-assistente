@@ -1,0 +1,250 @@
+import Foundation
+import OrbitaCore
+import OrbitaProviders
+
+/// Os turnos dos agentes. Um agente roda um turno por vez, e o turno leva todas as pendências
+/// dele que podem rodar agora: com o expediente desligado, só as da conversa direta.
+extension Company {
+    /// Acorda quem tem pendência que pode rodar agora.
+    func wakeWaiting() async {
+        let waiting = (try? await database.pendings.waiting()) ?? []
+        for agent in Set(waiting.filter(isEligible).map(\.agent)) { wake(agent) }
+    }
+
+    /// Põe o agente para trabalhar, se ele não estiver num turno. Quem já está olha de novo as
+    /// pendências antes de parar.
+    func wake(_ agent: AgentID) {
+        guard agents.contains(where: { $0.id == agent }) else { return }
+        guard workers[agent] == nil else {
+            rewake.insert(agent)
+            return
+        }
+        let id = UUID()
+        workers[agent] = (id, Task { [weak self] in await self?.work(agent, worker: id) })
+    }
+
+    private func isCurrent(_ worker: UUID, of agent: AgentID) -> Bool {
+        workers[agent]?.id == worker && !Task.isCancelled
+    }
+
+    private func work(_ agentID: AgentID, worker: UUID) async {
+        var announced = false
+        while isCurrent(worker, of: agentID) {
+            // Espera a mudança em curso terminar: quem acordou o agente pode ainda estar gravando
+            // outras pendências dele (um turno que o chama e muda a demanda dele), e o turno leva todas.
+            await beginChange()
+            rewake.remove(agentID)
+            let waiting = ((try? await database.pendings.waiting(for: agentID)) ?? []).filter(isEligible)
+            endChange()
+            guard isCurrent(worker, of: agentID) else { return }
+            guard !waiting.isEmpty, let agent = agents.first(where: { $0.id == agentID }) else {
+                // Chegou pendência enquanto o banco respondia: a lista lida pode ser de antes dela.
+                if rewake.contains(agentID) { continue }
+                break
+            }
+            // O plano esgotou: nada roda até a volta, e as pendências ficam como estão.
+            if let pause = provider.pause {
+                await holdForPlan(pause, agent: agent, waiting: waiting)
+                break
+            }
+            if !announced {
+                announced = true
+                await broadcastSnapshot()
+                for conversation in Set(waiting.map(\.conversationID)) { await broadcastConversation(conversation) }
+            }
+            await runTurn(of: agent, pendings: waiting, worker: worker)
+        }
+        guard workers[agentID]?.id == worker else { return }
+        workers[agentID] = nil
+        // As conversas já foram avisadas no fim de cada turno; falta o agente voltar a "em espera".
+        if announced { await broadcastSnapshot() }
+    }
+
+    // MARK: Plano esgotado
+
+    /// Marca a espera pela volta do plano. Quem escreveu na conversa direta fica sabendo, uma vez,
+    /// que a resposta vem depois.
+    private func holdForPlan(_ pause: ProviderPause, agent: Agent, waiting: [Pending]) async {
+        schedulePlanReturn(at: pause.until)
+        for conversation in Set(waiting.filter(\.isDirect).map(\.conversationID)) {
+            let last = try? await database.conversations.messages(of: conversation, limit: 1).last
+            guard last?.author != .system else { continue }
+            await notice(
+                "\(Self.text(of: pause.error)). \(agent.planet) responde quando o plano voltar.", in: conversation, isError: true
+            )
+            await broadcastConversation(conversation)
+        }
+        await broadcastSnapshot()
+    }
+
+    private func schedulePlanReturn(at until: Date) {
+        if let planWait, planWait.until >= until { return }
+        planWait?.task.cancel()
+        // Um segundo a mais: acordar em cima da hora ainda encontraria o plano parado.
+        let delay = max(0, until.timeIntervalSince(now())) + 1
+        planWait = (until, Task { [weak self, sleep] in
+            try? await sleep(.seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self?.planReturned(until)
+        })
+    }
+
+    private func planReturned(_ until: Date) async {
+        guard planWait?.until == until else { return }
+        planWait = nil
+        await wakeWaiting()
+        await broadcastSnapshot()
+    }
+
+    // MARK: Um turno
+
+    /// As demandas que o agente vê no turno: o quadro inteiro para quem tem Coordenar; para os
+    /// outros, as dele e as das pendências.
+    private func visibleDemands(for agent: Agent, pendings: [Pending]) async -> [Demand] {
+        let open = (try? await database.demands.open()) ?? []
+        if agent.skills.contains(.coordinate) { return open }
+        var visible = open.filter { $0.assignee == agent.id }
+        for id in Set(pendings.compactMap(\.demandID)) where !visible.contains(where: { $0.id == id }) {
+            if let demand = try? await database.demands.get(id) { visible.append(demand) }
+        }
+        return visible.sorted(by: Demand.boardOrder)
+    }
+
+    private func runTurn(of agent: Agent, pendings waiting: [Pending], worker: UUID) async {
+        let startedAt = now()
+        // O turno trabalha numa liberação de código só: as pendências das outras ficam para o seguinte.
+        var pendings = waiting
+        // As mensagens do WhatsApp são conferidas de novo; a pendência que ficou sem nenhuma sai aqui.
+        let outside = await outsideChats(for: agent, pendings: &pendings)
+        guard !pendings.isEmpty else { return }
+        let code = await codeContext(for: agent, pendings: &pendings)
+        // Com mensagem de fora no turno, a web só pesquisa: abrir página fica para os outros turnos.
+        let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty ? .open : .search)
+        if code != nil {
+            // Os PRs abertos do agente, como estão agora no GitHub: é assim que ele sabe do merge.
+            await beginChange()
+            for demand in (try? await database.demands.open()) ?? [] where demand.assignee == agent.id {
+                await refreshPullRequest(of: demand, telling: false)
+            }
+            endChange()
+            guard isCurrent(worker, of: agent.id) else { return }
+        }
+        var contexts: [TurnAssembler.ConversationContext] = []
+        var seen: Set<UUID> = []
+        for pending in pendings where seen.insert(pending.conversationID).inserted {
+            guard let conversation = try? await database.conversations.get(pending.conversationID) else { continue }
+            let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.historyLimit)) ?? []
+            let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
+            contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals))
+        }
+        let demands = await visibleDemands(for: agent, pendings: pendings)
+        // As conversas das demandas entram só pela referência: o agente pode falar nelas.
+        var linked: [Conversation] = []
+        for demand in demands where !seen.contains(demand.conversationID) {
+            if let conversation = try? await database.conversations.get(demand.conversationID) { linked.append(conversation) }
+        }
+        guard isCurrent(worker, of: agent.id) else { return }
+        let prompt = assembler.agentTurn(
+            agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
+            demands: demands, linked: linked, code: code, outside: outside, web: web, now: startedAt
+        )
+        let result: Result<Completion<TurnOutput>, any Error>
+        var uses: [ToolUse] = []
+        do {
+            if code != nil || web != .none {
+                // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
+                // liberação); quem tem Web, com a pesquisa.
+                let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: web)
+                uses = run.uses
+                result = .success(run.completion)
+            } else {
+                let request = CompletionRequest(
+                    model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
+                    schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout
+                )
+                result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
+            }
+        } catch {
+            result = .failure(error)
+        }
+
+        await beginChange()
+        defer { endChange() }
+        // O agente foi apagado (ou o Helper está encerrando) enquanto o modelo respondia.
+        guard isCurrent(worker, of: agent.id) else { return }
+        if case .failure(let error) = result, error is CancellationError { return }
+        // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.
+        if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
+        await finishTurn(
+            of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
+            uses: uses
+        )
+    }
+
+    /// Confere e aplica cada item da saída. O que não vale é recusado com o motivo, que fica no
+    /// registro do turno e num aviso na conversa; o resto segue.
+    private func finishTurn(
+        of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
+        result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = []
+    ) async {
+        let turnID = UUID()
+        let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
+        var applied = Applied(touched: Set(pendings.map(\.conversationID)))
+        var outcome = AgentTurn.Outcome.ok
+        var usage = UsageTotals()
+
+        switch result {
+        case .success(let completion):
+            usage = UsageTotals(
+                calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
+                cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
+            )
+            // O que ele fez na pasta de trabalho fica dito na conversa da demanda, antes do que ele escreveu.
+            if let grant = prompt.grant, let summary = Self.workSummary(uses),
+               let demand = try? await database.demands.get(grant.demandID) {
+                await notice("\(planet) trabalhou na pasta de trabalho da \(demand.ref): \(summary).", in: demand.conversationID, turn: turnID)
+                applied.touched.insert(demand.conversationID)
+            }
+            if let agent = agents.first(where: { $0.id == agentID }) {
+                await apply(completion.output, of: agent, prompt: prompt, turn: turnID, into: &applied)
+            }
+            // O usuário perguntou e ficou sem resposta: a conversa diz isso, em vez de ficar muda.
+            for conversation in Set(pendings.filter(\.isDirect).map(\.conversationID)).subtracting(applied.answered) {
+                await notice("\(planet) terminou o turno sem responder aqui.", in: conversation, isError: true, turn: turnID)
+            }
+            // O que foi recusado aparece na conversa do turno: o agente lê na próxima vez, e o usuário vê.
+            let refusals = applied.rejections.filter(\.isRefusal).map(\.text)
+            if !refusals.isEmpty, let conversation = pendings.first?.conversationID {
+                await notice(
+                    "O Órbita recusou neste turno de \(planet):\n" + refusals.map { "- \($0)" }.joined(separator: "\n"),
+                    in: conversation, turn: turnID
+                )
+            }
+            failures[agentID] = nil
+        case .failure(let error):
+            let reason = Self.text(of: error)
+            outcome = .failed(reason)
+            failures[agentID] = reason
+            for conversation in Set(pendings.map(\.conversationID)) {
+                await notice(reason, in: conversation, isError: true, turn: turnID)
+            }
+            Self.log.error("Turno falhou: \(String(describing: type(of: error)), privacy: .public)")
+        }
+
+        // As pendências saem mesmo quando o turno falha: tentar de novo sozinho repetiria a falha
+        // sem ninguém pedir. O usuário vê o motivo na conversa e manda de novo.
+        do {
+            try await database.pendings.consume(pendings.map(\.id), by: turnID)
+            try await database.turns.insert(AgentTurn(
+                id: turnID, agent: agentID, pendings: pendings.map(\.id), model: model, startedAt: startedAt,
+                endedAt: now(), outcome: outcome, rejections: applied.rejections.map(\.text), usage: usage
+            ))
+        } catch {
+            Self.log.error("Turno não pôde ser registrado: \(String(describing: type(of: error)), privacy: .public)")
+            // Sem consumir, o mesmo turno rodaria para sempre: o agente para até a próxima pendência.
+            workers[agentID]?.task.cancel()
+        }
+        for conversation in applied.touched { await broadcastConversation(conversation) }
+        await broadcastSnapshot()
+    }
+}

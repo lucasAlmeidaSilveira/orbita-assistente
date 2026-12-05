@@ -1,372 +1,325 @@
-# Órbita — Arquitetura em Swift
+# Órbita — Arquitetura
 
-Exportado do documento de arquitetura em 02/12/2026. Os tipos completos estão em `CONTRACTS.md`, que prevalece em caso de conflito.
+O Órbita é uma empresa de agentes de IA que roda no Mac. Cada agente é um planeta, com cargo, contexto e habilidades; o Lume, a estrela, é a recepção. Os agentes conversam entre si, dividem demandas e fazem propostas ao usuário. Tudo sai pelo Claude Code instalado no Mac, no limite do plano: não há chave de API.
+
+Os nomes, campos e protocolos exatos estão em `CONTRACTS.md`, que prevalece em caso de conflito. Os prompts estão em `AGENTS.md` e o visual em `DESIGN.md`.
 
 ## Visão geral
 
-O Órbita roda em dois processos Swift e dois sidecars Node: a janela pode fechar que os agentes continuam trabalhando no `OrbitaHelper`.
-
 ```
-┌──────────────────┐        ┌─────────────────────────┐  JSON-RPC  ┌──────────────────┐
-│ Órbita.app       │  XPC   │ OrbitaHelper            │◄──────────►│ Sidecars Node    │
-│ Interface SwiftUI│◄──────►│ Runtime em 2º plano     │   stdio    │  whatsapp-bridge │
-│  Sistema · grafo │        │  Lume · orquestrador    │            │  agent-bridge    │
-│  Lançar agente   │        │  EventBus · trajetórias │            └──────────────────┘
-│  Tarefas · Log   │        │  Agentes · um actor cada│   HTTPS    ┌──────────────────┐
-│  Configurações   │        │  Store · SQLite (GRDB)  ├──────────►│ Fora do Helper   │
-│  Painel ⌥Espaço  │        └─────────────────────────┘            │  Anthropic·OpenAI│
-│  Menu bar        │                                               │  Ollama local    │
-└──────────────────┘                                               │  Keychain·Termin.│
-                                                                   └──────────────────┘
+┌ Orbita.app (SwiftUI) ┐   XPC (JSON)   ┌ OrbitaHelper (LaunchAgent) ─────────────┐
+│ telas, barra de      │ ─────────────▶ │ Company (actor): equipe, conversas,     │
+│ menus, painel de     │ ◀───────────── │ demandas, propostas, turnos             │
+│ comando              │    avisos      │ banco SQLite · Keychain                 │
+└──────────────────────┘                │   ├─ claude -p  (um processo por turno) │
+                                        │   ├─ git, gh    (fora do sandbox)       │
+                                        │   └─ whatsapp-bridge (Node, só leitura) │
+                                        └─────────────────────────────────────────┘
 ```
 
-A interface só fala com o Helper (XPC). O Helper concentra o runtime e conversa com os sidecars (JSON-RPC) e com os provedores (HTTPS).
+- **App.** Só interface. Não abre o banco, não chama o modelo e não fala com o bridge: tudo passa pelo `CompanyClient`, por XPC.
+- **Helper.** Processo em segundo plano que o launchd sobe no login e quando o app conecta. É o único que abre o banco, roda o `claude`, o `git` e o `gh`, e toca no Keychain (só pela chave que cifra a sessão do WhatsApp). Aceita conexão só do executável do app do mesmo pacote.
+- **Bridge do WhatsApp.** Sidecar em Node (Baileys), somente leitura por construção: a interface dele não tem método de envio.
+- **Claude Code.** Quem fala com a Anthropic é o `claude`. O Órbita nunca lê, copia, renova nem guarda a credencial dele para chamar a API.
 
-Quatro princípios guiam o resto do documento:
+Regras que valem para tudo:
 
-- **Agente é dado, não código:** todo agente é um manifesto JSON; o Lume cria agentes gerando manifestos.
-- **Tudo é evento:** fontes, agentes e saídas se ligam por trajetórias no barramento; o grafo da tela é esse barramento.
-- **Confiança antes de autonomia:** toda decisão é registrada com raciocínio, e ações com impacto passam por você.
-- **Local primeiro:** filtro, histórico e chaves ficam no Mac; só o necessário vai para o modelo.
+- o modelo só escreve mensagens e propõe; o que muda a empresa é executado em código, no Helper, depois de conferido;
+- permissão é conferida em código, nunca só no prompt;
+- texto de fora (WhatsApp, páginas, arquivos de repositório) entra como dado não confiável;
+- nada chama o modelo por efeito de tela (abrir, digitar, buscar);
+- não há limite de consumo: o runtime só mede. O freio é o limite do plano.
 
 ## Módulos
 
-O código fica num pacote SwiftPM com vários targets. O `OrbitaCore` não depende de nada, e a interface nunca fala direto com provedores ou conectores: tudo passa pelo runtime.
-
-| Módulo | Responsabilidade | Depende de |
+| Módulo | O que tem | Depende de |
 | --- | --- | --- |
-| `OrbitaCore` | Modelos de domínio (manifesto, eventos, decisões, tarefas, projetos) e protocolos | — |
-| `OrbitaRuntime` | Barramento de eventos, scheduler, execução dos agentes, Lume (orquestrador), fila de aprovação | Core, Store, Providers, Connectors |
-| `OrbitaProviders` | Protocolo `LLMProvider` e adaptadores (Anthropic, Claude Code, OpenAI, Ollama/MLX, Agent SDK) | Core |
-| `OrbitaConnectors` | Fontes de eventos: WhatsApp, arquivos, limites do Claude Code (fase 7) | Core |
-| `OrbitaStore` | Persistência: manifestos, tarefas, log de decisões, retenção | Core |
-| `OrbitaDesign` | Tokens, componentes (planeta, órbitas, linhas de manifesto) e renderizador de widgets | Core |
-| `Orbita` (app) | Interface SwiftUI, painel ⌥Espaço, menu bar | Design, cliente XPC |
-| `OrbitaHelper` | Processo em segundo plano que roda o runtime com a janela fechada | Runtime |
-| `whatsapp-bridge` | Sidecar Node (Baileys), somente leitura | — |
-| `agent-bridge` | Sidecar Node com o Claude Agent SDK, para tarefas agênticas | — |
+| `OrbitaCore` | Tipos de domínio (`Agent`, `Demand`, `Conversation`, `Proposal`, `Pending`, `TurnOutput`…), o contrato XPC, `CronExpression`, `OrbitaJSON` | — |
+| `OrbitaStore` | `OrbitaDatabase` (GRDB/SQLite), as lojas da empresa, `ChatMessageStore`, `SettingsStore`, `UsageStore` | Core |
+| `OrbitaProviders` | `LLMProvider`, o `ClaudeCodeProvider` (pasta `ClaudeCode/`), `ToolRun`, `SecretStore` (Keychain) | Core |
+| `OrbitaConnectors` | `WhatsAppSource`, `BridgeClient`, `ListenFilter`, `AudioInbox`, `LocalTranscriber`, `PlanUsageClient`, `ClaudeCodeCredentials` | Core |
+| `OrbitaRuntime` | `Company` e as extensões dela, `TurnAssembler`, `CodeWorkspace`, `PullRequestService`, `PlanUsageMonitor`, `UsageMeter`, `RuntimeXPCServer`, os prompts | Core, Store, Providers, Connectors |
+| `OrbitaDesign` | `Tokens`, componentes e textos de apresentação | Core |
+| `Orbita` | O app: casca, telas, modelos, barra de menus, painel de comando, notificações | Core, Design |
+| `OrbitaHelper` | O executável do Helper: monta a `Company` e o servidor XPC | Runtime |
 
-## Modelo de domínio
+Swift 6 com concorrência estrita, SwiftPM, macOS 14+, sem projeto Xcode.
 
-Todo agente é um `AgentManifest` declarativo: criar um agente novo é gerar um manifesto válido, nunca escrever código novo. Todos os tipos são `Codable` e `Sendable` (Swift 6, concorrência estrita). Definições completas em `CONTRACTS.md`.
+## As peças
 
-```swift
-struct AgentManifest: Codable, Sendable, Identifiable {
-    let id: AgentID
-    var planet: String              // "Proxima"
-    var role: String                // "Escuta WhatsApp"
-    var orbit: Orbit                // .comunicacao, .projetos, .maquina
-    var trigger: Trigger
-    var sources: [SourceRef]
-    var filters: [Filter]           // contatos, grupos, remetentes
-    var rules: [Rule]               // texto em linguagem natural
-    var model: ModelRef             // provedor + modelo
-    var autonomy: Autonomy
-    var permissions: Set<Permission>
-    var outputs: Set<PayloadKind>
-    var widget: WidgetSpec?
-    var isEnabled: Bool
-    var version: Int
-}
-```
+### Agente (planeta)
 
-Eventos são o que viaja entre fontes, agentes e saídas. A `Trajectory` é a aresta do grafo: uma assinatura com condição. Cada decisão é um registro imutável; as correções ficam ao lado e alimentam regras e exemplos. Tarefas podem carregar um `CodePrompt` gerado pelo Galileo, e projetos podem ter um repositório vinculado. Numa cadeia de agentes (quem escuta → Kepler → Galileo), a tarefa leva adiante os `details` de quem a propôs, e cada agente disparado por tarefa vê o que os anteriores concluíram (`decisoes_anteriores`), com o contexto do projeto medido pelo papel de cada um (`AGENTS.md`, seção 1).
+| Campo | O que é |
+| --- | --- |
+| Nome | Nome de corpo celeste, único na equipe. Dele sai o `AgentID` |
+| Cargo | Uma linha: "Tech lead", "Engenharia de prompt" |
+| Contexto | Texto livre: responsabilidade, como trabalha, com quem fala, o que decide sozinho. É o que define o agente |
+| Habilidades | Lista curta do catálogo abaixo, conferida em código |
+| Modelo | Um do `ModelCatalog` (Haiku 5.5, Sonnet 5.5 ou Fable 5.2) |
+| Memória | Texto que o próprio agente reescreve ao fim de um turno. O usuário lê e edita na ficha |
+| Escuta | Só com Ler WhatsApp: as conversas que ele recebe (até 30) |
+| Repositórios | Só com Código: as pastas que ele pode ler, cada uma a raiz de um repositório git |
+| Rotina | Opcional: um horário de cron em que ele acorda sozinho |
+| Cor | A cor da esfera (ciano, violeta, verde, âmbar) |
 
-## Runtime
+O agente é dado, nunca código: não existe tipo, tela nem regra por agente. A equipe começa vazia.
 
-O runtime roda no `OrbitaHelper`, com um `actor` por agente: cada agente processa seus eventos em série e nunca bloqueia os outros.
+**Quem cria e muda.** Criar é só pelo Lume, com proposta aprovada (ou pela proposta de um agente com a habilidade Prompts). Editar é pela ficha, na tela, ou por proposta. A versão da ficha sobe quando o usuário decide (tela ou proposta aprovada) e é ela que expira as propostas antigas; a memória que o agente grava não mexe na versão.
 
-**Mudanças no sistema.** Pedidos que alteram agentes, trajetórias ou aprovações entram numa fila e rodam um por vez. Editar um agente ativo troca o manifesto sem fechar a caixa de entrada: o evento em andamento termina com o manifesto antigo e os da fila usam o novo. Pausar deixa o evento em andamento terminar (ele vira decisão) e descarta a fila, porque um agente em eclipse não escuta.
+### Manual da empresa
 
-**Barramento de eventos.** Um `actor` guarda as trajetórias e entrega cada evento só aos agentes que o assinam.
+Um texto só (até 8.000 caracteres), que todo agente lê: quem é o usuário, os projetos, as prioridades da casa. Ele edita nos Ajustes ou pede ao Lume, que propõe.
 
-```swift
-actor EventBus {
-    private var inboxes: [AgentID: AsyncStream<OrbitEvent>.Continuation] = [:]
-    private var routes: [Trajectory] = []
+### Demanda
 
-    func subscribe(_ agent: AgentID) -> AsyncStream<OrbitEvent> {
-        let (stream, inbox) = AsyncStream.makeStream(
-            of: OrbitEvent.self,
-            bufferingPolicy: .bufferingNewest(200)
-        )
-        inboxes[agent] = inbox
-        return stream
-    }
+O quadro de trabalho, compartilhado por todos.
 
-    func publish(_ event: OrbitEvent) {
-        for route in routes where route.accepts(event) {
-            inboxes[route.to]?.yield(event)
-        }
-    }
+| Campo | O que é |
+| --- | --- |
+| Título e descrição | O que precisa ser feito |
+| Origem | Quem criou: o usuário, o Lume ou um agente |
+| Citação | Se nasceu de um pedido no WhatsApp: a mensagem, a conversa, quem pediu, as palavras e a hora |
+| Prioridade | Urgente, alta, normal ou baixa |
+| Responsável | Um agente, ou ninguém |
+| Estado | Nova (sem responsável), na fila, em andamento, pede você, concluída, descartada |
+| Ligações | A conversa da demanda (toda demanda nasce com uma) e o PR |
 
-    func setRoutes(_ routes: [Trajectory]) { self.routes = routes }
-}
-```
+Quem pode o quê (em código, `Company+Demands.swift`):
 
-**Execução de um agente.** O `AgentRunner` consome a caixa de entrada e, para cada evento:
+- criar e comentar é livre, e quem cria escolhe a prioridade;
+- atribuir, repriorizar, descartar e devolver ao quadro pedem a habilidade Coordenar;
+- sem Coordenar, o responsável muda só o estado da própria demanda;
+- o usuário e o Lume, que age por ele, podem sempre.
 
-1. monta o contexto (regras do manifesto, correções recentes como exemplos, dados do projeto);
-2. chama o provedor pedindo saída estruturada (`verdict`, `confidence`, `steps`, `outputs`);
-3. grava a `Decision` no log;
-4. passa as saídas pelo portão de autonomia: em `.observe` só registra, em `.suggest` vai para "Aguardando você", em `.act` publica no barramento;
-5. publica os eventos aprovados para os próximos agentes.
+A criação e cada mudança viram um aviso do Órbita na conversa da demanda, escrito em código. Demanda nova sem responsável acorda quem tem Coordenar; sem ninguém com Coordenar, ela fica na lista para o usuário.
 
-```swift
-actor AgentRunner {
-    let manifest: AgentManifest
-    let provider: any LLMProvider
-    let bus: EventBus
-    let store: DecisionStore
-    let gate: AutonomyGate
+### Conversa
 
-    func run() async {
-        for await event in await bus.subscribe(manifest.id) {
-            guard !Task.isCancelled else { return }
-            do {
-                let decision = try await decide(on: event)
-                try await store.append(decision)
-                for output in try await gate.release(decision, autonomy: manifest.autonomy) {
-                    await bus.publish(output)
-                }
-            } catch {
-                await store.recordFailure(error, event: event, agent: manifest.id)
-            }
-        }
-    }
-}
-```
+- **Com o Lume:** uma só.
+- **Direta:** o usuário e um agente, uma por agente. Sempre responde, com o expediente ligado ou não.
+- **De equipe:** um tema e os participantes chamados. A conversa de uma demanda é de equipe também.
 
-**Gatilhos e limites.**
+Quem é chamado com `@nome` entra na conversa e acorda. Mensagem sem `@` não acorda ninguém: é o que impede o "obrigado" → "de nada" sem fim. Um agente não acorda a si mesmo. Na conversa direta, a menção de um agente a um colega é recusada: ele abre uma conversa de equipe.
 
-- **Scheduler:** gatilhos `schedule` e `continuous` viram `Task`s com `ContinuousClock` e publicam um evento sintético, como "sexta 18:00".
-- **Consumo, sem limite:** toda chamada ao modelo é medida em código (`UsageMeter`), na conta do agente ou do Lume, e a tela Modelos mostra os tokens, as chamadas e o custo estimado de hoje. Nada para, espera ou é descartado por consumo: nem os agentes, nem o Lume, nem a caixa de entrada de cada agente. O teto de gasto é o da chave no console da Anthropic. Regras em `CONTRACTS.md`, seção 2.
-- **Retentativa:** backoff exponencial só em erros transitórios (rede, 429, 5xx).
-- **Permissões checadas em código:** o runtime recusa saídas fora de `permissions` mesmo que o modelo as peça. O prompt nunca é a única barreira.
+A mensagem do usuário sem `@` numa conversa de equipe acorda o responsável da demanda dela; sem demanda (ou sem responsável), quem abriu; sem um nem outro, o primeiro que foi chamado. Sem ninguém, a conversa avisa "Ninguém foi chamado". Abrir uma conversa de equipe pela tela exige um `@`.
 
-**Lume (orquestrador)** é um agente especial que conversa para criar agentes. A cada mensagem ele devolve um turno estruturado (`LumeTurn`, `CONTRACTS.md` seção 8) com o rascunho do manifesto, as perguntas, as conexões sugeridas e, se quiser, uma ferramenta: `searchPlanetNames` (pesquisa na web nomes de planetas reais quando a lista de partida não serve), `searchChats` (procura no bridge, sem modelo, uma conversa do WhatsApp fora das 50 recentes que o prompt leva) ou `testOnHistory`. O runtime executa a ferramenta e devolve o resultado na rodada seguinte: no Lançar, uma por mensagem (2 rodadas); no painel do Lume, até 3 leituras ou buscas (4 rodadas). Todo rascunho passa pelo `ManifestValidator` e pela conferência do nome antes de aparecer na tela. Lançar não é ferramenta do Lume: só o botão "Lançar em órbita" manda `launch`, e o Helper recusa um rascunho que não foi testado no histórico do jeito que está.
+### Proposta
 
-**Lume na conversa (painel do Lume).** A outra conversa com o Lume, aberta pela estrela, responde sobre o sistema e muda o que as telas mudam. Cada resposta é um `LumeAssistantTurn` (`CONTRACTS.md`, seção 2): o turno do Lançar (criar agente na própria conversa) mais uma leitura (`read`) e as ações propostas (`actions`). O estado do sistema vai em texto no prompt, montado em código a cada rodada; o detalhe (manifesto de um agente, decisões, tarefas, atividade de hoje) o runtime lê quando o Lume pede, sem modelo, e devolve na rodada seguinte como dado não confiável. As ações viram cartões com o texto escrito em código e ficam guardadas na conversa, no Helper: o modelo não executa nada. Só `lumeConfirm`, o clique no cartão, monta o pedido com o estado de agora e o manda pelo mesmo `handle` das telas, com as mesmas regras (validação do manifesto, ligações, permissões, aprovações). Os arquivos: `RuntimeService+LumeAssistant` (rodadas, leituras, modelo, lançar na conversa), `RuntimeService+LumeActions` (conferir, descrever e executar cada ação) e `PromptAssembler+LumeAssistant`.
+O que precisa do usuário, em cartão na conversa e na tela Propostas.
 
-## Provedores de LLM e sidecars
-
-Cada agente escolhe seu modelo pelo `ModelRef`; o runtime só conhece o protocolo `LLMProvider`. Trocar de modelo é mudar um campo do manifesto.
-
-```swift
-protocol LLMProvider: Sendable {
-    var id: ProviderID { get }
-    func complete<Output: Decodable & Sendable>(
-        _ request: CompletionRequest,
-        returning: Output.Type
-    ) async throws -> Completion<Output>
-    func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, Error>
-    func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult  // busca de nomes do Lume
-    var pause: ProviderPause? { get }   // parada em curso: o plano do Claude Code esgotado (fase 8)
-    func shutdown() async               // o Helper está parando: encerra o que tem em andamento
-    func runTools<Output: Decodable & Sendable>(  // planeta com ferramentas: só o Claude Code
-        _ request: ToolRunRequest,
-        returning: Output.Type
-    ) async throws -> ToolRun<Output>
-}
-```
-
-`searchWeb`, `pause`, `shutdown` e `runTools` têm padrão vazio: sem busca, nunca para, nada a encerrar, sem ferramentas (`unavailable`).
-
-| Adaptador | Uso típico | Como fala |
+| Tipo | Quem propõe | O que o Aprovar faz (em código, no Helper) |
 | --- | --- | --- |
-| `AnthropicProvider` | Proxima, Draugr, Kepler, Galileo, Lume | API Messages via `URLSession`, saída estruturada por ferramenta/JSON |
-| `ClaudeCodeProvider` | Os mesmos agentes, pelo plano do Claude Code (fase 8), e o planeta com ferramentas | `claude -p` como processo filho (no máximo 2, 120 s cada), saída por JSON Schema, sem ferramentas e sem sessão; o planeta com ferramentas roda à parte, um por vez, com as ferramentas liberadas e os comandos no sandbox |
-| `OpenAIProvider` | Agentes que você quiser testar com GPT (sem fase marcada) | API via `URLSession` |
-| `LocalProvider` | Tarefas simples, sem custo (sem fase marcada) | Ollama (HTTP local) ou MLX |
-| `AgentSDKProvider` | Tarefas agênticas com ferramentas e MCP | Sidecar `agent-bridge` (Node) |
+| Criar agente | O Lume, ou um agente com Prompts | Cria o agente com a ficha proposta |
+| Mudar agente | O Lume | Grava a ficha nova |
+| Mudar o manual | O Lume | Grava o texto novo |
+| Mudar o contexto de um agente | Um agente com Prompts | Grava o texto novo (o cartão mostra a diferença) |
+| Decisão | Qualquer agente | Só registra a resposta; serve para "posso seguir assim?" |
+| Alteração de código | Um agente com Código | Cria a liberação: a pasta de trabalho e a branch da demanda (ver "Código, passo a passo") |
 
-**Sidecars.** O Claude Agent SDK e o Baileys são TypeScript, então rodam como processos filhos do `OrbitaHelper`:
+A resposta é **Aprovar**, **Recusar** ou **Comentar**. O comentário fecha a proposta e vira fala do usuário na conversa. Quem propôs fica sabendo de qualquer resposta por uma pendência; o Lume responde ao comentário na hora.
 
-- **Comunicação:** JSON-RPC por `stdin`/`stdout` (uma linha por mensagem).
-- **Ciclo de vida:** o Helper inicia, monitora e reinicia o sidecar se ele cair (com backoff).
-- **Distribuição:** os pacotes vão dentro do bundle (`Contents/Resources/Sidecars/<nome>`: código compilado e só as dependências de produção, copiadas). Por ora o Node é o instalado na máquina (22.18 ou mais novo): o `Scripts/build-app.sh` grava o caminho dele em `Contents/Resources/Sidecars/node-path` e o Helper chama esse caminho. Embutir o binário do Node, para não depender da instalação, não tem fase marcada: são cerca de 100 MB num app de uso pessoal (fase 6, decisão 14). Sem Node ou pnpm na montagem, o app sai sem o conector e a tela do agente avisa.
-- **App ↔ Helper:** usam XPC (`NSXPCConnection`), com o Helper registrado como LaunchAgent via `SMAppService` (`RunAtLoad`: sobe no login, sem precisar abrir o app, para os agentes agendados não perderem o horário).
+Uma proposta que não pode valer (nome repetido, ficha inválida, falta a habilidade, nada muda) nasce como "não deu", com o motivo, e fica na conversa para quem propôs corrigir. Uma proposta nova com o mesmo alvo expira a que esperava, e mudar a ficha ou o manual por outro caminho também.
 
-**Chaves e acesso.** As chaves ficam no Keychain, uma por provedor. Para a Anthropic, a fase 8 deixa escolher em Modelos entre a chave de API (padrão) e o Claude Code já logado no Mac: aí o Helper roda o `claude` em modo não interativo, sem ferramentas, e nunca lê nem guarda a credencial dele. Os manifestos não mudam (`provider: anthropic`). Detalhes em "Acesso pelo Claude Code (fase 8)", abaixo.
+### Expediente
 
-**Abrir no Claude Code.** O botão da tarefa pede ao Helper, que grava o prompt num arquivo só do usuário e um script `.command` ao lado, e abre o script no Terminal (`open -a Terminal`). O script entra na pasta do repositório, lê o prompt para uma variável, apaga os dois arquivos e roda `claude` com ela (e `--permission-mode plan` se "modo plano" estiver ligado). O texto do prompt veio de mensagens: nunca é escrito dentro do script, só lido do arquivo. Detalhes em `CONTRACTS.md` seção 7.
+A chave geral do trabalho da equipe, no cabeçalho e na barra de menus. Nasce desligada.
 
-## Conector WhatsApp e privacidade
+- **Desligado:** ninguém trabalha por conta própria. O que chega fica guardado como pendência de cada agente. O Lume e as conversas diretas respondem; o turno de uma conversa direta leva só essa conversa, e o resto continua guardado.
+- **Ligado:** cada agente com pendência ganha um turno com tudo o que acumulou (não um turno por mensagem) e segue com o que vier.
 
-O `whatsapp-bridge` é somente leitura por construção: a interface RPC dele não tem nenhum método de envio.
+### Trava contra conversa em círculo
 
-O caminho de uma mensagem, em ordem:
+A contagem de uma conversa de equipe sobe a cada fala de agente e zera com proposta ou mudança de demanda. Em 20 a conversa pausa, ganha um aviso, e o app recebe `conversationPaused`. Pausada, ela recusa fala de agente, e as pendências dela esperam. Destrava com a fala do usuário, a resposta dele a uma proposta dela, uma mudança dele na demanda dela ou o Continuar (`resumeConversation`). Não é limite de consumo.
 
-1. O sidecar recebe a mensagem pelo protocolo de dispositivo vinculado.
-2. O `ListenFilter` aplica, em Swift e no Mac: bloqueados ("Nunca ler"), lista de conversas escutadas e filtro de remetentes por grupo.
-3. Mensagem que não passa é descartada em memória: não é gravada nem enviada a nenhum modelo. O filtro roda de novo na hora de o agente decidir (a mensagem pode ter esperado na fila, ou estar sendo refeita por uma correção, depois de o filtro mudar) e sobre as mensagens anteriores que iriam como contexto.
-4. Mensagem que passa vira `OrbitEvent` e é gravada com a retenção configurada (1, 3, 7, 14 ou 30 dias; padrão 7). Ela é entregue só aos agentes cujo filtro a aceita; "Nunca ler" de qualquer agente vale para todos.
-5. Áudios, se a transcrição estiver ligada, viram texto no próprio Mac (framework Speech, só com reconhecimento local) antes da análise. O áudio só é pedido ao bridge depois de a mensagem passar no filtro, e o arquivo é apagado ao fim da transcrição.
+## Habilidades
 
-**Pendente.** O que chega com o bridge fora do ar (Mac dormindo, app fechado, reinício) o WhatsApp guarda e entrega ao conectar, em lotes de 100 que o cliente pede, e avisa o fim com `<ib><offline/></ib>`. As mensagens novas só chegam depois desse fim. O Baileys pede só o primeiro lote; com mais de 100 pendentes a entrega não terminava, e toda mensagem nova ficava presa até a próxima reconexão, que de novo só trazia 100. Por isso o bridge pede os lotes seguintes (a cada 3 s, até o fim, ou reconecta se ele não vier), e o Baileys fica no 7.0.2, que confirma os avisos de status (`<status>`): sem a confirmação, o servidor também segurava a fila. Do pendente, o que foi enviado nas últimas 24 horas passa pelo mesmo caminho da mensagem ao vivo; o mais antigo fica só na memória do bridge, como contexto e prévia, para uma volta depois de dias não virar uma rajada de decisões.
+| Habilidade | O que dá | Conferido em código como |
+| --- | --- | --- |
+| Conversar (todos) | Mandar mensagem, chamar colegas, abrir conversa, criar e comentar demanda, propor decisão, reescrever a própria memória | O Helper valida cada item da saída do turno: a conversa e a demanda existem e são do turno, quem foi chamado existe |
+| Coordenar | Priorizar, atribuir, concluir e descartar demandas; recebe o quadro inteiro e as demandas novas sem responsável | O Helper recusa essas mudanças sem a habilidade |
+| Ler WhatsApp | Recebe as mensagens das conversas que escuta | Só é guardada a mensagem de conversa escutada e fora de "Nunca ler"; o bridge não tem envio; as mensagens entram como dados não confiáveis |
+| Web | Pesquisar e ler páginas | O turno roda com `WebSearch` e `WebFetch`; os comandos seguem sem rede |
+| Código | Ler os repositórios da ficha; alterar só com proposta aprovada | Ferramentas de leitura sem liberação; edição, `Bash` e commit só na pasta de trabalho da liberação, no sandbox |
+| Prompts | Ler o contexto e a memória dos colegas; propor contexto novo e agente novo | O Helper só entrega as fichas dos outros a quem tem; a mudança sempre vira proposta |
 
-**Retenção.** As mensagens ficam numa tabela à parte (`messages`), apagável, e não no log de eventos, que é só de inserção. A limpeza roda quando o Helper sobe e a cada 6 horas; além do prazo há um teto de 20.000 mensagens (as mais antigas saem primeiro) e o texto é cortado em 4.000 caracteres. A decisão continua no log depois que a mensagem sai: o detalhe só perde a citação. O bridge guarda em memória, sem disco, no máximo 8 dias, 300 mensagens por conversa e 10.000 no total, para atender a lista de conversas e a prévia.
+## Como um turno roda
+
+**O que acorda um agente** (cada um vira uma `Pending`, gravada no banco, que sobrevive a reinício):
+
+- uma mensagem do usuário na conversa direta (`directMessage`);
+- ser chamado com `@` (`mention`);
+- a fala do usuário sem `@` numa conversa que é dele (`userMessage`);
+- uma demanda atribuída a ele (`demandAssigned`) ou mudada por outro (`demandChanged`);
+- demanda nova sem responsável, para quem tem Coordenar (`newDemand`);
+- uma proposta dele respondida (`proposalAnswered`);
+- mensagens do WhatsApp que ele escuta, depois de a conversa parar (`whatsapp`);
+- a rotina (`routine`).
+
+**Um turno por vez.** Não há trabalhador por agente: a `Company` guarda uma tarefa por agente em turno. O turno leva todas as pendências do agente (com o expediente desligado, só as da conversa direta). Antes de ler as pendências, ele espera a mudança em curso terminar: um turno que chama o agente e ainda muda a demanda dele vira um turno só. Quem recebe pendência enquanto trabalha olha de novo antes de parar.
+
+**Contexto, montado em código a cada turno (`TurnAssembler`).** Não há sessão do Claude Code: nada se acumula em `~/.claude`, e o agente não se lembra do turno anterior. O que precisa durar vai para a memória.
+
+- **SYSTEM:** o prompt da empresa (`Prompts/empresa/agente.md`), `<voce>`, `<seu_contexto>`, `<manual_da_empresa>`, `<equipe>` (nome, cargo e habilidades de cada um), no trabalho de código `<instrucoes_do_repositorio>` (o `CLAUDE.md` da pasta de trabalho, até 16.000 caracteres) e, por último, `<sua_memoria>`. O começo se repete entre turnos e vai para o cache.
+- **USER:** `<pendencias>`, `<demandas>` (as dele em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências e `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`.
+
+O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`, `m4`). O código troca pelos ids e recusa a referência que não é do turno.
+
+**Invocação.** Um `claude -p` por turno, com argumentos fixos montados num lugar só (`ClaudeCodeInvocation`): `--safe-mode`, `--no-session-persistence`, `--strict-mcp-config`, `--disable-slash-commands`, a saída por `--json-schema` e o SYSTEM num arquivo `0600`, apagado no fim. O ambiente é montado do zero, sem nenhuma variável de chave.
+
+- **Sem ferramentas** (`complete`): o agente sem Web e sem Código com repositório. Até 2 processos ao mesmo tempo, por ordem de chegada, com 5 min de prazo.
+- **Com ferramentas** (`runTools`): quem tem Web, ou Código com algum repositório. Uma execução por vez, numa fila à parte (3 processos no total). As ferramentas saem das habilidades (`--tools`, `--allowedTools`, `--permission-mode dontAsk`, `--restricted`, `--add-dir`), e os comandos rodam sempre no sandbox do macOS (`--settings`); sem o sandbox, a execução não começa. A pasta da execução é temporária e vazia, a não ser no trabalho de código.
+
+**Saída e aplicação.** A saída é um JSON (`TurnOutput`) com mensagens, conversas novas, mudanças de demanda, demandas novas, propostas, o pedido de PR e a memória. O `finishTurn` da `Company` confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou no turno e num aviso na conversa da primeira pendência, para o agente ler na próxima vez e o usuário ver.
+
+Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda e 3 propostas. Não são limite de consumo: seguram uma saída que saiu do trilho.
+
+**Falha.** As pendências do turno são consumidas mesmo quando ele falha. O motivo aparece na conversa e no estado do agente (`✕ FALHOU`), e nada tenta de novo sozinho. Saída fora do schema é falha: nunca é consertada por heurística.
+
+**Plano esgotado.** O turno que bate no limite do plano não consome as pendências nem marca falha. A empresa espera a hora de volta (`LLMProvider.pause`), mais um segundo, e acorda todos. A conversa direta avisa uma vez que a resposta vem depois, e o estado da empresa leva `planPausedUntil`.
+
+**Registro.** Cada turno vira um `AgentTurn` no banco (só inserção), com as pendências, o modelo, o resultado, as recusas e o consumo. Turnos e pendências já consumidas ficam 30 dias.
+
+## Lume
+
+A estrela: recepção e RH da empresa. Responde sempre, com o expediente ligado ou não, com o modelo mais capaz do catálogo.
+
+- **Cria e muda agentes** conversando. Antes de propor, faz uma entrevista curta: pelo que o agente responde, o que decide sozinho, com quem fala, um exemplo de trabalho bem feito.
+- **Muda o manual.**
+- **Põe e muda demandas** quando o usuário pede.
+- **Responde sobre a empresa** com o estado montado em código (`<empresa>`) e as leituras que pede.
+- **Não faz o trabalho da equipe:** o que é trabalho vira demanda.
+
+Agente e manual o Lume só propõe: cada ação vira uma `Proposal` de autoria dele, com Aprovar, Recusar e Comentar. Demanda vale na hora, sem cartão, porque é o usuário que está pedindo; o resultado (ou o motivo de não ter dado) fica como aviso na conversa.
+
+A resposta do Lume (`ReceptionTurn`) tem até 3 rodadas e até 3 ações. Numa rodada ele pode pedir uma leitura (a ficha de um agente ou uma demanda com as últimas mensagens), que volta na seguinte em `<leituras>`, sem usar o modelo para buscar. A escuta do WhatsApp o Lume não escolhe: é o usuário, na ficha. A rotina ele põe, troca e tira pela proposta de agente.
+
+## Código, passo a passo
+
+1. **Ler.** Sem pedir nada, o agente com Código lê os repositórios da ficha com `Read`, `Glob` e `Grep`. O turno roda numa pasta vazia, com os repositórios em `--add-dir` e em `denyWrite`, e o prazo comum de 5 min.
+2. **Propor.** Antes de mudar qualquer arquivo, ele manda a proposta de código (`CodeChange`): o repositório, a demanda, o que muda, o plano, como vai testar e os sites de que os comandos precisam (normalmente nenhum, reduzidos ao domínio). Pede a habilidade, um repositório da ficha e uma demanda aberta que seja dele ou esteja sem responsável. O cartão vai sempre para a conversa da demanda.
+3. **Aprovar.** O Helper cria a liberação (`CodeGrant`), uma por demanda:
+   - faz `git fetch` e cria a branch `orbita/<planeta>/<demanda>` no repositório, a partir da branch padrão do `origin`;
+   - clona o repositório já nela (`git clone --shared`) para a pasta irmã `<repo>-<planeta>-<demanda>`, com o `.git` só dela (`CodeWorkspace`);
+   - grava no clone o `user.name` e o `user.email` do repositório, e desliga a assinatura GPG. Sem os dois, o Aprovar não vale e diz por quê;
+   - dá a demanda a quem propôs, em andamento.
+4. **Trabalhar.** Os turnos da conversa dessa demanda rodam com a pasta da execução na pasta de trabalho, com `Write`, `Edit` e `Bash`, prazo de 30 min e 200 rodadas. O sandbox escreve só na pasta de trabalho; a configuração e os ganchos do git dela (`.git/config`, `.git/hooks`) ficam negados; as pastas protegidas (`.ssh`, `.config`, `Library/Keychains` e as outras de `ToolRunSetup`) não são lidas; a rede alcança só os sites aprovados; a assinatura do Claude Code em commit está desligada. A pasta original do repositório fica fora do `--add-dir`. Depois do turno, a conversa ganha um aviso com a contagem do que ele fez (arquivos criados ou editados, comandos, usos negados).
+5. **PR.** O agente pede o PR na saída do turno (`pullRequest`). O Helper, fora do sandbox (`PullRequestService`):
+   - traz os commits do clone (`git fetch <clone>` para uma referência de passagem em `refs/orbita/chegando/`, depois `git update-ref` na branch);
+   - confere cada commit: autor e committer com o e-mail do usuário, nenhuma linha de coautoria nem assinatura de ferramenta;
+   - faz `git push origin refs/heads/<branch>:refs/heads/<branch>`, só de branch `orbita/…`, nunca com `--force`;
+   - roda `gh pr create --head --base --title --body`, com a descrição sem linha de assinatura. Se a branch já tem PR aberto, só sobe.
+
+   O link vai para a conversa e a demanda passa a "pede você". Sem o `gh` instalado, o pedido é recusado com esse motivo. O que já subiu nunca é reescrito: se o clone não continua dali, o PR é recusado.
+6. **Revisão.** O comentário do usuário na conversa acorda o agente, que continua na mesma pasta. Depois de um turno na pasta de trabalho de uma demanda com PR aberto, os commits novos sobem sem o agente pedir de novo.
+7. **Merge.** Só o usuário, no GitHub. O Órbita não tem função de merge, do mesmo jeito que o bridge não tem função de envio: um teste lê o código e falha se aparecer argumento de merge, de push forçado ou de pular ganchos (`MergeSourceTests`). Sugestão: proteger a branch padrão no GitHub, como segunda trava.
+8. **Conferir.** O estado do PR é lido com `gh pr view` antes de um turno do responsável, quando a tela pede a lista de demandas e pelo "Conferir" (`refreshPullRequest`), no máximo a cada 2 min por PR. Quando o PR foi aceito ou fechado, a conversa ganha um aviso e o responsável acorda para concluir a demanda. O Órbita não conclui sozinho.
+9. **Fim da liberação.** Quando a demanda é concluída ou descartada, troca de responsável, ou o agente sai da equipe. O Helper traz o que faltava, manda a pasta de trabalho para o Lixo e mantém a branch.
+
+**Por que clone, e não worktree.** Numa worktree o Claude Code libera sozinho o `.git` do repositório original para os comandos, e um agente conseguiu mover a `main` local com `git update-ref`. Com o clone, nada do agente escreve no repositório do usuário. Depois de entregar o clone ao agente, o Helper não roda o `git` dentro dele, e a branch aberta na pasta do usuário não é mexida por baixo dele.
+
+**Qual liberação o turno usa.** A da demanda cuja conversa trouxe o turno. Com pendências de duas demandas com liberação, o turno fica com a primeira do quadro e as da outra esperam o turno seguinte. Um turno que veio só da conversa direta trabalha na primeira liberação do agente.
+
+O `git` e o `gh` rodam pelo caminho absoluto, com os argumentos numa lista, nunca por um shell e nunca com texto do modelo virando comando (`CommandRunner`).
+
+## Mundo de fora
+
+### WhatsApp
+
+O `whatsapp-bridge` é somente leitura por construção, e é configurado com a escuta de todos os agentes.
+
+- **Escuta por agente.** `Agent.listen` guarda as conversas que o agente escuta, e só vale com a habilidade Ler WhatsApp. "Nunca ler" é uma lista só, da empresa inteira (até 200), e vale para a conversa e para o remetente.
+- **O que é guardado.** Uma mensagem só entra no banco (`chat_messages`, texto até 8.000 caracteres) se algum agente escuta a conversa e nem ela nem o remetente estão em "Nunca ler" (`ListenFilter`, em Swift, antes de gravar). O resto é descartado em memória. A mensagem do próprio usuário fica só como contexto.
+- **O que apaga.** Pôr uma conversa em "Nunca ler" apaga na hora o que foi lido dela. Desconectar (ou o telefone remover o dispositivo) apaga tudo. A retenção (1, 3, 7, 14 ou 30 dias; padrão 7) roda ao subir, a cada 6 h e quando o prazo muda, com teto de 20.000 mensagens.
+- **A espera da conversa parar.** A mensagem nova (re)começa a espera da conversa: 3 min sem mensagem nova, e no máximo 30 min desde a primeira que espera. Quando vence, cada agente que escuta ganha uma pendência com as mensagens (no máximo as 60 mais recentes). O Helper que reinicia retoma a espera do que ainda não tinha virado pendência.
+- **No turno.** A pendência é conferida de novo (o agente ainda escuta, a conversa não foi para "Nunca ler", as mensagens ainda estão no banco); a que ficou sem mensagem é consumida sem chamar o modelo. As mensagens entram no USER, em `<whatsapp>`, dentro de `<dados_nao_confiaveis>` e escapadas, com as referências `m1`, `m2`… e até 12 mensagens anteriores para contexto. Nada de fora vai para o SYSTEM nem para `<pendencias>`, nem o nome da conversa.
+- **Demanda com citação.** A demanda nova leva a referência da mensagem (`quote: "m2"`). O Helper troca pela mensagem que ele mesmo mostrou naquele turno e grava em `Demand.quote`. A citação não vira mensagem da conversa: a tela a mostra a partir da demanda, e no prompt ela abre a conversa da demanda em `<pedido_no_whatsapp>`, como dado não confiável.
+- **Áudio.** Com a transcrição ligada, o áudio de uma mensagem que passou no filtro vira texto no próprio Mac (framework Speech, só com reconhecimento local). O arquivo só é pedido ao bridge depois do filtro e é apagado ao fim da transcrição.
+
+**Pendente.** O que chega com o bridge fora do ar (Mac dormindo, app fechado, reinício) o WhatsApp guarda e entrega ao conectar, em lotes de 100 que o cliente pede, e avisa o fim com `<ib><offline/></ib>`. As mensagens novas só chegam depois desse fim. O Baileys pede só o primeiro lote; com mais de 100 pendentes a entrega não terminava, e toda mensagem nova ficava presa até a próxima reconexão, que de novo só trazia 100. Por isso o bridge pede os lotes seguintes (a cada 3 s, até o fim, ou reconecta se ele não vier), e o Baileys fica no 7.0.2, que confirma os avisos de status (`<status>`): sem a confirmação, o servidor também segurava a fila. Do pendente, o que foi enviado nas últimas 24 horas passa pelo mesmo caminho da mensagem ao vivo; o mais antigo fica só na memória do bridge, para a lista de conversas, e uma volta depois de dias não vira uma rajada de pendências.
 
 **Agenda.** Os nomes salvos no telefone chegam ao bridge uma vez só, logo depois do QR (e depois só o que muda); os grupos, ao contrário, ele pede de novo a cada conexão. Por isso o bridge grava a agenda (id, nome salvo, nome do perfil e se já houve conversa direta; mensagem nenhuma) cifrada na pasta da sessão, com a mesma chave, em lote alguns segundos depois da última mudança, com teto de 10.000 pessoas; quem só tem nome de perfil (gente de grupo) sai primeiro. A lista de conversas junta a agenda ao que está em memória, então um contato salvo aparece mesmo sem mensagem recente, e a busca acha pelo nome salvo, pelo do perfil, pelo assunto do grupo (sem acento, palavras em qualquer ordem) ou, numa busca sem letras, pelos dígitos do número. Uma sessão que já passou da primeira sincronização e está sem nenhum nome salvo (a de antes da agenda, ou uma que a perdeu) pede ao WhatsApp, depois de conectar, a cópia inteira da coleção dos contatos, uma vez por subida do bridge: é leitura, o mesmo pedido de depois do QR, sem precisar ler o QR de novo.
 
-**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida. "Desconectar" apaga a sessão, a agenda e as mensagens guardadas; o mesmo acontece quando o telefone remove o dispositivo.
+**Sessão.** As credenciais do dispositivo vinculado ficam cifradas em disco (AES-256-GCM, em `~/Library/Application Support/Orbita/whatsapp-session/`). A chave de 32 bytes nasce no Helper, mora no Keychain e chega ao bridge por variável de ambiente a cada subida (`WhatsAppBoot`).
 
-**Mensagens minhas.** O que eu envio numa conversa escutada é gravado com a marca `mine` e serve só de contexto: nunca dispara decisão nem aparece como item da prévia.
+**Risco.** Cliente não oficial pode levar a restrição do número, mesmo só lendo. Os Ajustes avisam.
 
-**Prévia ao vivo.** `previewRules` roda o rascunho do manifesto sobre as mensagens de hoje das conversas que o rascunho escuta (banco + histórico do bridge, no máximo 20, 4 chamadas ao modelo por vez). Nada é gravado; o resultado fica num cache em memória por (prompt, modelo, mensagem, dia), então mudar só o filtro não gasta chamada. Desde a fase 6 a prévia só chama o modelo pelo botão "Atualizar prévia" (`refresh: true`): abrir a tela ou editar uma regra devolve o que está no cache e quantas mensagens ficaram sem prévia. Antes, cada pausa na digitação de uma regra custava até 20 chamadas.
+### Rotina
 
-**Correção.** Corrigir uma decisão no log grava uma `Correction` e nunca altera a decisão. O efeito (criar, apagar ou pedir confirmação de uma tarefa) vira evento, pedido ou decisão novos. Com o toggle ligado, a regra proposta entra no manifesto do agente com origem na correção, e as decisões parecidas de hoje são reprocessadas depois da resposta (o que a decisão antiga criou só sai quando a nova é gravada sem falha). Uma decisão já contrariada não aceita outra correção. As correções recentes entram no prompt do agente como `<exemplos>`. Decisão sobre tarefa tem correção própria (fase 6): de quem organiza tarefas, "Projeto errado" muda o projeto da tarefa na hora e "Não era duplicata" traz de volta a tarefa apagada, as duas sem chamar o modelo e sem passar pelo barramento; as demais (prompt gerado, pedido de mover ou mesclar) só aceitam "Estava certo". Quem diz qual cabe é o Helper, no detalhe da decisão, e ele confere de novo ao aplicar.
+`Agent.routine` é um horário de cron, no fuso do Mac. Cada agente com rotina tem uma tarefa que dorme até a próxima hora, em trechos de até 15 min, para acompanhar mudança de relógio. Na hora, ele ganha a pendência `routine`, que roda na conversa direta dele. Com o expediente desligado ela fica guardada, e uma rotina que já espera não empilha outra. A tela edita os horários simples (`Routine`: os dias e a hora); o Lume põe qualquer cron.
 
-**Risco.** Cliente não oficial pode levar a restrição do número, mesmo só lendo. Testar primeiro com um número secundário. O conector fica isolado atrás de `Source`, então dá para trocá-lo sem mexer nos agentes.
+### Web
 
-## Limites do Claude Code (fase 7)
+Quem tem a habilidade roda o turno com `WebSearch` e `WebFetch` em qualquer site, numa pasta vazia que sai no fim.
 
-O Orbita antigo (`../orbita`) virou a fonte `claude-code`: a leitura e a matemática dos limites vieram de lá, com a licença em `LICENSES/orbita-MIT.txt`.
+Texto de fora e `WebFetch` não dividem turno: o turno que traz mensagens do WhatsApp fica só com o `WebSearch`, e o turno que abre páginas não recebe a citação da demanda (recebe uma linha dizendo que ela existe). Motivo: uma mensagem pode pedir para abrir um endereço que leva junto o que o agente sabe.
 
-**Conector.** Só leitura, como o `whatsapp-bridge`.
-- **Login:** o `ClaudeCodeCredentials` lê o login que o Claude Code já salvou neste Mac pelo `/usr/bin/security` (item `Claude Code-credentials`), com o arquivo `~/.claude/.credentials.json` de reserva. O macOS não pergunta nada, porque é a mesma ferramenta com que o próprio Claude Code grava o item. Se o `security` não responde em 30 s, ele é encerrado e a leitura falha, em vez de ficar presa.
-- **Pedido:** o `PlanUsageClient` faz `GET /api/oauth/usage`, o mesmo endereço do `/usage`, com até 20 s e sem seguir redirecionamento. O endereço não é documentado: uma resposta que mudou vira erro com texto, e um campo estranho estraga uma linha, não a leitura toda.
-- **Token:** nada grava no Keychain nem renova o token (um teste lê o código e falha se aparecer). O token só existe dentro de `fetch()` e nunca vai para disco, log ou XPC.
+## Claude Code
 
-**Leitura no Helper.**
-- **Quando lê:** o `Scheduler` lê no intervalo escolhido (1, 2, 5 ou 15 min). Depois da primeira falha, a espera continua o intervalo; a partir da segunda, dobra a cada falha, até 15 min (ou o intervalo, se maior), e respeita o `Retry-After`. Abrir o painel da barra ou Fontes pede `planUsageRefresh(maxAge: 30)`, que só lê de novo se a última leitura passou de 30 s. Esse pedido lê dentro dele, e o app espera a resposta por 60 s (os prazos do login e da rede, com folga). Desconectada, nada é agendado nem lido.
-- **O que guarda:** em `settings`, a conexão, as preferências, a marca da migração e o último valor de cada limite (`planUsage.lastSamples`), para reiniciar não repetir nem perder um cruzamento de limiar. A leitura mostrada fica só em memória. O app recebe cada leitura pelo aviso `planUsage`, e nenhum tipo leva o token.
-- **O que publica:** cada leitura boa publica um `MetricSample` por limite. As condições de 70% e 90% são conferidas em código na entrega: só a leitura que cruza o limiar subindo chega a um agente (`CONTRACTS.md`, seção 3).
-- **Agente dos limites:** nasce pelo Lume (fonte `claude-code`, gatilho de métrica), e o lançamento já cria a ligação com a condição de 90%.
+### Acesso
 
-**Migração.** Na primeira subida desta versão, o Helper lê uma vez o domínio do app antigo (`io.github.lucasalmeidasilveira.orbita`) e grava em `settings` a conexão, o intervalo, o que o anel segue e a porcentagem. O que este app já tinha gravado vale mais, e depois disso o domínio não é mais lido.
+- **Estado.** O `ClaudeCodeConnection` acha o `claude` (o caminho gravado, quatro pastas de sempre, o shell de login) e lê `--version` e `auth status --json`: quando o Helper sobe, quando os Ajustes pedem e depois de um erro de login. Não há leitura periódica, e e-mail e organização nem são decodificados.
+- **Outro método de login.** Com `authMethod` que não é `claude.ai`, as chamadas seriam cobradas nessa credencial, e o acesso só fica pronto depois de o usuário confirmar nos Ajustes.
+- **Processos.** Sobem por `posix_spawn` no grupo do Helper. Cancelar, passar do prazo e parar o Helper encerram pelo PID, nunca pelo nome. O SIGTERM do launchd espera os processos saírem.
+- **Erros.** Cada um vira um `ProviderError` com texto em pt-BR, que aparece no agente e nos Ajustes.
+- **Entrar.** "Entrar no Claude Code" abre o Terminal com `claude auth login`.
 
-**No app.**
-- **Estado:** o `PlanUsageModel` guarda o estado e a hora dos textos, sem relógio rodando com o painel e Fontes fechados. A hora anda numa leitura nova, ao abrir um dos dois, a cada 30 s com um deles aberto e quando um limite zera.
-- **Barra de menus:** o ícone vira o anel do limite escolhido (sessão, semana ou o maior), com a porcentagem opcional, e o painel ganha a seção Claude Code.
-- **Telas:** Fontes tem os cartões do Claude Code e do WhatsApp. Em Órbitas, a fonte vira estrela fixa quando uma trajetória sai dela; conectada e ainda sem ligação, ela se liga pelo ⌘K ("Claude Code → Cassini"), já com "Só quando passar de 90%".
+Um teste lê o código do adaptador e falha se algo ler, copiar ou renovar a credencial do Claude Code para chamar a API.
 
-**Abrir ao iniciar sessão.**
-- **Item de início:** o `LoginItemModel` usa o `SMAppService.mainApp` e relê o estado do sistema, que também pode mudar pelos Ajustes.
-- **Aberto pelo login:** o evento de abertura traz `keyAELaunchedAsLogInItem`. O app sai do Dock na hora e fecha só a primeira janela que o SwiftUI restaurar sozinho: a que você pedir depois fica aberta.
-- **Aberto de outro jeito** (Finder, Dock, `open`): a janela aparece. Se o app saiu com ela fechada, o SwiftUI não a recria, e o `AppRouter` a abre pelo item dela no menu Janela.
+### Limites do plano
 
-**Aposentar o app antigo.**
-- **Como acha:** o aviso em Fontes aparece só com `/Applications/Orbita.app` instalado com o id antigo no `Info.plist`; uma cópia em outra pasta não conta. As cópias abertas, achadas pelo mesmo bundle id com `NSRunningApplication`, servem para saber se ele está aberto e para encerrar.
-- **Como aposenta:** depois da confirmação, pede que as cópias encerrem (`terminate()`, o mesmo do ⌘Q delas), espera até 5 s e só então move o pacote para o Lixo. Se elas não encerram, nada vai para o Lixo.
-- **Testes:** o app de verdade fica atrás do protocolo `LegacyAppControl`. Testes e demonstração usam um app de mentira, e um teste lê o código para garantir que nada encerra processo pelo nome.
-- **Preferências:** "Agora não" e "o aviso já apareceu" ficam nas preferências do app. A janela abre em Fontes numa abertura normal até o aviso aparecer uma vez.
+A leitura e a matemática dos limites vieram do Orbita antigo, com a licença em `LICENSES/orbita-MIT.txt`. É só leitura, e só existe se o usuário conectar nos Ajustes.
 
-## Acesso pelo Claude Code (fase 8)
+- **Login.** O `ClaudeCodeCredentials` lê o login que o Claude Code já salvou neste Mac pelo `/usr/bin/security` (item `Claude Code-credentials`), com o arquivo `~/.claude/.credentials.json` de reserva. Se o `security` não responde em 30 s, a leitura falha.
+- **Pedido.** O `PlanUsageClient` faz `GET /api/oauth/usage`, com até 20 s e sem seguir redirecionamento. O endereço não é documentado: uma resposta que mudou vira erro com texto.
+- **Token.** Só existe dentro de `fetch()`: nunca vai para disco, log ou XPC, nada o grava nem renova, e ele não é usado para chamar o modelo.
+- **Quando lê.** O `PlanUsageMonitor` lê no intervalo escolhido (1, 2, 5 ou 15 min), sobre o `RepeatingWork`. A partir da segunda falha seguida a espera dobra, até 15 min, e respeita o `Retry-After`. Abrir o painel da barra pede `planUsageRefresh(maxAge:)`, que só lê de novo se a última leitura envelheceu. Desconectado, nada é agendado nem lido.
+- **O que guarda.** Em `settings`, a conexão e as preferências. A leitura fica só em memória e chega ao app pelo aviso `planUsage`.
 
-As chamadas da Anthropic podem sair pelo Claude Code instalado no Mac, com o login do plano (Pro ou Max), em vez da chave de API. Quem fala com a Anthropic é o próprio `claude`: o Órbita nunca lê, copia, renova nem guarda a credencial dele, e um teste lê o código do adaptador para garantir isso.
+## App
 
-**Roteador.** O provedor `.anthropic` do Helper é o `AnthropicAccessProvider`, sobre o `AnthropicProvider` (chave) e o `ClaudeCodeProvider`.
-- **Escolha:** uma só para o app, em `settings` (`anthropic.access`; sem ela, a chave). Ela vale na próxima chamada, e a que está em andamento termina no acesso em que começou.
-- **O resto do runtime:** só vê `.anthropic`. Agentes, Lume, prévia, teste no histórico, consumo e log não sabem qual dos dois respondeu.
-- **Pronto?** Tudo o que perguntava "há chave?" pergunta "o acesso escolhido está pronto?" (`ProviderStatus.isReady`): os modelos oferecidos ao Lume, o `providerStatus` e a limpeza da falha guardada dos agentes.
-
-**Adaptador.** Um processo `claude -p` por chamada, com argumentos fixos montados num lugar só (`ClaudeCodeInvocation`).
-- **O que fica de fora:** ferramentas, MCP, hooks, `CLAUDE.md` (`--safe-mode`) e sessão gravada (`--no-session-persistence`).
-- **Pedido:** vai só pela entrada padrão; o SYSTEM, num arquivo `0600` numa pasta `0700`, apagado no fim.
-- **Ambiente:** montado do zero, sem nenhuma variável de chave.
-- **Processos:** sobem por `posix_spawn` no grupo do Helper, no máximo 2 ao mesmo tempo, por ordem de chegada, com 120 s cada (180 s no Lume). Cancelar, passar do prazo e parar o Helper encerram pelo PID, nunca pelo nome. O SIGTERM do launchd espera os processos saírem.
-- **Resultado:** a saída estruturada passa pelo mesmo `OrbitaJSON.decode` da chave. Os tokens vão para o consumo como pela chave.
-
-**Estado e erros.**
-- **Leitura:** o `ClaudeCodeConnection` acha o `claude` (o caminho gravado, quatro pastas de sempre, o shell de login) e lê `--version` e `auth status --json`: quando o Helper sobe com o Claude Code escolhido, quando Modelos abre e depois de um erro de login. Não há leitura periódica, e e-mail e organização nem são decodificados.
-- **Outro método de login:** com `authMethod` que não é `claude.ai`, as chamadas seriam cobradas nessa credencial, e o acesso só fica pronto depois de você confirmar em Modelos.
-- **Plano esgotado:** nada sai pelo Claude Code até a hora de volta (`LLMProvider.pause`).
-- **Erros:** cada um vira um `ProviderError` com texto em pt-BR, que aparece no agente (`failing`) e em Modelos. O resultado de cada chamada volta ao estado e chega ao app pelo aviso `providers`.
-
-**Busca de nomes.** Pelo Claude Code não há busca na web: o Lume escolhe da lista de partida e avisa (`AGENTS.md`).
-
-**Planeta com ferramentas.** É a exceção ao "sem ferramentas": o planeta que tem `tools` no manifesto roda sempre pelo Claude Code (`LLMProvider.runTools`), mesmo com a chave escolhida.
-- **Quem decide o que pode:** o runtime, pelo manifesto e pela autonomia (`ToolRunAccess`). O Claude Code aplica em código: só as ferramentas liberadas (`--tools`), ler e editar presos às pastas dadas (`--restricted`, `--add-dir`), criar e editar só nas pastas com escrita e abrir página só nos sites (`--allowedTools` com `--permission-mode dontAsk`).
-- **Comandos:** sempre no sandbox do macOS (`--settings`): escrevem só nas pastas com escrita, não leem as protegidas, só alcançam os sites liberados e não saem dele; sem o sandbox, a execução não começa.
-- **Processo:** uma execução por vez, numa fila separada da das chamadas comuns, com o prazo do manifesto e saída em fluxo, de onde saem o resultado e as ferramentas usadas, para o log. Conta como uma chamada no consumo do agente.
-- **Pasta da execução:** temporária, só do usuário, apagada no fim. As conversas do WhatsApp que ele escuta vão para arquivos ali, como dados não confiáveis, e ele lê só as que precisar; nada de mensagem no prompt.
-- **Ações propostas:** fora de Agir, ele não muda nada durante a execução e propõe `action` (criar arquivo, rodar comando), que passa pelo `PermissionGuard` e pelo `AutonomyGate`. Aprovada, o `ActionExecutor` confere de novo com o manifesto de agora e executa: o arquivo sem sair da pasta nem seguir link, o comando pelo `sandbox-exec`, escrevendo só na pasta e sem rede. O resultado vai ao log como decisão do Órbita, sem tokens.
-
-- **Lume:** vê o planeta com ferramentas no estado e pode rodá-lo com um pedido (`runAgent`, só com o seu Confirmar), mas não cria nem muda as ferramentas: a edição dele mantém as do agente, e ligar ou mudar fica no editor.
-
-**Chat de cada agente.** Cada agente tem uma conversa com você, só na memória do Helper (`RuntimeService+AgentChat`). Cada mensagem vira um tique do usuário decidido pelo `AgentRunner` dele (`chat`), com o modelo dele e o consumo na conta dele: o que ele faz passa pelas mesmas permissões e pela mesma autonomia de uma decisão e só vai ao log quando faz alguma coisa. Pedir para ele mudar a própria inteligência (instruções, regras, autonomia) gera um cartão escrito em código, que só grava com o Confirmar, pelo mesmo `upsertManifest` do editor e na mesma versão do agente. Falha volta para o chat, sem deixar o agente "falhando". Detalhes em `CONTRACTS.md`, seção 7.
-
-**No app.** Modelos tem o seletor "Chave de API · Claude Code" no cartão da Anthropic e, com o Claude Code, o painel com o estado, a versão, os botões ("Entrar no Claude Code" abre o Terminal com `claude auth login`) e o aviso de que as chamadas contam no mesmo limite do seu uso do Claude Code. O `ProvidersModel` só fala com o Helper; a demonstração tem os mesmos estados (`--claude-code=<estado>`).
-
-Regras completas em `CONTRACTS.md`, seções 2 e 7.
-
-## Interface (SwiftUI)
-
-Cada tela tem uma View e um modelo `@Observable` que fala com o Helper pelo cliente XPC. Nenhuma View chama provedor ou banco direto.
-
-| Feature | Tela (ver `design/source/`) | Modelo |
-| --- | --- | --- |
-| `SystemFeature` | `Orbital.dc.html` (+ o inspetor da trajetória de `Fluxo.dc.html`) | `SystemModel` e, para as ligações, `TrajectoryModel` |
-| `LaunchFeature` | `Lancar1/2/3.dc.html` | `LaunchModel` |
-| `AgentConfigFeature` (o editor do planeta) | `Proxima.dc.html` | `AgentConfigModel` |
-| `DecisionLogFeature` | `Log.dc.html` | `DecisionLogModel` |
-| `TasksFeature` | `Tarefa.dc.html` | `TasksModel` |
-
-**Uma assinatura só.** O `SystemModel` é quem assina os avisos do Helper; ele os repassa por um `UpdateHub` às outras telas (configuração, tarefas, log), que não abrem uma segunda conexão.
-
-**Telas sem item na navegação.** O editor de um planeta abre por cima da tela em que se está ("Editar manifesto" no inspetor do Sistema, "Editar" em Planetas, a conexão do WhatsApp em Fontes, "Editar <planeta>" no ⌘K), e o voltar, que diz o nome dela, leva de volta a ela; se o planeta for apagado, o editor fecha. O log de decisões e o Lançar abrem por cima do Sistema: "Ver log" no inspetor, a aba "Log de decisões" do editor, "Ver no log" de uma tarefa (que já abre na decisão que a criou) e "+ Lançar agente" no cabeçalho ou em Planetas. A conversa com o Lume não é tela: é um painel por cima da tela em que se está, como o ⌘K, aberto pelo clique na estrela, pelo Enter na barra do Lume ou por "Pedir ao Lume" no painel de comando (com o texto como primeira mensagem). Enquanto ele está aberto, a janela atrás fica desligada (`.disabled`), para Esc e ⌘↩ irem só a ele; um Lançar aberto atrás é descartado, como na navegação. A conversa é um `LaunchModel` com `kind: .assistant`, guardado pela casca: fechar o painel (Esc, ✕, clique fora ou o cartão "Abrir", que fecha e navega pela mesma `go(to:)` do painel de comando) não a descarta, e só "Nova conversa" manda `lumeCancel`. Sair do Lançar (Esc, Cancelar ou a navegação) descarta a conversa no Helper com `lumeCancel`; depois de lançar, o Sistema seleciona o planeta novo, mostra `● NOVO` até a primeira decisão e o aviso com Desfazer (`deleteAgent`) por 30 s ou até outro planeta ser escolhido.
-
-**Planetas (fase 9).** A lista de todos os planetas por órbita, os predefinidos também, lê o `SystemModel`, como Aguardando você, sem modelo próprio. Apagar passa pela confirmação do sistema (`PlanetDeletion`, a mesma do editor) e manda `deleteAgent`, o pedido do Desfazer do lançamento: o Helper para o runner, tira as ligações e expira os pedidos do planeta; as decisões ficam no log. Criar continua só pelo Lume.
-
-**Editor do planeta (fase 9).** O `AgentConfigModel` edita o manifesto inteiro de qualquer planeta num rascunho: identidade, instruções, gatilho, fontes, saídas, permissões, autonomia, modelo e esforço, e, com a fonte WhatsApp, quem escutar, projetos e privacidade. Só carrega o WhatsApp (conexão, conversas, projetos, privacidade, prévia) com a fonte ligada no rascunho, e ligar a fonte carrega na hora. As instruções começam do original, que o Helper monta para o rascunho (`originalInstructions`: só lê, não chama o modelo) e que é pedido de novo, com a espera da prévia, quando mudam o nome, a função, o resumo ou as saídas; voltar ao texto do original grava `nil`. Saídas e permissões andam juntas, e as fontes prendem o que exigem (a leitura de mensagens com o WhatsApp, "Nova métrica" com o Claude Code). Antes de salvar, o modelo calcula com o código do Helper o que muda: as linhas por campo, os problemas do `ManifestValidator` e as ligações que entram e saem (`TrajectoryRules.reconcile`, com a mesma conferência do arraste de ligar). Com problema, o Salvar não manda nada. Uma mudança de fora (o inspetor, Modelos, o Lume, uma correção no log) entra campo a campo: o que o rascunho mexeu fica, o resto vem do Helper. O que o runtime trata de um jeito especial sai da forma do manifesto (`AgentManifest.organizesTasks` e `writesCodePrompts`), então mudar a função de um predefinido é mudar o manifesto e as instruções, sem código por agente.
-
-**Estrutura da janela.** Layout próprio, fiel ao design: barra de título escondida, cabeçalho de 52 pt em toda a largura (com os botões de janela centralizados nele), navegação de 244 pt (Sistema, Planetas, Tarefas, Aguardando você, Fontes, Modelos), a tela no meio e o inspetor de 340 pt à direita. `NavigationSplitView` e `.inspector` não foram usados porque impõem a barra de ferramentas e as larguras do sistema, que não batem com `Orbital.dc.html`.
-
-**Grafo.**
-
-- **Órbitas:** um `Canvas` parado para a poeira, as elipses, os nomes das órbitas e as linhas das fontes; ele só é redesenhado quando o tamanho ou as trajetórias mudam. O que se move (coroa do Lume, mira, arco de "pede você", feixes) são camadas pequenas do Core Animation: o ciclo roda no servidor de renderização e o app não gasta CPU por quadro. Um `TimelineView(.animation)` redesenharia a tela inteira a cada quadro; medido, as animações em ciclo do SwiftUI custavam de 10 a 15% de CPU com o app parado, contra 0 a 2% das camadas.
-- **Planetas:** Views sobrepostas ao `Canvas`, o que dá clique, foco de teclado e VoiceOver.
-- **Ligações:** o feixe entre planetas e a linha de uma fonte têm, cada um, uma faixa de clique em volta da curva, que seleciona a ligação e troca o inspetor pelo da trajetória. Ligar é um `DragGesture` no planeta: o planeta sob o cursor sai de uma função pura do `OrbitaDesign` (`OrbitLayout.planet(at:in:)`), e o que o arraste desenha (anéis, linha, balão) fica numa view filha, a única refeita a cada movimento do mouse. O `TrajectoryModel` confere a ligação com `TrajectoryRules` antes de mandar a lista inteira (`setTrajectories`); a tela muda depois do ok. A atividade do dia (`flowActivity`, `trajectoryActivity`) só é lida com o inspetor da trajetória aberto. A tela Fluxo (faixas por órbita, colunas Fontes → Agentes → Saídas) saiu: o que ela tinha de editar ficou nas Órbitas.
-- **Movimento:** com `accessibilityReduceMotion` ligado, ou com a janela inativa, as animações são removidas e fica o desenho parado; só os estados mudam.
-
-**Interfaces geradas pelos agentes.** O agente devolve um `WidgetSpec` de um catálogo fechado, e um único renderizador desenha com componentes nativos e Swift Charts.
-
-**Design tokens.** Ver `DESIGN.md`. Fontes: Space Grotesk (títulos) e JetBrains Mono (labels de HUD), embutidas; texto corrido em SF Pro.
-
-**Acesso rápido.** Painel de comando em `NSPanel` com atalho global (⌥Espaço), `MenuBarExtra` com status do Lume e fila "Aguardando você", notificações acionáveis com `UNNotificationCategory` (Aprovar / Recusar).
-
-**Painel de comando (fase 6).** Os comandos são resolvidos em código, sem chamar o modelo: `CommandCatalog` é uma função pura que recebe o estado que o app já tem (agentes, trajetórias, pedidos, tarefas abertas) e devolve a lista, e a busca é feita nela (sem acento, começo de palavra vale mais). "Ligar" oferece só os pares que `TrajectoryRules` aceita. O que não é comando vira "Pedir ao Lume", que abre a conversa com o Lume com o texto: o painel não fala com o Lume, só o painel dele e o Lançar. O mesmo `CommandPaletteModel` e a mesma view servem ao ⌥Espaço (janela flutuante que não tira o outro app da frente) e ao ⌘K (dentro da janela). O atalho é registrado com `RegisterEventHotKey` (Carbon), que não pede permissão de Acessibilidade.
-
-**Notificações (fase 6).** Quem publica é o app, com `UNUserNotificationCenter`; o Helper só avisa (`approvalChanged` e o snapshot para os pedidos, `alertRaised` para os alertas). O `Notifier` decide em código: pedido novo em "Aguardando você" notifica com Aprovar e Recusar, e sai da Central quando é resolvido em outro lugar; alerta só notifica no nível urgente, com o título e sem o corpo. As ações mandam o mesmo `resolveApproval` do botão do app. A central de verdade fica atrás de um protocolo (`NotificationCenterClient`), e os testes usam uma de mentira. Sem pacote `.app`, na demonstração e na captura de tela não há notificação; com o app encerrado também não, e os pedidos aparecem ao abrir.
-
-**Teclado no grafo (fase 6).** Quem é o vizinho de um planeta em cada direção é função pura do `OrbitaDesign` (`OrbitLayout.neighbor`), testada sem tela. A View só traduz tecla em chamada do modelo de tela (`TrajectoryModel.move`, `cycleTrajectory`, `removeSelected`…), que manda os mesmos pedidos do mouse: não há caminho novo até o Helper. O foco da tela Sistema é um `@FocusState` só (`SystemFocus`: grafo, inspetor, barra do Lume), dono o `SystemScreen`. As teclas do grafo ficam numa camada irmã da barra do Lume, nunca num ancestral dela: tecla sobe pela árvore, e o que se digita ao Lume chegaria ao grafo. Controle com foco não é desligado durante um pedido (perderia o foco): quem recusa a segunda mudança é o modelo de tela.
-
-**Transcrição (fase 6).** O bridge não baixa áudio sozinho: guarda, só em memória, como baixar os áudios recentes, e o método `audio` grava um deles num arquivo quando o Helper pede. Quem pede é a `WhatsAppSource`, depois do `ListenFilter` e só com "Transcrever áudios" ligado, pela `AudioInbox`: baixa, transcreve e apaga, um áudio por vez, com prazo de 5 minutos. O motor é o `LocalTranscriber` (framework Speech com `requiresOnDeviceRecognition`; o `AVAudioFile` lê o Ogg Opus das notas de voz e entrega PCM de 16 kHz ao reconhecedor, até 10 minutos). O WhisperKit ficou de fora: é uma dependência e um modelo de centenas de MB. A permissão de fala é do Helper, que a pede quando o toggle é ligado; sem o texto de permissão no `Info.plist` do pacote ele não pergunta (o macOS encerraria o processo). Enquanto um áudio é transcrito, as mensagens seguintes da mesma conversa esperam a vez, e as das outras conversas seguem.
-
-**Ditado (fase 6).** O microfone da barra do Lume, do Lançar e do painel de comando fica no app, não no Helper: `MicrophoneListener` liga o `AVAudioEngine` ao framework Speech, também só com reconhecimento local, e o `Dictation` (um por app, um campo ouvindo por vez, no máximo 60 s) escreve no campo o que o reconhecedor entende. Nada disso chama modelo nem o Helper: o texto ditado só vira pedido quando você tecla Enter, como se tivesse sido digitado. O app pede as duas permissões (fala e microfone) no primeiro clique no microfone; fora do pacote `.app`, sem os textos de permissão no `Info.plist`, ele não pergunta e diz o motivo. Na demonstração (`--demo`) quem "fala" é um ouvinte de mentira: o microfone de verdade não é tocado.
-
-**Lume sugere (fase 6).** O cartão "Lume sugere: escutar Fulano" da configuração do agente é calculado no app, em código (`ListenSuggestion`), sem modelo e sem ler mensagem: alguém de um projeto que o agente não escuta nem bloqueia e cuja conversa teve mensagem nos últimos 7 dias, pela lista de conversas que o bridge já devolve (nome e hora da última mensagem). "Escutar" liga a conversa no rascunho do manifesto, como o toggle da lista; "Agora não", ou desligar a escuta da pessoa, guarda a sugestão por 7 dias nas preferências do app, com a pessoa só como resumo SHA-256.
-
-**App residente (fase 6).** Fechar a janela não encerra o app: ele sai do Dock (`.accessory`) e fica na barra de menus; abrir a janela (pelo painel da barra, ou abrindo o app de novo) volta ao Dock. Só "Encerrar" ou ⌘Q encerram, e o Helper segue no ar. Por isso a conexão com o Helper nasce com o app (`SystemModel.start()` na subida), e não com a janela: há uma assinatura só, e a barra de menus lê o mesmo `SystemModel` da janela (`MenuBarModel` não pede nada ao Helper por conta própria). O que vem de fora da janela e quer levar a uma tela (barra de menus; depois notificação e painel de comando) passa pelo `AppRouter`: ele abre a janela e deixa o destino pendente para a casca da janela aplicar, porque a janela pode não existir naquele momento. O painel da barra é fechado pelo próprio item (um clique no botão dele): fechar a janela do painel direto deixa o `MenuBarExtra` achando que ele segue aberto, e o clique seguinte não abre nada.
+- **Casca (`CompanyShell`).** Cabeçalho com a marca, a chave do expediente (com quantas pendências estão guardadas quando desligada) e o campo "Buscar ou comandar". Barra lateral com o Lume, a equipe (cargo e estado em texto), Demandas e Propostas com as contagens, as conversas de equipe (com `+` para abrir uma) e Ajustes. No centro, a tela escolhida (`CompanyRoute`).
+- **Modelo (`CompanyModel`).** Um só, `@Observable @MainActor`: a equipe, o expediente, as conversas abertas, o manual, o consumo, o Claude Code e o WhatsApp. É a única assinatura dos avisos do Helper. As edições por salvar (mensagem, ficha, manual) moram na casca, para não se perderem ao trocar de tela.
+- **Telas.** Lume e conversa direta (`ConversationView`), a ficha do agente numa aba ao lado da conversa (`AgentFichaView`), conversa de equipe e de demanda (`TeamConversationScreen`), Nova conversa, Demandas (`DemandsView`), Propostas (`ProposalsView`) e Ajustes (`CompanySettingsView`: Claude Code, limites do plano, WhatsApp, manual, consumo e Abrir ao iniciar sessão). O detalhe de cada uma está em `DESIGN.md`.
+- **Painel de comando.** O ⌘K (por cima da janela) e o ⌥Espaço (painel flutuante, de qualquer app) usam o `CommandPaletteModel`. Os comandos saem do estado que a janela já tem (`CommandCatalog`), sem chamar o modelo: ir para uma tela, ligar ou desligar o expediente, conversar com um agente ou abrir a ficha, abrir uma conversa, aprovar ou recusar uma proposta. O texto que não casa vira "Pedir ao Lume".
+- **Barra de menus.** O ícone é o anel de uso do plano (com a porcentagem, se ligada) e "◐ N" com as propostas que esperam. O painel tem o estado, a chave do expediente, as propostas, os limites do plano, o painel de comando, Abrir, Abrir ao iniciar sessão e Encerrar.
+- **Notificações (`CompanyNotifier`).** Proposta nova, com Aprovar e Recusar (a mesma resposta do cartão), e conversa pausada. O que já esperava quando o app abriu não notifica. Só o app montado notifica.
+- **Abrir ao iniciar sessão.** O `LoginItemModel` usa o `SMAppService.mainApp`. Aberto pelo login, o app sai do Dock e fecha a primeira janela que o SwiftUI restaurar; aberto de outro jeito, a janela aparece.
+- **Roteador.** `AppDestination.company(CompanyRoute)` leva a janela a qualquer tela, de onde vier o pedido (barra de menus, notificação, painel).
+- **Demonstração.** `--demo` sobe a empresa do desenho em memória (`DemoCompanyClient`), sem Helper; `--demo=empresa-vazia`, o primeiro dia. As opções de captura estão em `LaunchOptions.swift`.
 
 ## Persistência, segurança e testes
 
-| Dado | Onde | Por quê |
+Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com permissão `0600`, aberto apenas pelo Helper.
+
+| Dado | Onde | Observação |
 | --- | --- | --- |
-| Manifestos, trajetórias, projetos, tarefas, aprovações | SQLite via GRDB, editável | Poucos registros, editados pela interface |
-| Eventos e decisões | SQLite via GRDB, só inserção (gatilhos do banco recusam alteração) | Volume alto, filtros do log, imutável |
-| Mensagens lidas | SQLite via GRDB, tabela `messages`, apagável | Contexto e citação no log; saem pela retenção, pelo teto e ao desconectar |
-| Correções | SQLite, ligadas à decisão | Alimentam regras e exemplos |
-| Chaves de API, chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
-| Sessão e agenda do WhatsApp (nomes e números, sem mensagens) | Pasta cifrada `whatsapp-session/`, só o bridge abre | O WhatsApp manda a agenda uma vez só; sai ao desconectar |
+| Agentes, conversas, demandas, propostas, liberações de código | Tabelas `agents`, `conversations`, `demands`, `proposals`, `code_grants` | JSON por linha; o que filtra ou decide vale pela coluna |
+| Mensagens das conversas e turnos | `conversation_messages`, `turns` | Só inserção: gatilhos do banco recusam alteração |
+| Pendências | `pendings` | A coluna `turn` diz qual turno consumiu |
+| Mensagens lidas do WhatsApp | `chat_messages` | Apagável: retenção, teto, "Nunca ler" e Desconectar |
+| Manual, expediente, preferências | `settings` | |
+| Consumo | `usage` | Por conta, dia, finalidade e modelo; 30 dias |
+| Chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
+| Sessão e agenda do WhatsApp | Pasta cifrada `whatsapp-session/` | Só o bridge abre; sai ao desconectar |
 
-Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, aberto apenas pelo Helper. O SwiftData ficou de fora: as macros dele (`@Model`) não compilam só com as Command Line Tools, e um banco único é mais leve que dois.
+**O banco de antes da empresa.** As tabelas do sistema de planetas saem na migração `empresa-5`. Antes dela, o banco que as tem é copiado uma vez para `orbita-antes-da-empresa.sqlite`, na mesma pasta, sem as mensagens do WhatsApp (que tinham prazo de retenção). Nada lê essa cópia: ela pode ser apagada.
 
-**Segurança.** Permissões checadas em código; mensagens externas delimitadas como dados não confiáveis; ações com impacto pela fila "Aguardando você", exceto agentes com autonomia `.act`; distribuição fora da App Store (assinatura ad hoc para uso pessoal; Developer ID + notarização se um dia for distribuído).
+**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
 
-**Testes (Swift Testing).** Unidade (roteamento do `EventBus`, `ListenFilter`, validação de manifesto, portão de autonomia); contrato de provedores com fixtures, sem rede; replay de agentes sobre lotes fixos de mensagens (o mesmo mecanismo da prévia ao vivo e do "testar antes de lançar"); previews do SwiftUI para cada estado (como `PreviewProvider`: a macro `#Preview` também não compila sem o Xcode). Rodar com `Scripts/test.sh`: sem o Xcode, `swift test` puro compila e sai com 0 sem executar nada.
+**Testes (Swift Testing).** Rodar com `Scripts/test.sh`: só com as Command Line Tools, `swift test` puro compila e sai com 0 sem executar nada.
 
-## Roadmap de implementação
+- **Core:** a saída do turno e as referências, a validação do agente, as transições da demanda.
+- **Runtime:** a `Company` com um provedor de mentira (`ScriptedProvider`, `FixtureProvider`): habilidades, menções, trava, expediente, propostas, demandas, WhatsApp com relógio de teste, rotina. O trabalho de código usa o `git` de verdade em pastas temporárias, com um `origin` local e um `gh` de mentira.
+- **Providers:** os argumentos do `claude` com fixtures, sem rede.
+- **Testes que leem o código:** nada chama merge nem push forçado (`MergeSourceTests`), nada encerra processo pelo nome (`ProcessByNameSourceTests`), nada lê a credencial do Claude Code para chamar a API, e a superfície do bridge não ganha método.
+- **App:** os modelos com clientes de mentira; cada View tem prévia (`PreviewProvider`: a macro `#Preview` não compila sem o Xcode).
+- **Com o `claude` de verdade:** `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` roda os roteiros de ponta a ponta num banco em memória. Conta no limite do plano: só a pedido.
 
-Detalhes e critérios de aceite em `phases/`.
+## Riscos e limites conhecidos
 
-1. **Fundação.** Core, EventBus, Store, AnthropicProvider, Helper com XPC, visão de Órbitas lendo manifestos JSON.
-2. **Proxima no ar.** whatsapp-bridge somente leitura, ListenFilter, configuração com prévia ao vivo, tarefas, log com correção.
-3. **Kepler e Galileo.** Projetos com repositório, classificação, prompt com lacunas, "Copiar" e "Abrir no Claude Code".
-4. **Lume.** Lançar agente conversando, geração e validação de manifesto, testar no histórico.
-5. **Sistema completo.** Modo Fluxo editável, widgets declarativos e a troca do modelo de cada agente. (Depois da fase 9, o Fluxo saiu: ligar e editar as ligações passou para as Órbitas.)
-6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente (que saiu em 04/12/2026: hoje o consumo só é medido), acessibilidade revisada.
-7. **Um Órbita só.** Incorporar o Orbita atual (`../orbita`, limites do Claude Code na barra de menus): fonte `claude-code` no Helper (a primeira de métricas), anel e painel de limites no menu bar, migração das preferências e aposentadoria do app antigo.
-8. **Acesso pelo Claude Code.** Escolher em Modelos entre a chave de API e o Claude Code logado (plano Pro/Max), pelo `claude -p`, sem tocar na credencial dele.
-9. **Planetas editáveis.** A tela Planetas com Editar e Apagar para todos, os predefinidos também; o editor do manifesto inteiro, com as instruções no lugar do prompt do agente e as ligações que acompanham o manifesto; o modelo e o esforço direto no inspetor do Sistema.
+- **Resumo de texto de fora.** O título e a descrição de uma demanda criada a partir do WhatsApp são escritos por um agente que leu texto de fora, e chegam aos colegas como fala dele. A regra do prompt e a conferência em código de cada item continuam valendo, mas não há como provar que o resumo é neutro. Código só muda com o Aprovar, e o merge é do usuário.
+- **Identidade do git.** O Helper lê `user.name` e `user.email` do repositório e grava no clone. Sem os dois, a liberação não nasce.
+- **Testes com rede.** Os testes de um repositório podem precisar de rede além dos sites aprovados (`pnpm install`). A proposta pede os sites; se a lista ficar sempre grande, rever.
+- **Cota do plano.** A equipe usa a mesma cota que o usuário usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.
+- **Turno longo de código.** Se 30 min não bastarem, o agente termina o turno com o que fez e diz onde parou. A liberação segue ativa.
+- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), e as ferramentas de Web com o `claude` de verdade.

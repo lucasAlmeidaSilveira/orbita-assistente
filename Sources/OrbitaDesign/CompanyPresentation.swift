@@ -1,0 +1,467 @@
+import SwiftUI
+import OrbitaCore
+
+extension PlanetColor {
+    /// Luz, cor e sombra da esfera desta cor.
+    public var sphereColors: [Color] {
+        switch self {
+        case .cyan: Tokens.Spheres.cyan
+        case .violet: Tokens.Spheres.violet
+        case .green: Tokens.Spheres.green
+        case .amber: Tokens.Spheres.amber
+        }
+    }
+
+    /// A cor do nome e do brilho.
+    public var tint: Color { sphereColors[1] }
+
+    /// O nome da cor, para o seletor da ficha e o VoiceOver.
+    public var label: String {
+        switch self {
+        case .cyan: "Ciano"
+        case .violet: "Violeta"
+        case .green: "Verde"
+        case .amber: "Âmbar"
+        }
+    }
+}
+
+/// Os textos da empresa que mais de uma tela usa. Todo estado tem texto além da cor.
+public enum CompanyPresentation {
+    public enum Tone: Sendable, Equatable {
+        case quiet, active, attention, danger
+
+        public var color: Color {
+            switch self {
+            case .quiet: Tokens.Colors.textMuted
+            case .active: Tokens.Colors.accent
+            case .attention: Tokens.Colors.attention
+            case .danger: Tokens.Colors.danger
+            }
+        }
+    }
+
+    /// "● TRABALHANDO", "○ EM ESPERA", "◐ 3 GUARDADAS", "✕ FALHOU".
+    public static func activity(_ activity: AgentActivity) -> (text: String, tone: Tone) {
+        switch activity {
+        case .idle: ("○ EM ESPERA", .quiet)
+        case .working: ("● TRABALHANDO", .active)
+        case .holding(let count): (count == 1 ? "◐ 1 GUARDADA" : "◐ \(count) GUARDADAS", .attention)
+        case .failing: ("✕ FALHOU", .danger)
+        }
+    }
+
+    /// O estado falado, sem o símbolo: "trabalhando".
+    public static func spokenActivity(_ activity: AgentActivity) -> String {
+        String(Self.activity(activity).text.dropFirst(2)).lowercased()
+    }
+
+    /// O estado de um agente na barra lateral. Quem tem proposta ou demanda esperando o usuário
+    /// mostra "◐ PEDE VOCÊ", a não ser que esteja num turno ou tenha falhado.
+    public static func memberState(_ activity: AgentActivity, needsUser: Bool) -> (text: String, tone: Tone) {
+        switch activity {
+        case .idle, .holding:
+            needsUser ? ("◐ PEDE VOCÊ", .attention) : Self.activity(activity)
+        case .working, .failing:
+            Self.activity(activity)
+        }
+    }
+
+    // MARK: Demandas
+
+    public static func demandState(_ state: Demand.State) -> (text: String, tone: Tone) {
+        switch state {
+        case .new: ("○ NOVA", .attention)
+        case .queued: ("○ NA FILA", .quiet)
+        case .inProgress: ("● EM ANDAMENTO", .active)
+        case .needsYou: ("◐ PEDE VOCÊ", .attention)
+        case .done: ("● CONCLUÍDA", .quiet)
+        case .discarded: ("✕ DESCARTADA", .quiet)
+        }
+    }
+
+    /// A cor do selo da prioridade: só urgente e alta chamam atenção.
+    public static func priorityTone(_ priority: Demand.Priority) -> Tone {
+        switch priority {
+        case .urgent: .danger
+        case .high: .attention
+        case .normal, .low: .quiet
+        }
+    }
+
+    /// Quem criou, como a tela diz: "Você", "Lume" ou o nome do agente.
+    public static func origin(_ author: Author, name: (AgentID) -> String?) -> String {
+        switch author {
+        case .user: "Você"
+        case .lume: "Lume"
+        case .system: "Órbita"
+        case .agent(let id): name(id) ?? id.rawValue
+        }
+    }
+
+    /// "d4 · aberta 09:12"
+    public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
+        var line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
+        if let quote = demand.quote { line += " · do WhatsApp (\(quote.place))" }
+        guard let request = demand.pullRequest else { return line }
+        return "\(line) · \(request.title) \(request.state.label)"
+    }
+
+    /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Coordenar e Prompts valem nas demandas e nas propostas."
+
+
+    // MARK: Barra de menus
+
+    /// O que o VoiceOver lê no ícone da barra: "Órbita, sessão do Claude Code 42 por cento usada,
+    /// 2 propostas esperam você".
+    public static func menuBarLabel(ring: PlanLimit?, proposals: Int) -> String {
+        var parts = ["Órbita"]
+        if let ring { parts.append(PlanUsagePresentation.spokenRing(ring)) }
+        if proposals > 0 { parts.append(proposals == 1 ? "1 proposta espera você" : "\(proposals) propostas esperam você") }
+        return parts.joined(separator: ", ")
+    }
+
+    // MARK: WhatsApp
+
+    /// "+55 11 •••• ••42": o número da conta, sem mostrar inteiro.
+    public static func maskedNumber(_ me: String?) -> String? {
+        guard let me else { return nil }
+        let digits = me.prefix { $0 != "@" && $0 != ":" }.filter(\.isNumber)
+        guard digits.count >= 6 else { return nil }
+        return "+\(digits.prefix(2)) \(digits.dropFirst(2).prefix(2)) •••• ••\(digits.suffix(2))"
+    }
+
+    /// "há 3 min"
+    public static func elapsed(since date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        switch seconds {
+        case ..<60: return "há \(seconds) s"
+        case ..<3600: return "há \(seconds / 60) min"
+        case ..<86_400: return "há \(seconds / 3600) h"
+        default: return "há \(seconds / 86_400) d"
+        }
+    }
+
+    public static func whatsappTitle(_ status: WhatsAppStatus) -> String {
+        switch status.state {
+        case .connected: "Conectado como dispositivo vinculado"
+        case .connecting: "Conectando…"
+        case .waitingForQR: "Aponte o WhatsApp do celular para o código"
+        case .disconnected: "Desconectado"
+        }
+    }
+
+    public static func whatsappDetail(_ status: WhatsAppStatus, now: Date = Date()) -> String {
+        switch status.state {
+        case .connected:
+            var parts: [String] = []
+            if let number = maskedNumber(status.me) { parts.append(number) }
+            parts.append("somente leitura")
+            if let sync = status.lastSyncAt { parts.append("sincronizado \(elapsed(since: sync, now: now))") }
+            return parts.joined(separator: " · ")
+        case .connecting:
+            return "Abrindo a sessão guardada neste Mac."
+        case .waitingForQR:
+            return "No celular: WhatsApp → Dispositivos conectados → Conectar dispositivo. O código se renova sozinho."
+        case .disconnected:
+            return "Conecte para os agentes com Ler WhatsApp receberem as conversas que você escolher na ficha de cada um. O Órbita entra como dispositivo vinculado, somente leitura."
+        }
+    }
+
+    /// "grupo · 7 pessoas", "pessoa"
+    public static func chatKind(isGroup: Bool, participants: Int? = nil) -> String {
+        guard isGroup else { return "pessoa" }
+        guard let participants, participants > 0 else { return "grupo" }
+        return "grupo · \(participants) \(participants == 1 ? "pessoa" : "pessoas")"
+    }
+
+    public static func retention(_ days: Int) -> String {
+        days == 1 ? "1 dia" : "\(days) dias"
+    }
+
+    /// A linha abaixo de "Transcrever áudios": o que ela faz e, se não pode ligar, por quê.
+    public static func transcriptionDetail(_ status: TranscriptionStatus, isOn: Bool) -> String {
+        let base = "Áudios das conversas escutadas viram texto neste Mac, antes de o agente ler"
+        guard status.state != .ready else { return base }
+        let reason = status.reason ?? "A transcrição não está disponível."
+        if isOn { return "Ligada, mas parada. \(reason)" }
+        if status.state == .needsPermission { return "\(base) · ao ligar, o macOS pede a permissão de fala" }
+        return reason
+    }
+
+    /// A transcrição pode ser ligada (ou já está ligada, e então pode ser desligada).
+    public static func canToggleTranscription(_ status: TranscriptionStatus, isOn: Bool) -> Bool {
+        isOn || (status.state != .denied && status.state != .unavailable)
+    }
+
+    /// "Europa escuta 2 conversas · Calisto escuta 1 conversa"; `nil` quando ninguém escuta.
+    public static func listeners(_ agents: [Agent]) -> String? {
+        let listening = agents.filter { $0.skills.contains(.readWhatsApp) && !$0.listen.isEmpty }
+        guard !listening.isEmpty else { return nil }
+        return listening.map { "\($0.planet) escuta \($0.listen.count) \($0.listen.count == 1 ? "conversa" : "conversas")" }
+            .joined(separator: " · ")
+    }
+
+    /// "PEDIDO NO WHATSAPP · GRUPO DA OBRA · JOÃO · 09:12"
+    public static func quoteHeader(_ quote: DemandQuote, now: Date = Date(), calendar: Calendar = .current) -> String {
+        var parts = ["Pedido no WhatsApp"]
+        if quote.isGroup { parts.append(quote.place) }
+        parts.append(quote.senderName)
+        parts.append(time(quote.sentAt, now: now, calendar: calendar))
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ").uppercased()
+    }
+
+    // MARK: Rotina
+
+    /// O que a ficha diz da rotina: "Sem rotina", "Dias úteis às 09:00" ou o horário como está.
+    public static func routine(_ cron: String?) -> String {
+        guard let cron else { return "Sem rotina" }
+        let text = Routine.describe(cron)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// Os minutos que o menu oferece: de 5 em 5, mais o de agora se for outro.
+    public static func minuteChoices(including minute: Int) -> [Int] {
+        var choices = Array(stride(from: 0, to: 60, by: 5))
+        if !choices.contains(minute) { choices = (choices + [minute]).sorted() }
+        return choices
+    }
+
+    public static func twoDigits(_ value: Int) -> String {
+        value < 10 ? "0\(value)" : "\(value)"
+    }
+
+    // MARK: Menções
+
+    /// O "@" que está sendo escrito no fim do campo: o que já veio depois dele ("" logo depois do
+    /// "@"). `nil` quando o fim do texto não é um "@" em andamento (um e-mail, por exemplo).
+    public static func mentionQuery(in text: String) -> String? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        if at > text.startIndex {
+            let before = text[text.index(before: at)]
+            if before.isLetter || before.isNumber { return nil }
+        }
+        let tail = text[text.index(after: at)...]
+        return tail.allSatisfy { $0.isLetter || $0.isNumber } ? String(tail) : nil
+    }
+
+    /// Os nomes que começam com o que foi escrito depois do "@", sem contar acento nem caixa.
+    public static func mentionMatches(_ query: String, in names: [String]) -> [String] {
+        func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        let wanted = fold(query)
+        return names.filter { wanted.isEmpty || fold($0).hasPrefix(wanted) }
+    }
+
+    /// O texto com o "@" em andamento trocado pelo nome escolhido.
+    public static func completingMention(in text: String, with name: String) -> String {
+        guard mentionQuery(in: text) != nil, let at = text.lastIndex(of: "@") else { return text }
+        return text[..<at] + "@" + name + " "
+    }
+
+    /// "Titã está escrevendo", "Titã e Io estão escrevendo".
+    public static func writing(_ names: [String]) -> String? {
+        switch names.count {
+        case 0: nil
+        case 1: "\(names[0]) está escrevendo"
+        default: "\(names.dropLast().joined(separator: ", ")) e \(names[names.count - 1]) estão escrevendo"
+        }
+    }
+
+    // MARK: Diferença de texto
+
+    public enum Change: Sendable, Equatable { case same, removed, added }
+
+    public struct DiffPart: Sendable, Equatable {
+        public let text: String
+        public let change: Change
+
+        public init(_ text: String, _ change: Change) {
+            self.text = text
+            self.change = change
+        }
+    }
+
+    /// O que sai e o que entra de um texto para o outro, palavra por palavra, na ordem de leitura.
+    public static func diff(before: String, after: String) -> [DiffPart] {
+        let old = words(before), new = words(after)
+        let difference = new.difference(from: old)
+        var removed: Set<Int> = [], added: Set<Int> = []
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): added.insert(offset)
+            }
+        }
+        var parts: [DiffPart] = []
+        func emit(_ text: String, _ change: Change) {
+            if let last = parts.last, last.change == change {
+                parts[parts.count - 1] = DiffPart(last.text + text, change)
+            } else {
+                parts.append(DiffPart(text, change))
+            }
+        }
+        var i = 0, j = 0
+        while i < old.count || j < new.count {
+            if i < old.count, removed.contains(i) {
+                emit(old[i], .removed)
+                i += 1
+            } else if j < new.count, added.contains(j) {
+                emit(new[j], .added)
+                j += 1
+            } else if i < old.count, j < new.count {
+                emit(new[j], .same)
+                i += 1
+                j += 1
+            } else {
+                break
+            }
+        }
+        return parts
+    }
+
+    /// As palavras e os espaços entre elas, cada um como um pedaço: juntos, dão o texto de volta.
+    static func words(_ text: String) -> [String] {
+        var pieces: [String] = []
+        var current = ""
+        var inSpace: Bool?
+        for character in text {
+            let isSpace = character.isWhitespace
+            if let inSpace, inSpace != isSpace {
+                pieces.append(current)
+                current = ""
+            }
+            current.append(character)
+            inSpace = isSpace
+        }
+        if !current.isEmpty { pieces.append(current) }
+        return pieces
+    }
+
+    /// A diferença desenhada num texto só: o que sai riscado, o que entra na cor de destaque.
+    public static func diffText(before: String, after: String) -> AttributedString {
+        var text = AttributedString()
+        for part in diff(before: before, after: after) {
+            var piece = AttributedString(part.text)
+            switch part.change {
+            case .same:
+                piece.foregroundColor = Tokens.Colors.textTertiary
+            case .removed:
+                piece.foregroundColor = Tokens.Colors.danger
+                piece.strikethroughStyle = .single
+            case .added:
+                piece.foregroundColor = Tokens.Colors.accent
+            }
+            text.append(piece)
+        }
+        return text
+    }
+
+    /// O que a diferença diz em voz: "sai: …; entra: …".
+    public static func spokenDiff(before: String, after: String) -> String {
+        let parts = diff(before: before, after: after)
+        func joined(_ change: Change) -> String {
+            parts.filter { $0.change == change }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }.joined(separator: " … ")
+        }
+        let out = joined(.removed), into = joined(.added)
+        return [out.isEmpty ? nil : "sai: \(out)", into.isEmpty ? nil : "entra: \(into)"].compactMap { $0 }.joined(separator: "; ")
+    }
+
+    public static func proposalState(_ state: Proposal.State) -> (text: String, tone: Tone) {
+        switch state {
+        case .pending: ("◐ ESPERA VOCÊ", .attention)
+        case .approved: ("● APROVADA", .active)
+        case .rejected: ("○ RECUSADA", .quiet)
+        case .expired: ("○ NÃO VALE MAIS", .quiet)
+        case .failed: ("✕ NÃO DEU", .danger)
+        case .commented: ("○ VOCÊ COMENTOU", .quiet)
+        }
+    }
+
+    /// "PROPOSTA · NOVO AGENTE"
+    public static func proposalKind(_ kind: Proposal.Kind) -> String {
+        switch kind {
+        case .createAgent: "PROPOSTA · NOVO AGENTE"
+        case .editAgent: "PROPOSTA · MUDANÇA NA FICHA"
+        case .editManual: "PROPOSTA · MANUAL DA EMPRESA"
+        case .editContext: "PROPOSTA · CONTEXTO DE UM AGENTE"
+        case .decision: "PROPOSTA · DECISÃO"
+        case .code: "PROPOSTA · ALTERAÇÃO DE CÓDIGO"
+        }
+    }
+
+    /// As linhas do cartão de alteração de código: o rótulo e o texto de cada uma. `place` é o
+    /// repositório com a branch ("orbita-assistente → branch orbita/io/d4").
+    public static func codeLines(_ change: CodeChange, place: String) -> [(label: String, text: String)] {
+        [
+            ("Repositório", place.isEmpty ? change.repository : place),
+            ("O que muda", change.summary),
+            ("Como testa", change.testing),
+            ("Rede", change.sites.isEmpty ? "Nenhuma" : change.sites.joined(separator: ", ")),
+        ]
+    }
+
+    /// "PR #12 · ABERTO" e o tom: aberto pede o merge do usuário.
+    public static func pullRequest(_ request: PullRequestRef) -> (text: String, tone: Tone) {
+        switch request.state {
+        case .open: ("◐ \(request.title.uppercased()) · ABERTO", .attention)
+        case .merged: ("● \(request.title.uppercased()) · ACEITO", .active)
+        case .closed: ("○ \(request.title.uppercased()) · FECHADO", .quiet)
+        }
+    }
+
+    /// O texto inteiro que a proposta põe no lugar do de agora: o contexto do agente ou o manual.
+    /// `nil` quando a proposta não troca texto (uma decisão).
+    public static func proposalText(_ kind: Proposal.Kind) -> (label: String, text: String)? {
+        switch kind {
+        case .createAgent(let draft), .editAgent(_, let draft): ("Contexto", draft.context)
+        case .editManual(let text): ("Manual", text)
+        case .editContext(_, _, let after): ("Contexto novo", after)
+        case .decision: nil
+        case .code(let change): ("Plano", change.plan)
+        }
+    }
+
+    /// "Expediente ligado" e o que isso quer dizer, para o balão da chave.
+    public static func shiftTip(isOn: Bool, held: Int) -> String {
+        if isOn { return "A equipe trabalha sozinha no que chega. Desligue para ela só receber e guardar." }
+        let waiting = held == 0 ? "" : held == 1 ? " Há 1 pendência guardada." : " Há \(held) pendências guardadas."
+        return "A equipe só recebe e guarda. O Lume e as conversas diretas respondem do mesmo jeito.\(waiting)"
+    }
+
+    /// "EXPEDIENTE LIGADO", "EXPEDIENTE DESLIGADO · 12 GUARDADAS"
+    public static func shiftLabel(isOn: Bool, held: Int) -> String {
+        if isOn { return "EXPEDIENTE LIGADO" }
+        return held == 0 ? "EXPEDIENTE DESLIGADO" : "EXPEDIENTE DESLIGADO · \(held) \(held == 1 ? "GUARDADA" : "GUARDADAS")"
+    }
+
+    /// "09:14" hoje, "03/12 09:14" em outro dia.
+    public static func time(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "dd/MM HH:mm"
+        return formatter.string(from: date)
+    }
+
+    /// O texto de uma fala com `código` e **negrito** desenhados, mantendo as quebras de linha.
+    /// O que não é Markdown válido sai como texto puro.
+    /// Com `mentions`, cada "@Nome" de alguém da equipe sai na cor de destaque.
+    public static func rich(_ text: String, mentions: [String] = []) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        var rich = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        for name in mentions where !name.isEmpty {
+            var from = rich.startIndex
+            while from < rich.endIndex,
+                  let range = rich[from...].range(of: "@" + name, options: [.caseInsensitive, .diacriticInsensitive]) {
+                // "@Io" não pinta o começo de "@Iolanda".
+                let next = range.upperBound < rich.endIndex ? rich.characters[range.upperBound] : " "
+                if !next.isLetter, !next.isNumber { rich[range].foregroundColor = Tokens.Colors.accent }
+                from = range.upperBound
+            }
+        }
+        return rich
+    }
+}

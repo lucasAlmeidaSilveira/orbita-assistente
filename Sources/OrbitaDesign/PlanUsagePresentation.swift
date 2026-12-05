@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-// Textos dos limites do Claude Code (fase 7). Vieram do Orbita antigo (`../orbita`, commit 88f558e,
+// Textos dos limites do Claude Code. Vieram do Orbita antigo (`../orbita`, commit 88f558e,
 // licença MIT em `LICENSES/orbita-MIT.txt`): `LimitPresentation` e `L10n`, em pt-BR. Puros, para
 // teste: a hora e o fuso vêm de fora.
 
@@ -63,7 +63,7 @@ public enum PlanUsagePresentation {
 
     /// O que a seção mostra para um estado.
     public enum Content: Hashable, Sendable {
-        /// A fonte está desligada: uma linha que leva a Fontes.
+        /// A fonte está desligada: uma linha que leva aos Ajustes.
         case disconnected
         /// Conectada e sem leitura ainda (ou lendo de novo depois de um erro sem números).
         case loading
@@ -190,6 +190,27 @@ public enum PlanUsagePresentation {
     }
 
     /// A porcentagem ao lado do anel: "42%".
+    // MARK: Ajustes
+
+    public static let connectedText = "Os limites do seu plano, lidos com o login que o Claude Code já salvou neste Mac. A equipe e você gastam do mesmo limite."
+    public static let disconnectedText =
+        "Veja na barra de menus quanto da sessão e da semana do seu plano já foi usado. O Órbita usa o login que o Claude Code já salvou neste Mac para consultar o uso na Anthropic."
+    public static let privacyText = "Só leitura. O token vai só para api.anthropic.com e nunca sai da memória do Helper."
+    public static let ringHint = "Sem esse limite na leitura, o anel segue o mais alto."
+
+    /// Os intervalos de "Atualizar a cada": "1 min", "2 min", "5 min", "15 min".
+    public static func interval(_ seconds: Int) -> String {
+        "\(seconds / 60) min"
+    }
+
+    public static func ringMetric(_ metric: PlanRingMetric) -> String {
+        switch metric {
+        case .session: "Sessão"
+        case .weekly: "Semana"
+        case .highest: "O mais alto"
+        }
+    }
+
     public static func ringText(_ limit: PlanLimit) -> String {
         "\(percent(limit))%"
     }

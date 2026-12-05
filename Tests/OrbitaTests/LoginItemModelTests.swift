@@ -59,12 +59,4 @@ struct LoginItemModelTests {
         #expect(!model.isOn)
     }
 
-    @Test("O painel da barra, nos testes e nas prévias, usa um item de início só na memória")
-    func menuBarDefault() async {
-        let system = SystemModel(client: DemoRuntimeClient(sample: .design))
-        let menu = MenuBarModel(system: system)
-        menu.loginItem.toggle()
-        #expect(menu.loginItem.isOn)
-        #expect(menu.loginItem.isSupported)
-    }
 }

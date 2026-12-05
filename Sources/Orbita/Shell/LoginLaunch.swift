@@ -1,6 +1,6 @@
 import AppKit
 
-/// Saber se o app foi aberto pelo login (fase 7, decisão 8): aberto como item de início, ele sobe
+/// Saber se o app foi aberto pelo login: aberto como item de início, ele sobe
 /// só na barra de menus, sem janela. O sinal é o evento de abertura que o macOS manda ao item de
 /// início (`keyAELaunchedAsLogInItem`). Aberto pelo Finder, pelo Dock ou por `open`, o evento não
 /// tem esse sinal e a janela abre como sempre. Se um dia o macOS deixar de mandá-lo no login, a

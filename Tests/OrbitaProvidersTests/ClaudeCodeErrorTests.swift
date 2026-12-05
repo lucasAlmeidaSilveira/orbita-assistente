@@ -3,7 +3,7 @@ import Testing
 import OrbitaCore
 @testable import OrbitaProviders
 
-/// Os erros do acesso pelo Claude Code (fase 8, etapa 1): o texto que o agente e a tela mostram.
+/// Os erros do acesso pelo Claude Code: o texto que o agente e a tela mostram.
 @Suite("Acesso pelo Claude Code · erros")
 struct ClaudeCodeErrorTests {
     private static let accessErrors: [ProviderError] = [
@@ -20,11 +20,11 @@ struct ClaudeCodeErrorTests {
             #expect(!error.isTransient, "\(error) não melhora sozinho")
         }
         #expect(ProviderError.claudeCodeMissing.errorDescription
-            == "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos.")
+            == "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Ajustes.")
         #expect(ProviderError.claudeCodeSignedOut.errorDescription
-            == "O Claude Code está sem login. Entre em Modelos › Entrar no Claude Code.")
+            == "O Claude Code está sem login. Entre em Ajustes › Entrar no Claude Code.")
         #expect(ProviderError.claudeCodeLoginExpired.errorDescription
-            == "O login do Claude Code venceu. Entre de novo em Modelos.")
+            == "O login do Claude Code venceu. Entre de novo em Ajustes.")
         #expect(ProviderError.claudeCodeOutdated.errorDescription
             == "Atualize o Claude Code (claude update) e tente de novo.")
         #expect(ProviderError.claudeCodeTimeout(seconds: 180).errorDescription == "O Claude Code não respondeu em 180 s.")
@@ -37,9 +37,9 @@ struct ClaudeCodeErrorTests {
     @Test("O modelo fora do plano aparece pelo nome do catálogo, ou pelo id quando não está nele")
     func modelNotInPlan() {
         #expect(ProviderError.modelNotInPlan("claude-fable-5-2").errorDescription
-            == "O Fable 5.2 não está no seu plano do Claude Code. Troque o modelo em Modelos.")
+            == "O Fable 5.2 não está no seu plano do Claude Code. Troque o modelo na ficha do agente.")
         #expect(ProviderError.modelNotInPlan("claude-outro-9").errorDescription
-            == "O claude-outro-9 não está no seu plano do Claude Code. Troque o modelo em Modelos.")
+            == "O claude-outro-9 não está no seu plano do Claude Code. Troque o modelo na ficha do agente.")
     }
 
     @Test("Continuam transitórios a rede e o 5xx")

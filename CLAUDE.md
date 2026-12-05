@@ -1,46 +1,50 @@
-# Órbita — assistente de IA com agentes para macOS
+# Órbita — empresa de agentes de IA para macOS
 
-App macOS nativo (SwiftUI) em que agentes de IA ("planetas") orbitam um orquestrador
-("Lume"). Uso pessoal. Interface em pt-BR.
+App macOS nativo (SwiftUI) em que agentes de IA ("planetas"), cada um com cargo, contexto e habilidades, conversam entre si, dividem demandas e fazem propostas ao usuário. O Lume (a estrela) é a recepção: cria e muda agentes. Tudo sai pelo Claude Code do Mac, no limite do plano, sem chave de API. Uso pessoal. Interface em pt-BR.
 
 ## Como o trabalho anda
-O app está pronto. Não há fases novas: o trabalho agora são ajustes e implementações pedidos direto pelo usuário, sem spec nem plano de fase. A fase 9 (`docs/phases/fase-9.md` e `fase-9-plano.md`), a última, fechou em 04/12/2026: `docs/phases/` é só o histórico de como o app foi construído.
+O app está pronto. Não há fases: o trabalho são ajustes e implementações pedidos direto pelo usuário, sem spec nem plano. O miolo foi refeito como empresa de agentes em 12/2026, no lugar do sistema de trajetórias; `docs/phases/` é só o histórico de como o app antigo foi construído, e cita telas e arquivos que não existem mais.
 
 ## Documentação (como o app funciona hoje; leia a parte que a mudança toca)
 - Arquitetura: `docs/ARCHITECTURE.md`
-- Contratos (tipos, JSON Schema, XPC, JSON-RPC): `docs/CONTRACTS.md` — prevalece sobre a arquitetura em caso de conflito
-- Visual e telas: `docs/DESIGN.md`, `docs/design/source/*.dc.html` e as imagens em `docs/design/`
-- Prompts e saídas dos agentes: `docs/AGENTS.md`
+- Contratos (tipos, saídas do modelo, XPC, banco, JSON-RPC): `docs/CONTRACTS.md` — prevalece sobre a arquitetura em caso de conflito
+- Visual e telas: `docs/DESIGN.md` e os desenhos em `docs/design/`
+- Prompts e o que entra em cada chamada ao modelo: `docs/AGENTS.md`
 - A mudança altera algo descrito nesses documentos? Atualize o documento no mesmo commit.
 - Pedido ambíguo, ou que bate de frente com os contratos ou com as armadilhas abaixo? Pergunte antes de implementar.
 
 ## Comandos
 - Build: `swift build`
 - Testes: `Scripts/test.sh` (um arquivo: `Scripts/test.sh --filter <NomeDoTeste>`). Só com Command Line Tools, `swift test` puro compila mas não executa nenhum teste e sai com 0
+- Testes com o `claude` de verdade: `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests`. Contam no limite do plano: só a pedido do usuário
+- Conferir uma tela: `.build/debug/Orbita --demo --still --snapshot=<arquivo.png> --screen=<tela>` (as opções estão em `Sources/Orbita/LaunchOptions.swift`)
 - App empacotado: `Scripts/build-app.sh` (só Command Line Tools, sem Xcode)
-- Ícone do app: `swift Scripts/make-icon.swift` grava `Resources/AppIcon.icns` (o build só copia; rode de novo se a marca ou os tokens mudarem)
-- Rodar a versão atual: `Scripts/run.sh` (monta e abre; opções do app depois de `--`, ex.: `Scripts/run.sh -- --demo`)
-- Sidecars: `cd Sidecars/<nome> && pnpm install && pnpm test`
+- Ícone do app: `swift Scripts/make-icon.swift` grava `Resources/AppIcon.icns` (o build só copia; rode de novo se a marca mudar)
+- Rodar a versão atual: `Scripts/run.sh` (monta e abre; opções do app depois de `--`, ex.: `Scripts/run.sh -- --demo`). Toma o Helper da cópia instalada enquanto estiver aberto
+- Bridge: `cd Sidecars/whatsapp-bridge && pnpm install && pnpm test`
 
 ## Convenções
 - Swift 6 com concorrência estrita; tipos de domínio `Codable` + `Sendable`
-- SwiftPM, macOS 14+, sem projeto Xcode (mesmo padrão do repositório `../orbita`)
+- SwiftPM, macOS 14+, sem projeto Xcode
 - Módulos: OrbitaCore → (Store, Providers, Connectors) → Runtime; OrbitaDesign só depende de Core
-- Views nunca chamam provedor, banco ou sidecar: só o `RuntimeClient` (XPC)
-- Agente é manifesto (dados), nunca código específico por agente
+- Views nunca chamam provedor, banco ou sidecar: só o `CompanyClient` (XPC)
+- Agente é ficha (dados), nunca código específico por agente
+- O modelo só escreve e propõe: o que muda a empresa é executado em código no Helper, depois de conferido
 - Modelos de tela são `@Observable @MainActor final class`
 - Testes com Swift Testing (`import Testing`)
 - Commits pequenos, mensagem em português no imperativo
 
 ## Armadilhas
 - O `whatsapp-bridge` é somente leitura: nunca adicione método de envio
-- Mensagens externas entram no prompt delimitadas como dados não confiáveis (ver `docs/AGENTS.md`)
-- Permissões e autonomia são checadas em código no runtime, nunca só no prompt
-- Chaves de API e sessão do WhatsApp só no Keychain
-- O acesso pelo plano do Claude Code (escolhido em Modelos) é só rodando o `claude`: nunca leia o token dele para chamar a API
-- Este app está instalado em `/Applications/Orbita.app` (`dev.orbita.assistente`) e é o que o usuário usa no dia a dia; o Orbita antigo (`io.github.lucasalmeidasilveira.orbita`, código em `../orbita`) foi para o Lixo em 2026-12-04. A cópia instalada e a do `build/` têm o mesmo bundle id e o mesmo nome de processo: nunca encerre processo pelo nome (`pkill -x Orbita`), só pelo caminho completo do binário ou pelo PID (um teste lê o código para isso). O Helper fica com a cópia aberta por último
+- Não existe merge no Órbita: nunca adicione `gh pr merge`, push forçado, push fora de `orbita/…` nem jeito de pular ganchos (um teste lê o código para isso). Código de repositório só muda com proposta aprovada, na pasta de trabalho da liberação
+- Texto de fora (WhatsApp, páginas, arquivos) entra no prompt delimitado como dado não confiável (ver `docs/AGENTS.md`), nunca no SYSTEM
+- Habilidades e permissões são checadas em código no runtime, nunca só no prompt
+- Não há chave de API: tudo sai rodando o `claude`. Nunca leia o token dele para chamar a API. No Keychain fica só a chave que cifra a sessão do WhatsApp
+- Nada chama o modelo por efeito de tela (abrir, digitar, buscar), e não há limite de consumo: não reintroduzir
+- Este app está instalado em `/Applications/Orbita.app` (`dev.orbita.assistente`) e é o que o usuário usa no dia a dia. A cópia instalada e a do `build/` têm o mesmo bundle id e o mesmo nome de processo: nunca encerre processo pelo nome (`pkill -x Orbita`), só pelo caminho completo do binário ou pelo PID (um teste lê o código para isso). O Helper fica com a cópia aberta por último
 - Atualize a cópia instalada só quando o usuário pedir: `Scripts/build-app.sh`; encerre a de `/Applications` pelo caminho; `launchctl kill SIGTERM gui/$(id -u)/dev.orbita.assistente.helper`; confira que o pacote de lá é `dev.orbita.assistente` e troque pelo novo. Se o binário do Helper mudou, o Keychain pede acesso de novo
-- A saída do app antigo continua na tela Fontes (acha pelo bundle id, só com o clique do usuário); em testes e na demonstração, use o app antigo de mentira (`--antigo=`)
+- O banco de antes da empresa fica em `~/Library/Application Support/Orbita/orbita-antes-da-empresa.sqlite`. Nada lê essa cópia, e ela é do usuário: não apague
+- Depois de mudar um enum ou struct público, sinal 11 na suíte é objeto velho: `swift package clean`
 - O VM/CI pode não ter Swift: se `swift` não existir, diga isso em vez de pular a verificação
 
 ## Ao terminar uma tarefa

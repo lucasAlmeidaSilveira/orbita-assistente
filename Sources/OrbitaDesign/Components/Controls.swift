@@ -21,53 +21,6 @@ public struct HUDLabel: View {
     }
 }
 
-/// Estado de um agente em texto: símbolo, função e detalhe ("● ESCUTA WHATSAPP · CLAUDE").
-/// É o que garante que o estado nunca dependa só da cor.
-public struct StateLabel: View {
-    private let text: String
-    private let color: Color
-    private var truncates = false
-
-    /// - Parameters:
-    ///   - isNew: recém-lançado, sem decisão ainda: "● RADAR DE URGÊNCIAS · NOVO".
-    ///   - truncates: numa linha de lista, corta com reticências em vez de empurrar os vizinhos.
-    public init(manifest: AgentManifest, status: AgentStatus, isNew: Bool = false, truncates: Bool = false) {
-        self.text = Self.text(manifest: manifest, status: status, isNew: isNew)
-        self.color = isNew && status == .orbiting ? Tokens.Colors.accent : status.color(in: manifest.orbit)
-        self.truncates = truncates
-    }
-
-    /// Só o estado, sem a função: "○ ECLIPSE".
-    public init(status: AgentStatus, orbit: Orbit) {
-        self.text = Self.text(status)
-        self.color = status.color(in: orbit)
-    }
-
-    nonisolated static func text(manifest: AgentManifest, status: AgentStatus, isNew: Bool) -> String {
-        isNew && status == .orbiting ? "\(status.symbol) \(manifest.role.uppercased()) · NOVO" : manifest.stateLine(status)
-    }
-
-    nonisolated static func text(_ status: AgentStatus) -> String {
-        "\(status.symbol) \(status.label)"
-    }
-
-    /// A linha embaixo do nome de um planeta no Órbitas: nenhuma em órbita, o normal que a legenda
-    /// explica (o planeta mostra só o nome); nos outros estados, só o estado ("◐ PEDE VOCÊ"). A
-    /// função e o modelo ficam no inspetor, no balão e no rótulo falado.
-    public nonisolated static func orbitsText(_ status: AgentStatus) -> String? {
-        status == .orbiting ? nil : text(status)
-    }
-
-    public var body: some View {
-        Text(text)
-            .font(Tokens.Fonts.hudLabel)
-            .tracking(Tokens.Tracking.planet)
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .fixedSize(horizontal: !truncates, vertical: !truncates)
-    }
-}
-
 /// Interruptor do inspetor: ligado é "em órbita", desligado é "eclipse".
 public struct OrbitaToggle: View {
     @Binding private var isOn: Bool
@@ -135,27 +88,38 @@ public struct PromptField: View {
     @Binding private var text: String
     private let prompt: String
     private let font: Font
+    private let lines: ClosedRange<Int>?
 
-    public init(_ label: String, text: Binding<String>, prompt: String, font: Font = Tokens.Fonts.body) {
+    /// `lines`: o campo cresce para baixo entre esses limites de linhas; sem ele, uma linha só.
+    public init(_ label: String, text: Binding<String>, prompt: String, font: Font = Tokens.Fonts.body, lines: ClosedRange<Int>? = nil) {
         self.label = label
         self._text = text
         self.prompt = prompt
         self.font = font
+        self.lines = lines
     }
 
     public var body: some View {
-        ZStack(alignment: .leading) {
+        ZStack(alignment: .topLeading) {
             if text.isEmpty {
                 Text(prompt)
                     .foregroundStyle(Tokens.Colors.textMuted)
-                    .lineLimit(1)
+                    .lineLimit(lines == nil ? 1 : nil)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            TextField("", text: $text)
-                .textFieldStyle(.plain)
-                .foregroundStyle(Tokens.Colors.textPrimary)
-                .accessibilityLabel(label)
+            if let lines {
+                TextField("", text: $text, axis: .vertical)
+                    .lineLimit(lines)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Tokens.Colors.textPrimary)
+                    .accessibilityLabel(label)
+            } else {
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(Tokens.Colors.textPrimary)
+                    .accessibilityLabel(label)
+            }
         }
         .font(font)
     }
@@ -422,8 +386,10 @@ public struct OrbitaButtonStyle: ButtonStyle {
 }
 
 extension ButtonStyle where Self == OrbitaButtonStyle {
-    public static func orbita(_ kind: OrbitaButtonStyle.Kind, height: CGFloat = Tokens.Size.button, fillsWidth: Bool = false) -> OrbitaButtonStyle {
-        OrbitaButtonStyle(kind, height: height, fillsWidth: fillsWidth)
+    public static func orbita(
+        _ kind: OrbitaButtonStyle.Kind, height: CGFloat = Tokens.Size.button, fillsWidth: Bool = false, isCompact: Bool = false
+    ) -> OrbitaButtonStyle {
+        OrbitaButtonStyle(kind, height: height, fillsWidth: fillsWidth, isCompact: isCompact)
     }
 }
 
@@ -470,17 +436,17 @@ public struct FlowLayout: Layout {
 #if DEBUG
 private struct ControlsPreview: View {
     @State private var isOn = true
-    @State private var autonomy = Autonomy.suggest
+    @State private var priority = "Normal"
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s18) {
-            HUDLabel("Autonomia")
+            HUDLabel("Prioridade")
             SegmentedControl(
-                "Autonomia", options: Autonomy.allCases.map { .init($0, $0.displayName) }, selection: $autonomy
+                "Prioridade", options: ["Urgente", "Alta", "Normal", "Baixa"].map { .init($0, $0) }, selection: $priority
             )
             HStack {
-                OrbitaToggle(isOn: $isOn, label: "Agente em órbita")
-                OrbitaToggle(isOn: .constant(false), label: "Agente em eclipse")
+                OrbitaToggle(isOn: $isOn, label: "Transcrever áudios")
+                OrbitaToggle(isOn: .constant(false), label: "Rotina")
                 OrbitaToggle(isOn: .constant(true), label: "Desabilitado").disabled(true)
                 MiniToggle(isOn: true)
                 MiniToggle(isOn: false)
@@ -495,21 +461,15 @@ private struct ControlsPreview: View {
                 FieldCard("Modelo", value: "Claude Sonnet")
                 FieldCard("Gatilho", value: "Nova mensagem")
             }
-            // O do inspetor (fase 9): abre o menu de modelo e esforço; os dois com a mesma altura.
+            // Com o indicador de menu e os dois com a mesma altura.
             HStack(spacing: Tokens.Space.s10) {
                 FieldCard("Modelo", value: "Claude Sonnet", detail: "Esforço médio", showsMenuIndicator: true, fillsHeight: true)
                 FieldCard("Gatilho", value: "Nova mensagem", fillsHeight: true)
             }
             .fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-                StateLabel(status: .orbiting, orbit: .comunicacao)
-                StateLabel(status: .waitingForYou, orbit: .projetos)
-                StateLabel(status: .eclipse, orbit: .comunicacao)
-                StateLabel(status: .failing("Sem chave"), orbit: .maquina)
-            }
             HStack {
-                Button("Lançar agente") {}.buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))
-                Button("Editar manifesto") {}.buttonStyle(.orbita(.secondary))
+                Button("Nova demanda") {}.buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))
+                Button("Editar ficha") {}.buttonStyle(.orbita(.secondary))
                 Button("Aprovar") {}.buttonStyle(.orbita(.attention, height: Tokens.Size.buttonBar))
                 Button("Remover") {}.buttonStyle(.orbita(.danger)).disabled(true)
             }

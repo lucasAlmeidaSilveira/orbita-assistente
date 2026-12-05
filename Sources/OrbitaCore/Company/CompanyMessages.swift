@@ -1,0 +1,220 @@
+import Foundation
+
+/// O que um agente está fazendo agora, para a barra lateral. Todo estado tem texto além da cor.
+public enum AgentActivity: Codable, Sendable, Hashable {
+    /// Sem nada para fazer.
+    case idle
+    /// Num turno.
+    case working
+    /// Com pendências guardadas, esperando o expediente ligar.
+    case holding(Int)
+    /// O último turno falhou, com o motivo.
+    case failing(String)
+}
+
+/// Uma conversa na lista, com o começo da última mensagem.
+public struct ConversationSummary: Codable, Sendable, Hashable, Identifiable {
+    public var conversation: Conversation
+    public var lastAuthor: Author?
+    /// Até 120 caracteres, em uma linha.
+    public var lastText: String?
+
+    public var id: UUID { conversation.id }
+
+    public init(conversation: Conversation, lastAuthor: Author? = nil, lastText: String? = nil) {
+        self.conversation = conversation
+        self.lastAuthor = lastAuthor
+        self.lastText = lastText
+    }
+}
+
+/// O estado da empresa que as telas mostram o tempo todo.
+public struct CompanySnapshot: Codable, Sendable, Hashable {
+    public var agents: [Agent]
+    public var activity: [AgentID: AgentActivity]
+    /// A chave geral: desligada, os agentes só recebem e guardam.
+    public var shiftIsOn: Bool
+    /// Da mais recente para a mais antiga.
+    public var conversations: [ConversationSummary]
+    /// As propostas que esperam o usuário, da mais antiga para a mais nova.
+    public var proposals: [Proposal]
+    /// As demandas abertas, na ordem do quadro (prioridade e, dentro dela, a mais antiga).
+    public var demands: [Demand]
+    public var lumeIsThinking: Bool
+    /// O plano do Claude Code esgotou: os turnos esperam até esta hora.
+    public var planPausedUntil: Date?
+
+    public init(
+        agents: [Agent] = [], activity: [AgentID: AgentActivity] = [:], shiftIsOn: Bool = false,
+        conversations: [ConversationSummary] = [], proposals: [Proposal] = [], demands: [Demand] = [],
+        lumeIsThinking: Bool = false, planPausedUntil: Date? = nil
+    ) {
+        self.agents = agents
+        self.activity = activity
+        self.shiftIsOn = shiftIsOn
+        self.conversations = conversations
+        self.proposals = proposals
+        self.demands = demands
+        self.lumeIsThinking = lumeIsThinking
+        self.planPausedUntil = planPausedUntil
+    }
+
+    public static let empty = CompanySnapshot()
+
+    /// Quantas pendências estão guardadas, somando a equipe.
+    public var heldCount: Int {
+        activity.values.reduce(0) { total, activity in
+            if case .holding(let count) = activity { return total + count }
+            return total
+        }
+    }
+
+    public func agent(_ id: AgentID) -> Agent? {
+        agents.first { $0.id == id }
+    }
+
+    public func demand(_ id: UUID?) -> Demand? {
+        guard let id else { return nil }
+        return demands.first { $0.id == id }
+    }
+
+    /// As conversas de equipe, da mais recente para a mais antiga.
+    public var teamConversations: [ConversationSummary] {
+        conversations.filter(\.conversation.isTeam)
+    }
+
+    /// Quem pede o usuário: tem proposta esperando ou demanda em "pede você".
+    public func needsUser(_ agent: AgentID) -> Bool {
+        proposals.contains { $0.author == .agent(agent) } || demands.contains { $0.assignee == agent && $0.state == .needsYou }
+    }
+}
+
+/// Uma conversa aberta: as últimas mensagens, as propostas que elas carregam e se alguém responde.
+public struct ConversationDetail: Codable, Sendable, Hashable {
+    public var conversation: Conversation
+    /// Da mais antiga para a mais nova.
+    public var messages: [ConversationMessage]
+    public var proposals: [Proposal]
+    /// O Lume ou algum agente está respondendo.
+    public var isThinking: Bool
+    /// Os agentes que estão num turno por causa desta conversa.
+    public var working: [AgentID]
+    /// A demanda de que a conversa trata, como está agora.
+    public var demand: Demand?
+
+    public init(
+        conversation: Conversation, messages: [ConversationMessage] = [], proposals: [Proposal] = [],
+        isThinking: Bool = false, working: [AgentID] = [], demand: Demand? = nil
+    ) {
+        self.conversation = conversation
+        self.messages = messages
+        self.proposals = proposals
+        self.isThinking = isThinking
+        self.working = working
+        self.demand = demand
+    }
+
+    public func proposal(_ id: UUID?) -> Proposal? {
+        guard let id else { return nil }
+        return proposals.first { $0.id == id }
+    }
+
+    /// Quantas mensagens uma conversa aberta traz.
+    public static let messageLimit = 200
+}
+
+/// App → Helper (XPC), no modelo da empresa.
+public enum CompanyRequest: Codable, Sendable {
+    case snapshot
+    /// Liga ou desliga o expediente.
+    case setShift(Bool)
+    /// A conversa com o Lume, criada na primeira vez.
+    case lumeConversation
+    /// A conversa direta com um agente, criada na primeira vez.
+    case directConversation(AgentID)
+    case conversation(UUID)
+    /// Uma mensagem do usuário. Devolve a conversa com ela. Numa conversa de equipe, quem está no
+    /// texto com `@` acorda; sem `@`, acorda de quem a conversa é.
+    case send(conversation: UUID, text: String)
+    /// Abre uma conversa de equipe com a primeira mensagem do usuário, que chama com `@`.
+    case openConversation(topic: String, text: String)
+    /// Destrava uma conversa pausada ("Continuar").
+    case resumeConversation(UUID)
+    /// Todas as demandas, abertas e fechadas, da mais nova para a mais antiga.
+    case demands
+    /// Uma demanda criada pelo usuário. Devolve a conversa dela.
+    case createDemand(DemandDraft)
+    case updateDemand(UUID, DemandChange)
+    /// Lê no GitHub como está o PR da demanda ("Conferir"). Devolve a conversa dela.
+    case refreshPullRequest(UUID)
+    /// As últimas propostas, respondidas ou não, da mais nova para a mais antiga.
+    case proposals
+    /// Apaga as mensagens da conversa com o Lume e cancela a resposta em andamento.
+    case clearLumeConversation
+    case answerProposal(UUID, ProposalAnswer)
+    /// Grava a ficha editada na tela. Criar é só pelo Lume.
+    case updateAgent(Agent)
+    case deleteAgent(AgentID)
+    case manual
+    case updateManual(String)
+    case usage
+
+    // Claude Code: o acesso e os limites do plano.
+    case claudeCodeStatus
+    case refreshClaudeCode
+    case confirmClaudeCodeAuth
+    case claudeCodeLogin
+    case planUsageStatus
+    case planUsageConnect
+    case planUsageDisconnect
+    case planUsageRefresh(maxAge: TimeInterval)
+    case setPlanUsagePreferences(PlanUsagePreferences)
+
+    // WhatsApp (somente leitura): a conexão, as conversas, "Nunca ler" e a privacidade.
+    case whatsappStatus
+    case whatsappConnect
+    /// Encerra a sessão e apaga as mensagens lidas.
+    case whatsappDisconnect
+    /// As conversas do WhatsApp, por nome ou número; sem texto, as mais recentes.
+    case listChats(query: String?)
+    case neverRead
+    /// Troca a lista de "Nunca ler". O que já tinha sido lido dessas conversas é apagado.
+    case setNeverRead([ListenedChat])
+    case privacy
+    case setPrivacy(PrivacySettings)
+    case transcription
+}
+
+public enum CompanyResponse: Codable, Sendable {
+    case ok
+    case failure(message: String)
+    case snapshot(CompanySnapshot)
+    case conversation(ConversationDetail)
+    /// A ficha não passa na validação.
+    case invalid([AgentIssue])
+    case demands([Demand])
+    case proposals([Proposal])
+    case manual(CompanyManual)
+    case usage(UsageReport)
+    /// `nil` enquanto o Helper não leu o estado do Claude Code.
+    case claudeCode(ClaudeCodeStatus?)
+    case planUsage(PlanUsageState)
+    case whatsapp(WhatsAppStatus)
+    case chats([ChatSummary])
+    case neverRead([ListenedChat])
+    case privacy(PrivacySettings)
+    case transcription(TranscriptionStatus)
+}
+
+/// Helper → App: o que mudou sem o app pedir.
+public enum CompanyUpdate: Codable, Sendable {
+    case snapshot(CompanySnapshot)
+    case conversation(ConversationDetail)
+    /// Uma proposta nova, para a notificação.
+    case proposalAdded(Proposal)
+    /// A trava pausou esta conversa, para a notificação.
+    case conversationPaused(Conversation)
+    case claudeCode(ClaudeCodeStatus?)
+    case planUsage(PlanUsageState)
+    case whatsapp(WhatsAppStatus)
+}

@@ -2,7 +2,7 @@ import SwiftUI
 import OrbitaDesign
 
 /// O microfone ao lado de um campo: o que você fala vira texto nele, no próprio Mac.
-/// Fica na barra do Lume, no Lançar e no painel de comando.
+/// Fica no campo de escrever das conversas e no painel de comando.
 struct MicButton: View {
     @Binding var text: String
     var dictation = Dictation.shared

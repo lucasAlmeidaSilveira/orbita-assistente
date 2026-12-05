@@ -52,7 +52,7 @@ struct CommandPaletteView: View {
                 .focused($isFocused)
                 .onSubmit {
                     dictation.stop()
-                    Task { await model.run() }
+                    Task { await model.run(nil) }
                 }
                 .onKeyPress(.downArrow) {
                     model.move(1)
@@ -113,7 +113,7 @@ private struct CommandRow: View {
     private var kindColor: Color {
         switch command.kind {
         case .lume: Tokens.Colors.lumeTitle
-        case .approval: Tokens.Colors.attention
+        case .proposal: Tokens.Colors.attention
         default: Tokens.Colors.textMuted
         }
     }
@@ -156,20 +156,28 @@ private struct CommandRow: View {
 #if DEBUG
 struct CommandPaletteView_Previews: PreviewProvider {
     @MainActor
-    private static func palette(_ query: String = "", sample: DemoSystem = .design, helperProblem: String? = nil) -> some View {
-        let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
-        system.start()
-        let model = CommandPaletteModel(system: system, links: TrajectoryModel(system: system))
+    private static func company(_ query: String = "") -> some View {
+        let company = CompanyModel(client: DemoCompanyClient())
+        let model = CommandPaletteModel(company: company)
         model.query = query
-        return CommandPaletteView(model: model).padding(Tokens.Space.s24).background(Tokens.Colors.bg)
+        return CommandPaletteView(model: model)
+            .padding(Tokens.Space.s24)
+            .background(Tokens.Colors.bg)
+            .task { company.start() }
+    }
+
+    @MainActor
+    private static var offline: some View {
+        CommandPaletteView(model: CommandPaletteModel(company: CompanyModel(client: DeadCompanyClient())))
+            .padding(Tokens.Space.s24)
+            .background(Tokens.Colors.bg)
     }
 
     static var previews: some View {
-        palette().previewDisplayName("Comandos · sem texto")
-        palette("kepler").previewDisplayName("Comandos · busca com resultados")
-        palette("ligar", sample: .linked).previewDisplayName("Comandos · ligar")
-        palette("resuma as mensagens da Ana toda sexta").previewDisplayName("Comandos · pedir ao Lume")
-        palette(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Comandos · Helper fora do ar")
+        company().previewDisplayName("Comandos · sem texto")
+        company("io").previewDisplayName("Comandos · busca com resultados")
+        company("crie um agente que cuide das notas fiscais").previewDisplayName("Comandos · pedir ao Lume")
+        offline.previewDisplayName("Comandos · Helper fora do ar")
     }
 }
 #endif

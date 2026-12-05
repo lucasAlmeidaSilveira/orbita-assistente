@@ -1,7 +1,7 @@
 import SwiftUI
 import OrbitaCore
 
-// Os limites do Claude Code (fase 7): a barra segmentada, a linha de cada limite e a seção do
+// Os limites do Claude Code: a barra segmentada, a linha de cada limite e a seção do
 // painel da barra de menus (`docs/design/limites.png`). Nada anima: tudo muda por leitura.
 
 extension PlanLimit.Severity {
@@ -88,7 +88,7 @@ public struct PlanLimitRow: View {
     private let isPadded: Bool
 
     /// - Parameter isPadded: a margem de cima e de baixo que separa as linhas do painel. Nas
-    ///   colunas de Fontes quem dá o respiro é a faixa.
+    ///   colunas dos Ajustes quem dá o respiro é a faixa.
     public init(_ row: PlanLimitPresentation, isPadded: Bool = true) {
         self.row = row
         self.isPadded = isPadded
@@ -160,7 +160,7 @@ struct PlanLimitPlaceholder: View {
 
 /// O que a fonte Claude Code leu: o cabeçalho com o plano e o botão de atualizar, uma linha por
 /// limite e a hora da leitura (ou o erro). Desconectada, não mostra nada: quem a usa põe a linha
-/// que leva a Fontes (`PlanUsageDisconnectedRow`).
+/// que leva aos Ajustes (`PlanUsageDisconnectedRow`).
 public struct PlanUsageReadout: View {
     private let state: PlanUsageState
     private let now: Date
@@ -336,12 +336,15 @@ private struct RefreshButton: View {
     }
 }
 
-/// A fonte desligada: uma linha só, que leva a Fontes.
+/// A fonte desligada: uma linha só, que leva à tela onde ela é conectada.
 public struct PlanUsageDisconnectedRow: View {
+    private let destination: String
     private let open: () -> Void
     @State private var isHovered = false
 
-    public init(open: @escaping () -> Void) {
+    /// - Parameter destination: o nome da tela que conecta ("Ajustes").
+    public init(destination: String = "Ajustes", open: @escaping () -> Void) {
+        self.destination = destination
         self.open = open
     }
 
@@ -351,7 +354,7 @@ public struct PlanUsageDisconnectedRow: View {
                 HUDLabel("Claude Code")
                 HUDLabel("○ Desconectado", tracking: Tokens.Tracking.legend)
                 Spacer(minLength: Tokens.Space.s8)
-                Text("Fontes ›")
+                Text("\(destination) ›")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(isHovered ? Tokens.Colors.textPrimary : Tokens.Colors.accent)
             }
@@ -360,8 +363,8 @@ public struct PlanUsageDisconnectedRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .orbitaTip("Conectar o Claude Code em Fontes")
-        .accessibilityLabel("Claude Code desconectado. Abrir Fontes")
+        .orbitaTip("Conectar o Claude Code em \(destination)")
+        .accessibilityLabel("Claude Code desconectado. Abrir \(destination)")
     }
 }
 

@@ -1,0 +1,559 @@
+import Foundation
+import Testing
+import OrbitaCore
+import OrbitaProviders
+import OrbitaStore
+@testable import OrbitaRuntime
+
+/// O trabalho de código: ler os repositórios, propor, a liberação que o Aprovar cria (o clone e a
+/// branch), o que o turno pode na pasta de trabalho, o PR e o fim da liberação. O `git` é o de verdade, em
+/// pastas temporárias com um `origin` local; o `gh` é um script de mentira que anota o que recebeu.
+@Suite("Empresa: código")
+struct CompanyCodeTests {
+    private struct Timeout: Error {}
+
+    private static let io = AgentID(planet: "Io")
+    private static let git = "/usr/bin/git"
+
+    private static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        return calendar
+    }
+
+    /// Um repositório de teste com `origin` local (bare), um commit na `main` e a identidade do git
+    /// gravada nele, mais o `gh` de mentira.
+    private struct Sandbox {
+        let root: URL
+        var repository: String { root.appendingPathComponent("projeto").path }
+        var origin: String { root.appendingPathComponent("origin.git").path }
+        var gh: String { root.appendingPathComponent("gh").path }
+        var ghLog: URL { root.appendingPathComponent("gh.log") }
+        var pullRequestFile: URL { root.appendingPathComponent("pr.json") }
+        var folder: String { root.appendingPathComponent("projeto-io-d1").path }
+
+        static let email = "dona@exemplo.com"
+
+        init() async throws {
+            let base = CodeWorkspace.realPath(NSTemporaryDirectory())
+            root = URL(fileURLWithPath: base).appendingPathComponent("orbita-codigo-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try await run(["init", "--bare", "--initial-branch=main", origin])
+            try await run(["init", "--initial-branch=main", repository])
+            try await run(["config", "user.name", "Dona do Repositório"], in: repository)
+            try await run(["config", "user.email", Self.email], in: repository)
+            try await run(["config", "commit.gpgsign", "false"], in: repository)
+            try "# Projeto\n".write(toFile: repository + "/README.md", atomically: true, encoding: .utf8)
+            try "REGRA-DO-REPOSITORIO: commits em português.\n".write(toFile: repository + "/CLAUDE.md", atomically: true, encoding: .utf8)
+            try await run(["add", "."], in: repository)
+            try await run(["commit", "-m", "Começa o projeto"], in: repository)
+            try await run(["remote", "add", "origin", origin], in: repository)
+            try await run(["push", "-u", "origin", "main"], in: repository)
+            let script = """
+                #!/bin/sh
+                here="$(dirname "$0")"
+                echo "$@" >> "$here/gh.log"
+                case "$1 $2" in
+                "pr view")
+                    if [ -f "$here/pr.json" ]; then cat "$here/pr.json"; else echo "no pull requests found" >&2; exit 1; fi ;;
+                "pr create")
+                    echo '{"number":7,"state":"OPEN","url":"https://github.com/teste/projeto/pull/7"}' > "$here/pr.json"
+                    echo "https://github.com/teste/projeto/pull/7" ;;
+                *) exit 2 ;;
+                esac
+                """
+            try script.write(toFile: gh, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
+        }
+
+        @discardableResult
+        func run(_ arguments: [String], in directory: String? = nil) async throws -> String {
+            let result = try await SystemCommandRunner().run(
+                CompanyCodeTests.git, directory.map { ["-C", $0] + arguments } ?? arguments, in: nil, timeout: 30
+            )
+            guard result.succeeded else {
+                Issue.record("git \(arguments.joined(separator: " ")) falhou: \(result.error)")
+                throw Timeout()
+            }
+            return result.text
+        }
+
+        /// Um commit na pasta de trabalho, como o agente faria.
+        func commit(_ file: String, _ message: String, author: String? = nil) async throws {
+            try "conteúdo de \(file)\n".write(toFile: folder + "/" + file, atomically: true, encoding: .utf8)
+            try await run(["add", file], in: folder)
+            var arguments = ["commit", "-m", message]
+            if let author { arguments += ["--author", author] }
+            try await run(arguments, in: folder)
+        }
+
+        var ghCalls: [String] {
+            ((try? String(contentsOf: ghLog, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+
+        /// A pasta de trabalho some de vez, em vez de ir para o Lixo de quem roda os testes.
+        var tools: CodeTools {
+            var tools = CodeTools(runner: SystemCommandRunner(), gh: gh)
+            tools.discard = { try FileManager.default.removeItem(at: $0) }
+            return tools
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: root) }
+    }
+
+    private static func agent(_ sandbox: Sandbox, skills: Set<Skill> = [.code]) -> Agent {
+        Agent(
+            id: io, planet: "Io", role: "Desenvolvimento", context: "Você é o Io. Programa.", skills: skills,
+            repositories: skills.contains(.code) ? [AgentRepository(name: "projeto", path: sandbox.repository)] : [],
+            createdAt: testDate
+        )
+    }
+
+    private static func company(
+        _ sandbox: Sandbox, agents: [Agent]? = nil, _ replies: [FixtureProvider.Reply] = []
+    ) async throws -> (Company, FixtureProvider, OrbitaDatabase) {
+        let database = try OrbitaDatabase.inMemory()
+        for agent in agents ?? [agent(sandbox)] { try await database.agents.upsert(agent) }
+        let provider = FixtureProvider(replies)
+        let company = Company(database: database, provider: provider, calendar: calendar, codeTools: sandbox.tools, now: { testDate })
+        try await company.start()
+        _ = await company.handle(.setShift(true))
+        return (company, provider, database)
+    }
+
+    private static func conversation(_ response: CompanyResponse) throws -> ConversationDetail {
+        guard case .conversation(let detail) = response else {
+            Issue.record("esperava a conversa, veio \(response)")
+            throw Timeout()
+        }
+        return detail
+    }
+
+    @discardableResult
+    private static func quiet(_ company: Company) async throws -> CompanySnapshot {
+        for _ in 0..<3_000 {
+            guard case .snapshot(let snapshot) = await company.handle(.snapshot) else { throw Timeout() }
+            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(.working) {
+                guard case .snapshot(let settled) = await company.handle(.setShift(snapshot.shiftIsOn)) else { throw Timeout() }
+                if !settled.activity.values.contains(.working) { return settled }
+            }
+            try await Task.sleep(for: .milliseconds(3))
+        }
+        throw Timeout()
+    }
+
+    private static func output(
+        message: String = "", in ref: String = "c1", updates: String = "", demands: String = "", proposals: String = "",
+        pullRequest: String = #"{"demand":"","title":"","body":""}"#
+    ) -> FixtureProvider.Reply {
+        let messages = message.isEmpty ? "" : #"{"conversation":"\#(ref)","text":"\#(message)","mentions":[]}"#
+        return .json(#"""
+            {"messages":[\#(messages)],"newConversations":[],"demandUpdates":[\#(updates)],"newDemands":[\#(demands)],
+             "proposals":[\#(proposals)],"pullRequest":\#(pullRequest),"memory":{"update":false,"text":""}}
+            """#)
+    }
+
+    private static func codeProposal(_ demand: String = "d1", repository: String = "projeto", sites: String = "") -> String {
+        #"""
+        {"kind":"code","conversation":"","agent":"","planet":"","role":"","context":"","skills":[],"model":"","text":"",
+         "demand":"\#(demand)","repository":"\#(repository)","summary":"Acrescenta a página de ajuda.",
+         "plan":"1. Criar ajuda.md. 2. Ligar no README.","testing":"Abrir o README.","sites":[\#(sites)]}
+        """#
+    }
+
+    private static func pullRequest(_ demand: String = "d1", body: String = "Acrescenta a página de ajuda.") -> String {
+        #"{"demand":"\#(demand)","title":"Acrescenta a ajuda","body":"\#(body)"}"#
+    }
+
+    /// Cria a demanda do Io, deixa ele propor a alteração e aprova: devolve a conversa da demanda.
+    private static func granted(
+        _ company: Company, _ provider: FixtureProvider, sites: String = ""
+    ) async throws -> ConversationDetail {
+        provider.enqueue([output(message: "Vou propor a alteração.", proposals: codeProposal(sites: sites))])
+        let created = try conversation(await company.handle(.createDemand(DemandDraft(title: "Página de ajuda", assignee: io))))
+        try await quiet(company)
+        let detail = try conversation(await company.handle(.conversation(created.conversation.id)))
+        let proposal = try #require(detail.proposals.first { $0.state == .pending })
+        provider.enqueue([output(message: "Liberação recebida, começando.")])
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        try await quiet(company)
+        return try conversation(await company.handle(.conversation(created.conversation.id)))
+    }
+
+    // MARK: Ler e propor
+
+    @Test("Sem liberação, quem tem Código só lê os repositórios; a proposta vira cartão na conversa da demanda")
+    func readsAndProposes() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox, [
+            Self.output(message: "Vou propor a alteração.", proposals: Self.codeProposal(sites: #""https://Registry.npmjs.org/pacote""#)),
+        ])
+        let created = try Self.conversation(await company.handle(.createDemand(DemandDraft(title: "Página de ajuda", assignee: Self.io))))
+        try await Self.quiet(company)
+
+        // O turno saiu com as ferramentas de arquivo, só de leitura, numa pasta vazia que já saiu.
+        #expect(provider.requests.isEmpty)
+        let run = try #require(provider.toolRequests.first)
+        #expect(run.access.toolNames == ["Read", "Glob", "Grep"])
+        #expect(run.access.readFolders == [sandbox.repository])
+        #expect(run.access.writeFolders.isEmpty && run.access.protectedWrites.isEmpty)
+        #expect(!run.access.edits && !run.access.commands)
+        #expect(run.access.deniedReads.contains { $0.hasSuffix("/.ssh") })
+        #expect(run.timeout == Company.turnTimeout)
+        #expect(!FileManager.default.fileExists(atPath: run.workingDirectory.path))
+        #expect(run.user.contains("<codigo>") && run.user.contains("- projeto: \(sandbox.repository)"))
+        #expect(run.user.contains("Neste turno você só lê."))
+        #expect(!run.system.contains("REGRA-DO-REPOSITORIO"))
+
+        let detail = try Self.conversation(await company.handle(.conversation(created.conversation.id)))
+        let proposal = try #require(detail.proposals.first)
+        #expect(proposal.state == .pending)
+        #expect(proposal.title == "Página de ajuda")
+        #expect(proposal.detail == "projeto → branch orbita/io/d1")
+        guard case .code(let change) = proposal.kind else {
+            Issue.record("esperava a proposta de código")
+            return
+        }
+        #expect(change.repository == "projeto")
+        #expect(change.sites == ["registry.npmjs.org"])
+        // Nada mudou no repositório antes do Aprovar.
+        #expect(try await database.grants.active().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: sandbox.folder))
+        await company.stop()
+    }
+
+    @Test("A proposta de código pede a habilidade, um repositório da ficha e uma demanda que não seja de outro")
+    func refusedProposals() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let ceres = Agent(
+            id: AgentID(planet: "Ceres"), planet: "Ceres", role: "Tech lead", context: "Você é a Ceres.", skills: [.coordinate],
+            createdAt: testDate
+        )
+        let (company, provider, _) = try await Self.company(sandbox, agents: [Self.agent(sandbox), ceres], [
+            // O Io pede um repositório que não é dele; depois, numa demanda da Ceres.
+            Self.output(proposals: Self.codeProposal(repository: "outro")),
+        ])
+        let own = try Self.conversation(await company.handle(.createDemand(DemandDraft(title: "Página de ajuda", assignee: Self.io))))
+        try await Self.quiet(company)
+        var detail = try Self.conversation(await company.handle(.conversation(own.conversation.id)))
+        #expect(detail.proposals.first?.state == .failed)
+        #expect(detail.proposals.first?.note == "“outro” não está nos seus repositórios (projeto).")
+
+        // A Ceres, sem Código, propõe alterar: não vale. Ela roda sem ferramentas.
+        provider.enqueue([Self.output(proposals: Self.codeProposal("d2"))])
+        let hers = try Self.conversation(await company.handle(.createDemand(DemandDraft(title: "Outra", assignee: ceres.id))))
+        try await Self.quiet(company)
+        detail = try Self.conversation(await company.handle(.conversation(hers.conversation.id)))
+        #expect(detail.proposals.first?.note == "Só quem tem a habilidade Código propõe alteração de código.")
+        #expect(provider.requests.count == 1)
+        await company.stop()
+    }
+
+    @Test("Proposta na demanda “nova”: o cartão vai para a conversa da demanda que o mesmo turno criou")
+    func proposalOnNewDemand() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox, [
+            Self.output(
+                message: "Abri a demanda e mandei a proposta.", in: "c1",
+                demands: #"{"title":"Corrigir o README","details":"O título está errado.","priority":"normal","assignee":""}"#,
+                proposals: Self.codeProposal("nova")
+            ),
+        ])
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io)))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Corrige o título do README."))
+        try await Self.quiet(company)
+        let demand = try #require(try await database.demands.open().first)
+        let detail = try Self.conversation(await company.handle(.conversation(demand.conversationID)))
+        let proposal = try #require(detail.proposals.first)
+        #expect(proposal.state == .pending && proposal.demandID == demand.id)
+
+        // Aprovar dá a demanda a quem propôs, em andamento.
+        provider.enqueue([Self.output()])
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        try await Self.quiet(company)
+        let after = try #require(try await database.demands.get(demand.id))
+        #expect(after.assignee == Self.io && after.state == .inProgress)
+        #expect(try await database.grants.active(of: demand.id)?.branch == "orbita/io/d1")
+        await company.stop()
+    }
+
+    // MARK: A liberação
+
+    @Test("Aprovar cria o clone na branch da demanda, a partir da padrão do origin, e o turno seguinte trabalha nele")
+    func approvalGrants() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox)
+        let detail = try await Self.granted(company, provider, sites: #""registry.npmjs.org""#)
+
+        let demand = try #require(detail.demand)
+        let grant = try #require(try await database.grants.active(of: demand.id))
+        #expect(grant.agentID == Self.io && grant.repository == "projeto")
+        #expect(grant.folder == sandbox.folder)
+        #expect(grant.branch == "orbita/io/d1" && grant.baseBranch == "main")
+        #expect(grant.sites == ["registry.npmjs.org"])
+        // Um clone só do agente, na branch da demanda, com a identidade do repositório e o .git dele.
+        #expect(try await sandbox.run(["rev-parse", "--abbrev-ref", "HEAD"], in: sandbox.folder) == "orbita/io/d1")
+        #expect(try await sandbox.run(["rev-parse", "HEAD"], in: sandbox.folder) == sandbox.run(["rev-parse", "origin/main"], in: sandbox.repository))
+        #expect(try await sandbox.run(["config", "--local", "user.email"], in: sandbox.folder) == Sandbox.email)
+        #expect(try await sandbox.run(["rev-parse", "--absolute-git-dir"], in: sandbox.folder) == sandbox.folder + "/.git")
+        // O repositório do usuário ganhou só a branch; a pasta dele segue na main, sem worktree nova.
+        #expect(try await sandbox.run(["rev-parse", "--abbrev-ref", "HEAD"], in: sandbox.repository) == "main")
+        #expect(try await sandbox.run(["worktree", "list", "--porcelain"], in: sandbox.repository).components(separatedBy: "worktree ").count == 2)
+        #expect(demand.state == .inProgress)
+        #expect(detail.messages.contains { $0.author == .system && $0.text.hasPrefix("Liberação de código para Io: projeto, na branch orbita/io/d1") })
+
+        // O turno da resposta roda no clone: cria, edita e roda comandos só nele. A pasta original
+        // fica de fora, e a configuração e os ganchos do git do clone não são de ninguém.
+        let run = try #require(provider.toolRequests.last)
+        #expect(provider.toolRequests.count == 2)
+        #expect(run.workingDirectory.path == sandbox.folder)
+        #expect(run.access.toolNames == ["Read", "Glob", "Grep", "WebFetch", "Write", "Edit", "Bash"])
+        #expect(run.access.writeFolders == [sandbox.folder])
+        #expect(run.access.readFolders.isEmpty)
+        #expect(run.access.protectedWrites == [sandbox.folder + "/.git/config", sandbox.folder + "/.git/hooks"])
+        #expect(run.access.sites == ["registry.npmjs.org"])
+        #expect(run.access.deniedReads.contains { $0.hasSuffix("/.config") })
+        #expect(run.timeout == Company.codeTimeout)
+        // O CLAUDE.md da pasta de trabalho vai no SYSTEM, e o turno sabe onde está.
+        #expect(run.system.contains("<instrucoes_do_repositorio repositorio=\"projeto\" arquivo=\"CLAUDE.md\">"))
+        #expect(run.system.contains("REGRA-DO-REPOSITORIO"))
+        #expect(run.user.contains("Neste turno você trabalha na liberação da d1"))
+        #expect(run.user.contains("com rede só para registry.npmjs.org"))
+        await company.stop()
+    }
+
+    @Test("Uma demanda tem uma liberação só, e ela termina quando a demanda fecha: a pasta de trabalho sai e a branch fica")
+    func grantEnds() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox)
+        let detail = try await Self.granted(company, provider)
+        let demand = try #require(detail.demand)
+
+        // Outra proposta na mesma demanda não vale.
+        provider.enqueue([Self.output(proposals: Self.codeProposal())])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "E agora?"))
+        try await Self.quiet(company)
+        let again = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
+        #expect(again.proposals.last?.note == "Você já tem a liberação de código da d1: trabalhe na pasta de trabalho.")
+
+        _ = await company.handle(.updateDemand(demand.id, DemandChange(state: .discarded)))
+        #expect(try await database.grants.active().isEmpty)
+        #expect(try await database.grants.all(of: demand.id).first?.endedAt == testDate)
+        #expect(!FileManager.default.fileExists(atPath: sandbox.folder))
+        #expect(try await sandbox.run(["rev-parse", "--verify", "refs/heads/orbita/io/d1"], in: sandbox.repository).count == 40)
+        let closed = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
+        #expect(closed.messages.last { $0.author == .system && $0.text.hasPrefix("Liberação de código encerrada") }?.text
+            == "Liberação de código encerrada: a demanda foi descartada. A pasta de trabalho foi para o Lixo; a branch orbita/io/d1 fica no repositório.")
+        await company.stop()
+    }
+
+    // MARK: O PR
+
+    @Test("O PR sobe só a branch da liberação, abre com o gh e deixa a demanda em “pede você”; a revisão sobe sozinha")
+    func pullRequest() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox)
+        let detail = try await Self.granted(company, provider)
+        let demand = try #require(detail.demand)
+        let main = try await sandbox.run(["rev-parse", "refs/heads/main"], in: sandbox.origin)
+
+        try await sandbox.commit("ajuda.md", "Acrescenta a página de ajuda")
+        provider.enqueue([Self.output(
+            message: "Pronto, pedi o PR.",
+            pullRequest: Self.pullRequest(body: #"Acrescenta a página de ajuda.\n\nCo-Authored-By: Alguém <a@b.c>\n🤖 Generated with [Claude Code](https://claude.com/claude-code)"#)
+        )])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "Pode abrir o PR."))
+        try await Self.quiet(company)
+
+        // Subiu a branch da liberação, e só ela: a padrão do origin está onde estava.
+        let pushed = try await sandbox.run(["rev-parse", "refs/heads/orbita/io/d1"], in: sandbox.origin)
+        #expect(try await sandbox.run(["rev-parse", "HEAD"], in: sandbox.folder) == pushed)
+        #expect(try await sandbox.run(["rev-parse", "refs/heads/main"], in: sandbox.origin) == main)
+        // O gh abriu o PR para a padrão, com a descrição sem linha de assinatura.
+        let create = try #require(sandbox.ghCalls.first { $0.hasPrefix("pr create") })
+        #expect(create.hasPrefix("pr create --head orbita/io/d1 --base main --title Acrescenta a ajuda --body Acrescenta a página de ajuda."))
+        #expect(!sandbox.ghCalls.joined().contains("Co-Authored") && !sandbox.ghCalls.joined().contains("Claude"))
+        #expect(!sandbox.ghCalls.contains { $0.contains("merge") })
+
+        var after = try #require(try await database.demands.get(demand.id))
+        #expect(after.pullRequest?.url == "https://github.com/teste/projeto/pull/7")
+        #expect(after.pullRequest?.number == 7 && after.pullRequest?.state == .open)
+        #expect(after.state == .needsYou)
+        var talk = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
+        #expect(talk.messages.contains {
+            $0.text == "PR #7 aberto por Io: https://github.com/teste/projeto/pull/7\norbita/io/d1 → main, 1 commit. O merge é seu, no GitHub."
+        })
+
+        // A revisão: o usuário comenta, o Io faz outro commit e não pede nada; o Helper sobe.
+        try await sandbox.commit("ajuda-2.md", "Corrige a página de ajuda")
+        provider.enqueue([Self.output(message: "Corrigi.")])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "Falta a segunda página."))
+        try await Self.quiet(company)
+        #expect(try await sandbox.run(["rev-parse", "refs/heads/orbita/io/d1"], in: sandbox.origin)
+            == sandbox.run(["rev-parse", "HEAD"], in: sandbox.folder))
+        talk = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
+        #expect(talk.messages.contains { $0.text == "Io subiu 1 commit novo para o PR #7: https://github.com/teste/projeto/pull/7" })
+        #expect(sandbox.ghCalls.filter { $0.hasPrefix("pr create") }.count == 1)
+
+        // O merge é do usuário, no GitHub. Conferir lê o estado, avisa a conversa e acorda o Io, que conclui.
+        try #"{"number":7,"state":"MERGED","url":"https://github.com/teste/projeto/pull/7"}"#
+            .write(to: sandbox.pullRequestFile, atomically: true, encoding: .utf8)
+        provider.enqueue([Self.output(updates: #"{"demand":"d1","priority":"","assignee":"","state":"done","comment":"Merge feito, concluída."}"#)])
+        talk = try Self.conversation(await company.handle(.refreshPullRequest(demand.id)))
+        #expect(talk.demand?.pullRequest?.state == .merged)
+        #expect(talk.messages.contains { $0.text == "O PR #7 foi aceito no GitHub: o merge está feito." })
+        try await Self.quiet(company)
+        #expect(provider.toolRequests.last?.user.contains("PR #7 aceito: o usuário fez o merge") == true)
+        after = try #require(try await database.demands.get(demand.id))
+        #expect(after.state == .done)
+        #expect(try await database.grants.active().isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: sandbox.folder))
+        await company.stop()
+    }
+
+    @Test("O PR é recusado sem liberação, sem commits à frente, com autor trocado ou com linha de coautoria")
+    func refusedPullRequests() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox)
+
+        // Sem liberação: a demanda existe, a proposta ainda não foi aprovada.
+        provider.enqueue([Self.output(pullRequest: Self.pullRequest())])
+        let created = try Self.conversation(await company.handle(.createDemand(DemandDraft(title: "Página de ajuda", assignee: Self.io))))
+        try await Self.quiet(company)
+        func lastNotice() async throws -> String {
+            let detail = try Self.conversation(await company.handle(.conversation(created.conversation.id)))
+            return detail.messages.last { $0.author == .system && $0.text.hasPrefix("O Órbita recusou") }?.text ?? ""
+        }
+        #expect(try await lastNotice().contains("PR da d1: você não tem liberação de código ativa nessa demanda."))
+
+        // Com liberação e sem commit.
+        provider.enqueue([Self.output(proposals: Self.codeProposal())])
+        _ = await company.handle(.send(conversation: created.conversation.id, text: "Propõe."))
+        try await Self.quiet(company)
+        let detail = try Self.conversation(await company.handle(.conversation(created.conversation.id)))
+        let proposal = try #require(detail.proposals.first { $0.state == .pending })
+        provider.enqueue([Self.output(pullRequest: Self.pullRequest())])
+        _ = await company.handle(.answerProposal(proposal.id, .approve))
+        try await Self.quiet(company)
+        #expect(try await lastNotice().contains("PR da d1: A branch orbita/io/d1 não tem commits à frente de main."))
+
+        // Commit com outro autor.
+        try await sandbox.commit("a.md", "Um commit", author: "Outra Pessoa <outra@exemplo.com>")
+        provider.enqueue([Self.output(pullRequest: Self.pullRequest())])
+        _ = await company.handle(.send(conversation: created.conversation.id, text: "Abre o PR."))
+        try await Self.quiet(company)
+        #expect(try await lastNotice().contains("não saiu com a identidade do git do usuário"))
+
+        // Commit com coautoria (o de autor trocado sai da branch antes).
+        try await sandbox.run(["reset", "--hard", "origin/main"], in: sandbox.folder)
+        try await sandbox.commit("b.md", "Outro commit\n\nCo-Authored-By: Ferramenta <f@exemplo.com>")
+        provider.enqueue([Self.output(pullRequest: Self.pullRequest())])
+        _ = await company.handle(.send(conversation: created.conversation.id, text: "Abre o PR."))
+        try await Self.quiet(company)
+        #expect(try await lastNotice().contains("tem linha de coautoria ou de assinatura de ferramenta"))
+
+        // Nada subiu e nenhum PR foi aberto.
+        #expect(sandbox.ghCalls.isEmpty)
+        #expect(try await sandbox.run(["branch", "--list", "orbita/*"], in: sandbox.origin).isEmpty)
+        #expect(try await database.demands.open().first?.pullRequest == nil)
+        await company.stop()
+    }
+
+    // MARK: Peças
+
+    @Test("O push só existe para a branch orbita/…: a padrão e qualquer outra são recusadas antes de o git rodar")
+    func pushOnlyGrantedBranch() async throws {
+        let recorder = RecordingRunner()
+        let manager = CodeWorkspace(tools: CodeTools(runner: recorder, gh: nil))
+        func grant(_ branch: String) -> CodeGrant {
+            CodeGrant(
+                demandID: UUID(), agentID: Self.io, repository: "projeto", repositoryPath: "/tmp/projeto", folder: "/tmp/projeto-io-d1",
+                branch: branch, baseBranch: "main"
+            )
+        }
+        for branch in ["main", "feature/x", "orbita"] {
+            await #expect(throws: CommandFailure.self) { try await manager.push(grant(branch)) }
+            await #expect(throws: CommandFailure.self) { try await manager.collect(grant(branch)) }
+        }
+        #expect(recorder.calls.isEmpty)
+        try await manager.push(grant("orbita/io/d1"))
+        #expect(recorder.calls == [["-C", "/tmp/projeto", "push", "origin", "refs/heads/orbita/io/d1:refs/heads/orbita/io/d1"]])
+        // Sem o gh, o PR diz por quê em vez de falhar calado.
+        let service = PullRequestService(tools: CodeTools(runner: recorder, gh: nil))
+        await #expect(throws: CommandFailure.self) {
+            _ = try await service.state(of: PullRequestRef(url: "https://github.com/a/b/pull/1", branch: "orbita/io/d1"))
+        }
+    }
+
+    @Test("A descrição do PR perde as linhas de assinatura; o título fica numa linha")
+    func pullRequestTexts() {
+        #expect(PullRequestService.cleanBody("Muda X.\n\nCo-authored-by: A <a@b.c>\n🤖 Generated with [Claude Code](https://x)\nFim.") == "Muda X.\n\nFim.")
+        #expect(PullRequestService.cleanBody("Corrige a chamada do claude no provedor.") == "Corrige a chamada do claude no provedor.")
+        #expect(PullRequestService.cleanTitle("  Muda\nX  ") == "Muda X")
+        #expect(PullRequestRef.number(in: "https://github.com/dono/repo/pull/12") == 12)
+        #expect(PullRequestRef.number(in: "https://github.com/dono/repo") == nil)
+        let read = PullRequestService.reference(in: #"{"number":3,"state":"CLOSED","url":"https://github.com/a/b/pull/3"}"#, branch: "orbita/io/d2", now: testDate)
+        #expect(read?.state == .closed && read?.number == 3)
+    }
+
+    @Test("A ficha só aceita repositório que é a raiz de um repositório git")
+    func repositoryInFicha() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, _, _) = try await Self.company(sandbox)
+        guard case .snapshot(let snapshot) = await company.handle(.snapshot), var agent = snapshot.agents.first else { throw Timeout() }
+        agent.repositories.append(AgentRepository(name: "nada", path: sandbox.root.path))
+        guard case .invalid(let issues) = await company.handle(.updateAgent(agent)) else {
+            Issue.record("esperava a ficha recusada")
+            return
+        }
+        #expect(issues.map(\.message) == ["“\(sandbox.root.path)” não é a raiz de um repositório git."])
+        await company.stop()
+    }
+}
+
+/// Um executor que só anota o que rodaria.
+private final class RecordingRunner: CommandRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [[String]] = []
+
+    var calls: [[String]] { lock.withLock { recorded } }
+
+    func run(_ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval) async throws -> CommandResult {
+        lock.withLock { recorded.append(arguments) }
+        return CommandResult()
+    }
+}
+
+/// O merge é do usuário, no GitHub: como o bridge não tem envio, o Órbita não tem merge nem push
+/// forçado. Este teste lê o código para a regra não depender de revisão.
+@Suite("Empresa: nada faz merge nem força o push, pelo código-fonte")
+struct MergeSourceTests {
+    private static let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    @Test("Nenhum argumento de merge, de push forçado ou de pular os ganchos no Swift do app e do Helper")
+    func swiftCode() throws {
+        let items = try #require(FileManager.default.enumerator(at: Self.root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil))
+        let files = items.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        #expect(files.count > 40)
+        for file in files {
+            let code = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
+                .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
+                .joined(separator: "\n")
+            for banned in ["\"merge\"", "pr merge", "\"--force\"", "--force-with-lease", "\"-f\"", "--no-verify", "\"+refs", "--admin"] {
+                #expect(!code.contains(banned), "\(file.lastPathComponent) usa \(banned)")
+            }
+        }
+        // O único push do código sobe a branch da liberação, com o mesmo nome dos dois lados.
+        let pushes = try files.filter { try String(contentsOf: $0, encoding: .utf8).contains("\"push\"") }.map(\.lastPathComponent)
+        #expect(pushes == ["CodeWorkspace.swift"])
+    }
+}

@@ -5,7 +5,7 @@
 #
 #   Scripts/run.sh                         monta e abre
 #   Scripts/run.sh --no-bridge             monta sem o conector do WhatsApp
-#   Scripts/run.sh -- --demo               depois de "--", opções do app (--demo, --screen=tarefas…)
+#   Scripts/run.sh -- --demo               depois de "--", opções do app (--demo, --screen=demandas…)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

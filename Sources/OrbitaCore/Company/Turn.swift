@@ -1,0 +1,548 @@
+import Foundation
+
+/// O que espera um agente: o motivo de ele acordar. Fica no banco e sobrevive a reinício; um turno
+/// leva todas as pendências do agente e as marca como consumidas.
+public struct Pending: Codable, Sendable, Hashable, Identifiable {
+    public enum Reason: Codable, Sendable, Hashable {
+        /// Uma mensagem do usuário na conversa direta. Roda mesmo com o expediente desligado.
+        case directMessage(conversation: UUID, message: UUID)
+        /// Alguém chamou o agente com `@` numa conversa de equipe.
+        case mention(conversation: UUID, message: UUID)
+        /// O usuário escreveu, sem chamar ninguém, numa conversa de equipe que é do agente.
+        case userMessage(conversation: UUID, message: UUID)
+        /// Uma demanda passou a ser dele.
+        case demandAssigned(demand: UUID, conversation: UUID)
+        /// Outro mudou uma demanda dele (ou a tirou dele).
+        case demandChanged(demand: UUID, conversation: UUID)
+        /// Uma demanda nova sem responsável, para quem tem a habilidade Coordenar.
+        case newDemand(demand: UUID, conversation: UUID)
+        /// O usuário respondeu uma proposta dele. `inDirect`: a proposta estava na conversa direta,
+        /// e a resposta roda mesmo com o expediente desligado.
+        case proposalAnswered(proposal: UUID, conversation: UUID, inDirect: Bool)
+        /// Mensagens novas numa conversa do WhatsApp que ele escuta, depois de ela parar. A
+        /// `conversation` é a direta dele com o usuário, onde o turno aparece.
+        case whatsapp(conversation: UUID, chat: ContactID, messages: [String])
+        /// A rotina dele venceu.
+        case routine(conversation: UUID, at: Date)
+    }
+
+    public let id: UUID
+    public let agent: AgentID
+    public let reason: Reason
+    public let createdAt: Date
+    /// O turno que a consumiu; `nil` enquanto espera.
+    public var turnID: UUID?
+
+    public init(id: UUID = UUID(), agent: AgentID, reason: Reason, createdAt: Date = Date(), turnID: UUID? = nil) {
+        self.id = id
+        self.agent = agent
+        self.reason = reason
+        self.createdAt = createdAt
+        self.turnID = turnID
+    }
+
+    /// Pendência que roda com o expediente desligado: o que o usuário pediu direto.
+    public var isDirect: Bool {
+        switch reason {
+        case .directMessage: true
+        case .proposalAnswered(_, _, let inDirect): inDirect
+        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .routine: false
+        }
+    }
+
+    /// A conversa de onde a pendência veio.
+    public var conversationID: UUID {
+        switch reason {
+        case .directMessage(let conversation, _), .mention(let conversation, _), .userMessage(let conversation, _),
+             .demandAssigned(_, let conversation), .demandChanged(_, let conversation), .newDemand(_, let conversation),
+             .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _), .routine(let conversation, _):
+            conversation
+        }
+    }
+
+    /// A demanda de que a pendência trata, se for de uma.
+    public var demandID: UUID? {
+        switch reason {
+        case .demandAssigned(let demand, _), .demandChanged(let demand, _), .newDemand(let demand, _): demand
+        case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine: nil
+        }
+    }
+}
+
+/// Um turno de um agente: uma chamada ao modelo com as pendências dele. Gravado uma vez, quando
+/// termina, e nunca alterado.
+public struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
+    public enum Outcome: Codable, Sendable, Hashable {
+        case ok
+        case failed(String)
+    }
+
+    public let id: UUID
+    public let agent: AgentID
+    public let pendings: [UUID]
+    public let model: String
+    public let startedAt: Date
+    public let endedAt: Date
+    public let outcome: Outcome
+    /// O que a saída pediu e o Helper recusou, com o motivo.
+    public let rejections: [String]
+    public let usage: UsageTotals
+
+    public init(
+        id: UUID = UUID(), agent: AgentID, pendings: [UUID], model: String, startedAt: Date, endedAt: Date,
+        outcome: Outcome, rejections: [String] = [], usage: UsageTotals = UsageTotals()
+    ) {
+        self.id = id
+        self.agent = agent
+        self.pendings = pendings
+        self.model = model
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.outcome = outcome
+        self.rejections = rejections
+        self.usage = usage
+    }
+}
+
+/// A saída de um turno de agente. O modelo cita conversas e demandas por referência curta (`c3`,
+/// `d12`), que o código troca pelo id e recusa quando não existe. Na chamada ao modelo tudo vai
+/// plano, sem `null`: o campo que não se usa vem vazio.
+public struct TurnOutput: Sendable, Hashable, Decodable {
+    public struct Message: Sendable, Hashable, Decodable {
+        /// A referência da conversa (`c3`).
+        public var conversation: String
+        public var text: String
+        /// Os nomes de quem é chamado com `@`.
+        public var mentions: [String]
+
+        public init(conversation: String, text: String, mentions: [String] = []) {
+            self.conversation = conversation
+            self.text = text
+            self.mentions = mentions
+        }
+    }
+
+    /// Uma conversa de equipe que o agente abre, chamando colegas.
+    public struct NewConversation: Sendable, Hashable, Decodable {
+        public var topic: String
+        /// Os nomes de quem é chamado.
+        public var with: [String]
+        public var text: String
+
+        public init(topic: String, with: [String], text: String) {
+            self.topic = topic
+            self.with = with
+            self.text = text
+        }
+    }
+
+    /// Uma mudança numa demanda. Só o comentário é livre; o resto pede Coordenar, ou ser o
+    /// responsável (para o estado da própria).
+    public struct DemandUpdate: Sendable, Hashable, Decodable {
+        public enum Assignee: Sendable, Hashable {
+            case keep
+            case none
+            case named(String)
+        }
+
+        /// A referência da demanda (`d12`).
+        public var demand: String
+        public var priority: Demand.Priority?
+        public var assignee: Assignee
+        public var state: Demand.State?
+        /// O que o agente diz na conversa da demanda; vazio quando não diz nada.
+        public var comment: String
+
+        public init(
+            demand: String, priority: Demand.Priority? = nil, assignee: Assignee = .keep,
+            state: Demand.State? = nil, comment: String = ""
+        ) {
+            self.demand = demand
+            self.priority = priority
+            self.assignee = assignee
+            self.state = state
+            self.comment = comment
+        }
+
+        private enum CodingKeys: String, CodingKey { case demand, priority, assignee, state, comment }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            demand = try container.decode(String.self, forKey: .demand)
+            priority = try TurnOutput.optional(Demand.Priority.self, container, .priority)
+            state = try TurnOutput.optional(Demand.State.self, container, .state)
+            assignee = TurnOutput.assignee(try container.decodeIfPresent(String.self, forKey: .assignee) ?? "")
+            comment = try container.decodeIfPresent(String.self, forKey: .comment) ?? ""
+        }
+    }
+
+    public struct NewDemand: Sendable, Hashable, Decodable {
+        public var title: String
+        public var details: String
+        public var priority: Demand.Priority
+        /// O nome do responsável; vazio deixa sem. Atribuir pede Coordenar.
+        public var assignee: String
+        /// A mensagem do WhatsApp de onde o pedido veio, pela referência do turno (`m4`); vazio: nenhuma.
+        public var quote: String
+
+        public init(title: String, details: String = "", priority: Demand.Priority = .normal, assignee: String = "", quote: String = "") {
+            self.title = title
+            self.details = details
+            self.priority = priority
+            self.assignee = assignee
+            self.quote = quote
+        }
+
+        private enum CodingKeys: String, CodingKey { case title, details, priority, assignee, quote }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            title = try container.decode(String.self, forKey: .title)
+            details = try container.decodeIfPresent(String.self, forKey: .details) ?? ""
+            priority = try TurnOutput.optional(Demand.Priority.self, container, .priority) ?? .normal
+            assignee = try container.decodeIfPresent(String.self, forKey: .assignee) ?? ""
+            quote = try container.decodeIfPresent(String.self, forKey: .quote) ?? ""
+        }
+    }
+
+    /// O que o agente pede ao usuário. Vira cartão na conversa e só vale com o Aprovar.
+    public struct ProposalRequest: Sendable, Hashable, Decodable {
+        public enum Kind: Sendable, Hashable {
+            /// Trocar o contexto de um colega, pelo nome (pede a habilidade Prompts).
+            case editContext(agent: String, context: String)
+            /// Criar um agente (pede a habilidade Prompts).
+            case createAgent(AgentDraft)
+            /// Uma pergunta de sim ou não ao usuário.
+            case decision(String)
+            /// Alterar um repositório (pede a habilidade Código). `demand` é a referência da demanda
+            /// (`d12`), ou `TurnOutput.newDemand` para a primeira criada neste turno.
+            case code(demand: String, CodeChange)
+        }
+
+        /// A referência da conversa onde o cartão aparece. A proposta de código não usa: o cartão
+        /// dela vai para a conversa da demanda.
+        public var conversation: String
+        public var kind: Kind
+
+        public init(conversation: String, kind: Kind) {
+            self.conversation = conversation
+            self.kind = kind
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case conversation, kind, agent, planet, role, context, skills, model, text
+            case demand, repository, summary, plan, testing, sites
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            conversation = try container.decodeIfPresent(String.self, forKey: .conversation) ?? ""
+            func text(_ key: CodingKeys) throws -> String { try container.decodeIfPresent(String.self, forKey: key) ?? "" }
+            let name = try container.decode(String.self, forKey: .kind)
+            switch name {
+            case "editContext":
+                kind = .editContext(agent: try text(.agent), context: try text(.context))
+            case "createAgent":
+                var model: ModelRef?
+                let alias = try text(.model)
+                if !alias.isEmpty {
+                    guard let known = ModelCatalog.model(alias: alias) else {
+                        throw DecodingError.dataCorruptedError(forKey: .model, in: container, debugDescription: "modelo desconhecido: \(alias)")
+                    }
+                    model = known
+                }
+                kind = .createAgent(AgentDraft(
+                    planet: try text(.planet), role: try text(.role), context: try text(.context),
+                    skills: Set(try container.decodeIfPresent([Skill].self, forKey: .skills) ?? []), model: model
+                ))
+            case "decision":
+                kind = .decision(try text(.text))
+            case "code":
+                kind = .code(demand: try text(.demand), CodeChange(
+                    repository: try text(.repository), summary: try text(.summary), plan: try text(.plan),
+                    testing: try text(.testing), sites: try container.decodeIfPresent([String].self, forKey: .sites) ?? []
+                ))
+            default:
+                throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "proposta desconhecida: \(name)")
+            }
+        }
+    }
+
+    /// O pedido de abrir (ou atualizar) o PR de uma demanda com liberação de código. O Helper
+    /// confere, sobe a branch e abre o PR; o merge é do usuário.
+    public struct PullRequest: Sendable, Hashable, Decodable {
+        /// A referência da demanda (`d12`).
+        public var demand: String
+        public var title: String
+        public var body: String
+
+        public init(demand: String, title: String, body: String = "") {
+            self.demand = demand
+            self.title = title
+            self.body = body
+        }
+
+        public static let maxTitle = 120
+        public static let maxBody = 8_000
+    }
+
+    public var messages: [Message]
+    public var newConversations: [NewConversation]
+    public var demandUpdates: [DemandUpdate]
+    public var newDemands: [NewDemand]
+    public var proposals: [ProposalRequest]
+    /// `nil` quando o turno não pede PR.
+    public var pullRequest: PullRequest?
+    /// O texto novo inteiro da memória; `nil` mantém a de agora.
+    public var memory: String?
+
+    public init(
+        messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
+        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], pullRequest: PullRequest? = nil,
+        memory: String? = nil
+    ) {
+        self.messages = messages
+        self.newConversations = newConversations
+        self.demandUpdates = demandUpdates
+        self.newDemands = newDemands
+        self.proposals = proposals
+        self.pullRequest = pullRequest
+        self.memory = memory
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case messages, newConversations, demandUpdates, newDemands, proposals, pullRequest, memory
+    }
+
+    /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
+    public static let newDemand = "nova"
+
+    /// Na chamada ao modelo a memória vai plana, sem `null`: `update` diz se ela troca.
+    private struct FlatMemory: Decodable {
+        let update: Bool
+        let text: String
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        messages = try container.decode([Message].self, forKey: .messages)
+        newConversations = try container.decodeIfPresent([NewConversation].self, forKey: .newConversations) ?? []
+        demandUpdates = try container.decodeIfPresent([DemandUpdate].self, forKey: .demandUpdates) ?? []
+        newDemands = try container.decodeIfPresent([NewDemand].self, forKey: .newDemands) ?? []
+        proposals = try container.decodeIfPresent([ProposalRequest].self, forKey: .proposals) ?? []
+        // Plano, sem `null`: a demanda vazia diz que não há pedido de PR.
+        if let request = try container.decodeIfPresent(PullRequest.self, forKey: .pullRequest),
+           !request.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pullRequest = request
+        } else {
+            pullRequest = nil
+        }
+        let flat = try container.decode(FlatMemory.self, forKey: .memory)
+        memory = flat.update ? flat.text : nil
+    }
+
+    /// Um campo de escolha que vem vazio quando não muda.
+    static func optional<Value: RawRepresentable, Key: CodingKey>(
+        _ type: Value.Type, _ container: KeyedDecodingContainer<Key>, _ key: Key
+    ) throws -> Value? where Value.RawValue == String {
+        let raw = try container.decodeIfPresent(String.self, forKey: key) ?? ""
+        guard !raw.isEmpty else { return nil }
+        guard let value = Value(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "valor desconhecido: \(raw)")
+        }
+        return value
+    }
+
+    /// Como o modelo diz "tira o responsável". Não é nome de agente: o nome tem pelo menos 2 caracteres.
+    public static let nobody = "-"
+
+    static func assignee(_ raw: String) -> DemandUpdate.Assignee {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return .keep }
+        return name == nobody ? .none : .named(name)
+    }
+
+    static let priorities = Demand.Priority.allCases.map(\.rawValue)
+    static let states = Demand.State.allCases.map(\.rawValue)
+
+    static func object(_ properties: [String: Any]) -> [String: Any] {
+        ["type": "object", "additionalProperties": false, "required": properties.keys.sorted(), "properties": properties]
+    }
+
+    static func list(_ properties: [String: Any]) -> [String: Any] {
+        ["type": "array", "items": object(properties)]
+    }
+
+    public static let jsonSchema: String = {
+        let text: [String: Any] = ["type": "string"]
+        let names: [String: Any] = ["type": "array", "items": text]
+        let aliases = ModelCatalog.entries.compactMap { ModelCatalog.alias(of: $0.model.model) }
+        return SchemaText.encode(object([
+            "messages": list(["conversation": text, "text": text, "mentions": names]),
+            "newConversations": list(["topic": text, "with": names, "text": text]),
+            "demandUpdates": list([
+                "demand": text, "priority": ["enum": [""] + priorities], "assignee": text,
+                "state": ["enum": [""] + states], "comment": text,
+            ]),
+            "newDemands": list(["title": text, "details": text, "priority": ["enum": priorities], "assignee": text, "quote": text]),
+            "proposals": list([
+                "kind": ["enum": ["editContext", "createAgent", "decision", "code"]], "conversation": text, "agent": text,
+                "planet": text, "role": text, "context": text,
+                "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
+                "model": ["enum": [""] + aliases], "text": text,
+                "demand": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names,
+            ]),
+            "pullRequest": object(["demand": text, "title": text, "body": text]),
+            "memory": object(["update": ["type": "boolean"], "text": text]),
+        ]))
+    }()
+}
+
+/// O que o Lume devolve a cada rodada: a resposta, uma leitura (o resultado volta na rodada
+/// seguinte) e o que ele pede. Mudar agente ou o manual vira cartão e só vale com o Aprovar;
+/// criar e mudar demanda ele faz na hora, porque é o usuário que está pedindo.
+public struct ReceptionTurn: Sendable, Hashable, Decodable {
+    public enum Read: Sendable, Hashable {
+        case none
+        /// A ficha inteira de um agente (contexto e memória), pelo nome.
+        case agent(String)
+        /// Uma demanda com as últimas mensagens da conversa dela, pela referência (`d12`).
+        case demand(String)
+    }
+
+    public enum Action: Sendable, Hashable {
+        case createAgent(AgentDraft)
+        /// A ficha nova de um agente que existe, chamado pelo nome de agora.
+        case editAgent(name: String, AgentDraft)
+        case editManual(String)
+        /// Uma demanda nova no quadro, com o nome do responsável (vazio: sem).
+        case createDemand(title: String, details: String, priority: Demand.Priority, assignee: String)
+        /// Muda uma demanda, pela referência.
+        case updateDemand(TurnOutput.DemandUpdate)
+    }
+
+    public var reply: String
+    public var read: Read
+    public var actions: [Action]
+
+    public init(reply: String, read: Read = .none, actions: [Action] = []) {
+        self.reply = reply
+        self.read = read
+        self.actions = actions
+    }
+
+    private enum CodingKeys: String, CodingKey { case reply, read, actions }
+
+    private struct FlatRead: Decodable {
+        let kind: String
+        let agent: String
+        let demand: String?
+    }
+
+    /// Uma ação plana, sem `null`: os campos que a ação não usa vêm vazios.
+    private struct FlatAction: Decodable {
+        let kind: String
+        let agent: String
+        let planet: String
+        let role: String
+        let context: String
+        let skills: [Skill]
+        let model: String
+        let manual: String
+        let routine: String?
+        let demand: String?
+        let title: String?
+        let details: String?
+        let priority: String?
+        let state: String?
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        reply = try container.decode(String.self, forKey: .reply)
+        let flatRead = try container.decode(FlatRead.self, forKey: .read)
+        switch flatRead.kind {
+        case "none": read = .none
+        case "agent": read = .agent(flatRead.agent)
+        case "demand": read = .demand(flatRead.demand ?? "")
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .read, in: container, debugDescription: "leitura desconhecida: \(flatRead.kind)")
+        }
+        actions = try container.decode([FlatAction].self, forKey: .actions).map { flat in
+            func choice<Value: RawRepresentable>(_ raw: String?, _ type: Value.Type) throws -> Value? where Value.RawValue == String {
+                guard let raw, !raw.isEmpty else { return nil }
+                guard let value = Value(rawValue: raw) else {
+                    throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "valor desconhecido: \(raw)")
+                }
+                return value
+            }
+            var model: ModelRef?
+            if !flat.model.isEmpty {
+                guard let known = ModelCatalog.model(alias: flat.model) else {
+                    throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "modelo desconhecido: \(flat.model)")
+                }
+                model = known
+            }
+            // "" mantém a rotina (ou cria sem), "-" tira, e um horário de cron põe.
+            let routine = flat.routine?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let draft = AgentDraft(
+                planet: flat.planet, role: flat.role, context: flat.context, skills: Set(flat.skills), model: model,
+                routine: (routine ?? "").isEmpty ? nil : routine
+            )
+            switch flat.kind {
+            case "createAgent": return .createAgent(draft)
+            case "editAgent": return .editAgent(name: flat.agent, draft)
+            case "editManual": return .editManual(flat.manual)
+            case "createDemand":
+                return .createDemand(
+                    title: flat.title ?? "", details: flat.details ?? "",
+                    priority: try choice(flat.priority, Demand.Priority.self) ?? .normal, assignee: flat.agent
+                )
+            case "updateDemand":
+                return .updateDemand(TurnOutput.DemandUpdate(
+                    demand: flat.demand ?? "", priority: try choice(flat.priority, Demand.Priority.self),
+                    assignee: TurnOutput.assignee(flat.agent), state: try choice(flat.state, Demand.State.self)
+                ))
+            default:
+                throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "ação desconhecida: \(flat.kind)")
+            }
+        }
+    }
+
+    /// As ações que viram cartão. As de demanda valem na hora.
+    public static func needsApproval(_ action: Action) -> Bool {
+        switch action {
+        case .createAgent, .editAgent, .editManual: true
+        case .createDemand, .updateDemand: false
+        }
+    }
+
+    public static let jsonSchema: String = {
+        let text: [String: Any] = ["type": "string"]
+        let aliases = ModelCatalog.entries.compactMap { ModelCatalog.alias(of: $0.model.model) }
+        return SchemaText.encode(TurnOutput.object([
+            "reply": text,
+            "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand"]], "agent": text, "demand": text]),
+            "actions": TurnOutput.list([
+                "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand"]],
+                "agent": text, "planet": text, "role": text, "context": text,
+                "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
+                "model": ["enum": [""] + aliases], "manual": text, "routine": text,
+                "demand": text, "title": text, "details": text,
+                "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
+            ]),
+        ]))
+    }()
+}
+
+/// JSON Schema em texto, com as chaves em ordem: o mesmo schema dá sempre o mesmo texto, e o
+/// prompt que o leva pode ir para o cache.
+enum SchemaText {
+    static func encode(_ schema: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: schema, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8) else {
+            preconditionFailure("schema que não vira JSON")
+        }
+        return text
+    }
+}

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Abrir o Órbita ao iniciar sessão (fase 7, decisão 8): os textos da linha do painel da barra e da
+/// Abrir o Órbita ao iniciar sessão: os textos da linha do painel da barra e da
 /// oferta no aviso do Orbita antigo, num lugar só.
 public enum LoginItemPresentation {
     public enum State: Equatable, Sendable {
@@ -13,8 +13,6 @@ public enum LoginItemPresentation {
 
     /// A linha do painel da barra.
     public static let title = "Abrir ao iniciar sessão"
-    /// A oferta no aviso do Orbita antigo (`docs/design/fontes.png`).
-    public static let offerTitle = "Abrir o Órbita ao iniciar sessão"
     public static let approve = "Aprovar nos Ajustes"
 
     /// O que o item faz ou o que falta, embaixo do título (ou na dica do painel). O motivo do último
