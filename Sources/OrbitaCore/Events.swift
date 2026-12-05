@@ -178,6 +178,9 @@ public enum Urgency: String, Codable, Sendable { case urgent, attention }
 
 public struct TaskDraft: Codable, Sendable, Hashable {
     public var title: String
+    /// O que o próximo agente precisa saber e o título não diz: o que aconteceu, quem pediu, o
+    /// essencial da conversa. Vai de um agente ao outro com a tarefa; até `detailsLimit` caracteres.
+    public var details: String?
     /// Nome do projeto sugerido.
     public var projectHint: String?
     public var due: Date?
@@ -190,11 +193,12 @@ public struct TaskDraft: Codable, Sendable, Hashable {
     public var replaces: [UUID]
 
     public init(
-        title: String, projectHint: String? = nil, due: Date? = nil,
+        title: String, details: String? = nil, projectHint: String? = nil, due: Date? = nil,
         needsCode: Bool = false, urgency: Urgency? = nil, sourceMessageIDs: [String] = [],
         replaces: [UUID] = []
     ) {
         self.title = title
+        self.details = details
         self.projectHint = projectHint
         self.due = due
         self.needsCode = needsCode
@@ -203,11 +207,13 @@ public struct TaskDraft: Codable, Sendable, Hashable {
         self.replaces = replaces
     }
 
-    private enum CodingKeys: String, CodingKey { case title, projectHint, due, needsCode, urgency, sourceMessageIDs, replaces }
+    private enum CodingKeys: String, CodingKey { case title, details, projectHint, due, needsCode, urgency, sourceMessageIDs, replaces }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         title = try container.decode(String.self, forKey: .title)
+        // Eventos gravados antes de o campo existir não o têm.
+        details = try container.decodeIfPresent(String.self, forKey: .details)
         projectHint = try container.decodeIfPresent(String.self, forKey: .projectHint)
         due = try container.decodeIfPresent(Date.self, forKey: .due)
         needsCode = try container.decode(Bool.self, forKey: .needsCode)
@@ -215,6 +221,26 @@ public struct TaskDraft: Codable, Sendable, Hashable {
         sourceMessageIDs = try container.decode([String].self, forKey: .sourceMessageIDs)
         // Eventos gravados antes de o campo existir não o têm.
         replaces = try container.decodeIfPresent([UUID].self, forKey: .replaces) ?? []
+    }
+
+    /// Quanto dos detalhes passa de um agente ao outro.
+    public static let detailsLimit = 400
+
+    /// O rascunho como segue para o próximo agente: os detalhes numa linha, sem espaço nas pontas
+    /// e cortados em `detailsLimit`; sem detalhes próprios, ficam os da tarefa que o agente recebeu
+    /// (o Kepler devolve `null` e os do Proxima seguem até o Galileo). Mover ou mesclar tarefas que
+    /// já existem (`replaces`) não herda: os detalhes recebidos são de outra tarefa.
+    public func handedOn(from received: TaskDraft?) -> TaskDraft {
+        var next = self
+        next.details = Self.clean(details) ?? (replaces.isEmpty ? Self.clean(received?.details) : nil)
+        return next
+    }
+
+    static func clean(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !flat.isEmpty else { return nil }
+        return flat.count > detailsLimit ? String(flat.prefix(detailsLimit)) + "…" : flat
     }
 }
 

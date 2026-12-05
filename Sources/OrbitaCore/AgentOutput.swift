@@ -179,9 +179,10 @@ extension AgentOutput {
                   "task": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["title", "projectHint", "due", "needsCode", "urgency", "sourceMessageIDs", "replaces"],
+                    "required": ["title", "details", "projectHint", "due", "needsCode", "urgency", "sourceMessageIDs", "replaces"],
                     "properties": {
                       "title": { "type": "string" },
+                      "details": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                       "projectHint": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
                       "due": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
                       "needsCode": { "type": "boolean" },

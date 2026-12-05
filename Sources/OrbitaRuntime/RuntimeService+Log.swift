@@ -459,7 +459,7 @@ extension RuntimeService {
                 task.project = target?.id
                 moved = task
                 override = TaskDraft(
-                    title: task.title, projectHint: target?.name, due: task.due, needsCode: task.needsCode,
+                    title: task.title, details: task.details, projectHint: target?.name, due: task.due, needsCode: task.needsCode,
                     urgency: task.urgency, sourceMessageIDs: task.origin.messageIDs
                 )
             case .duplicate:

@@ -141,9 +141,9 @@ extension RuntimeService {
     /// Repositório, stack e respostas já dadas, e o que o runtime forneceu ao modelo.
     static func codeContext(
         for manifest: AgentManifest, event: OrbitEvent, projects: [Project], hasOrigin: Bool, database: OrbitaDatabase
-    ) async -> (repository: RepositoryReader.Snapshot?, target: CodePromptTarget?, answers: [PromptContext.Answer]) {
+    ) async -> (repository: RepositoryReader.Snapshot?, target: CodePromptTarget?, answers: [PromptContext.Answer], project: Project?) {
         guard writesCode(manifest), case .task = event.payload,
-              let task = await codeTask(for: event, database: database) else { return (nil, nil, []) }
+              let task = await codeTask(for: event, database: database) else { return (nil, nil, [], nil) }
         let project = task.project.flatMap { id in projects.first { $0.id == id } }
         var supplied: [ContextRef] = []
         var repository: RepositoryReader.Snapshot?
@@ -158,7 +158,7 @@ extension RuntimeService {
         let answers = (task.prompt?.gaps ?? []).compactMap { gap in
             gap.answer.map { PromptContext.Answer(question: gap.question, answer: $0) }
         }
-        return (repository, CodePromptTarget(taskID: task.id, supplied: supplied), answers)
+        return (repository, CodePromptTarget(taskID: task.id, supplied: supplied), answers, project)
     }
 
     // MARK: Pedidos
@@ -261,7 +261,7 @@ extension RuntimeService {
         let event = OrbitEvent(
             emitter: .user,
             payload: .task(TaskDraft(
-                title: task.title, projectHint: projectName, due: task.due, needsCode: true,
+                title: task.title, details: task.details, projectHint: projectName, due: task.due, needsCode: true,
                 urgency: task.urgency, sourceMessageIDs: task.origin.messageIDs, replaces: [task.id]
             )),
             correlationID: task.correlationID, createdAt: now()

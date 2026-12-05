@@ -6,6 +6,9 @@ import OrbitaCore
 public struct PromptLibrary: Sendable {
     public let base: String
     public let generic: String
+    /// O que o genérico ganha no lugar de `{tarefas}` quando o agente cria tarefa: os campos que
+    /// seguem com a tarefa para os próximos agentes.
+    public let genericTasks: String
     /// Prompt de cada agente nativo, pelo id ("proxima", "kepler"…).
     public let native: [String: String]
     /// O Lume não é agente com manifesto: o prompt dele fica à parte.
@@ -19,10 +22,11 @@ public struct PromptLibrary: Sendable {
 
     public init(
         base: String, generic: String, native: [String: String] = [:], lume: String = "", lumeAssistant: String = "",
-        tools: String = "", chat: String = ""
+        tools: String = "", chat: String = "", genericTasks: String = ""
     ) {
         self.base = base
         self.generic = generic
+        self.genericTasks = genericTasks
         self.native = native
         self.lume = lume
         self.lumeAssistant = lumeAssistant
@@ -46,8 +50,10 @@ public struct PromptLibrary: Sendable {
         let lumeAssistant = texts.removeValue(forKey: "lume-assistente") ?? ""
         let tools = texts.removeValue(forKey: "ferramentas") ?? ""
         let chat = texts.removeValue(forKey: "conversa") ?? ""
+        let genericTasks = texts.removeValue(forKey: "generic-tarefas") ?? ""
         return PromptLibrary(
-            base: base, generic: generic, native: texts, lume: lume, lumeAssistant: lumeAssistant, tools: tools, chat: chat
+            base: base, generic: generic, native: texts, lume: lume, lumeAssistant: lumeAssistant, tools: tools, chat: chat,
+            genericTasks: genericTasks
         )
     }()
 }
@@ -133,6 +139,24 @@ public struct PromptContext: Sendable, Hashable {
         }
     }
 
+    /// O que um agente anterior da cadeia concluiu sobre o que chegou: quem propôs a tarefa, quem
+    /// a organizou. O resumo pode ter vindo de uma mensagem: vai em `<dados_nao_confiaveis>`.
+    public struct Handoff: Sendable, Hashable {
+        /// Nome do planeta.
+        public var agent: String
+        public var verdict: Verdict
+        public var summary: String
+
+        public init(agent: String, verdict: Verdict, summary: String) {
+            self.agent = agent
+            self.verdict = verdict
+            self.summary = summary
+        }
+    }
+
+    /// Da mais antiga para a mais nova, até `maxHandoffs`. Só para quem é disparado por tarefa.
+    public var handoffs: [Handoff]
+
     /// Repositório do projeto da tarefa, para quem escreve prompt e tem `readRepository`.
     public var repository: RepositoryReader.Snapshot?
     /// A tarefa que recebe o prompt e o contexto que o runtime forneceu.
@@ -169,11 +193,12 @@ public struct PromptContext: Sendable, Hashable {
 
     public init(
         projects: [Project] = [], examples: [Example] = [], previous: [IncomingMessage] = [], openTasks: [String] = [],
-        knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil,
+        knownTasks: [KnownTask] = [], origin: IncomingMessage? = nil, handoffs: [Handoff] = [],
         repository: RepositoryReader.Snapshot? = nil, codeTask: CodePromptTarget? = nil, answers: [Answer] = [],
         condition: TrajectoryCondition? = nil
     ) {
         self.condition = condition
+        self.handoffs = Array(handoffs.suffix(Self.maxHandoffs))
         self.repository = repository
         self.codeTask = codeTask
         self.answers = answers
@@ -189,6 +214,7 @@ public struct PromptContext: Sendable, Hashable {
     public static let maxExamples = 5
     public static let maxPrevious = 5
     public static let maxOpenTasks = 20
+    public static let maxHandoffs = 3
 }
 
 /// A condição de uma trajetória, escrita pelo usuário, e de quem a trajetória vem.
@@ -323,6 +349,8 @@ public struct PromptAssembler: Sendable {
             .replacingOccurrences(of: "{role}", with: manifest.role)
             .replacingOccurrences(of: "{summary}", with: manifest.summary)
             .replacingOccurrences(of: "{outputs}", with: outputs.isEmpty ? "nenhuma" : outputs)
+            .replacingOccurrences(of: "{tarefas}", with: manifest.outputs.contains(.task) ? library.genericTasks : "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func manifestLines(_ manifest: AgentManifest) -> String {
@@ -382,9 +410,16 @@ public struct PromptAssembler: Sendable {
                 if !project.signals.isEmpty {
                     line += " | sinais: " + project.signals.map { Self.escape(Self.oneLine($0, limit: 60)) }.joined(separator: ", ")
                 }
+                // Só a marca, nunca o repositório: é o que basta para decidir needsCode.
+                if project.repositoryPath != nil {
+                    line += " | código: " + (project.stack.map { Self.escape(Self.oneLine($0, limit: 60)) } ?? "sim")
+                }
                 lines.append(line)
             }
-            lines.append("Sem projeto que combine, use projectHint null (Caixa geral).")
+            // Quem escreve o prompt recebe só o projeto da tarefa: não escolhe projeto.
+            if context.codeTask == nil {
+                lines.append("Sem projeto que combine, use projectHint null (Caixa geral).")
+            }
         }
         if let target = context.codeTask {
             for ref in target.supplied {
@@ -455,6 +490,11 @@ public struct PromptAssembler: Sendable {
             let conversa: String
             let mensagens: Int
         }
+        struct HandoffData: Encodable {
+            let agente: String
+            let decisao: Verdict
+            let resumo: String
+        }
         struct Envelope: Encodable {
             let emissor: EmitterID
             let evento: EventPayload
@@ -462,6 +502,7 @@ public struct PromptAssembler: Sendable {
             let desde: String?
             let mensagens_do_periodo: [PeriodMessage]?
             let mensagem_de_origem: Origin?
+            let decisoes_anteriores: [HandoffData]?
             let claude_md: String?
             let arvore_do_repositorio: [String]?
             let arvore_cortada: Bool?
@@ -485,12 +526,18 @@ public struct PromptAssembler: Sendable {
                 tarefa_esperada: example.taskTitle
             )
         }
-        // A mensagem que está sendo decidida vai inteira; as anteriores são só contexto.
+        // A mensagem que está sendo decidida vai inteira; as anteriores são só contexto. Antes da
+        // mensagem de origem de uma tarefa (o Galileo), vão mais curtas.
+        var isMessage = false
+        if case .message = event.payload { isMessage = true }
         let earlier = context.previous.map {
             Earlier(
                 remetente: $0.senderName, horario: $0.sentAt.formatted(style),
-                texto: Self.clipped($0.text, to: Self.previousTextLimit)
+                texto: Self.clipped($0.text, to: isMessage ? Self.previousTextLimit : Self.originContextLimit)
             )
+        }
+        let handoffs = context.handoffs.map {
+            HandoffData(agente: $0.agent, decisao: $0.verdict, resumo: Self.clipped(Self.oneLine($0.summary), to: Self.handoffSummaryLimit))
         }
         let period = context.period?.messages.map {
             PeriodMessage(
@@ -505,6 +552,7 @@ public struct PromptAssembler: Sendable {
             desde: context.period.map { $0.since.formatted(style) },
             mensagens_do_periodo: period,
             mensagem_de_origem: origin,
+            decisoes_anteriores: handoffs.isEmpty ? nil : handoffs,
             claude_md: context.repository?.claudeMD,
             arvore_do_repositorio: context.repository.map(\.tree),
             arvore_cortada: context.repository?.isTreeTruncated == true ? true : nil,
@@ -523,6 +571,10 @@ public struct PromptAssembler: Sendable {
     static let previousTextLimit = 500
     /// Quanto do texto de cada mensagem do período vai para o agente agendado.
     static let periodTextLimit = 300
+    /// Quanto do texto de cada mensagem anterior à de origem vai para quem escreve o prompt.
+    static let originContextLimit = 300
+    /// Quanto do resumo de cada agente anterior da cadeia vai para o próximo.
+    static let handoffSummaryLimit = 200
 
     static func clipped(_ text: String, to limit: Int) -> String {
         text.count > limit ? String(text.prefix(limit)) + "…" : text

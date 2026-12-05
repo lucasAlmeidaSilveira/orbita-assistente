@@ -3,6 +3,9 @@ import Foundation
 public struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     public let id: UUID
     public var title: String
+    /// Os detalhes que os agentes passaram adiante com a tarefa (`TaskDraft.details`). Não aparecem
+    /// na tela: ficam para o prompt ser gerado de novo com eles.
+    public var details: String?
     /// `nil` = Caixa geral.
     public var project: Project.ID?
     public var due: Date?
@@ -16,13 +19,14 @@ public struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     public var completedAt: Date?
 
     public init(
-        id: UUID = UUID(), title: String, project: Project.ID? = nil, due: Date? = nil,
+        id: UUID = UUID(), title: String, details: String? = nil, project: Project.ID? = nil, due: Date? = nil,
         urgency: Urgency? = nil, needsCode: Bool = false, prompt: CodePrompt? = nil,
         status: TaskStatus = .open, origin: TaskOrigin = TaskOrigin(), correlationID: UUID = UUID(),
         createdAt: Date = Date(), completedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
+        self.details = details
         self.project = project
         self.due = due
         self.urgency = urgency

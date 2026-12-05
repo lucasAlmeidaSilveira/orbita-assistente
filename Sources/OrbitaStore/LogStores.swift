@@ -171,13 +171,17 @@ public struct DecisionStore: Sendable {
     /// A decisão que publicou este evento (ele está nas saídas dela). Procura só na correlação
     /// do evento, que tem índice e poucas decisões.
     public func producing(_ eventID: OrbitEvent.ID, correlationID: UUID) async throws -> Decision? {
+        try await correlated(correlationID).first { $0.outputs.contains(eventID) }
+    }
+
+    /// As decisões de uma correlação (uma mensagem e o que descende dela), da mais antiga à mais nova.
+    public func correlated(_ correlationID: UUID) async throws -> [Decision] {
         try await queue.read { db in
             try Row.fetchAll(
                 db, sql: "SELECT json FROM decisions WHERE correlationID = ? ORDER BY createdAt, rowid",
                 arguments: [correlationID.uuidString]
             )
             .map { try $0.decoded(Decision.self) }
-            .first { $0.outputs.contains(eventID) }
         }
     }
 

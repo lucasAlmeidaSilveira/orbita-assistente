@@ -399,6 +399,7 @@ enum Urgency: String, Codable, Sendable { case urgent, attention }
 
 struct TaskDraft: Codable, Sendable, Hashable {
     var title: String
+    var details: String?                // o que o próximo agente precisa saber e o título não diz; até 400 caracteres
     var projectHint: String?            // nome do projeto sugerido
     var due: Date?
     var needsCode: Bool
@@ -486,6 +487,8 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 - Evento que chega para uma trajetória já removida não entra na fila.
 
 `TaskDraft.replaces` aponta tarefas que já existem: com um id, o rascunho atualiza essa tarefa (mover de projeto, renomear); com dois ou mais, mescla na primeira e as outras saem. JSON gravado antes de o campo existir vale como lista vazia.
+
+`TaskDraft.details` é o que um agente passa ao próximo junto com a tarefa: o que aconteceu, quem pediu, o que a conversa já combinou. Ao converter a saída em evento, o runtime põe os detalhes numa linha, tira o espaço das pontas e corta em 400 caracteres (`TaskDraft.detailsLimit`, com "…"). Sem detalhes próprios (`null` ou em branco), a tarefa nova que sai leva os da tarefa que o agente recebeu: o Kepler devolve `null` e os do Proxima seguem até o Galileo. Rascunho com `replaces` (mover, mesclar) não herda: os detalhes recebidos são de outra tarefa, e a que fica mantém os dela. A tarefa guarda os últimos (`TaskItem.details`; mesclar fica com os da que fica, ou os da primeira que tiver), e "Gerar de novo" os manda ao Galileo. JSON gravado antes de o campo existir vale como `nil`.
 
 **Tique com dados.** O tique de um agente agendado (`schedule` ou `continuous`) com a fonte WhatsApp e `readMessages` leva as mensagens das conversas que ele escuta (`Filter.chat`, com os remetentes do grupo e o "Nunca ler" de agora) que chegaram ao Mac desde o tique da última decisão dele que não falhou, no máximo 7 dias atrás: as 60 mais recentes, da mais antiga para a mais nova (pela hora de envio), com as minhas no meio, cada texto cortado em 300 caracteres. Vão no USER, em `desde` e `mensagens_do_periodo` (`AGENTS.md`, seção 1). O período é contado pela hora de chegada (`messages.receivedAt`, a hora em que o Helper criou o evento da mensagem), e não pela de envio: mensagem entregue com atraso (bridge fora do ar, celular sem rede) tem hora de envio anterior ao último resumo e, pela de envio, ficaria fora dele e do seguinte. Sem nenhuma mensagem de outra pessoa no período, o agente grava uma decisão em código (seção 4): "Nada novo desde o último resumo."
 
@@ -584,7 +587,7 @@ A conferência segue esta ordem. Pontuação solta ("?") vai ao modelo: depois d
   "steps": [{ "kind": "ok | warning | info", "text": "..." }],
   "rulesApplied": ["<uuid da regra>"],
   "outputs": [
-    { "kind": "task", "task": { "title": "...", "projectHint": "Loja", "due": "2026-12-03T18:00:00-03:00", "needsCode": false, "urgency": null, "sourceMessageIDs": ["..."], "replaces": [] } },
+    { "kind": "task", "task": { "title": "...", "details": "... ou null", "projectHint": "Loja", "due": "2026-12-03T18:00:00-03:00", "needsCode": false, "urgency": null, "sourceMessageIDs": ["..."], "replaces": [] } },
     { "kind": "alert", "alert": { "title": "...", "body": "...", "level": "urgent", "relatedMessageID": "..." } },
     { "kind": "codePrompt", "codePrompt": { "markdown": "# Contexto\n...", "gaps": [{ "question": "...", "options": ["...", "..."], "placeholder": "⟨...: aguardando você⟩" }], "context": ["repository", "claudeMD", "stack", "conversation"] } }
   ]
@@ -614,7 +617,9 @@ A decisão, os eventos que ela produziu e o `ApprovalRequest` são gravados numa
 
 Um evento `task` só é entregue a um agente enquanto houver tarefa aberta da mesma correlação.
 
-**Mensagem de origem.** Para um evento que não é a própria mensagem (tarefa, prompt), o USER leva a mensagem que iniciou a correlação (`mensagem_de_origem`, dentro de `<dados_nao_confiaveis>`) só se o agente tem `readMessages`, a mensagem ainda está guardada e a conversa e o remetente não estão em "Nunca ler".
+**Mensagem de origem.** Para um evento que não é a própria mensagem (tarefa, prompt), o USER leva a mensagem que iniciou a correlação (`mensagem_de_origem`, dentro de `<dados_nao_confiaveis>`) só se o agente tem `readMessages`, a mensagem ainda está guardada e a conversa e o remetente não estão em "Nunca ler". Quem escreve o prompt (`writesCodePrompts`) recebe também até 5 mensagens antes dela na mesma conversa (`mensagens_anteriores`, cada texto cortado em 300 caracteres), que passam pelas mesmas conferências e pelo filtro de agora do agente que escutou a mensagem (o da primeira decisão da cadeia; as minhas entram se a conversa é escutada).
+
+**Decisões anteriores.** Quem é disparado por `event(task)` recebe no USER, dentro de `<dados_nao_confiaveis>`, o que os agentes antes dele concluíram sobre aquela tarefa (`decisoes_anteriores`: nome do planeta, veredito e resumo, cortado em 200 caracteres, da mais antiga à mais nova, até 3). A cadeia é a linhagem do evento: a decisão que o publicou, a que publicou a entrada dela, e assim por diante (Proxima → Kepler, para o Galileo). No "Gerar de novo", que vem do usuário, ela sai da decisão que criou a tarefa e das que a receberam. As decisões do próprio agente, as falhas e os avisos do Órbita ficam de fora.
 
 ## 5. Tarefas, prompts e projetos
 
@@ -622,6 +627,7 @@ Um evento `task` só é entregue a um agente enquanto houver tarefa aberta da me
 struct TaskItem: Codable, Sendable, Identifiable {
     let id: UUID
     var title: String
+    var details: String?                // os detalhes que os agentes passaram adiante (TaskDraft.details); não aparecem na tela
     var project: Project.ID?            // nil = Caixa geral
     var due: Date?
     var urgency: Urgency?

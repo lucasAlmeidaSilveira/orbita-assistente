@@ -321,8 +321,13 @@ public actor AgentRunner {
         }
 
         let createdAt = now()
+        // A tarefa que sai leva adiante os detalhes da que chegou, se o agente não escreveu outros.
+        var received: TaskDraft?
+        if case .task(let draft) = event.payload { received = draft }
         let proposed = try output.outputs.map { item in
-            OrbitEvent(
+            var item = item
+            if case .task(let draft) = item { item = .task(draft.handedOn(from: received)) }
+            return OrbitEvent(
                 emitter: .agent(manifest.id), payload: try item.payload(codeTask: context.codeTask),
                 correlationID: event.correlationID, createdAt: createdAt
             )

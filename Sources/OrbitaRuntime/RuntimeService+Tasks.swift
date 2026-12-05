@@ -58,6 +58,7 @@ extension RuntimeService {
         let targets = try await replaced(by: draft)
         guard var kept = targets.first else { return }
         kept.title = draft.title
+        kept.details = draft.details ?? kept.details
         kept.project = try await project(named: draft.projectHint)
         kept.due = draft.due ?? kept.due
         kept.urgency = draft.urgency ?? kept.urgency
@@ -66,6 +67,7 @@ extension RuntimeService {
             kept.origin.messageIDs += other.origin.messageIDs.filter { !kept.origin.messageIDs.contains($0) }
             kept.origin.agents += other.origin.agents.filter { !kept.origin.agents.contains($0) }
             kept.origin.quote = kept.origin.quote ?? other.origin.quote
+            kept.details = kept.details ?? other.details
             kept.origin.senderName = kept.origin.senderName ?? other.origin.senderName
             kept.due = kept.due ?? other.due
             kept.urgency = kept.urgency ?? other.urgency
@@ -187,6 +189,7 @@ extension RuntimeService {
         } else {
             task = try await newTask(for: draft, from: event, by: agent, project: project)
         }
+        task.details = draft.details ?? task.details
         task.due = draft.due
         task.urgency = draft.urgency
         task.needsCode = draft.needsCode
@@ -219,6 +222,7 @@ extension RuntimeService {
         var agent: AgentID?
         if case .agent(let id) = input.emitter { agent = id }
         var task = try await newTask(for: draft, from: input, by: agent, project: try await project(named: draft.projectHint))
+        task.details = draft.details
         task.due = draft.due
         task.urgency = draft.urgency
         task.needsCode = draft.needsCode
@@ -386,13 +390,89 @@ extension RuntimeService {
         let code = await codeContext(
             for: manifest, event: event, projects: projects, hasOrigin: origin != nil, database: database
         )
-        // A lista de projetos só serve a quem aponta um projeto: quem cria tarefa ou escreve prompt.
-        let usesProjects = manifest.outputs.contains(.task) || manifest.outputs.contains(.codePrompt)
+        // O que os agentes anteriores concluíram: quem propôs a tarefa, quem a organizou.
+        var lineage: [Decision] = []
+        if case .task = event.payload {
+            lineage = await Self.lineage(of: event, database: database)
+        }
+        // Quem escreve o prompt vê também a conversa antes da mensagem de origem, como o agente
+        // que a escutou a viu.
+        if code.target != nil, let origin {
+            previous = await Self.conversation(
+                before: origin, heardBy: lineage.first?.agent, reader: manifest, database: database, blocked: blocked
+            )
+        }
+        let handoffs = await Self.handoffs(lineage.filter { $0.agent != manifest.id }, database: database)
+        // A lista de projetos só serve a quem aponta um projeto: quem cria tarefa. Quem escreve o
+        // prompt recebe só o projeto da tarefa.
+        let listed: [Project]
+        if manifest.outputs.contains(.task) {
+            listed = projects
+        } else if manifest.outputs.contains(.codePrompt) {
+            listed = code.project.map { [$0] } ?? []
+        } else {
+            listed = []
+        }
         return PromptContext(
-            projects: usesProjects ? projects : [], examples: examples, previous: previous, openTasks: openTasks,
-            knownTasks: knownTasks, origin: origin,
+            projects: listed, examples: examples, previous: previous, openTasks: openTasks,
+            knownTasks: knownTasks, origin: origin, handoffs: handoffs,
             repository: code.repository, codeTask: code.target, answers: code.answers
         )
+    }
+
+    /// As decisões de onde o evento descende, da mais antiga à mais nova: Proxima → Kepler, para o
+    /// evento que chega ao Galileo. O pedido de gerar o prompt de novo vem do usuário e aponta a
+    /// tarefa em `replaces`: a linhagem sai da decisão que criou a tarefa e de quem a recebeu.
+    static func lineage(of event: OrbitEvent, database: OrbitaDatabase) async -> [Decision] {
+        guard let all = try? await database.decisions.correlated(event.correlationID), !all.isEmpty else { return [] }
+        func walk(from start: OrbitEvent.ID) -> [Decision] {
+            var chain: [Decision] = []
+            var id = start
+            // Três saltos bastam (Proxima → Kepler → Galileo); o limite só evita laço.
+            for _ in 0..<4 {
+                guard let decision = all.first(where: { $0.outputs.contains(id) }) else { break }
+                chain.insert(decision, at: 0)
+                id = decision.input
+            }
+            return chain
+        }
+        let chain = walk(from: event.id)
+        guard chain.isEmpty, case .task(let draft) = event.payload, let task = draft.replaces.first else { return chain }
+        let received = all.filter { $0.input == task && !$0.outputs.isEmpty }
+        return walk(from: task) + received
+    }
+
+    /// A linhagem como vai ao prompt: o nome do planeta, o veredito e o resumo. Falha e aviso do
+    /// Órbita não contam; ficam as `maxHandoffs` mais recentes.
+    static func handoffs(_ lineage: [Decision], database: OrbitaDatabase) async -> [PromptContext.Handoff] {
+        let useful = lineage.filter { $0.verdict != .failed && !$0.isSystemNotice }
+        guard !useful.isEmpty else { return [] }
+        let names = Dictionary(((try? await database.manifests.all()) ?? []).map { ($0.id, $0.planet) }, uniquingKeysWith: { first, _ in first })
+        return useful.suffix(PromptContext.maxHandoffs).map {
+            PromptContext.Handoff(agent: names[$0.agent] ?? $0.agent.rawValue, verdict: $0.verdict, summary: $0.summary)
+        }
+    }
+
+    /// Até `maxPrevious` mensagens antes da de origem, na mesma conversa. Passam pelo filtro de
+    /// agora de quem escutou a conversa (as minhas entram se ela é escutada) e pelas mesmas
+    /// conferências da mensagem de origem; sem saber quem escutou, só por essas.
+    static func conversation(
+        before origin: IncomingMessage, heardBy listener: AgentID?, reader: AgentManifest,
+        database: OrbitaDatabase, blocked: Set<ContactID>
+    ) async -> [IncomingMessage] {
+        let stored = (try? await database.messages.context(
+            chat: origin.chat, before: origin.sentAt, excluding: origin.id, limit: PromptContext.maxPrevious
+        )) ?? []
+        var filter: ListenFilter?
+        if let listener, let manifest = try? await database.manifests.get(listener),
+           manifest.sources.contains(where: { $0.source == .whatsapp }) {
+            filter = ListenFilter(manifest.filters, blocked: blocked)
+        }
+        return stored.filter { item in
+            guard readable(item.message, by: reader, blocked: blocked) != nil else { return false }
+            guard let filter else { return true }
+            return item.isMine ? filter.listens(to: item.message.chat) : filter.allows(item.message)
+        }.map(\.message)
     }
 }
 

@@ -949,12 +949,21 @@ struct DemoSystem: Sendable {
             .replacingOccurrences(of: "{role}", with: manifest.role)
             .replacingOccurrences(of: "{summary}", with: manifest.summary)
             .replacingOccurrences(of: "{outputs}", with: outputs.isEmpty ? "nenhuma" : outputs)
+            .replacingOccurrences(of: "{tarefas}", with: manifest.outputs.contains(.task) ? genericTasks : "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static let genericInstructions = """
         Você é {planet}, um agente do Órbita com a função "{role}": {summary}
         Siga as <regras> do manifesto. Gere só as saídas listadas no manifesto: {outputs}.
         Quando as regras não cobrirem o caso, prefira "ignored" com confidence low a inventar uma ação.
+        {tarefas}
+        """
+
+    /// `Prompts/generic-tarefas.md`: o que o genérico ganha quando o agente cria tarefa.
+    static let genericTasks = """
+        Para cada tarefa: título curto no imperativo; projectHint pelo projeto cujas pessoas ou sinais combinam (null quando nenhum combina); prazo só se estiver explícito ou claramente implícito; needsCode = true quando o pedido exigir alterar software, site ou sistema (os projetos com "código" têm repositório).
+        Em details, o que o título não diz e quem recebe a tarefa depois de você precisa saber: o que aconteceu, quem pediu e o que a conversa já combinou. Uma ou duas frases, sem inventar; null quando o título basta.
         """
 
     static let nativeInstructions: [String: String] = [

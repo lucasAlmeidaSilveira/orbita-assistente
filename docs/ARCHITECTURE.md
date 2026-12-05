@@ -70,7 +70,7 @@ struct AgentManifest: Codable, Sendable, Identifiable {
 }
 ```
 
-Eventos são o que viaja entre fontes, agentes e saídas. A `Trajectory` é a aresta do grafo: uma assinatura com condição. Cada decisão é um registro imutável; as correções ficam ao lado e alimentam regras e exemplos. Tarefas podem carregar um `CodePrompt` gerado pelo Galileo, e projetos podem ter um repositório vinculado.
+Eventos são o que viaja entre fontes, agentes e saídas. A `Trajectory` é a aresta do grafo: uma assinatura com condição. Cada decisão é um registro imutável; as correções ficam ao lado e alimentam regras e exemplos. Tarefas podem carregar um `CodePrompt` gerado pelo Galileo, e projetos podem ter um repositório vinculado. Numa cadeia de agentes (quem escuta → Kepler → Galileo), a tarefa leva adiante os `details` de quem a propôs, e cada agente disparado por tarefa vê o que os anteriores concluíram (`decisoes_anteriores`), com o contexto do projeto medido pelo papel de cada um (`AGENTS.md`, seção 1).
 
 ## Runtime
 

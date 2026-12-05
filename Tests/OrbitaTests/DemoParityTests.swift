@@ -197,6 +197,13 @@ struct DemoParityTests {
         )
         guard case .instructions(let demo) = await client.send(.originalInstructions(generic)) else { Issue.record("sem instruções"); return }
         #expect(demo == helper.originalInstructions(for: generic))
+        // Quem cria tarefa ganha o parágrafo dos campos da tarefa, igual ao do Helper.
+        var tasker = generic
+        tasker.outputs = [.task]
+        guard case .instructions(let withTasks) = await client.send(.originalInstructions(tasker)) else { Issue.record("sem instruções"); return }
+        #expect(withTasks == helper.originalInstructions(for: tasker))
+        #expect(withTasks.contains("Em details,"))
+        #expect(!demo.contains("Em details,"))
     }
 
     @Test("Gravar o manifesto ajusta as ligações como o Helper; apagar tira os pedidos e recusa quem não existe (fase 9)")

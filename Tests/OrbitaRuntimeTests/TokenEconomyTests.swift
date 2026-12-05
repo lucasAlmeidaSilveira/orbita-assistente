@@ -159,7 +159,7 @@ struct PromptSizeTests {
         #expect(!user.contains(String(repeating: "b", count: 501)))
     }
 
-    @Test("Só quem cria tarefa ou escreve prompt recebe a lista de projetos")
+    @Test("Só quem cria tarefa recebe a lista de projetos; quem escreve prompt, só o da tarefa")
     func projectsOnlyWhenUsed() async throws {
         let database = try OrbitaDatabase.inMemory()
         try await database.projects.upsert(Project(name: "Loja", people: ["Ana"], signals: ["orçamento"]))
@@ -167,10 +167,11 @@ struct PromptSizeTests {
 
         let tasker = await RuntimeService.promptContext(for: makeManifest("proxima"), event: event, database: database)
         #expect(tasker.projects.map(\.name) == ["Loja"])
+        // Fora de uma tarefa de código não há projeto da tarefa: nada.
         let writer = await RuntimeService.promptContext(
             for: makeManifest("galileo", permissions: [.createCodePrompt], outputs: [.codePrompt]), event: event, database: database
         )
-        #expect(writer.projects.map(\.name) == ["Loja"])
+        #expect(writer.projects.isEmpty)
 
         let alerter = makeManifest("draugr", permissions: [.readMessages, .notify], outputs: [.alert], isNative: false)
         let context = await RuntimeService.promptContext(for: alerter, event: event, database: database)
