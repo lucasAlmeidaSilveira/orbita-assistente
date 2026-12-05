@@ -84,7 +84,8 @@ actor DemoCompany {
             Agent(
                 id: AgentID("io"), planet: "Io", role: "Desenvolvimento",
                 context: "Você é o Io, desenvolvedor. Lê o código antes de opinar, propõe a mudança com o plano e os testes, e só altera depois da aprovação.",
-                skills: [.code], color: .cyan, createdAt: start.addingTimeInterval(120)
+                skills: [.code], repositories: [AgentRepository(name: "orbita-assistente", path: NSHomeDirectory() + "/Dev/orbita-assistente")],
+                color: .cyan, createdAt: start.addingTimeInterval(120)
             ),
             Agent(
                 id: AgentID("europa"), planet: "Europa", role: "Demandas",
@@ -123,8 +124,8 @@ actor DemoCompany {
             ConversationMessage(conversationID: lume.id, author: .lume, text: proposal.title, proposalID: proposal.id, createdAt: time),
         ]
 
-        // O quadro: uma demanda em andamento com a conversa da equipe, uma nova sem responsável,
-        // uma que pede o usuário, uma na fila e uma concluída.
+        // O quadro: uma demanda em andamento com a conversa da equipe e o pedido de código, uma nova
+        // sem responsável, uma que pede o usuário, uma na fila, uma concluída e uma com o PR aberto.
         shiftIsOn = true
         let ceres = AgentID("ceres"), titan = AgentID("tita"), io = AgentID("io"), europa = AgentID("europa")
         let planets = [ceres: "Ceres", titan: "Titã", io: "Io", europa: "Europa"]
@@ -153,12 +154,15 @@ actor DemoCompany {
             1, "Lume cria agentes vagos", "Os agentes que o Lume propõe saem com contexto de três linhas, sem exemplo de trabalho bem feito.",
             by: .user, .high, io, .inProgress, with: [ceres, titan, io]
         )
-        let decision = Proposal(
+        let code = Proposal(
             conversationID: vagueTalk.id, demandID: vague.id, author: .agent(io),
-            kind: .decision("Posso exigir os três pontos da entrevista na validação da ficha? Fichas antigas passariam a mostrar um aviso, sem bloquear."),
-            title: "Decisão",
-            detail: "Posso exigir os três pontos da entrevista na validação da ficha? Fichas antigas passariam a mostrar um aviso, sem bloquear.",
-            createdAt: start
+            kind: .code(CodeChange(
+                repository: "orbita-assistente",
+                summary: "Prompt do Lume com a entrevista proposta pela Titã; a validação da ficha passa a exigir os três pontos; o teste do prompt cobre os três casos.",
+                plan: "1. Acrescentar a entrevista (até 4 perguntas) em Prompts/empresa/lume.md.\n2. AgentValidator: avisar quando o contexto não diz o que o agente decide sozinho, não traz exemplo ou repete o cargo.\n3. Testes: um caso por ponto em LumePromptTests e AgentValidatorTests.\n4. Rodar a suíte, fazer o commit e pedir o PR.",
+                testing: "Scripts/test.sh --filter Lume"
+            )),
+            title: vague.title, detail: "orbita-assistente → branch orbita/io/d1", createdAt: start
         )
         opening[vagueTalk.id]? += [
             ConversationMessage(
@@ -175,7 +179,7 @@ actor DemoCompany {
                 text: "No prompt. A ficha só confere o tamanho dos textos. Para exigir os três pontos eu preciso mexer na validação:",
                 createdAt: step()
             ),
-            ConversationMessage(conversationID: vagueTalk.id, author: .agent(io), text: decision.title, proposalID: decision.id, createdAt: time),
+            ConversationMessage(conversationID: vagueTalk.id, author: .agent(io), text: code.title, proposalID: code.id, createdAt: time),
         ]
         let (budget, budgetTalk) = demand(
             2, "Responder o orçamento da gráfica", "A gráfica pediu a confirmação das medidas até sexta.",
@@ -197,15 +201,52 @@ actor DemoCompany {
             ),
             ConversationMessage(conversationID: reviewTalk.id, author: .agent(titan), text: context.title, proposalID: context.id, createdAt: time),
         ]
+        let question = "Vale a mesma linha para os outros agentes que rodam teste, ou só para o Io?"
+        let decision = Proposal(
+            conversationID: reviewTalk.id, demandID: review.id, author: .agent(titan), kind: .decision(question),
+            title: "Decisão", detail: question, createdAt: start
+        )
+        opening[reviewTalk.id]? += [
+            ConversationMessage(conversationID: reviewTalk.id, author: .agent(titan), text: decision.title, proposalID: decision.id, createdAt: step()),
+        ]
         let (repositories, repositoriesTalk) = demand(
             4, "Pôr os repositórios no manual", "", by: .lume, .low, ceres, .queued, with: [ceres]
         )
         let (tone, toneTalk) = demand(
             5, "Definir o tom das respostas", "", by: .user, .normal, titan, .done, with: [titan]
         )
+        var (shortcut, shortcutTalk) = demand(
+            6, "Corrigir o atalho da busca", "O ⌘K não abre a busca quando o foco está no campo de mensagem.",
+            by: .user, .normal, io, .needsYou, with: [io]
+        )
+        let folder = NSHomeDirectory() + "/Dev/orbita-assistente-io-d6"
+        opening[shortcutTalk.id]? += [
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .system,
+                text: "Liberação de código para Io: orbita-assistente, na branch orbita/io/d6 (a partir de main), pasta de trabalho \(folder). Sem rede. O merge continua seu, no GitHub.",
+                createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .system,
+                text: "Io trabalhou na pasta de trabalho da d6: 2 criações e edições de arquivo, 4 comandos.", createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .agent(io),
+                text: "O atalho estava preso ao foco da lista. Passei para a janela e acrescentei o teste do campo de mensagem. A suíte passou; pedi o PR.",
+                createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: shortcutTalk.id, author: .system,
+                text: "PR #12 aberto por Io: https://github.com/lucas/orbita-assistente/pull/12\norbita/io/d6 → main, 1 commit. O merge é seu, no GitHub.",
+                createdAt: step()
+            ),
+        ]
+        shortcut.pullRequest = PullRequestRef(
+            url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6", checkedAt: time
+        )
         // Uma conversa sem demanda, que a trava pausou.
         let weekly = Conversation(
-            number: 8, kind: .team(topic: "Revisão semanal dos contextos"), state: .paused, participants: [titan, europa],
+            number: 9, kind: .team(topic: "Revisão semanal dos contextos"), state: .paused, participants: [titan, europa],
             openedBy: .agent(titan), agentStreak: Conversation.streakLimit, createdAt: step()
         )
         opening[weekly.id] = [
@@ -223,13 +264,13 @@ actor DemoCompany {
                 createdAt: step()
             ),
         ]
-        demands = [vague, budget, review, repositories, tone]
-        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk, weekly]
+        demands = [vague, budget, review, repositories, tone, shortcut]
+        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk, weekly, shortcutTalk]
         messages.merge(opening) { _, new in new }
         for index in conversations.indices {
             if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
         }
-        proposals += [decision, context]
+        proposals += [code, context, decision]
         clock = time
     }
 

@@ -57,6 +57,7 @@ struct TeamConversationScreen: View {
                         priorityMenu(demand)
                         assigneeMenu(demand)
                         stateMenu(demand)
+                        if let request = demand.pullRequest { pullRequestMenu(demand, request) }
                     }
                     HUDLabel("Aberta por \(opener)", tracking: Tokens.Tracking.legend)
                 }
@@ -70,6 +71,25 @@ struct TeamConversationScreen: View {
 
     private func change(_ demand: Demand, _ change: DemandChange) {
         Task { _ = await model.updateDemand(demand.id, change) }
+    }
+
+    /// O PR da demanda: abre no GitHub (onde o merge é feito) e confere o estado de novo.
+    private func pullRequestMenu(_ demand: Demand, _ request: PullRequestRef) -> some View {
+        let tag = CompanyPresentation.pullRequest(request)
+        return OrbitaMenu {
+            OrbitaMenuEntry.header("\(request.title) · \(request.branch)")
+            OrbitaMenuEntry.item("Abrir no GitHub", detail: request.state == .open ? "O merge é seu, lá" : nil) {
+                guard let url = URL(string: request.url), url.scheme == "https" else { return }
+                NSWorkspace.shared.open(url)
+            }
+            OrbitaMenuEntry.item("Conferir agora", detail: "Visto \(CompanyPresentation.time(request.checkedAt))") {
+                Task { await model.refreshPullRequest(demand.id) }
+            }
+        } label: { isOpen in
+            BoardTag(String(tag.text.dropFirst(2)), tone: tag.tone, showsMenuIndicator: true, isOpen: isOpen)
+        }
+        .disabled(!model.isConnected)
+        .accessibilityLabel("\(request.title), \(request.state.label)")
     }
 
     private func priorityMenu(_ demand: Demand) -> some View {

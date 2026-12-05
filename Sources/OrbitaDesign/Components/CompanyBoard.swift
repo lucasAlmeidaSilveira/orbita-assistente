@@ -147,11 +147,13 @@ struct CompanyBoard_Previews: PreviewProvider {
                 BoardTag("Urgente", tone: .danger, showsMenuIndicator: true)
                 BoardTag("Alta", tone: .attention, showsMenuIndicator: true, isOpen: true)
                 BoardTag("Io · em andamento", showsMenuIndicator: true)
+                BoardTag("PR #12 · aberto", tone: .attention, showsMenuIndicator: true)
+                BoardTag("PR #9 · aceito", tone: .active, showsMenuIndicator: true)
                 Spacer()
                 ParticipantStack([tita, io])
             }
             DemandRow(demand(6, "Helper cai ao desconectar o WhatsApp", .urgent, io.id, .inProgress), detail: "d6 · aberta 09:12", origin: "Você", assignee: io) {}
-            DemandRow(demand(4, "Lume cria agentes vagos", .high, io.id, .needsYou), detail: "d4 · aberta 08:40", origin: "Lume", assignee: io) {}
+            DemandRow(demand(4, "Lume cria agentes vagos", .high, io.id, .needsYou), detail: "d4 · aberta 08:40 · PR #12 aberto", origin: "Lume", assignee: io) {}
             DemandRow(demand(5, "Revisar o contexto da Europa", .normal, tita.id, .queued), detail: "d5 · aberta ontem", origin: "Titã", assignee: tita) {}
             DemandRow(demand(7, "Ver por que o anel da barra de menus pisca quando o plano está perto do limite", .normal, nil, .new), detail: "d7 · aberta 10:02", origin: "Lume", assignee: nil) {}
             DemandRow(demand(2, "Definir o tom das respostas", .low, tita.id, .done), detail: "d2 · aberta 02/12 14:10", origin: "Você", assignee: tita) {}

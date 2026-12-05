@@ -101,8 +101,14 @@ public enum CompanyPresentation {
 
     /// "d4 · aberta 09:12"
     public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
-        "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
+        let line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
+        guard let request = demand.pullRequest else { return line }
+        return "\(line) · \(request.title) \(request.state.label)"
     }
+
+    /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Coordenar e Prompts já valem nas demandas e nas propostas. Ler WhatsApp e Web ficam na ficha, e o agente sabe que as tem, mas as ferramentas delas ainda não chegaram."
+
 
     // MARK: Menções
 

@@ -453,6 +453,15 @@ struct CompanyComponents_Previews: PreviewProvider {
 
     static let tita = Agent(id: AgentID("tita"), planet: "Titã", role: "Engenharia de prompt", context: "…", color: .violet)
 
+    static let code = Proposal(
+        conversationID: conversation, author: .agent(AgentID("io")),
+        kind: .code(CodeChange(
+            repository: "orbita-assistente", summary: "Prompt do Lume com a entrevista; a ficha exige os três pontos.",
+            plan: "1. Mudar o prompt.\n2. Mudar a validação.\n3. Testes.", testing: "Scripts/test.sh --filter Lume"
+        )),
+        title: "Entrevista do Lume antes de criar agente", detail: "orbita-assistente → branch orbita/io/d4"
+    )
+
     static var previews: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s20) {
             ConversationRow(.user, time: "09:12", text: "Quero alguém que revise o que o Io propõe.")
@@ -460,6 +469,7 @@ struct CompanyComponents_Previews: PreviewProvider {
                 ProposalCardView(proposal(.pending)) { _ in }
             }
             ConversationRow(.agent(name: "Titã", color: .violet), time: "09:16", text: "Três problemas:\n- não pergunta o que decide sozinho;\n- não pede exemplo;\n- repete o cargo em `context`.")
+            ProposalCardView(code) { _ in }
             ProposalCardView(proposal(.approved)) { _ in }
             ProposalCardView(proposal(.failed, note: "Já existe um agente chamado “Calisto”.")) { _ in }
             ProposalCardView(proposal(.expired, note: "Uma proposta mais nova tomou o lugar.")) { _ in }

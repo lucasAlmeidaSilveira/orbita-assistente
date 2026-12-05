@@ -15,7 +15,7 @@ struct CompanyModelTests {
         model.start()
         await eventually { model.isConnected }
         #expect(model.agents.map(\.planet) == ["Ceres", "Titã", "Io", "Europa"])
-        #expect(model.statusLine == "4 NA EQUIPE · 3 PEDEM VOCÊ")
+        #expect(model.statusLine == "4 NA EQUIPE · 5 PEDEM VOCÊ")
         #expect(model.manual.text.hasPrefix("Somos uma equipe pequena"))
         #expect(model.claudeCode??.isReady == true)
 
@@ -37,7 +37,7 @@ struct CompanyModelTests {
         // A equipe nova chega pelo aviso do Helper.
         await eventually { model.agents.map(\.planet).contains("Calisto") }
         #expect(!model.snapshot.proposals.contains { $0.id == proposal.id })
-        #expect(model.statusLine == "5 NA EQUIPE · 2 PEDEM VOCÊ")
+        #expect(model.statusLine == "5 NA EQUIPE · 4 PEDEM VOCÊ")
 
         // A ficha: o Helper devolve o problema, e o que vale é gravado.
         var io = try #require(model.agent(AgentID("io")))
@@ -64,7 +64,7 @@ struct CompanyModelTests {
         await eventually { model.isConnected }
 
         // O quadro vem no retrato, por prioridade; as fechadas, só quando a tela pede.
-        #expect(model.snapshot.demands.map(\.ref) == ["d2", "d1", "d3", "d4"])
+        #expect(model.snapshot.demands.map(\.ref) == ["d2", "d1", "d3", "d6", "d4"])
         #expect(model.closedDemands.isEmpty)
         await model.loadDemands()
         #expect(model.closedDemands.map(\.ref) == ["d5"])
@@ -81,7 +81,7 @@ struct CompanyModelTests {
         #expect(model.conversations[talk]?.demand?.title == "Trocar o ícone")
         await eventually { model.snapshot.demands.contains { $0.conversationID == talk } }
         let created = try #require(model.snapshot.demands.first { $0.conversationID == talk })
-        #expect(created.ref == "d6")
+        #expect(created.ref == "d7")
         #expect(created.state == .queued)
         #expect(model.conversations[talk]?.demand?.id == created.id)
         #expect(model.snapshot.teamConversations.first?.id == talk)
@@ -96,19 +96,19 @@ struct CompanyModelTests {
         #expect(await model.updateDemand(created.id, DemandChange(state: .done)))
         await eventually { model.snapshot.demand(created.id) == nil }
         await model.loadDemands()
-        #expect(model.closedDemands.map(\.ref).contains("d6"))
+        #expect(model.closedDemands.map(\.ref).contains("d7"))
 
-        // Propostas: as três esperam; comentar tira a de decisão da fila e guarda o comentário.
+        // Propostas: as quatro esperam; comentar tira a de decisão da fila e guarda o comentário.
         await model.loadProposals()
-        #expect(model.recentProposals.count == 3)
+        #expect(model.recentProposals.count == 4)
         let decision = try #require(model.snapshot.proposals.first { if case .decision = $0.kind { true } else { false } })
-        await model.answer(decision, with: .comment("E as fichas antigas?"))
+        await model.answer(decision, with: .comment("E a Calisto?"))
         #expect(model.conversations[decision.conversationID]?.proposal(decision.id)?.state == .commented)
         await eventually { !model.snapshot.proposals.contains { $0.id == decision.id } }
         await model.loadProposals()
         let commented = try #require(model.recentProposals.first { $0.id == decision.id })
         #expect(commented.state == .commented)
-        #expect(commented.note == "E as fichas antigas?")
+        #expect(commented.note == "E a Calisto?")
 
         // Conversa de equipe: sem @ o Helper recusa; com @, abre e quem foi chamado responde.
         #expect(await model.openConversation(topic: "Ícone", text: "Alguém vê isso?") == nil)
@@ -177,6 +177,25 @@ struct CompanyModelTests {
         #expect(model.notice == "O Claude Code não está disponível nesta cópia do Órbita.")
         model.stop()
         await company.stop()
+    }
+
+    @Test("Na demonstração, o Io tem o repositório na ficha, a demanda com PR mostra o estado e o Conferir lê de novo; a pasta nova entra com o nome dela")
+    func code() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        #expect(model.agent(AgentID("io"))?.repositories.map(\.name) == ["orbita-assistente"])
+        #expect(model.snapshot.proposals.contains { if case .code = $0.kind { true } else { false } })
+        let demand = try #require(model.snapshot.demands.first { $0.pullRequest != nil })
+        #expect(demand.pullRequest?.state == .open)
+        await model.refreshPullRequest(demand.id)
+        await eventually { model.snapshot.demand(demand.id)?.pullRequest?.state == .merged }
+        #expect(model.conversations[demand.conversationID]?.messages.last?.text.contains("PR #12") == true)
+
+        let existing = [AgentRepository(name: "orbita", path: "/a/orbita"), AgentRepository(name: "orbita-2", path: "/b/orbita")]
+        #expect(FichaDraft.repositoryName(for: "/Users/x/Dev/loja", among: existing) == "loja")
+        #expect(FichaDraft.repositoryName(for: "/c/orbita", among: existing) == "orbita-3")
+        model.stop()
     }
 }
 

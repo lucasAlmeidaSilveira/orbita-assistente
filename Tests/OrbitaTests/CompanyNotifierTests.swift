@@ -61,7 +61,7 @@ struct CompanyNotifierTests {
     func newProposal() async throws {
         let setup = await setup()
         await eventually { setup.center.authorizationRequests == 1 }
-        #expect(setup.model.snapshot.proposals.count == 3)
+        #expect(setup.model.snapshot.proposals.count == 4)
         #expect(setup.center.posted.isEmpty)
 
         let proposal = try await propose(setup)

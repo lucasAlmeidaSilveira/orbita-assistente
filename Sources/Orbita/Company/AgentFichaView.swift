@@ -30,6 +30,18 @@ struct FichaDraft: Equatable {
     }
 
     /// A ficha mudou no Helper por outro caminho enquanto você editava.
+    /// O nome curto de um repositório novo: o da pasta, com um número se já houver um igual.
+    static func repositoryName(for path: String, among repositories: [AgentRepository]) -> String {
+        let base = (path as NSString).lastPathComponent
+        var name = base
+        var number = 2
+        while repositories.contains(where: { $0.name == name }) {
+            name = "\(base)-\(number)"
+            number += 1
+        }
+        return name
+    }
+
     func isStale(against saved: Agent) -> Bool {
         isDirty && saved.version != base.version
     }
@@ -60,6 +72,7 @@ struct AgentFichaView: View {
                             skills
                             memory
                         }
+                        if agent.skills.contains(.code) { repositories }
                         identity
                         Color.clear.frame(height: 0).id(Self.endID)
                     }
@@ -114,6 +127,8 @@ struct AgentFichaView: View {
                     ChoiceChip(skill.label, isSelected: agent.skills.contains(skill), showsCheck: true) {
                         if agent.skills.contains(skill) {
                             draft.agent.skills.remove(skill)
+                            // A habilidade que sai leva junto o que só ela usa.
+                            if skill == .code { draft.agent.repositories = [] }
                         } else {
                             draft.agent.skills.insert(skill)
                         }
@@ -122,11 +137,64 @@ struct AgentFichaView: View {
                     .accessibilityLabel("\(skill.label): \(skill.note)")
                 }
             }
-            Text("Nesta versão a habilidade fica na ficha e o agente sabe que a tem, mas ainda não ganha as ferramentas dela: ele só conversa. As ferramentas chegam nas próximas etapas.")
+            Text(CompanyPresentation.skillsNote)
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    // MARK: Repositórios
+
+    private var repositories: some View {
+        FichaCard(
+            "Repositórios",
+            caption: "As pastas que \(saved.planet) lê. Mudar o código de uma delas sempre passa por proposta: aprovada, \(saved.planet) trabalha numa cópia ao lado, numa branch só dessa demanda, e abre o PR. O merge é seu."
+        ) {
+            if agent.repositories.isEmpty {
+                Text("Nenhuma pasta ainda. Sem repositório, a habilidade Código não tem o que ler.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+            }
+            ForEach(agent.repositories, id: \.self) { repository in
+                HStack(alignment: .center, spacing: Tokens.Space.s12) {
+                    VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                        Text(repository.name).font(Tokens.Fonts.mono12).foregroundStyle(Tokens.Colors.textPrimary)
+                        Text((repository.path as NSString).abbreviatingWithTildeInPath)
+                            .font(Tokens.Fonts.small)
+                            .foregroundStyle(Tokens.Colors.textMuted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: Tokens.Space.s8)
+                    Button("Tirar") { draft.agent.repositories.removeAll { $0 == repository } }
+                        .buttonStyle(.orbita(.secondary, isCompact: true))
+                        .orbitaTip("\(saved.planet) deixa de ler essa pasta. A pasta não é apagada.")
+                        .accessibilityLabel("Tirar o repositório \(repository.name)")
+                }
+                .padding(.vertical, Tokens.Space.s6)
+                .padding(.horizontal, Tokens.Space.s12)
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+                .accessibilityElement(children: .contain)
+            }
+            Button("Adicionar pasta…") { addRepository() }
+                .buttonStyle(.orbita(.secondary, isCompact: true))
+                .orbitaTip("Escolha a pasta raiz de um repositório git. O nome dela é como \(saved.planet) vai chamá-lo.")
+        }
+    }
+
+    /// A pasta escolhida entra com o nome dela; uma segunda com o mesmo nome ganha um número.
+    private func addRepository() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Usar esta pasta"
+        panel.message = "Escolha a pasta raiz do repositório que \(saved.planet) vai ler."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let path = url.standardizedFileURL.path
+        guard !agent.repositories.contains(where: { $0.path == path }) else { return }
+        draft.agent.repositories.append(AgentRepository(name: FichaDraft.repositoryName(for: path, among: agent.repositories), path: path))
     }
 
     // MARK: Memória

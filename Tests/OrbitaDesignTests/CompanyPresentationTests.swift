@@ -131,4 +131,27 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.writing(["Titã"]) == "Titã está escrevendo")
         #expect(CompanyPresentation.writing(["Titã", "Io", "Ceres"]) == "Titã, Io e Ceres estão escrevendo")
     }
+
+    @Test("O cartão de código diz o repositório com a branch, o que muda, como testa e a rede; o PR aparece na demanda com o estado")
+    func code() {
+        let change = CodeChange(repository: "orbita", summary: "Troca o atalho.", plan: "1. Trocar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"])
+        let lines = CompanyPresentation.codeLines(change, place: "orbita → branch orbita/io/d4")
+        #expect(lines.map(\.label) == ["Repositório", "O que muda", "Como testa", "Rede"])
+        #expect(lines.map(\.text) == ["orbita → branch orbita/io/d4", "Troca o atalho.", "Scripts/test.sh", "registry.npmjs.org"])
+        #expect(CompanyPresentation.codeLines(CodeChange(repository: "orbita", summary: "x"), place: "").map(\.text) == ["orbita", "x", "", "Nenhuma"])
+        #expect(CompanyPresentation.proposalKind(.code(change)) == "PROPOSTA · ALTERAÇÃO DE CÓDIGO")
+        #expect(CompanyPresentation.proposalText(.code(change))?.text == "1. Trocar.")
+
+        var request = PullRequestRef(url: "https://github.com/dono/orbita/pull/12", number: 12, branch: "orbita/io/d4")
+        #expect(CompanyPresentation.pullRequest(request) == ("◐ PR #12 · ABERTO", .attention))
+        var demand = Demand(number: 4, title: "Atalho", origin: .user, conversationID: UUID(), createdAt: Date())
+        #expect(!CompanyPresentation.demandLine(demand).contains("PR"))
+        demand.pullRequest = request
+        #expect(CompanyPresentation.demandLine(demand).hasSuffix(" · PR #12 aberto"))
+        request.state = .merged
+        #expect(CompanyPresentation.pullRequest(request) == ("● PR #12 · ACEITO", .active))
+        request.state = .closed
+        request.number = nil
+        #expect(CompanyPresentation.pullRequest(request) == ("○ PR · FECHADO", .quiet))
+    }
 }

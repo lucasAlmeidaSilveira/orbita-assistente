@@ -314,6 +314,12 @@ final class CompanyModel {
         return false
     }
 
+    /// Lê de novo o estado do PR da demanda no GitHub ("Conferir").
+    func refreshPullRequest(_ demand: UUID) async {
+        notice = nil
+        await request(.refreshPullRequest(demand))
+    }
+
     func clearLume() async {
         notice = nil
         await request(.clearLumeConversation)

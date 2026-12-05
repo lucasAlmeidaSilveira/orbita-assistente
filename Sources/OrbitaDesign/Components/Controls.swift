@@ -433,8 +433,10 @@ public struct OrbitaButtonStyle: ButtonStyle {
 }
 
 extension ButtonStyle where Self == OrbitaButtonStyle {
-    public static func orbita(_ kind: OrbitaButtonStyle.Kind, height: CGFloat = Tokens.Size.button, fillsWidth: Bool = false) -> OrbitaButtonStyle {
-        OrbitaButtonStyle(kind, height: height, fillsWidth: fillsWidth)
+    public static func orbita(
+        _ kind: OrbitaButtonStyle.Kind, height: CGFloat = Tokens.Size.button, fillsWidth: Bool = false, isCompact: Bool = false
+    ) -> OrbitaButtonStyle {
+        OrbitaButtonStyle(kind, height: height, fillsWidth: fillsWidth, isCompact: isCompact)
     }
 }
 
