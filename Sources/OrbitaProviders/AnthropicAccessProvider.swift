@@ -63,4 +63,14 @@ public final class AnthropicAccessProvider: LLMProvider, @unchecked Sendable {
         await claudeCode.shutdown()
         await apiKey.shutdown()
     }
+
+    /// O planeta com ferramentas roda sempre pelo Claude Code, qualquer que seja o acesso escolhido:
+    /// o resto do app pode seguir na chave.
+    public var toolRunner: any LLMProvider { claudeCode }
+
+    public func runTools<Output: Decodable & Sendable>(
+        _ request: ToolRunRequest, returning: Output.Type
+    ) async throws -> ToolRun<Output> {
+        try await claudeCode.runTools(request, returning: returning)
+    }
 }

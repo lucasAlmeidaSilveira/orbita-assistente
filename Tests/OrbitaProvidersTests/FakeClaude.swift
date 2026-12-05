@@ -32,7 +32,7 @@ final class FakeClaude: Sendable {
     /bin/cat > "$run/stdin"
     previous=""
     for argument in "$@"; do
-      if [ "$previous" = "--system-prompt-file" ]; then
+      if [ "$previous" = "--system-prompt-file" ] || [ "$previous" = "--append-system-prompt-file" ]; then
         /usr/bin/stat -f '%Lp' "$argument" > "$run/system-mode"
         /usr/bin/stat -f '%Lp' "$(/usr/bin/dirname "$argument")" > "$run/folder-mode"
         /bin/cat "$argument" > "$run/system"

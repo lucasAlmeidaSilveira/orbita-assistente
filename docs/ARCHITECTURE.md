@@ -163,15 +163,19 @@ protocol LLMProvider: Sendable {
     func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult  // busca de nomes do Lume
     var pause: ProviderPause? { get }   // parada em curso: o plano do Claude Code esgotado (fase 8)
     func shutdown() async               // o Helper está parando: encerra o que tem em andamento
+    func runTools<Output: Decodable & Sendable>(  // planeta com ferramentas: só o Claude Code
+        _ request: ToolRunRequest,
+        returning: Output.Type
+    ) async throws -> ToolRun<Output>
 }
 ```
 
-`searchWeb`, `pause` e `shutdown` têm padrão vazio: sem busca, nunca para, nada a encerrar.
+`searchWeb`, `pause`, `shutdown` e `runTools` têm padrão vazio: sem busca, nunca para, nada a encerrar, sem ferramentas (`unavailable`).
 
 | Adaptador | Uso típico | Como fala |
 | --- | --- | --- |
 | `AnthropicProvider` | Proxima, Draugr, Kepler, Galileo, Lume | API Messages via `URLSession`, saída estruturada por ferramenta/JSON |
-| `ClaudeCodeProvider` | Os mesmos agentes, pelo plano do Claude Code (fase 8) | `claude -p` como processo filho (no máximo 2, 120 s cada), saída por JSON Schema, sem ferramentas e sem sessão |
+| `ClaudeCodeProvider` | Os mesmos agentes, pelo plano do Claude Code (fase 8), e o planeta com ferramentas | `claude -p` como processo filho (no máximo 2, 120 s cada), saída por JSON Schema, sem ferramentas e sem sessão; o planeta com ferramentas roda à parte, um por vez, com as ferramentas liberadas e os comandos no sandbox |
 | `OpenAIProvider` | Agentes que você quiser testar com GPT (sem fase marcada) | API via `URLSession` |
 | `LocalProvider` | Tarefas simples, sem custo (sem fase marcada) | Ollama (HTTP local) ou MLX |
 | `AgentSDKProvider` | Tarefas agênticas com ferramentas e MCP | Sidecar `agent-bridge` (Node) |
@@ -271,6 +275,11 @@ As chamadas da Anthropic podem sair pelo Claude Code instalado no Mac, com o log
 - **Erros:** cada um vira um `ProviderError` com texto em pt-BR, que aparece no agente (`failing`) e em Modelos. O resultado de cada chamada volta ao estado e chega ao app pelo aviso `providers`.
 
 **Busca de nomes.** Pelo Claude Code não há busca na web: o Lume escolhe da lista de partida e avisa (`AGENTS.md`).
+
+**Planeta com ferramentas.** É a exceção ao "sem ferramentas": o planeta que tem `tools` no manifesto roda sempre pelo Claude Code (`LLMProvider.runTools`), mesmo com a chave escolhida.
+- **Quem decide o que pode:** o runtime, pelo manifesto e pela autonomia (`ToolRunAccess`). O Claude Code aplica em código: só as ferramentas liberadas (`--tools`), ler e editar presos às pastas dadas (`--restricted`, `--add-dir`), criar e editar só nas pastas com escrita e abrir página só nos sites (`--allowedTools` com `--permission-mode dontAsk`).
+- **Comandos:** sempre no sandbox do macOS (`--settings`): escrevem só nas pastas com escrita, não leem as protegidas, só alcançam os sites liberados e não saem dele; sem o sandbox, a execução não começa.
+- **Processo:** uma execução por vez, numa fila separada da das chamadas comuns, com o prazo do manifesto e saída em fluxo, de onde saem o resultado e as ferramentas usadas, para o log. Conta como uma chamada no orçamento.
 
 **No app.** Modelos tem o seletor "Chave de API · Claude Code" no cartão da Anthropic e, com o Claude Code, o painel com o estado, a versão, os botões ("Entrar no Claude Code" abre o Terminal com `claude auth login`) e o aviso de que as chamadas contam no mesmo limite do seu uso do Claude Code. O `ProvidersModel` só fala com o Helper; a demonstração tem os mesmos estados (`--claude-code=<estado>`).
 

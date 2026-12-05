@@ -71,6 +71,11 @@ private final class Side: LLMProvider, @unchecked Sendable {
         throw ProviderError.network(name)
     }
 
+    func runTools<Output: Decodable & Sendable>(_ request: ToolRunRequest, returning: Output.Type) async throws -> ToolRun<Output> {
+        let output = try OrbitaJSON.decode(Output.self, from: #"{"resposta":"\#(name)"}"#)
+        return ToolRun(completion: Completion(output: output, model: request.model, inputTokens: 1, outputTokens: 1, latencyMs: 1), uses: [], turns: 1)
+    }
+
     func shutdown() async {
         lock.withLock { shutdownCount += 1 }
     }
@@ -132,6 +137,23 @@ struct AnthropicAccessProviderTests {
         await router.shutdown()
         #expect(key.shutdowns == 1)
         #expect(code.shutdowns == 1)
+    }
+
+    @Test("O planeta com ferramentas roda sempre pelo Claude Code, mesmo com o acesso na chave")
+    func toolRunsGoToClaudeCode() async throws {
+        let key = Side("chave")
+        let code = Side("claude")
+        let router = AnthropicAccessProvider(apiKey: key, claudeCode: code, connection: connection, access: .apiKey)
+        let request = ToolRunRequest(
+            model: "claude-sonnet-5-5", system: "", user: "", schema: "{}",
+            workingDirectory: FileManager.default.temporaryDirectory, access: ToolRunAccess(), timeout: 60
+        )
+        #expect(try await router.runTools(request, returning: Reply.self).completion.output.resposta == "claude")
+        #expect(router.toolRunner as? Side === code)
+        // A parada que vale para ele é a do Claude Code, não a do acesso de agora.
+        code.setPause(ProviderPause(error: .planExhausted(resetsAt: nil), until: Date(timeIntervalSince1970: 1_796_407_200)))
+        #expect(router.pause == nil)
+        #expect(router.toolRunner.pause != nil)
     }
 
     @Test("Pelo Claude Code de verdade, a busca é indisponível com o motivo, sem rodar nada")

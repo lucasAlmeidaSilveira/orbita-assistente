@@ -143,6 +143,31 @@ struct MeteredProvider: LLMProvider {
 
     var pause: ProviderPause? { base.pause }
 
+    /// A execução inteira de um planeta com ferramentas conta como uma chamada, com todos os tokens
+    /// das rodadas dela.
+    func runTools<Output: Decodable & Sendable>(
+        _ request: ToolRunRequest, returning: Output.Type
+    ) async throws -> ToolRun<Output> {
+        let billed = BilledUsage()
+        do {
+            let run = try await BilledUsage.$current.withValue(billed) {
+                try await base.runTools(request, returning: returning)
+            }
+            let completion = run.completion
+            await meter.record(
+                UsageTotals(
+                    calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
+                    cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
+                ),
+                account: account, purpose: purpose, model: request.model
+            )
+            return run
+        } catch {
+            await recordFailed(billed, model: request.model)
+            throw error
+        }
+    }
+
     func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
         let billed = BilledUsage()
         do {

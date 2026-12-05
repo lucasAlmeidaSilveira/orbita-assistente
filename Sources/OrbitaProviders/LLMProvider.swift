@@ -26,6 +26,12 @@ public protocol LLMProvider: Sendable {
     /// O Helper está parando: o provedor encerra o que tem em andamento (os processos do Claude Code,
     /// fase 8) e não começa mais nada.
     func shutdown() async
+
+    /// Uma execução de planeta com ferramentas. Só o Claude Code tem; os outros respondem `unavailable`.
+    func runTools<Output: Decodable & Sendable>(
+        _ request: ToolRunRequest,
+        returning: Output.Type
+    ) async throws -> ToolRun<Output>
 }
 
 extension LLMProvider {
@@ -39,6 +45,13 @@ extension LLMProvider {
 
     /// Provedor sem nada em andamento fora da própria chamada.
     public func shutdown() async {}
+
+    /// Provedor sem ferramentas.
+    public func runTools<Output: Decodable & Sendable>(
+        _ request: ToolRunRequest, returning: Output.Type
+    ) async throws -> ToolRun<Output> {
+        throw ProviderError.unavailable(id)
+    }
 }
 
 /// Até `until`, toda chamada ao provedor dá `error` sem chamar nada.

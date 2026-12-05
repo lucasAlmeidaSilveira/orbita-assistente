@@ -33,11 +33,15 @@ extension ClaudeCodeResult {
 
     /// Lê a saída padrão inteira. O que não for o JSON do resultado vira `unreadable`.
     init(stdout: Data) throws {
-        guard let object = (try? JSONSerialization.jsonObject(with: stdout)) as? [String: Any],
-              object["type"] as? String == "result"
-        else {
+        guard let object = (try? JSONSerialization.jsonObject(with: stdout)) as? [String: Any] else {
             throw Self.unreadable
         }
+        try self.init(object: object)
+    }
+
+    /// O objeto do resultado: a saída inteira em `json`, a última linha em `stream-json`.
+    init(object: [String: Any]) throws {
+        guard object["type"] as? String == "result" else { throw Self.unreadable }
         subtype = object["subtype"] as? String
         isError = (object["is_error"] as? Bool ?? false) || (subtype?.hasPrefix("error") ?? false)
         text = object["result"] as? String

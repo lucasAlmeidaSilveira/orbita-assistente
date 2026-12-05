@@ -1,0 +1,118 @@
+import Foundation
+import OrbitaCore
+
+extension ClaudeCodeInvocation {
+    /// Com comandos, o `PATH` também tem as pastas do Homebrew e as do usuário, onde ficam `node`,
+    /// `git` novo e afins. Sem comandos, só as do sistema, como numa chamada comum.
+    static let commandPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    /// Uma execução de planeta com ferramentas. O que pode ser feito é decidido aqui, em argumentos
+    /// fixos, e aplicado pelo próprio Claude Code (testado na versão 2.1.337):
+    /// - `--tools` lista só as ferramentas liberadas; `--restricted` prende ler e editar arquivos à
+    ///   pasta da execução e às de `--add-dir`, e ignora as configurações do usuário;
+    /// - `--permission-mode dontAsk` nega o que não está em `--allowedTools`: criar e editar só nas
+    ///   pastas com escrita, abrir página só nos sites liberados;
+    /// - o Bash roda no sandbox do macOS (`--settings`): escreve só nas pastas com escrita, não lê as
+    ///   pastas protegidas, só alcança os sites liberados, não sai do sandbox e, sem ele, a execução
+    ///   nem começa.
+    static func toolRun(
+        _ request: ToolRunRequest, executable: URL, systemPromptFile: URL, user: ClaudeCodeUser = .current
+    ) throws -> ClaudeCodeInvocation {
+        guard (try? JSONSerialization.jsonObject(with: Data(request.schema.utf8))) is [String: Any] else {
+            throw ProviderError.invalidOutput("o pedido não tem um JSON Schema válido")
+        }
+        let access = request.access
+        var arguments = [
+            "-p",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--json-schema", request.schema,
+            "--model", request.model,
+        ]
+        if let effort = request.effort {
+            arguments += ["--effort", effort.rawValue]
+        }
+        arguments += [
+            // Soma às instruções do Claude Code, que ensinam o modelo a usar as ferramentas e o sandbox.
+            "--append-system-prompt-file", systemPromptFile.path,
+            "--tools", tools(access).joined(separator: ","),
+            "--allowedTools",
+        ] + allowedTools(access)
+        let folders = access.readFolders + access.writeFolders
+        if !folders.isEmpty {
+            arguments += ["--add-dir"] + folders
+        }
+        arguments += [
+            "--restricted",
+            "--strict-mcp-config",
+            "--disallowedTools", "mcp__*",
+            "--disable-slash-commands",
+            "--safe-mode",
+            "--no-session-persistence",
+            "--permission-mode", "dontAsk",
+            "--max-turns", String(request.maxTurns),
+            "--settings", try settings(access),
+        ]
+        var environment = environment(maxOutputTokens: nil, user: user)
+        if access.commands { environment["PATH"] = commandPath }
+        return ClaudeCodeInvocation(
+            executable: executable,
+            arguments: arguments,
+            environment: environment,
+            workingDirectory: request.workingDirectory,
+            input: Data(request.user.utf8)
+        )
+    }
+
+    /// As ferramentas que existem na execução: ler e procurar sempre; a web, criar e editar e os
+    /// comandos só quando liberados. O WebFetch só com algum site.
+    static func tools(_ access: ToolRunAccess) -> [String] {
+        var tools = ["Read", "Glob", "Grep"]
+        if access.web { tools.append("WebSearch") }
+        if !access.sites.isEmpty { tools.append("WebFetch") }
+        if access.edits, !access.writeFolders.isEmpty { tools += ["Write", "Edit"] }
+        if access.commands, !access.writeFolders.isEmpty { tools.append("Bash") }
+        return tools
+    }
+
+    /// O que roda sem perguntar. Criar e editar, só nas pastas com escrita; abrir página, só nos
+    /// sites. O Bash não precisa de regra: roda sozinho porque está no sandbox.
+    static func allowedTools(_ access: ToolRunAccess) -> [String] {
+        var allowed = ["Read", "Glob", "Grep"]
+        if access.web { allowed.append("WebSearch") }
+        allowed += access.sites.map { "WebFetch(domain:\($0))" }
+        if access.edits {
+            for folder in access.writeFolders {
+                // `//` marca o caminho absoluto numa regra de permissão.
+                let rule = "/\(folder)/**"
+                allowed += ["Write(\(rule))", "Edit(\(rule))"]
+            }
+        }
+        return allowed
+    }
+
+    /// As configurações da execução, em JSON: o sandbox dos comandos. Pastas só de leitura entram em
+    /// `denyWrite`, porque o `--add-dir` também deixaria os comandos escreverem nelas.
+    static func settings(_ access: ToolRunAccess) throws -> String {
+        let settings: [String: Any] = [
+            "sandbox": [
+                "enabled": true,
+                "failIfUnavailable": true,
+                "autoAllowBashIfSandboxed": true,
+                "allowUnsandboxedCommands": false,
+                "filesystem": [
+                    "allowWrite": access.writeFolders,
+                    "denyWrite": access.readFolders,
+                    "denyRead": access.deniedReads,
+                ] as [String: Any],
+                "network": ["allowedDomains": access.sites] as [String: Any],
+            ] as [String: Any],
+        ]
+        // Sem as configurações não há sandbox: melhor não rodar.
+        guard let data = try? JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let text = String(data: data, encoding: .utf8) else {
+            throw ProviderError.claudeCodeFailed("as configurações do sandbox não foram montadas")
+        }
+        return text
+    }
+}

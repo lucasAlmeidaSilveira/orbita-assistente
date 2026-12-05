@@ -15,12 +15,19 @@ public final class ClaudeCodeProvider: LLMProvider {
     public let id = ProviderID.anthropic
     /// Chamadas de modelo ao mesmo tempo; as outras esperam na fila, por ordem de chegada.
     public static let concurrency = 2
+    /// Execuções de planeta com ferramentas ao mesmo tempo.
+    public static let toolConcurrency = 1
+    /// A saída de uma execução com ferramentas traz o que elas leram: o limite é maior.
+    static let toolOutputLimit = 64 * 1024 * 1024
     /// Quanto o bloqueio dura quando o Claude Code não diz a hora de volta.
     public static let unknownReturnBlock: TimeInterval = 15 * 60
 
     let workspace: ClaudeCodeWorkspace
     let processes: ClaudeCodeProcesses
     let slots: ClaudeCodeSlots
+    /// A fila dos planetas com ferramentas, separada das chamadas comuns: uma execução longa não
+    /// segura as decisões dos outros agentes.
+    let toolSlots = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
     private let executable: @Sendable () async throws -> URL
     private let user: @Sendable () -> ClaudeCodeUser
     private let timeout: TimeInterval
@@ -130,6 +137,82 @@ public final class ClaudeCodeProvider: LLMProvider {
         }
     }
 
+    // MARK: Planeta com ferramentas
+
+    public func runTools<Output: Decodable & Sendable>(
+        _ request: ToolRunRequest, returning: Output.Type
+    ) async throws -> ToolRun<Output> {
+        if let pause { throw pause.error }
+        let executable = try await executable()
+        try await toolSlots.acquire()
+        defer { toolSlots.release() }
+        try Task.checkCancellation()
+        if let pause { throw pause.error }
+        do {
+            let run = try await toolRun(request, executable: executable, returning: Output.self)
+            connection?.callSucceeded()
+            return run
+        } catch let error as ProviderError {
+            connection?.callFailed(error)
+            throw error
+        }
+    }
+
+    private func toolRun<Output: Decodable & Sendable>(
+        _ request: ToolRunRequest, executable: URL, returning: Output.Type
+    ) async throws -> ToolRun<Output> {
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw ProviderError.claudeCodeMissing
+        }
+        let systemFile: URL
+        do {
+            systemFile = try workspace.writeSystemPrompt(request.system)
+        } catch {
+            throw ProviderError.claudeCodeFailed("a pasta do Claude Code não aceitou o arquivo do pedido")
+        }
+        defer { workspace.remove(systemFile) }
+        let invocation = try ClaudeCodeInvocation.toolRun(
+            request, executable: executable, systemPromptFile: systemFile, user: user()
+        )
+        let clock = ContinuousClock()
+        let started = clock.now
+        let exit = try await run(invocation, timeout: request.timeout, outputLimit: Self.toolOutputLimit)
+        let latencyMs = Int((clock.now - started) / .milliseconds(1))
+        let stream = try Self.toolStream(of: exit)
+        do {
+            // Com ferramentas, as rodadas acabam porque o trabalho não terminou, não pelo schema.
+            if stream.result.subtype == "error_max_turns", stream.result.apiError == nil, stream.result.apiErrorStatus == nil {
+                if let usage = stream.result.usage, usage.tokens > 0 { BilledUsage.current?.add(usage) }
+                throw ProviderError.claudeCodeFailed("a execução usou as \(request.maxTurns) rodadas sem terminar")
+            }
+            let completion = try stream.result.completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
+            return ToolRun(completion: completion, uses: stream.uses, turns: stream.turns)
+        } catch ProviderError.planExhausted(let resetsAt) {
+            let moment = now()
+            block.start(resetsAt: resetsAt, now: moment)
+            throw block.current(now: moment)?.error ?? ProviderError.planExhausted(resetsAt: nil)
+        }
+    }
+
+    /// A saída em fluxo. Sem a linha do resultado: a versão que não conhece um argumento fixo pede
+    /// atualização, e um processo que caiu ou saiu com erro diz só isso (o sandbox que não sobe faz o
+    /// `claude` sair logo, com erro).
+    static func toolStream(of exit: ClaudeCodeExit) throws -> ClaudeCodeToolStream {
+        do {
+            return try ClaudeCodeToolStream(stdout: exit.stdout)
+        } catch {
+            if exit.rejectedOption { throw ProviderError.claudeCodeOutdated }
+            switch exit.status {
+            case .signaled(let signal):
+                throw ProviderError.claudeCodeFailed("o processo parou com o sinal \(signal), sem resposta")
+            case .exited(let code) where code != 0:
+                throw ProviderError.claudeCodeFailed("o processo saiu com o código \(code), sem resposta (o sandbox do macOS pode não ter subido)")
+            case .exited:
+                throw error
+            }
+        }
+    }
+
     /// O plano esgotado: até a hora de volta (ou 15 minutos, sem ela), toda chamada dá o erro sem
     /// subir processo. Passada a hora, a próxima chamada sai.
     public var pause: ProviderPause? {
@@ -150,6 +233,7 @@ public final class ClaudeCodeProvider: LLMProvider {
     /// pelo PID (SIGTERM e, depois do prazo, SIGKILL). Volta quando todos saíram.
     public func shutdown() async {
         slots.close()
+        toolSlots.close()
         await processes.shutdown()
     }
 
@@ -160,9 +244,9 @@ public final class ClaudeCodeProvider: LLMProvider {
 
     // MARK: Processo e resultado
 
-    private func run(_ invocation: ClaudeCodeInvocation, timeout: TimeInterval) async throws -> ClaudeCodeExit {
+    private func run(_ invocation: ClaudeCodeInvocation, timeout: TimeInterval, outputLimit: Int? = nil) async throws -> ClaudeCodeExit {
         do {
-            return try await processes.run(invocation, timeout: timeout)
+            return try await processes.run(invocation, timeout: timeout, outputLimit: outputLimit)
         } catch let failure as ClaudeCodeRunFailure {
             switch failure {
             case .launch(let code): throw Self.launchError(code)

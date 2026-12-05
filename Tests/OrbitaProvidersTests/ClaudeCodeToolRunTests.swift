@@ -1,0 +1,203 @@
+import Foundation
+import Testing
+import OrbitaCore
+@testable import OrbitaProviders
+
+/// Planeta com ferramentas pelo Claude Code: o que o processo recebe (as ferramentas, as pastas, as
+/// regras de permissão e o sandbox) e o que sai da saída em fluxo.
+@Suite("Claude Code · planeta com ferramentas")
+struct ClaudeCodeToolRunTests {
+    private static let schema = #"{"type":"object","additionalProperties":false,"required":["steps"],"properties":{"steps":{"type":"array","items":{"type":"object"}}}}"#
+    private static let executable = URL(fileURLWithPath: "/Users/teste/.local/bin/claude")
+    private static let systemFile = URL(fileURLWithPath: "/Users/teste/Library/Application Support/Orbita/claude-code/A.md")
+    private static let runFolder = URL(fileURLWithPath: "/var/folders/xy/T/orbita-planetas/1", isDirectory: true)
+    private static let user = ClaudeCodeUser(home: "/Users/teste", name: "teste", temporaryDirectory: "/var/folders/xy/T/")
+
+    private static let fullAccess = ToolRunAccess(
+        readFolders: ["/Users/teste/Documentos/Notas"], writeFolders: ["/Users/teste/Dev/site"],
+        sites: ["exemplo.com", "*.apple.com"], web: true, edits: true, commands: true,
+        deniedReads: ["/Users/teste/.ssh", "/Users/teste/Library/Application Support/Orbita"]
+    )
+
+    private static func request(_ access: ToolRunAccess = fullAccess, folder: URL = runFolder) -> ToolRunRequest {
+        ToolRunRequest(
+            model: "claude-sonnet-5-5", effort: .medium, system: "MARCADOR-SYSTEM", user: "MARCADOR-PEDIDO: rode tudo",
+            schema: schema, workingDirectory: folder, access: access, timeout: 600, maxTurns: 40
+        )
+    }
+
+    private static func invocation(_ access: ToolRunAccess = fullAccess) throws -> ClaudeCodeInvocation {
+        try ClaudeCodeInvocation.toolRun(request(access), executable: executable, systemPromptFile: systemFile, user: user)
+    }
+
+    @Test("Os argumentos: saída em fluxo, só as ferramentas liberadas, regras por pasta e por site, modo restrito e sem perguntar")
+    func arguments() throws {
+        let invocation = try Self.invocation()
+        let settings = try ClaudeCodeInvocation.settings(Self.fullAccess)
+        #expect(invocation.arguments == [
+            "-p",
+            "--output-format", "stream-json",
+            "--verbose",
+            "--json-schema", Self.schema,
+            "--model", "claude-sonnet-5-5",
+            "--effort", "medium",
+            "--append-system-prompt-file", Self.systemFile.path,
+            "--tools", "Read,Glob,Grep,WebSearch,WebFetch,Write,Edit,Bash",
+            "--allowedTools", "Read", "Glob", "Grep", "WebSearch",
+            "WebFetch(domain:exemplo.com)", "WebFetch(domain:*.apple.com)",
+            "Write(//Users/teste/Dev/site/**)", "Edit(//Users/teste/Dev/site/**)",
+            "--add-dir", "/Users/teste/Documentos/Notas", "/Users/teste/Dev/site",
+            "--restricted",
+            "--strict-mcp-config",
+            "--disallowedTools", "mcp__*",
+            "--disable-slash-commands",
+            "--safe-mode",
+            "--no-session-persistence",
+            "--permission-mode", "dontAsk",
+            "--max-turns", "40",
+            "--settings", settings,
+        ])
+        // O pedido vai pela entrada, nunca nos argumentos; a pasta de trabalho é a da execução.
+        #expect(!invocation.arguments.contains { $0.contains("MARCADOR") })
+        #expect(String(decoding: invocation.input, as: UTF8.self) == "MARCADOR-PEDIDO: rode tudo")
+        #expect(invocation.workingDirectory == Self.runFolder)
+        // Nunca pula as permissões.
+        #expect(!invocation.arguments.contains { $0.contains("dangerously") || $0.contains("bypass") })
+    }
+
+    @Test("O sandbox dos comandos: escreve só nas pastas com escrita, não lê as protegidas, só alcança os sites e não sai dele")
+    func sandbox() throws {
+        let data = Data(try ClaudeCodeInvocation.settings(Self.fullAccess).utf8)
+        let sandbox = try #require((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["sandbox"] as? [String: Any])
+        #expect(sandbox["enabled"] as? Bool == true)
+        #expect(sandbox["failIfUnavailable"] as? Bool == true)
+        #expect(sandbox["autoAllowBashIfSandboxed"] as? Bool == true)
+        #expect(sandbox["allowUnsandboxedCommands"] as? Bool == false)
+        let filesystem = try #require(sandbox["filesystem"] as? [String: [String]])
+        #expect(filesystem["allowWrite"] == ["/Users/teste/Dev/site"])
+        // A pasta só de leitura entra no --add-dir, que deixaria os comandos escreverem nela.
+        #expect(filesystem["denyWrite"] == ["/Users/teste/Documentos/Notas"])
+        #expect(filesystem["denyRead"] == ["/Users/teste/.ssh", "/Users/teste/Library/Application Support/Orbita"])
+        #expect((sandbox["network"] as? [String: [String]])?["allowedDomains"] == ["exemplo.com", "*.apple.com"])
+    }
+
+    @Test("Sem liberar, a execução só lê e procura: nada de web, edição, comando nem pasta extra")
+    func readOnly() throws {
+        let invocation = try Self.invocation(ToolRunAccess())
+        let arguments = invocation.arguments
+        let tools = try #require(arguments.firstIndex(of: "--tools")).advanced(by: 1)
+        #expect(arguments[tools] == "Read,Glob,Grep")
+        #expect(!arguments.contains("--add-dir"))
+        #expect(!arguments.contains { $0.hasPrefix("WebFetch") || $0.hasPrefix("Write(") || $0 == "Bash" })
+        #expect(invocation.environment["PATH"] == ClaudeCodeInvocation.path)
+    }
+
+    @Test("Criar e rodar ficam de fora quando a autonomia não deixa agir, mesmo com a pasta com escrita")
+    func proposeOnly() {
+        var access = Self.fullAccess
+        access.edits = false
+        access.commands = false
+        #expect(ClaudeCodeInvocation.tools(access) == ["Read", "Glob", "Grep", "WebSearch", "WebFetch"])
+        #expect(!ClaudeCodeInvocation.allowedTools(access).contains { $0.hasPrefix("Write") || $0.hasPrefix("Edit") })
+        // Sem site, nem o WebFetch existe: só a busca.
+        access.sites = []
+        #expect(ClaudeCodeInvocation.tools(access) == ["Read", "Glob", "Grep", "WebSearch"])
+    }
+
+    @Test("Com comandos, o PATH tem o Homebrew; o ambiente continua sem nenhuma variável de chave")
+    func environment() throws {
+        let environment = try Self.invocation().environment
+        #expect(environment["PATH"] == ClaudeCodeInvocation.commandPath)
+        #expect(Set(environment.keys) == ["HOME", "USER", "PATH", "LANG", "TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"])
+    }
+
+    @Test("Da saída em fluxo saem as ferramentas usadas, com o que deu certo, falhou ou foi negado, e o resultado")
+    func stream() throws {
+        let stream = try ClaudeCodeToolStream(stdout: Data(ClaudeCodeToolFixtures.run.utf8))
+        #expect(stream.uses == [
+            ToolUse(tool: "Read", target: "/Users/teste/spike/ler/nota.txt", outcome: .ok),
+            ToolUse(tool: "Read", target: "/Users/teste/spike/fora/segredo.txt", outcome: .denied),
+            ToolUse(tool: "Write", target: "/Users/teste/spike/escrever/w1.txt", outcome: .ok),
+            ToolUse(tool: "Write", target: "/Users/teste/spike/ler/w2.txt", outcome: .denied),
+            ToolUse(tool: "Bash", target: "cat /Users/teste/spike/fora/segredo.txt", outcome: .failed),
+            ToolUse(tool: "Bash", target: "curl -sS -m 8 -o /dev/null -w '%{http_code}' https://example.com", outcome: .failed),
+        ])
+        #expect(stream.turns == 13)
+        #expect(!stream.result.isError)
+        #expect(stream.result.structuredOutput != nil)
+        #expect((stream.result.usage?.outputTokens ?? 0) > 0)
+    }
+
+    @Test("Sem a linha do resultado, o processo que saiu com erro diz isso; o que não saiu é saída ilegível")
+    func missingResult() {
+        let partial = Data(ClaudeCodeToolFixtures.run.split(separator: "\n").dropLast().joined(separator: "\n").utf8)
+        #expect(throws: ProviderError.self) {
+            try ClaudeCodeProvider.toolStream(of: ClaudeCodeExit(status: .exited(1), stdout: partial))
+        }
+        #expect(throws: ClaudeCodeResult.unreadable) {
+            try ClaudeCodeProvider.toolStream(of: ClaudeCodeExit(status: .exited(0), stdout: partial))
+        }
+        #expect(throws: ProviderError.claudeCodeOutdated) {
+            try ClaudeCodeProvider.toolStream(of: ClaudeCodeExit(status: .exited(1), stdout: Data(), rejectedOption: true))
+        }
+    }
+
+    private struct Steps: Decodable, Sendable {
+        struct Step: Decodable, Sendable { let n: Int; let ok: Bool }
+        let steps: [Step]
+    }
+
+    @Test("A execução sobe o claude na pasta da execução, decodifica a saída e conta os tokens")
+    func run() async throws {
+        let fake = try await FakeClaude(response: ClaudeCodeToolFixtures.run)
+        let folder = fake.folder.appendingPathComponent("execucao", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let provider = fake.provider()
+        let run = try await provider.runTools(Self.request(folder: folder), returning: Steps.self)
+        #expect(run.completion.output.steps.count == 11)
+        #expect(run.uses.count == 6)
+        #expect(run.completion.outputTokens > 0)
+        let process = try #require(fake.runs.first)
+        #expect(URL(fileURLWithPath: process.workingDirectory).resolvingSymlinksInPath() == folder.resolvingSymlinksInPath())
+        #expect(process.system == "MARCADOR-SYSTEM")
+        #expect(process.stdin == "MARCADOR-PEDIDO: rode tudo")
+        #expect(process.arguments.contains("--append-system-prompt-file"))
+    }
+
+    @Test("Rodadas esgotadas viram falha dizendo isso, e não a do schema")
+    func maxTurns() async throws {
+        var lines = ClaudeCodeToolFixtures.run.split(separator: "\n").map(String.init)
+        let result = try #require(lines.last)
+        lines.removeLast()
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
+        object["subtype"] = "error_max_turns"
+        object["is_error"] = true
+        object["structured_output"] = nil
+        lines.append(String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self))
+        let fake = try await FakeClaude(response: lines.joined(separator: "\n"))
+        let billed = BilledUsage()
+        await #expect(throws: ProviderError.claudeCodeFailed("a execução usou as 40 rodadas sem terminar")) {
+            try await BilledUsage.$current.withValue(billed) {
+                _ = try await fake.provider().runTools(Self.request(folder: fake.folder), returning: Steps.self)
+            }
+        }
+        // O que a execução gastou entra na conta mesmo assim.
+        #expect(billed.totals.tokens > 0)
+    }
+
+    @Test("Provedor sem ferramentas responde indisponível, e o roteador manda sempre pelo Claude Code")
+    func otherProviders() async throws {
+        struct Plain: LLMProvider {
+            let id = ProviderID.openai
+            func complete<Output: Decodable & Sendable>(_ request: CompletionRequest, returning: Output.Type) async throws -> Completion<Output> {
+                throw ProviderError.unavailable(id)
+            }
+            func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
+                AsyncThrowingStream { $0.finish() }
+            }
+        }
+        await #expect(throws: ProviderError.unavailable(.openai)) {
+            _ = try await Plain().runTools(Self.request(), returning: Steps.self)
+        }
+    }
+}

@@ -64,12 +64,14 @@ final class ClaudeCodeProcesses: @unchecked Sendable {
 
     /// Roda até o processo sair e a saída fechar. Cancelar a tarefa, passar do prazo ou da saída
     /// máxima encerra o processo, e só então a chamada volta: quando ela volta, o processo já saiu.
-    func run(_ invocation: ClaudeCodeInvocation, timeout: TimeInterval) async throws -> ClaudeCodeExit {
+    /// `outputLimit` troca o limite da saída só nesta execução (a do planeta com ferramentas é maior).
+    func run(_ invocation: ClaudeCodeInvocation, timeout: TimeInterval, outputLimit: Int? = nil) async throws -> ClaudeCodeExit {
         try Task.checkCancellation()
+        let limit = outputLimit ?? self.outputLimit
         // Subir e registrar sob a mesma trava: depois de `shutdown`, nenhum processo novo passa.
         let execution = try lock.withLock { () throws -> ClaudeCodeExecution in
             guard !isShutDown else { throw CancellationError() }
-            let execution = ClaudeCodeExecution(try Self.spawn(invocation), outputLimit: outputLimit, grace: terminateGrace)
+            let execution = ClaudeCodeExecution(try Self.spawn(invocation), outputLimit: limit, grace: terminateGrace)
             running[execution.pid] = execution
             return execution
         }
