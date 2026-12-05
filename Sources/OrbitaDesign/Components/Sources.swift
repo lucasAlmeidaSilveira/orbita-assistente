@@ -203,7 +203,7 @@ public struct ClaudeCodeSourceCard: View {
                 Button("Desconectar", action: actions.disconnect)
                     .buttonStyle(OrbitaButtonStyle(.danger, height: Tokens.Size.fieldSmall, isCompact: true))
                     .disabled(isRequesting)
-                    .help("Para de ler e esquece a última leitura")
+                    .orbitaTip("Para de ler e esquece a última leitura")
             } else {
                 Button("Conectar ao Claude Code", action: actions.connect)
                     .buttonStyle(OrbitaButtonStyle(.primary, height: Tokens.Size.fieldSmall, isCompact: true))
@@ -307,7 +307,7 @@ public struct ClaudeCodeSourceCard: View {
             Button("Atualizar agora", action: actions.refresh)
                 .buttonStyle(OrbitaButtonStyle(.secondary, height: Tokens.Size.fieldSmall, isCompact: true))
                 .disabled(isBusy)
-                .help("Lê os limites de novo. Não chama nenhum modelo.")
+                .orbitaTip("Lê os limites de novo. Não chama nenhum modelo.")
         }
         .padding(.top, Tokens.Space.s12)
     }
@@ -344,7 +344,7 @@ public struct ClaudeCodeSourceCard: View {
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.accent)
                     .fixedSize()
-                    .help("As ligações desta fonte aparecem no Sistema; clique numa para mudar o limite")
+                    .orbitaTip("As ligações desta fonte aparecem no Sistema; clique numa para mudar o limite")
                     .accessibilityLabel("Abrir o Sistema")
             }
             .padding(.top, Tokens.Space.s12)

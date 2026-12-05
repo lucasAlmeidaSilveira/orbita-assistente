@@ -331,7 +331,7 @@ private struct RefreshButton: View {
         .disabled(isBusy)
         .opacity(isBusy ? Tokens.Opacity.disabled : 1)
         .onHover { isHovered = $0 }
-        .help("Atualizar agora")
+        .orbitaTip("Atualizar agora")
         .accessibilityLabel("Atualizar os limites do Claude Code")
     }
 }
@@ -360,7 +360,7 @@ public struct PlanUsageDisconnectedRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help("Conectar o Claude Code em Fontes")
+        .orbitaTip("Conectar o Claude Code em Fontes")
         .accessibilityLabel("Claude Code desconectado. Abrir Fontes")
     }
 }

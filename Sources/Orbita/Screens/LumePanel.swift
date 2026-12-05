@@ -73,7 +73,7 @@ struct LumePanel: View {
             Button("Nova conversa") { model.reset() }
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
                 .disabled(model.entries.isEmpty && !model.isThinking)
-                .help("Começa outra conversa. Esta se perde, e o que já foi confirmado continua feito.")
+                .orbitaTip("Começa outra conversa. Esta se perde, e o que já foi confirmado continua feito.")
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(Tokens.Fonts.iconClose)
@@ -84,7 +84,7 @@ struct LumePanel: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
-            .help("Fechar (esc). A conversa continua aqui na próxima vez.")
+            .orbitaTip("Fechar. A conversa continua aqui na próxima vez.", shortcut: "esc")
             .accessibilityLabel("Fechar a conversa com o Lume")
         }
         .padding(.leading, Tokens.Space.s20)
@@ -316,7 +316,7 @@ struct LumePanel: View {
                 .buttonStyle(.orbita(model.isReadyToLaunch ? .primary : .secondary))
                 .disabled(!model.isReadyToLaunch || model.isLaunching)
                 .keyboardShortcut(.return, modifiers: .command)
-                .help(model.isReadyToLaunch ? "Lançar em órbita" : "Responda as perguntas e teste no histórico antes de lançar")
+                .orbitaTip(model.isReadyToLaunch ? "Lançar em órbita" : "Responda as perguntas e teste no histórico antes de lançar")
             }
             Text("Para mudar um campo, peça ao Lume.")
                 .font(Tokens.Fonts.caption)

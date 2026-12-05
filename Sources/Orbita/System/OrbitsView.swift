@@ -397,7 +397,7 @@ private struct LumeNode: View {
         .accessibilityLabel("Lume, orquestrador central")
         .accessibilityHint("Abre a conversa com o Lume")
         .accessibilityAddTraits(.isButton)
-        .help("Conversar com o Lume")
+        .orbitaTip("Conversar com o Lume")
     }
 }
 
@@ -429,7 +429,7 @@ private struct PlanetNode: View {
         .buttonStyle(.plain)
         .accessibilityLabel(manifest.spokenLabel(status, isSelected: isSelected, isNew: isNew))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help("\(manifest.summary)\nArraste até outro planeta para ligar os dois.")
+        .orbitaTip("\(manifest.summary)\nArraste até outro planeta para ligar os dois.")
     }
 
     /// Uma lua por tipo de saída, no canto de cima à direita da mira.
@@ -643,7 +643,7 @@ struct CommandBar: View {
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : Tokens.Opacity.disabled)
-        .help(isEnabled ? "Pergunte, peça um agente ou uma mudança e tecle Enter" : "O Helper precisa estar no ar para conversar com o Lume")
+        .orbitaTip(isEnabled ? "Pergunte, peça um agente ou uma mudança e tecle Enter" : "O Helper precisa estar no ar para conversar com o Lume")
     }
 }
 
@@ -669,7 +669,7 @@ struct ApprovalCard: View {
                         .font(Tokens.Fonts.small)
                         .foregroundStyle(Tokens.Colors.attention)
                         .lineLimit(1)
-                        .help(notice)
+                        .orbitaTip(notice)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

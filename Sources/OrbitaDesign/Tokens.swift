@@ -363,6 +363,16 @@ public enum Tokens {
         public static let qrCode: CGFloat = 196
         public static let popover: CGFloat = 320
         public static let popoverList: CGFloat = 280
+        /// Balão de ajuda (`OrbitaTip`): a largura máxima, com o respiro; o texto quebra dentro dela.
+        public static let tip: CGFloat = 300
+        /// Menu suspenso (`OrbitaMenu`): nunca mais estreito que o gatilho nem que o mínimo, nem mais
+        /// largo que o máximo; mais alto que o máximo (ou que a tela), a lista rola.
+        public static let menuMinWidth: CGFloat = 200
+        public static let menuMaxWidth: CGFloat = 420
+        public static let menuMaxHeight: CGFloat = 400
+        /// Linha de uma opção do menu (com detalhe, cresce) e a coluna da marca da opção escolhida.
+        public static let menuRow: CGFloat = 30
+        public static let menuCheck: CGFloat = 14
         public static let sectionTab: CGFloat = 38
         public static let tabUnderline: CGFloat = 2
         public static let filterDivider: CGFloat = 20
@@ -548,6 +558,11 @@ public enum Tokens {
         /// Entrada do planeta recém-lançado (uma vez só).
         public static let arrival: Double = 0.8
         public static let arrivalScale: CGFloat = 0.3
+        /// Balão de ajuda: o mouse parado tanto tempo sobre o alvo o abre; saindo de um balão,
+        /// o próximo abre sem espera dentro da folga. Balão e menu aparecem num esmaecer curto.
+        public static let tipDelay: Double = 0.6
+        public static let tipGrace: Double = 0.5
+        public static let floatingFade: Double = 0.12
     }
 }
 

@@ -7,55 +7,48 @@ import OrbitaDesign
 // Modelo do editor do planeta (fase 9). Quem usa decide quando vale: na hora (Modelos e
 // inspetor) ou ao salvar (editor).
 
-/// Os modelos do catálogo, com quando usar e o preço; o atual vem marcado. O aviso do acesso
-/// que não está pronto ("Falta a chave da Anthropic") vai em cima.
-struct ModelChoices: View {
-    let current: ModelRef
-    let choices: [ModelCatalog.Entry]
-    let warning: String?
-    let select: (ModelRef) -> Void
-
-    var body: some View {
+/// Os modelos do catálogo no menu: o nome, quando usar embaixo e o preço por milhão à direita;
+/// o atual vem marcado. O aviso do acesso que não está pronto ("◐ Falta a chave da Anthropic")
+/// vai em cima, em âmbar, antes do título da seção quando há um ("MODELO", no menu que junta o
+/// modelo e o esforço).
+enum ModelChoices {
+    static func entries(
+        current: ModelRef, choices: [ModelCatalog.Entry], warning: String?, header: String? = nil,
+        select: @escaping @MainActor (ModelRef) -> Void
+    ) -> [OrbitaMenuEntry] {
+        var entries: [OrbitaMenuEntry] = []
         if let warning {
-            Text(warning)
-            Divider()
+            entries.append(.note("◐ \(warning)", tone: .attention))
         }
-        ForEach(choices, id: \.model) { entry in
-            Toggle(isOn: Binding(
-                get: { current.isSameModel(as: entry.model) },
-                set: { isOn in if isOn { select(entry.model) } }
-            )) {
-                Text(Self.title(entry))
-            }
+        if let header {
+            entries.append(.header(header))
+        } else if warning != nil {
+            entries.append(.divider)
         }
-    }
-
-    /// "Claude Haiku · rápido e barato, para quem roda a cada mensagem · US$ 0,10 / 0,50".
-    static func title(_ entry: ModelCatalog.Entry) -> String {
-        "\(entry.model.displayName) · \(entry.note) · \(UsagePresentation.price(entry.price))"
+        entries += choices.map { entry in
+            .item(
+                entry.model.displayName, detail: entry.note, trailing: UsagePresentation.price(entry.price),
+                isChecked: current.isSameModel(as: entry.model)
+            ) { select(entry.model) }
+        }
+        return entries
     }
 }
 
 /// Quanto o modelo raciocina antes de decidir: o padrão do agente ou um nível escolhido.
-struct EffortChoices: View {
-    let agent: AgentManifest
-    let select: (Effort?) -> Void
-
-    var body: some View {
-        Toggle(isOn: binding(nil)) {
-            Text("Padrão deste agente (\(agent.defaultEffort.displayName.lowercased()))")
+enum EffortChoices {
+    static func entries(agent: AgentManifest, select: @escaping @MainActor (Effort?) -> Void) -> [OrbitaMenuEntry] {
+        var entries: [OrbitaMenuEntry] = [
+            .item(
+                "Padrão deste agente", trailing: agent.defaultEffort.displayName.lowercased(),
+                isChecked: agent.model.effort == nil
+            ) { select(nil) },
+            .divider,
+        ]
+        entries += Effort.allCases.map { level in
+            .item(level.displayName, detail: level.hint, isChecked: agent.model.effort == level) { select(level) }
         }
-        Divider()
-        ForEach(Effort.allCases, id: \.self) { level in
-            Toggle(isOn: binding(level)) { Text("\(level.displayName) · \(level.hint)") }
-        }
-    }
-
-    private func binding(_ level: Effort?) -> Binding<Bool> {
-        Binding(
-            get: { agent.model.effort == level },
-            set: { isOn in if isOn { select(level) } }
-        )
+        return entries
     }
 }
 

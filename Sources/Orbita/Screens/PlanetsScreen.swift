@@ -79,7 +79,7 @@ struct PlanetsScreen: View {
             }
             .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
             .disabled(!isOnline)
-            .help(isOnline ? "Criar um planeta conversando com o Lume" : "O Helper precisa estar no ar para criar agentes")
+            .orbitaTip(isOnline ? "Criar um planeta conversando com o Lume" : "O Helper precisa estar no ar para criar agentes")
         }
     }
 
@@ -184,17 +184,17 @@ struct PlanetRow: View {
             Button("Conversar", action: onChat)
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
                 .disabled(isLocked)
-                .help("Conversar com \(agent.planet)")
+                .orbitaTip("Conversar com \(agent.planet)")
                 .accessibilityLabel("Conversar com \(agent.planet)")
             Button("Editar", action: onEdit)
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
                 .disabled(isLocked)
-                .help("Abrir o editor de \(agent.planet)")
+                .orbitaTip("Abrir o editor de \(agent.planet)")
                 .accessibilityLabel("Editar \(agent.planet)")
             Button("Apagar…", action: onDelete)
                 .buttonStyle(.orbita(.danger, height: Tokens.Size.buttonBar))
                 .disabled(isLocked)
-                .help("Apagar \(agent.planet) de vez, depois de confirmar")
+                .orbitaTip("Apagar \(agent.planet) de vez, depois de confirmar")
                 .accessibilityLabel(PlanetDeletion.button(agent))
         }
         .padding(.vertical, Tokens.Space.s14)

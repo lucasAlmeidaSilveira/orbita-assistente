@@ -70,7 +70,7 @@ struct AgentChatPanel: View {
             Button("Limpar") { Task { await model.clear() } }
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
                 .disabled(model.state.messages.isEmpty && !model.isThinking)
-                .help("Apaga a conversa. O que já foi feito ou confirmado continua.")
+                .orbitaTip("Apaga a conversa. O que já foi feito ou confirmado continua.")
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(Tokens.Fonts.iconClose)
@@ -81,7 +81,7 @@ struct AgentChatPanel: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
-            .help("Fechar (esc). A conversa continua aqui enquanto o app estiver aberto.")
+            .orbitaTip("Fechar. A conversa continua aqui enquanto o app estiver aberto.", shortcut: "esc")
             .accessibilityLabel("Fechar a conversa com \(planet)")
         }
         .padding(.leading, Tokens.Space.s20)
@@ -176,7 +176,7 @@ struct AgentChatPanel: View {
                 if message.decision != nil {
                     Button("Ver no log") { onLog(model.agent) }
                         .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
-                        .help("O que ele fez ficou no log de \(planet), com os passos.")
+                        .orbitaTip("O que ele fez ficou no log de \(planet), com os passos.")
                 }
             }
         case .system:

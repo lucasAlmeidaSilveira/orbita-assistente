@@ -367,7 +367,7 @@ struct LaunchScreen: View {
             .buttonStyle(.orbita(model.isReadyToLaunch ? .primary : .secondary, height: model.isReadyToLaunch ? Tokens.Size.buttonFinal : Tokens.Size.button))
             .disabled(!model.isReadyToLaunch || model.isLaunching)
             .keyboardShortcut(.return, modifiers: .command)
-            .help(model.isReadyToLaunch ? "Lançar em órbita" : "Responda as perguntas e teste no histórico antes de lançar")
+            .orbitaTip(model.isReadyToLaunch ? "Lançar em órbita" : "Responda as perguntas e teste no histórico antes de lançar")
         }
         .padding(.vertical, Tokens.Space.s16)
         .padding(.horizontal, Tokens.Space.s20)

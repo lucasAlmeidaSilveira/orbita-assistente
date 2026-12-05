@@ -27,7 +27,11 @@ import OrbitaDesign
 ///                                        (ex.: "draugr>kepler", "whatsapp>proxima")
 ///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
-///                                        pode repetir: os cliques acontecem na ordem
+///                                        pode repetir: os cliques acontecem na ordem; com um menu
+///                                        aberto, o clique em cima dele cai nele, e fora dele só fecha
+///     Orbita --hover=<x>,<y>             no fim, mostra o balão de ajuda do que está nesse ponto,
+///                                        como o mouse parado ali; a captura junta o balão e o menu
+///                                        abertos por cima da janela
 ///     Orbita --drag=<x>,<y>><x>,<y>      depois dos cliques, arrasta de um ponto ao outro da janela e solta
 ///                                        (ex.: de um planeta a outro, para ligar)
 ///     Orbita --segura                    com --drag, não solta antes da captura: aparecem os anéis e o balão
@@ -94,6 +98,8 @@ struct LaunchOptions: Sendable {
     var drag: (from: CGPoint, to: CGPoint)?
     /// `--segura`: o arraste fica sem soltar na captura.
     var holdsDrag = false
+    /// `--hover=<x>,<y>`: o ponto da janela cujo balão de ajuda aparece antes da captura.
+    var hover: CGPoint?
     /// `--measure=<segundos>`: quanto tempo medir a CPU com a tela parada, antes da captura.
     var measure: Double?
     var click: CGPoint? { clicks.first }
@@ -173,6 +179,9 @@ struct LaunchOptions: Sendable {
                     drag = (CGPoint(x: ends[0][0], y: ends[0][1]), CGPoint(x: ends[1][0], y: ends[1][1]))
                 }
             case ("--segura", nil): holdsDrag = true
+            case ("--hover", let point?):
+                let numbers = point.split(separator: ",").compactMap { Double($0) }
+                if numbers.count == 2 { hover = CGPoint(x: numbers[0], y: numbers[1]) }
             case ("--screen", "log"?): detail = .log
             case ("--screen", "lancar"?): detail = .launch
             case ("--screen", "lume"?): showsLume = true
@@ -341,6 +350,20 @@ enum SnapshotRunner {
         if options.showsCommandPanel {
             FileHandle.standardError.write(Data("painel de comando \(commandPanel.isVisible ? "aberto" : "fechado")\n".utf8))
         }
+        if OrbitaFloating.isMenuOpen {
+            let menu = OrbitaFloating.windows.first
+            FileHandle.standardError.write(Data("menu aberto \(menu.map { "\($0.frame)" } ?? "sem janela") na janela \(target?.frame ?? .zero)\n".utf8))
+        }
+        if let point = options.hover, let target {
+            // A janela assenta primeiro (o painel da barra abre sem tamanho); o balão aparece na
+            // hora, sem o tempo do mouse parado.
+            try? await Task.sleep(for: .milliseconds(600))
+            if OrbitaFloating.showTip(at: point, in: target), let tip = OrbitaFloating.windows.last {
+                FileHandle.standardError.write(Data("balão de ajuda \(tip.isVisible ? "aberto" : "escondido") em \(tip.frame) na janela \(target.frame)\n".utf8))
+            } else {
+                FileHandle.standardError.write(Data("nenhum balão de ajuda em \(Int(point.x)),\(Int(point.y))\n".utf8))
+            }
+        }
         // Deixa a janela assentar (fontes, decisões recentes, botões de janela).
         try? await Task.sleep(for: .milliseconds(900))
         if let seconds = options.measure, seconds > 0 {
@@ -399,9 +422,17 @@ enum SnapshotRunner {
         FileHandle.standardError.write(Data("foco \(moment): \(text)\n".utf8))
     }
 
-    /// Entrega uma tecla à janela, como se viesse do teclado: vai para quem tem o foco nela.
+    /// Entrega uma tecla à janela, como se viesse do teclado: vai para quem tem o foco nela. Com
+    /// um menu aberto, vai para o menu, como o monitor de teclas dele faria.
     private static func key(_ characters: String, code: UInt16, in window: NSWindow?) {
         guard let window else { return }
+        if let down = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
+        ), OrbitaFloating.handleKey(down) {
+            return
+        }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             guard let event = NSEvent.keyEvent(
                 with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -435,6 +466,19 @@ enum SnapshotRunner {
     }
 
     private static func click(at point: CGPoint, in window: NSWindow?) {
+        // Com um menu aberto, como no mouse de verdade: em cima dele o clique cai nele; fora, só fecha.
+        if OrbitaFloating.isMenuOpen, let window {
+            let onScreen = window.convertPoint(toScreen: NSPoint(x: point.x, y: window.frame.height - point.y))
+            guard let menu = OrbitaFloating.menuWindow(at: onScreen) else {
+                OrbitaFloating.closeMenu()
+                return
+            }
+            let inMenu = menu.convertPoint(fromScreen: onScreen)
+            let menuPoint = CGPoint(x: inMenu.x, y: menu.frame.height - inMenu.y)
+            mouse(.leftMouseDown, at: menuPoint, in: menu)
+            mouse(.leftMouseUp, at: menuPoint, in: menu)
+            return
+        }
         mouse(.leftMouseDown, at: point, in: window)
         mouse(.leftMouseUp, at: point, in: window)
     }
@@ -471,7 +515,26 @@ enum SnapshotRunner {
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         else { return false }
         view.cacheDisplay(in: view.bounds, to: bitmap)
+        drawFloating(over: window, into: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else { return false }
         return (try? png.write(to: destination)) != nil
+    }
+
+    /// O menu e o balão abertos são janelas à parte: a captura os desenha por cima da janela, no
+    /// lugar em que estão na tela (sem a sombra, que é do sistema).
+    private static func drawFloating(over window: NSWindow, into bitmap: NSBitmapImageRep) {
+        let floating = OrbitaFloating.windows.filter { $0.frame.intersects(window.frame) }
+        guard !floating.isEmpty, let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        for panel in floating {
+            guard let content = panel.contentView,
+                  let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)
+            else { continue }
+            content.cacheDisplay(in: content.bounds, to: rep)
+            let origin = NSPoint(x: panel.frame.minX - window.frame.minX, y: panel.frame.minY - window.frame.minY)
+            rep.draw(in: NSRect(origin: origin, size: panel.frame.size), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

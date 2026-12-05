@@ -100,7 +100,7 @@ struct InspectorView: View {
                     ForEach(listening, id: \.self) { Chip($0) }
                     Button { onConfigure(agent.id) } label: { Chip("+ Adicionar", isAction: true) }
                         .buttonStyle(.plain)
-                        .help("Abrir o editor de \(agent.planet) para mudar o que ele escuta")
+                        .orbitaTip("Abrir o editor de \(agent.planet) para mudar o que ele escuta")
                         .accessibilityLabel("Mudar o que \(agent.planet) escuta")
                 }
             }
@@ -159,14 +159,14 @@ struct InspectorView: View {
 
             Button("Conversar com \(agent.planet)") { onChat(agent.id) }
                 .buttonStyle(.orbita(.secondary, fillsWidth: true))
-                .help("Perguntar, pedir uma ação ou mudar como \(agent.planet) pensa")
+                .orbitaTip("Perguntar, pedir uma ação ou mudar como \(agent.planet) pensa")
             HStack(spacing: Tokens.Space.s8) {
                 Button("Editar manifesto") { onConfigure(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))
-                    .help("Nome, função, instruções, entradas e saídas de \(agent.planet)")
+                    .orbitaTip("Nome, função, instruções, entradas e saídas de \(agent.planet)")
                 Button("Ver log") { onLog(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))
-                    .help("Decisões do \(agent.planet), com correção")
+                    .orbitaTip("Decisões do \(agent.planet), com correção")
             }
         }
         .padding(Tokens.Space.s20)
@@ -180,23 +180,17 @@ struct InspectorView: View {
     /// próxima decisão, como a autonomia: não precisa abrir outra tela.
     private var modelMenu: some View {
         let warning = model.accessWarning(for: agent.model.provider)
-        return Menu {
-            Section("Modelo") {
-                ModelChoices(current: agent.model, choices: model.modelChoices, warning: warning) { picked in
-                    Task { await model.setModel(agent.id, picked) }
-                }
+        return OrbitaMenu {
+            ModelChoices.entries(current: agent.model, choices: model.modelChoices, warning: warning, header: "Modelo") { picked in
+                Task { await model.setModel(agent.id, picked) }
             }
-            Section("Esforço") {
-                EffortChoices(agent: agent) { level in Task { await model.setEffort(agent.id, level) } }
-            }
-        } label: {
-            FieldCard("Modelo", value: agent.model.displayName, detail: agent.effortLine, showsMenuIndicator: true, fillsHeight: true)
+            OrbitaMenuEntry.header("Esforço")
+            EffortChoices.entries(agent: agent) { level in Task { await model.setEffort(agent.id, level) } }
+        } label: { isOpen in
+            FieldCard("Modelo", value: agent.model.displayName, detail: agent.effortLine, showsMenuIndicator: true, fillsHeight: true, isOpen: isOpen)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .disabled(isBusy || model.connection != .connected)
-        .help("Modelo e esforço de raciocínio. Vale na próxima decisão.")
+        .orbitaTip("Modelo e esforço de raciocínio. Vale na próxima decisão.")
         .accessibilityLabel("Modelo de \(agent.planet)")
         .accessibilityValue(
             [agent.model.displayName, "esforço \(agent.spokenEffort.lowercased())", warning?.lowercased()]

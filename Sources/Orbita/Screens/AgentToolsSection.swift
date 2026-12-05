@@ -85,7 +85,7 @@ struct AgentToolsSection: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Escrita em \(folder.name)")
                     .accessibilityValue(folder.canWrite ? "ligada" : "desligada")
-                    .help("Com escrita, ele cria arquivos e roda comandos nesta pasta. Sem, só lê.")
+                    .orbitaTip("Com escrita, ele cria arquivos e roda comandos nesta pasta. Sem, só lê.")
                     removeButton("Tirar a pasta \(folder.name)") { model.removeFolder(folder.path) }
                 }
                 .padding(.vertical, Tokens.Space.s4)
@@ -168,7 +168,7 @@ struct AgentToolsSection: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .help(label)
+        .orbitaTip(label)
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

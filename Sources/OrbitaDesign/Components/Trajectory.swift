@@ -213,23 +213,26 @@ public struct ConditionPicker: View {
 
     private var menu: some View {
         let shape = RoundedRectangle(cornerRadius: Tokens.Radius.control)
-        return Menu {
+        return OrbitaMenu {
             if !onlyPresets {
-                Button("Sem condição") { onChange(nil) }
-                if !presets.isEmpty { Divider() }
+                OrbitaMenuEntry.item("Sem condição", isChecked: condition == nil) { onChange(nil) }
+                if !presets.isEmpty { OrbitaMenuEntry.divider }
             }
-            ForEach(presets, id: \.self) { preset in
-                Button(preset) { onChange(preset) }
+            for preset in presets {
+                OrbitaMenuEntry.item(preset, isChecked: condition == preset) { onChange(preset) }
             }
             if !onlyPresets {
-                Divider()
-                Button("Escrever condição…") {
+                OrbitaMenuEntry.divider
+                // Escrita à mão, a condição não é nenhuma das prontas: quem a marca é esta linha.
+                OrbitaMenuEntry.item(
+                    "Escrever condição…", isChecked: condition.map { !presets.contains($0) } ?? false
+                ) {
                     draft = condition ?? ""
                     isWriting = true
                     isFocused = true
                 }
             }
-        } label: {
+        } label: { isOpen in
             HStack {
                 Text(condition ?? "Sem condição")
                     .font(Tokens.Fonts.body)
@@ -238,18 +241,14 @@ public struct ConditionPicker: View {
                 Spacer(minLength: Tokens.Space.s8)
                 Image(systemName: "chevron.down")
                     .font(Tokens.Fonts.iconClose)
-                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .foregroundStyle(isOpen ? Tokens.Colors.accent : Tokens.Colors.textMuted)
             }
             .padding(.horizontal, Tokens.Space.s12)
             .frame(height: Tokens.Size.conditionField)
             .background(Tokens.Colors.surfaceRaised, in: shape)
-            .overlay(shape.strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+            .overlay(shape.strokeBorder(isOpen ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
             .contentShape(shape)
         }
-        // Com `.borderlessButton` o macOS troca o rótulo por texto e seta; assim fica a caixa do design.
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .accessibilityLabel("Condição")
         .accessibilityValue(condition ?? "sem condição")
     }

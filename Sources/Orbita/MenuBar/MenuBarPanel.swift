@@ -164,7 +164,7 @@ struct MenuBarPanel: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Abrir “Aguardando você” no Órbita")
+            .orbitaTip("Abrir “Aguardando você” no Órbita")
             if let notice = model.system.notice {
                 Text(notice)
                     .font(Tokens.Fonts.small)
@@ -254,7 +254,7 @@ private struct MenuRow<Label: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
-        .help(help)
+        .orbitaTip(help)
     }
 }
 

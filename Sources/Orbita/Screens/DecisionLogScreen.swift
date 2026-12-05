@@ -460,34 +460,21 @@ private struct CorrectionForm: View {
                     LabeledField(label: "Tarefa", text: $model.taskTitle, prompt: "O que precisa ser feito")
                     VStack(alignment: .leading, spacing: Tokens.Space.s4) {
                         Text("Projeto · prazo").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
-                        Menu {
-                            Section("Projeto") {
-                                Button("Caixa geral") { model.projectName = nil }
-                                ForEach(model.projects) { project in
-                                    Button(project.name) { model.projectName = project.name }
+                        OrbitaMenu {
+                            OrbitaMenuEntry.header("Projeto")
+                            OrbitaMenuEntry.item("Caixa geral", isChecked: model.projectName == nil) { model.projectName = nil }
+                            for project in model.projects {
+                                OrbitaMenuEntry.item(project.name, isChecked: model.projectName == project.name) {
+                                    model.projectName = project.name
                                 }
                             }
-                            Section("Prazo") {
-                                Button("Sem prazo") { model.due = .none }
-                                Button("Hoje") { model.due = .today }
-                                Button("Amanhã") { model.due = .tomorrow }
-                            }
-                        } label: {
-                            HStack {
-                                Text(model.placement).font(Tokens.Fonts.caption).lineLimit(1)
-                                Spacer(minLength: Tokens.Space.s6)
-                                Image(systemName: "chevron.down").font(Tokens.Fonts.iconClose)
-                            }
-                            .foregroundStyle(Tokens.Colors.textPrimary)
-                            .padding(.horizontal, Tokens.Space.s10)
-                            .frame(height: Tokens.Size.buttonBar)
-                            .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.small))
-                            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-                            .contentShape(Rectangle())
+                            OrbitaMenuEntry.header("Prazo")
+                            OrbitaMenuEntry.item("Sem prazo", isChecked: model.due == .none) { model.due = .none }
+                            OrbitaMenuEntry.item("Hoje", isChecked: model.due == .today) { model.due = .today }
+                            OrbitaMenuEntry.item("Amanhã", isChecked: model.due == .tomorrow) { model.due = .tomorrow }
+                        } label: { isOpen in
+                            FormMenuLabel(title: model.placement, isOpen: isOpen)
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
                         .accessibilityLabel("Projeto e prazo: \(model.placement)")
                     }
                     .frame(maxWidth: .infinity)
@@ -497,26 +484,15 @@ private struct CorrectionForm: View {
             if model.choice == .project {
                 VStack(alignment: .leading, spacing: Tokens.Space.s4) {
                     Text("Projeto certo").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
-                    Menu {
-                        ForEach(model.destinationChoices, id: \.self) { choice in
-                            Button(DecisionLogModel.title(of: choice)) { model.destination = choice }
+                    OrbitaMenu {
+                        for choice in model.destinationChoices {
+                            OrbitaMenuEntry.item(DecisionLogModel.title(of: choice), isChecked: model.destination == choice) {
+                                model.destination = choice
+                            }
                         }
-                    } label: {
-                        HStack {
-                            Text(model.destinationTitle).font(Tokens.Fonts.caption).lineLimit(1)
-                            Spacer(minLength: Tokens.Space.s6)
-                            Image(systemName: "chevron.down").font(Tokens.Fonts.iconClose)
-                        }
-                        .foregroundStyle(model.destination == nil ? Tokens.Colors.textSecondary : Tokens.Colors.textPrimary)
-                        .padding(.horizontal, Tokens.Space.s10)
-                        .frame(height: Tokens.Size.buttonBar)
-                        .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.small))
-                        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-                        .contentShape(Rectangle())
+                    } label: { isOpen in
+                        FormMenuLabel(title: model.destinationTitle, isPlaceholder: model.destination == nil, isOpen: isOpen)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
                     .accessibilityLabel("Projeto certo: \(model.destinationTitle)")
                     Text("A tarefa muda de projeto assim que você aplicar.")
                         .font(Tokens.Fonts.small)
@@ -575,7 +551,7 @@ private struct CorrectionForm: View {
         if model.canProposeAgain {
             Button("Propor regra com o motivo") { model.proposeAgain() }
                 .buttonStyle(.orbita(.secondary))
-                .help("Pede a regra de novo, agora com o motivo que você escreveu. Conta no consumo do \(planet).")
+                .orbitaTip("Pede a regra de novo, agora com o motivo que você escreveu. Conta no consumo do \(planet).")
         }
     }
 
@@ -653,3 +629,27 @@ struct DecisionLogScreen_Previews: PreviewProvider {
     }
 }
 #endif
+
+/// O gatilho de um `OrbitaMenu` num formulário da correção: ocupa a largura do campo, com o
+/// valor à esquerda e a seta à direita; aberto, a borda e a seta acendem em ciano.
+private struct FormMenuLabel: View {
+    let title: String
+    var isPlaceholder = false
+    let isOpen: Bool
+
+    var body: some View {
+        HStack {
+            Text(title).font(Tokens.Fonts.caption).lineLimit(1)
+            Spacer(minLength: Tokens.Space.s6)
+            Image(systemName: "chevron.down")
+                .font(Tokens.Fonts.iconClose)
+                .foregroundStyle(isOpen ? Tokens.Colors.accent : Tokens.Colors.textSecondary)
+        }
+        .foregroundStyle(isPlaceholder ? Tokens.Colors.textSecondary : Tokens.Colors.textPrimary)
+        .padding(.horizontal, Tokens.Space.s10)
+        .frame(height: Tokens.Size.buttonBar)
+        .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.small))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(isOpen ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+        .contentShape(Rectangle())
+    }
+}

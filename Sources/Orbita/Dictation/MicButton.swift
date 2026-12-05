@@ -37,7 +37,7 @@ struct MicButton: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help(isListening ? "Parar o ditado" : "Ditar: o que você falar vira texto aqui, sem sair do Mac")
+            .orbitaTip(isListening ? "Parar o ditado" : "Ditar: o que você falar vira texto aqui, sem sair do Mac")
             .accessibilityLabel(isListening ? "Parar o ditado" : "Ditar")
             .accessibilityValue(isListening ? "ouvindo" : problem ?? "")
             .popover(isPresented: failureShown, arrowEdge: .top) {

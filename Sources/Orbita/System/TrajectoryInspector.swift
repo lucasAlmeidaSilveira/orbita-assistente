@@ -72,7 +72,7 @@ struct TrajectoryInspector: View {
                     Task { await model.remove(trajectory.id) }
                 }
                 .buttonStyle(.orbita(.danger, fillsWidth: true))
-                .help("Some na hora; o Desfazer fica 30 s no alto do Sistema")
+                .orbitaTip("Some na hora; o Desfazer fica 30 s no alto do Sistema")
             }
             .disabled(model.isSending || model.system.connection != .connected)
         }

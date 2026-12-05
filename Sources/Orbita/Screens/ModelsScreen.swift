@@ -163,7 +163,7 @@ private struct ClaudeCodePanel: View {
                 if status?.offersLogin == true {
                     Button("Entrar no Claude Code") { Task { await model.claudeCodeLogin() } }
                         .buttonStyle(.orbita(status?.state == .otherCredential ? .secondary : .primary))
-                        .help("Abre o Terminal com claude auth login. O login acontece no próprio Claude Code.")
+                        .orbitaTip("Abre o Terminal com claude auth login. O login acontece no próprio Claude Code.")
                 }
                 if status?.asksConfirmation == true {
                     Button("Usar assim mesmo") { Task { await model.confirmClaudeCodeAuth() } }
@@ -305,31 +305,16 @@ private struct LumeModelRow: View {
     }
 
     private var modelMenu: some View {
-        Menu {
-            if let warning {
-                Text(warning)
-                Divider()
+        OrbitaMenu {
+            ModelChoices.entries(current: current, choices: choices, warning: warning) { picked in
+                Task { problem = await model.setLumeModel(picked) }
             }
-            ForEach(choices, id: \.model) { entry in
-                Toggle(isOn: Binding(
-                    get: { current.isSameModel(as: entry.model) },
-                    set: { isOn in
-                        guard isOn else { return }
-                        Task { problem = await model.setLumeModel(entry.model) }
-                    }
-                )) {
-                    Text("\(entry.model.displayName) · \(entry.note) · \(UsagePresentation.price(entry.price))")
-                }
-            }
-        } label: {
-            MenuLabel(title: "Conversa: \(current.displayName)")
+        } label: { isOpen in
+            MenuLabel(title: "Conversa: \(current.displayName)", isOpen: isOpen)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(system.connection != .connected)
-        .help("O modelo da conversa com o Lume. Vale a partir da próxima mensagem.")
+        .orbitaTip("O modelo da conversa com o Lume. Vale a partir da próxima mensagem.")
         .accessibilityLabel("Modelo da conversa com o Lume")
         .accessibilityValue(warning.map { "\(current.displayName), \($0.lowercased())" } ?? current.displayName)
     }
@@ -359,7 +344,7 @@ private struct AgentModelRow: View {
                     // Função e estado em texto: a esfera sozinha só diria o estado pela cor.
                     // Uma função comprida é cortada aqui: os menus não saem do lugar.
                     StateLabel(manifest: agent, status: system.status(of: agent.id), truncates: true)
-                        .help(agent.stateLine(system.status(of: agent.id)))
+                        .orbitaTip(agent.stateLine(system.status(of: agent.id)))
                 }
                 Spacer(minLength: Tokens.Space.s12)
                 modelMenu
@@ -371,16 +356,13 @@ private struct AgentModelRow: View {
     }
 
     private var modelMenu: some View {
-        Menu {
-            ModelChoices(current: agent.model, choices: system.modelChoices, warning: warning) { picked in
+        OrbitaMenu {
+            ModelChoices.entries(current: agent.model, choices: system.modelChoices, warning: warning) { picked in
                 Task { await system.setModel(agent.id, picked) }
             }
-        } label: {
-            MenuLabel(title: agent.model.displayName)
+        } label: { isOpen in
+            MenuLabel(title: agent.model.displayName, isOpen: isOpen)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(isLocked)
         .accessibilityLabel("Modelo de \(agent.planet)")
@@ -389,17 +371,14 @@ private struct AgentModelRow: View {
 
     /// Quanto o modelo raciocina antes de responder: o que ele pensa é cobrado como saída.
     private var effortMenu: some View {
-        Menu {
-            EffortChoices(agent: agent) { level in Task { await system.setEffort(agent.id, level) } }
-        } label: {
-            MenuLabel(title: agent.effortLine)
+        OrbitaMenu {
+            EffortChoices.entries(agent: agent) { level in Task { await system.setEffort(agent.id, level) } }
+        } label: { isOpen in
+            MenuLabel(title: agent.effortLine, isOpen: isOpen)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(isLocked)
-        .help("Quanto o modelo raciocina antes de decidir. O raciocínio é cobrado como saída.")
+        .orbitaTip("Quanto o modelo raciocina antes de decidir. O raciocínio é cobrado como saída.")
         .accessibilityLabel("Esforço de raciocínio de \(agent.planet)")
         .accessibilityValue(agent.spokenEffort)
     }
@@ -420,7 +399,7 @@ private struct UsageLine: View {
             .font(Tokens.Fonts.caption)
             .foregroundStyle(Tokens.Colors.textTertiary)
             .lineLimit(1)
-            .help(summary)
+            .orbitaTip(summary)
             .accessibilityLabel("Consumo de \(owner)")
             .accessibilityValue(summary)
     }

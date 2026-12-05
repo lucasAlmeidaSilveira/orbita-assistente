@@ -105,7 +105,7 @@ struct ApprovalRow: View {
 
             Button("Ver no log", action: onLog)
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
-                .help("Abrir as decisões de \(planet) no log")
+                .orbitaTip("Abrir as decisões de \(planet) no log")
             Button("Recusar") { resolve(false) }
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
             Button("Aprovar") { resolve(true) }

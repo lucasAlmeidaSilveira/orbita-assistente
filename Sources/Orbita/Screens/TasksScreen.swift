@@ -404,33 +404,36 @@ struct PromptVersionMenu: View {
     let restore: (Int) -> Void
 
     var body: some View {
-        Menu {
-            Section("Versão atual: v\(current)") {
-                ForEach(older) { version in
-                    Button(Self.title(version, now: now)) { restore(version.version) }
-                }
+        OrbitaMenu {
+            OrbitaMenuEntry.header("Versão atual: v\(current)")
+            for version in older {
+                OrbitaMenuEntry.item("Restaurar v\(version.version)", trailing: Self.date(version, now: now)) { restore(version.version) }
             }
-        } label: {
+        } label: { isOpen in
             HStack(spacing: Tokens.Space.s4) {
                 Text("editável · v\(current)").font(Tokens.Fonts.small)
-                Image(systemName: "chevron.down").font(Tokens.Fonts.iconClose)
+                Image(systemName: "chevron.down")
+                    .font(Tokens.Fonts.iconClose)
+                    .foregroundStyle(isOpen ? Tokens.Colors.accent : Tokens.Colors.textMuted)
             }
-            .foregroundStyle(Tokens.Colors.textMuted)
+            .foregroundStyle(isOpen ? Tokens.Colors.textSecondary : Tokens.Colors.textMuted)
             .contentShape(Rectangle())
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
-        .help("As \(PromptVersion.kept) últimas versões ficam guardadas. Restaurar cria uma versão nova com o texto antigo.")
+        .orbitaTip("As \(PromptVersion.kept) últimas versões ficam guardadas. Restaurar cria uma versão nova com o texto antigo.")
         .accessibilityLabel("Versões do prompt")
         .accessibilityValue("versão \(current), editável; \(older.count == 1 ? "1 anterior guardada" : "\(older.count) anteriores guardadas")")
     }
 
     /// "Restaurar v2 · ontem 18:40". As versões de antes de o histórico existir não têm data.
     static func title(_ version: PromptVersion, now: Date, calendar: Calendar = .current) -> String {
-        guard let savedAt = version.savedAt else { return "Restaurar v\(version.version) · sem data" }
-        return "Restaurar v\(version.version) · \(DayLabel.text(for: savedAt, relativeTo: now, calendar: calendar, withTime: true))"
+        "Restaurar v\(version.version) · \(date(version, now: now, calendar: calendar))"
+    }
+
+    /// A data à direita da linha no menu: "ontem 18:40", ou "sem data".
+    static func date(_ version: PromptVersion, now: Date, calendar: Calendar = .current) -> String {
+        guard let savedAt = version.savedAt else { return "sem data" }
+        return DayLabel.text(for: savedAt, relativeTo: now, calendar: calendar, withTime: true)
     }
 }
 
@@ -444,9 +447,14 @@ struct PromptVersionMenu_Previews: PreviewProvider {
                 older: (2...11).reversed().map { PromptVersion(version: $0, savedAt: now.addingTimeInterval(Double($0 - 12) * 30_000)) },
                 now: now
             ) { _ in }
-            ForEach([PromptVersion(version: 3, savedAt: now.addingTimeInterval(-3_600)), PromptVersion(version: 1, savedAt: nil)]) { version in
-                Text(PromptVersionMenu.title(version, now: now)).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textSecondary)
-            }
+            // O menu aberto, como a lista desenha.
+            OrbitaMenuList(entries: [
+                .header("Versão atual: v4"),
+                .item("Restaurar v3", trailing: PromptVersionMenu.date(PromptVersion(version: 3, savedAt: now.addingTimeInterval(-3_600)), now: now)) {},
+                .item("Restaurar v1", trailing: "sem data") {},
+            ], highlighted: 1)
+            .frame(width: Tokens.Size.menuMinWidth)
+            .background(Tokens.Colors.correctionBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
         }
         .padding(Tokens.Space.s24)
         .background(Tokens.Colors.bg)
@@ -529,7 +537,7 @@ private struct CodeTaskBody: View {
                 Button(task.prompt == nil ? "Gerar prompt" : "Gerar de novo") { Task { await model.regenerate(task) } }
                     .buttonStyle(.orbita(.secondary, height: Tokens.Size.iconButton))
                     .disabled(isGenerating || model.busy.contains(task.id))
-                    .help("Pede ao Galileo um prompt novo, com as respostas das lacunas")
+                    .orbitaTip("Pede ao Galileo um prompt novo, com as respostas das lacunas")
             }
         }
     }
@@ -599,7 +607,7 @@ private struct CodeTaskBody: View {
             }
             .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonFinal))
             .disabled(isGenerating || openBlocker != nil || model.busy.contains(task.id))
-            .help("Abre o Terminal na pasta do repositório e roda claude com este prompt")
+            .orbitaTip("Abre o Terminal na pasta do repositório e roda claude com este prompt")
             Button(action: copyCommand) {
                 HStack(spacing: Tokens.Space.s8) {
                     Image(systemName: "doc.on.doc")
@@ -701,7 +709,7 @@ private struct PlanModeButton: View {
         .accessibilityLabel("Começar em modo plano")
         .accessibilityValue(isOn ? "ligado" : "desligado")
         .accessibilityAddTraits(.isToggle)
-        .help("Abre o Claude Code com --permission-mode plan: ele propõe um plano antes de editar")
+        .orbitaTip("Abre o Claude Code com --permission-mode plan: ele propõe um plano antes de editar")
     }
 }
 

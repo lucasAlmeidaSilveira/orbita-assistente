@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import OrbitaCore
-import OrbitaDesign
+@testable import OrbitaDesign
 @testable import Orbita
 
 /// Fase 9, etapa 3: o modelo e o esforço de cada planeta no inspetor do Sistema.
@@ -30,7 +30,41 @@ struct InspectorModelTests {
         #expect(agent.effortLine == "Esforço \(agent.defaultEffort.displayName.lowercased())")
         #expect(agent.spokenEffort == "\(agent.defaultEffort.displayName), o padrão")
         let first = try #require(system.modelChoices.first)
-        #expect(ModelChoices.title(first) == "Claude Haiku · rápido e barato, para quem roda a cada mensagem · \(UsagePresentation.price(first.price))")
+
+        // No menu do Órbita: o nome, quando usar embaixo, o preço à direita e o atual marcado.
+        let entries = ModelChoices.entries(current: agent.model, choices: system.modelChoices, warning: nil) { _ in }
+        let haiku = try #require(entries.first?.item)
+        #expect(haiku.title == "Claude Haiku")
+        #expect(haiku.detail == "rápido e barato, para quem roda a cada mensagem")
+        #expect(haiku.trailing == UsagePresentation.price(first.price))
+        #expect(entries.compactMap(\.item).filter { $0.isChecked == true }.map(\.title) == ["Claude Sonnet"])
+    }
+
+    @Test("O aviso do acesso vem em cima, em âmbar: antes do título da seção ou separado por uma linha")
+    func warningComesFirst() async throws {
+        let (system, _) = await connected()
+        let agent = try #require(system.agents.first { $0.id == kepler })
+        let warning = "Falta a chave da Anthropic"
+        func kinds(_ entries: [OrbitaMenuEntry]) -> [String] {
+            entries.prefix(3).map { entry in
+                switch entry.kind {
+                case .note: "note"
+                case .header: "header"
+                case .divider: "divider"
+                case .item(let item): "item:\(item.title)"
+                }
+            }
+        }
+        let plain = ModelChoices.entries(current: agent.model, choices: system.modelChoices, warning: warning) { _ in }
+        #expect(kinds(plain) == ["note", "divider", "item:Claude Haiku"])
+        let sectioned = ModelChoices.entries(current: agent.model, choices: system.modelChoices, warning: warning, header: "Modelo") { _ in }
+        #expect(kinds(sectioned) == ["note", "header", "item:Claude Haiku"])
+
+        // O esforço: o padrão do agente marcado enquanto nenhum nível foi escolhido.
+        let effort = EffortChoices.entries(agent: agent) { _ in }.compactMap(\.item)
+        #expect(effort.first?.title == "Padrão deste agente")
+        #expect(effort.first?.isChecked == true)
+        #expect(effort.dropFirst().allSatisfy { $0.isChecked == false })
     }
 
     @Test("Trocar o modelo e o esforço pelo inspetor grava o manifesto na hora, sem abrir Modelos")

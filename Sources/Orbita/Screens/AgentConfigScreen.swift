@@ -139,7 +139,7 @@ struct AgentConfigScreen: View {
                 Spacer(minLength: Tokens.Space.s16)
                 Button("Conversar", action: onChat)
                     .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
-                    .help("Conversar com \(agent.planet): o que está gravado vale, não o rascunho")
+                    .orbitaTip("Conversar com \(agent.planet): o que está gravado vale, não o rascunho")
                     .accessibilityLabel("Conversar com \(agent.planet)")
                 Text(model.isEnabled ? "Em órbita" : "Em eclipse")
                     .font(Tokens.Fonts.body)
@@ -334,20 +334,14 @@ private struct PlanetSection: View {
     private var modelMenu: some View {
         let agent = model.draft
         let warning = model.accessWarning
-        return Menu {
-            Section("Modelo") {
-                ModelChoices(current: agent.model, choices: model.modelChoices, warning: warning) { model.setModel($0) }
-            }
-            Section("Esforço") {
-                EffortChoices(agent: agent) { model.setEffort($0) }
-            }
-        } label: {
-            FieldCard("Modelo", value: agent.model.displayName, detail: agent.effortLine, showsMenuIndicator: true)
+        return OrbitaMenu {
+            ModelChoices.entries(current: agent.model, choices: model.modelChoices, warning: warning, header: "Modelo") { model.setModel($0) }
+            OrbitaMenuEntry.header("Esforço")
+            EffortChoices.entries(agent: agent) { model.setEffort($0) }
+        } label: { isOpen in
+            FieldCard("Modelo", value: agent.model.displayName, detail: agent.effortLine, showsMenuIndicator: true, isOpen: isOpen)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .help("Modelo e esforço de raciocínio. Vale ao salvar.")
+        .orbitaTip("Modelo e esforço de raciocínio. Vale ao salvar.")
         .accessibilityLabel("Modelo de \(agent.planet)")
         .accessibilityValue(
             [agent.model.displayName, "esforço \(agent.spokenEffort.lowercased())", warning?.lowercased()]
@@ -533,12 +527,12 @@ private struct ConnectionSection: View {
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
             Button("Desconectar") { Task { await model.disconnect() } }
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
-                .help("Desvincula o dispositivo e apaga a sessão e as mensagens lidas")
+                .orbitaTip("Desvincula o dispositivo e apaga a sessão e as mensagens lidas")
         case .waitingForQR, .connecting:
             // Reconectando uma sessão que já existe, o botão diz o que faz: desconectar apaga tudo.
             Button(model.status.me == nil ? "Cancelar" : "Desconectar") { Task { await model.disconnect() } }
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
-                .help("Desvincula o dispositivo e apaga a sessão e as mensagens lidas")
+                .orbitaTip("Desvincula o dispositivo e apaga a sessão e as mensagens lidas")
         case .disconnected:
             Button(model.isConnecting ? "Conectando…" : "Conectar") { Task { await model.connect() } }
                 .buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))
@@ -726,19 +720,23 @@ struct SearchField: View {
 }
 
 /// Botão pequeno de menu: "Tudo ⌄", "7 dias ⌄".
+/// O gatilho pequeno de um `OrbitaMenu`: o valor e a seta; aberto, a borda e a seta acendem em ciano.
 struct MenuLabel: View {
     let title: String
+    var isOpen = false
 
     var body: some View {
         HStack(spacing: Tokens.Space.s6) {
             Text(title).font(Tokens.Fonts.caption).lineLimit(1)
-            Image(systemName: "chevron.down").font(Tokens.Fonts.iconClose)
+            Image(systemName: "chevron.down")
+                .font(Tokens.Fonts.iconClose)
+                .foregroundStyle(isOpen ? Tokens.Colors.accent : Tokens.Colors.textSecondary)
         }
         .foregroundStyle(Tokens.Colors.textSecondary)
         .padding(.horizontal, Tokens.Space.s10)
         .frame(height: Tokens.Size.chip)
         .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.small))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.small).strokeBorder(isOpen ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
         .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.small))
     }
 }
@@ -746,7 +744,6 @@ struct MenuLabel: View {
 private struct ContactRow: View {
     let model: AgentConfigModel
     let contact: AgentConfigModel.Contact
-    @State private var pickingSenders = false
 
     var body: some View {
         let isBlocked = model.isBlocked(contact.id)
@@ -774,12 +771,13 @@ private struct ContactRow: View {
                         .buttonStyle(.orbita(.secondary, height: Tokens.Size.chip))
                 } else {
                     if contact.isGroup, isListening {
-                        Button { pickingSenders = true } label: { MenuLabel(title: model.sendersLabel(of: contact.id)) }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Quem ouvir em \(contact.name): \(model.sendersLabel(of: contact.id))")
-                            .popover(isPresented: $pickingSenders, arrowEdge: .bottom) {
-                                SendersPicker(model: model, group: contact)
-                            }
+                        OrbitaMenu {
+                            SendersPicker.entries(model: model, group: contact)
+                        } label: { isOpen in
+                            MenuLabel(title: model.sendersLabel(of: contact.id), isOpen: isOpen)
+                        }
+                        .fixedSize()
+                        .accessibilityLabel("Quem ouvir em \(contact.name): \(model.sendersLabel(of: contact.id))")
                     }
                     if let project = model.project(of: contact.id) { ProjectPill(project.name) }
                     OrbitaToggle(
@@ -817,40 +815,30 @@ private struct ContactRow: View {
     }
 }
 
-/// Escolha de quem ouvir dentro de um grupo: todos, ou só as pessoas marcadas.
-private struct SendersPicker: View {
-    let model: AgentConfigModel
-    let group: AgentConfigModel.Contact
-
-    var body: some View {
+/// Escolha de quem ouvir dentro de um grupo: todos, ou só as pessoas marcadas. O menu fica
+/// aberto enquanto se marca: cada clique liga ou desliga uma pessoa.
+enum SendersPicker {
+    @MainActor
+    static func entries(model: AgentConfigModel, group: AgentConfigModel.Contact) -> [OrbitaMenuEntry] {
         let chosen = Set(model.senders(of: group.id) ?? [])
-        VStack(alignment: .leading, spacing: Tokens.Space.s10) {
-            HUDLabel("Ouvir em \(group.name)").accessibilityAddTraits(.isHeader)
-            ChoiceChip("Tudo", isSelected: chosen.isEmpty, showsCheck: true) { model.setSenders(of: group.id, nil) }
-            Text("Ou só estas pessoas:")
-                .font(Tokens.Fonts.caption)
-                .foregroundStyle(Tokens.Colors.textMuted)
-            let people = model.candidates(for: group.id)
-            if people.isEmpty {
-                Text("Nenhuma conversa direta conhecida ainda.")
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.textMuted)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                    ForEach(people) { person in
-                        CheckRow(title: person.name, isOn: chosen.contains(person.id)) {
-                            model.toggleSender(person.id, in: group.id)
-                        }
-                    }
-                }
-            }
-            .frame(maxHeight: Tokens.Size.popoverList)
+        var entries: [OrbitaMenuEntry] = [
+            .header("Ouvir em \(group.name)"),
+            .item("Tudo", detail: "Toda mensagem do grupo", isChecked: chosen.isEmpty, keepsOpen: true) {
+                model.setSenders(of: group.id, nil)
+            },
+            .divider,
+            .header("Ou só estas pessoas"),
+        ]
+        let people = model.candidates(for: group.id)
+        if people.isEmpty {
+            entries.append(.note("Nenhuma conversa direta conhecida ainda."))
         }
-        .padding(Tokens.Space.s16)
-        .frame(width: Tokens.Size.popover, alignment: .leading)
-        .background(Tokens.Colors.bgChrome)
-        .preferredColorScheme(.dark)
+        entries += people.map { person in
+            .item(person.name, isChecked: chosen.contains(person.id), keepsOpen: true) {
+                model.toggleSender(person.id, in: group.id)
+            }
+        }
+        return entries
     }
 }
 
@@ -968,7 +956,7 @@ private struct ProjectCard: View {
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textSecondary)
                 .lineLimit(1)
-                .help(value)
+                .orbitaTip(value)
         }
     }
 }
@@ -1092,7 +1080,7 @@ private struct InstructionsSection: View {
                 Button("Restaurar original") { model.restoreInstructions() }
                     .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
                     .disabled(!model.hasOwnInstructions)
-                    .help("Volta ao texto do Órbita para este planeta. Vale ao salvar.")
+                    .orbitaTip("Volta ao texto do Órbita para este planeta. Vale ao salvar.")
             }
             if model.canEditInstructions {
                 PromptEditor(
@@ -1277,26 +1265,23 @@ private struct PrivacySection: View {
                     // Não é uma opção: o filtro roda sempre no Mac, antes de gravar ou chamar um modelo.
                     OrbitaToggle(isOn: .constant(true), label: "Pré-filtrar no Mac (sempre ligado)")
                         .allowsHitTesting(false)
-                        .help("Sempre ligado: o filtro roda no Mac antes de qualquer gravação ou chamada a modelo")
+                        .orbitaTip("Sempre ligado: o filtro roda no Mac antes de qualquer gravação ou chamada a modelo")
                 }
                 SettingRow(title: "Guardar mensagens lidas", detail: "Usado para contexto e para o log de decisões") {
-                    Menu {
-                        ForEach(PrivacySettings.retentionChoices, id: \.self) { days in
-                            Button(Self.label(days)) { model.retentionDays = days }
+                    OrbitaMenu {
+                        for days in PrivacySettings.retentionChoices {
+                            OrbitaMenuEntry.item(Self.label(days), isChecked: model.retentionDays == days) { model.retentionDays = days }
                         }
-                    } label: {
-                        MenuLabel(title: Self.label(model.retentionDays))
+                    } label: { isOpen in
+                        MenuLabel(title: Self.label(model.retentionDays), isOpen: isOpen)
                     }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .menuIndicator(.hidden)
                     .fixedSize()
                     .accessibilityLabel("Guardar mensagens lidas por \(Self.label(model.retentionDays))")
                 }
                 SettingRow(title: "Transcrever áudios", detail: model.transcriptionDetail) {
                     OrbitaToggle(isOn: $model.transcribeAudio, label: "Transcrever áudios")
                         .disabled(!model.canToggleTranscription)
-                        .help("A transcrição roda no próprio Mac: o áudio não é enviado a nenhum servidor")
+                        .orbitaTip("A transcrição roda no próprio Mac: o áudio não é enviado a nenhum servidor")
                 }
             }
         }
@@ -1347,7 +1332,7 @@ private struct DeleteSection: View {
             Button(PlanetDeletion.button(agent), action: onDelete)
                 .buttonStyle(.orbita(.danger, height: Tokens.Size.buttonBar))
                 .disabled(isBusy)
-                .help("Apagar \(agent.planet) de vez, depois de confirmar")
+                .orbitaTip("Apagar \(agent.planet) de vez, depois de confirmar")
         }
         .padding(Tokens.Space.s20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1558,7 +1543,7 @@ private struct SaveControls: View {
                 Button(model.isSaving ? "Salvando…" : "Salvar") { Task { await model.save() } }
                     .buttonStyle(.orbita(.primary))
                     .disabled(!model.canSave)
-                    .help(model.problems.isEmpty ? "Gravar as alterações" : "Antes de salvar, resolva: \(model.problems.joined(separator: " "))")
+                    .orbitaTip(model.problems.isEmpty ? "Gravar as alterações" : "Antes de salvar, resolva: \(model.problems.joined(separator: " "))")
             }
         }
     }
@@ -1581,7 +1566,7 @@ struct PreviewRefreshRow: View {
             Button(isLoading ? "Atualizando…" : "Atualizar prévia", action: refresh)
                 .buttonStyle(.orbita(.secondary))
                 .disabled(isLoading)
-                .help("Chama o modelo para as mensagens sem prévia. Conta no consumo do agente.")
+                .orbitaTip("Chama o modelo para as mensagens sem prévia. Conta no consumo do agente.")
         }
         .accessibilityElement(children: .contain)
     }

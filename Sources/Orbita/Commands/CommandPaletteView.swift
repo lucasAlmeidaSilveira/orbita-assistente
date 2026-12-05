@@ -86,7 +86,7 @@ struct CommandPaletteView: View {
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.danger)
                     .lineLimit(1)
-                    .help(problem)
+                    .orbitaTip(problem)
             } else {
                 Text("↑↓ escolher  ·  ↵ executar  ·  esc fechar")
                     .font(Tokens.Fonts.mono11)

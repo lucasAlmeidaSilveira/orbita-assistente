@@ -342,6 +342,8 @@ struct AppShell: View {
         }
         // Com o painel do Lume aberto, a janela atrás não recebe clique nem atalho (Esc, ⌘↩).
         .disabled(isLumeOpen || isChatOpen)
+        // Nem mostra balão de ajuda do que está embaixo do véu (do Lume, do chat ou do ⌘K).
+        .environment(\.orbitaTipsEnabled, !isLumeOpen && !isChatOpen && !isPaletteOpen)
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
         .onChange(of: model.connection) { old, new in
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
@@ -482,7 +484,7 @@ struct HeaderBar: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("k", modifiers: .command)
-            .help("Buscar telas, agentes, pedidos e tarefas, ou pedir ao Lume (⌘K)")
+            .orbitaTip("Buscar telas, agentes, pedidos e tarefas, ou pedir ao Lume", shortcut: "⌘K")
             .accessibilityLabel("Buscar ou comandar")
 
             Button(action: onLaunch) {
@@ -490,7 +492,7 @@ struct HeaderBar: View {
             }
             .buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))
             .disabled(!canLaunch)
-            .help(isOnline ? "Criar um agente conversando com o Lume" : "O Helper precisa estar no ar para criar agentes")
+            .orbitaTip(isOnline ? "Criar um agente conversando com o Lume" : "O Helper precisa estar no ar para criar agentes")
         }
         .padding(.leading, Tokens.Size.brandLeading)
         .padding(.trailing, Tokens.Space.s16)
@@ -593,7 +595,6 @@ private struct NavItem: View {
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
         }
         .buttonStyle(.plain)
-        .help(item.title)
         .accessibilityLabel(badge > 0 ? "\(item.title), \(badge) pendentes" : count > 0 ? "\(item.title), \(count) abertas" : item.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

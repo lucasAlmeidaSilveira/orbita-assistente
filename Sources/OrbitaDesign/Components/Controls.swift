@@ -301,18 +301,21 @@ public struct FieldCard: View {
     private let detail: String?
     private let showsMenuIndicator: Bool
     private let fillsHeight: Bool
+    private let isOpen: Bool
 
     /// - Parameters:
     ///   - detail: uma linha a mais, menor ("Esforço médio").
     ///   - showsMenuIndicator: o cartão abre um menu: a seta fica à direita do label.
     ///   - fillsHeight: ocupa a altura que sobrar, para dois cartões lado a lado terem a mesma
     ///     altura (com `fixedSize` vertical na linha), como na grade do design.
-    public init(_ label: String, value: String, detail: String? = nil, showsMenuIndicator: Bool = false, fillsHeight: Bool = false) {
+    ///   - isOpen: o menu do cartão está aberto: a borda e a seta acendem em ciano.
+    public init(_ label: String, value: String, detail: String? = nil, showsMenuIndicator: Bool = false, fillsHeight: Bool = false, isOpen: Bool = false) {
         self.label = label
         self.value = value
         self.detail = detail
         self.showsMenuIndicator = showsMenuIndicator
         self.fillsHeight = fillsHeight
+        self.isOpen = isOpen
     }
 
     public var body: some View {
@@ -323,7 +326,7 @@ public struct FieldCard: View {
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.down")
                         .font(Tokens.Fonts.iconClose)
-                        .foregroundStyle(Tokens.Colors.textTertiary)
+                        .foregroundStyle(isOpen ? Tokens.Colors.accent : Tokens.Colors.textTertiary)
                         .accessibilityHidden(true)
                 }
             }
@@ -342,7 +345,7 @@ public struct FieldCard: View {
         .padding(.horizontal, Tokens.Space.s12)
         .padding(.vertical, Tokens.Space.s10)
         .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.card))
-        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
+        .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.card).strokeBorder(isOpen ? Tokens.Colors.accent : Tokens.Colors.borderSubtle, lineWidth: Tokens.Stroke.hairline))
         .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.card))
         .accessibilityElement(children: .combine)
     }
