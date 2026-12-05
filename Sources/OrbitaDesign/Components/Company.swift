@@ -61,12 +61,15 @@ public struct ConversationRow<Accessory: View>: View {
     private let speaker: Speaker
     private let time: String
     private let text: String
+    private let mentions: [String]
     private let accessory: Accessory
 
-    public init(_ speaker: Speaker, time: String, text: String, @ViewBuilder accessory: () -> Accessory) {
+    /// `mentions`: os nomes da equipe, para o "@Nome" sair na cor de destaque.
+    public init(_ speaker: Speaker, time: String, text: String, mentions: [String] = [], @ViewBuilder accessory: () -> Accessory) {
         self.speaker = speaker
         self.time = time
         self.text = text
+        self.mentions = mentions
         self.accessory = accessory()
     }
 
@@ -80,7 +83,7 @@ public struct ConversationRow<Accessory: View>: View {
                 }
                 .accessibilityHidden(true)
                 if !text.isEmpty {
-                    Text(CompanyPresentation.rich(text))
+                    Text(CompanyPresentation.rich(text, mentions: mentions))
                         .font(Tokens.Fonts.bodyLarge)
                         .lineSpacing(Tokens.chatLineSpacing)
                         .foregroundStyle(Tokens.Colors.textSecondary)
@@ -96,8 +99,8 @@ public struct ConversationRow<Accessory: View>: View {
 }
 
 extension ConversationRow where Accessory == EmptyView {
-    public init(_ speaker: Speaker, time: String, text: String) {
-        self.init(speaker, time: time, text: text) { EmptyView() }
+    public init(_ speaker: Speaker, time: String, text: String, mentions: [String] = []) {
+        self.init(speaker, time: time, text: text, mentions: mentions) { EmptyView() }
     }
 }
 
@@ -124,16 +127,23 @@ public struct ConversationNotice: View {
 
 // MARK: Proposta
 
-/// O cartão de uma proposta: o que muda, escrito em código, com Aprovar e Recusar. Nada muda
-/// antes do Aprovar. O texto inteiro (o contexto do agente, o manual) abre no próprio cartão.
+/// O cartão de uma proposta: o que muda, escrito em código, com Aprovar, Recusar e Comentar. Nada
+/// muda antes do Aprovar. O texto inteiro (o contexto do agente, o manual) abre no próprio cartão;
+/// a proposta de contexto mostra a diferença, com o que sai riscado.
 public struct ProposalCardView: View {
     private let proposal: Proposal
+    private let author: String?
     private let isBusy: Bool
     private let answer: (ProposalAnswer) -> Void
     @State private var showsText = false
+    @State private var isCommenting = false
+    @State private var comment = ""
+    @FocusState private var commentIsFocused: Bool
 
-    public init(_ proposal: Proposal, isBusy: Bool = false, answer: @escaping (ProposalAnswer) -> Void) {
+    /// `author`: quem propôs, quando não é óbvio pela conversa ("IO").
+    public init(_ proposal: Proposal, author: String? = nil, isBusy: Bool = false, answer: @escaping (ProposalAnswer) -> Void) {
         self.proposal = proposal
+        self.author = author
         self.isBusy = isBusy
         self.answer = answer
     }
@@ -148,19 +158,38 @@ public struct ProposalCardView: View {
         }
     }
 
+    private var isDecision: Bool {
+        if case .decision = proposal.kind { return true }
+        return false
+    }
+
+    /// O antes e o depois, quando a proposta troca um texto que já existia.
+    private var difference: (before: String, after: String)? {
+        if case .editContext(_, let before, let after) = proposal.kind { return (before, after) }
+        return nil
+    }
+
+    private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     public var body: some View {
         let state = CompanyPresentation.proposalState(proposal.state)
         let full = CompanyPresentation.proposalText(proposal.kind) ?? (label: "", text: "")
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
             HStack(spacing: Tokens.Space.s8) {
                 HUDLabel(CompanyPresentation.proposalKind(proposal.kind), color: isPending ? Tokens.Colors.attention : Tokens.Colors.textMuted, tracking: Tokens.Tracking.legend)
+                if let author {
+                    HUDLabel("· \(author)", color: Tokens.Colors.textMuted, tracking: Tokens.Tracking.legend)
+                }
                 Spacer(minLength: Tokens.Space.s8)
                 HUDLabel(state.text, color: state.tone.color, tracking: Tokens.Tracking.legend)
             }
-            Text(proposal.title)
+            // Na decisão, a pergunta é o cartão: o título "Decisão" já está no rótulo.
+            Text(isDecision ? proposal.detail : proposal.title)
                 .font(Tokens.Fonts.bodyLargeSemibold)
                 .foregroundStyle(isPending || proposal.state == .approved ? Tokens.Colors.textPrimary : Tokens.Colors.textTertiary)
-            if !proposal.detail.isEmpty {
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if !proposal.detail.isEmpty, !isDecision {
                 Text(proposal.detail)
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textTertiary)
@@ -172,39 +201,38 @@ public struct ProposalCardView: View {
                     .foregroundStyle(proposal.state == .failed ? Tokens.Colors.danger : Tokens.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if showsText, !full.text.isEmpty {
-                Text(full.text)
-                    .font(Tokens.Fonts.mono12)
-                    .lineSpacing(Tokens.Space.s4)
+            if let note = proposal.note, proposal.state == .commented {
+                Text("Você: \(note)")
+                    .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textSecondary)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(Tokens.Space.s12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
-                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
-                    .accessibilityLabel("\(full.label): \(full.text)")
+                    .textSelection(.enabled)
             }
-            HStack(spacing: Tokens.Space.s8) {
-                if isPending {
-                    Button("Aprovar") { answer(.approve) }
-                        .buttonStyle(.orbita(.attention, height: Tokens.Size.reply))
-                        .accessibilityLabel("Aprovar: \(proposal.title)")
-                    Button("Recusar") { answer(.reject) }
-                        .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
-                        .accessibilityLabel("Recusar: \(proposal.title)")
+            if showsText, !full.text.isEmpty {
+                Group {
+                    if let difference {
+                        Text(CompanyPresentation.diffText(before: difference.before, after: difference.after))
+                            .accessibilityLabel("Diferença do contexto: \(CompanyPresentation.spokenDiff(before: difference.before, after: difference.after))")
+                    } else {
+                        Text(full.text)
+                            .foregroundStyle(Tokens.Colors.textSecondary)
+                            .accessibilityLabel("\(full.label): \(full.text)")
+                    }
                 }
-                if !full.text.isEmpty {
-                    Button(showsText ? "Esconder o texto" : "Ver o texto") { showsText.toggle() }
-                        .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
-                        .accessibilityLabel(showsText ? "Esconder o texto de \(proposal.title)" : "Ver o texto de \(proposal.title)")
-                }
-                if isBusy {
-                    Text("◌ gravando…").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary)
-                }
+                .font(Tokens.Fonts.mono12)
+                .lineSpacing(Tokens.Space.s4)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(Tokens.Space.s12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
             }
-            .disabled(isBusy)
-            .padding(.top, Tokens.Space.s4)
+            if isPending, isCommenting {
+                commentField
+            } else {
+                buttons(full: full)
+            }
         }
         .padding(.vertical, Tokens.Space.s14)
         .padding(.horizontal, Tokens.Space.s16)
@@ -212,7 +240,73 @@ public struct ProposalCardView: View {
         .background(isPending ? Tokens.Colors.attentionCard : Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(borderColor, lineWidth: Tokens.Stroke.hairline))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Proposta \(String(state.text.dropFirst(2)).lowercased()): \(proposal.title)")
+        .accessibilityLabel("Proposta \(String(state.text.dropFirst(2)).lowercased()): \(isDecision ? proposal.detail : proposal.title)")
+    }
+
+    private func buttons(full: (label: String, text: String)) -> some View {
+        HStack(spacing: Tokens.Space.s8) {
+            if isPending {
+                Button("Aprovar") { answer(.approve) }
+                    .buttonStyle(.orbita(.attention, height: Tokens.Size.reply))
+                    .accessibilityLabel("Aprovar: \(proposal.title)")
+                Button("Recusar") { answer(.reject) }
+                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                    .accessibilityLabel("Recusar: \(proposal.title)")
+                Button("Comentar") {
+                    isCommenting = true
+                    commentIsFocused = true
+                }
+                .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                .accessibilityLabel("Comentar: \(proposal.title)")
+                .orbitaTip("Nem sim nem não: o comentário vai para a conversa e quem propôs responde.")
+            }
+            if !full.text.isEmpty {
+                let what = difference == nil ? "o texto" : "a diferença"
+                Button(showsText ? "Esconder \(what)" : "Ver \(what)") { showsText.toggle() }
+                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                    .accessibilityLabel("\(showsText ? "Esconder" : "Ver") \(what) de \(proposal.title)")
+            }
+            if isBusy {
+                Text("◌ gravando…").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary)
+            }
+        }
+        .disabled(isBusy)
+        .padding(.top, Tokens.Space.s4)
+    }
+
+    private var commentField: some View {
+        VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+            TextField(
+                "", text: $comment,
+                prompt: Text("O que falta ou o que muda").foregroundStyle(Tokens.Colors.textMuted), axis: .vertical
+            )
+            .textFieldStyle(.plain)
+            .font(Tokens.Fonts.body)
+            .lineLimit(1...5)
+            .focused($commentIsFocused)
+            .onSubmit(sendComment)
+            .padding(Tokens.Space.s10)
+            .background(Tokens.Colors.promptBg, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.promptBorder, lineWidth: Tokens.Stroke.hairline))
+            .accessibilityLabel("Comentário sobre \(proposal.title)")
+            HStack(spacing: Tokens.Space.s8) {
+                Button("Enviar comentário", action: sendComment)
+                    .buttonStyle(.orbita(.primary, height: Tokens.Size.reply))
+                    .disabled(trimmedComment.isEmpty)
+                Button("Cancelar") { isCommenting = false }
+                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
+                if isBusy {
+                    Text("◌ gravando…").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textTertiary)
+                }
+            }
+        }
+        .disabled(isBusy)
+        .padding(.top, Tokens.Space.s4)
+    }
+
+    private func sendComment() {
+        guard !trimmedComment.isEmpty else { return }
+        answer(.comment(trimmedComment))
     }
 }
 
@@ -222,12 +316,15 @@ public struct ProposalCardView: View {
 public struct TeamMemberRow: View {
     private let agent: Agent
     private let activity: AgentActivity
+    private let needsUser: Bool
     private let isSelected: Bool
     private let action: () -> Void
 
-    public init(_ agent: Agent, activity: AgentActivity, isSelected: Bool, action: @escaping () -> Void) {
+    /// `needsUser`: tem proposta ou demanda esperando o usuário.
+    public init(_ agent: Agent, activity: AgentActivity, needsUser: Bool = false, isSelected: Bool, action: @escaping () -> Void) {
         self.agent = agent
         self.activity = activity
+        self.needsUser = needsUser
         self.isSelected = isSelected
         self.action = action
     }
@@ -238,7 +335,7 @@ public struct TeamMemberRow: View {
     }
 
     public var body: some View {
-        let state = CompanyPresentation.activity(activity)
+        let state = CompanyPresentation.memberState(activity, needsUser: needsUser)
         Button(action: action) {
             HStack(alignment: .top, spacing: Tokens.Space.s10) {
                 PlanetSphere(color: agent.color, isFailing: isFailing, size: Tokens.Size.lumeBar)
@@ -267,7 +364,7 @@ public struct TeamMemberRow: View {
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(agent.planet), \(agent.role), \(CompanyPresentation.spokenActivity(activity))")
+        .accessibilityLabel("\(agent.planet), \(agent.role), \(String(state.text.dropFirst(2)).lowercased())")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -340,6 +437,7 @@ struct CompanyComponents_Previews: PreviewProvider {
             ProposalCardView(proposal(.approved)) { _ in }
             ProposalCardView(proposal(.failed, note: "Já existe um agente chamado “Calisto”.")) { _ in }
             ProposalCardView(proposal(.expired, note: "Uma proposta mais nova tomou o lugar.")) { _ in }
+            ProposalCardView(proposal(.commented, note: "Ela também olha os testes?")) { _ in }
             ConversationNotice("Limite do plano do Claude Code até 19:07.", isError: true)
         }
         .padding(Tokens.Space.s24)
@@ -354,6 +452,7 @@ struct CompanyComponents_Previews: PreviewProvider {
             TeamMemberRow(tita, activity: .working, isSelected: true) {}
             TeamMemberRow(tita, activity: .idle, isSelected: false) {}
             TeamMemberRow(tita, activity: .holding(3), isSelected: false) {}
+            TeamMemberRow(tita, activity: .idle, needsUser: true, isSelected: false) {}
             TeamMemberRow(tita, activity: .failing("Sem login."), isSelected: false) {}
         }
         .padding(Tokens.Space.s16)

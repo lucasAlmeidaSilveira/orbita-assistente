@@ -56,6 +56,154 @@ public enum CompanyPresentation {
         String(Self.activity(activity).text.dropFirst(2)).lowercased()
     }
 
+    /// O estado de um agente na barra lateral. Quem tem proposta ou demanda esperando o usuário
+    /// mostra "◐ PEDE VOCÊ", a não ser que esteja num turno ou tenha falhado.
+    public static func memberState(_ activity: AgentActivity, needsUser: Bool) -> (text: String, tone: Tone) {
+        switch activity {
+        case .idle, .holding:
+            needsUser ? ("◐ PEDE VOCÊ", .attention) : Self.activity(activity)
+        case .working, .failing:
+            Self.activity(activity)
+        }
+    }
+
+    // MARK: Demandas
+
+    public static func demandState(_ state: Demand.State) -> (text: String, tone: Tone) {
+        switch state {
+        case .new: ("○ NOVA", .attention)
+        case .queued: ("○ NA FILA", .quiet)
+        case .inProgress: ("● EM ANDAMENTO", .active)
+        case .needsYou: ("◐ PEDE VOCÊ", .attention)
+        case .done: ("● CONCLUÍDA", .quiet)
+        case .discarded: ("✕ DESCARTADA", .quiet)
+        }
+    }
+
+    /// A cor do selo da prioridade: só urgente e alta chamam atenção.
+    public static func priorityTone(_ priority: Demand.Priority) -> Tone {
+        switch priority {
+        case .urgent: .danger
+        case .high: .attention
+        case .normal, .low: .quiet
+        }
+    }
+
+    /// Quem criou, como a tela diz: "Você", "Lume" ou o nome do agente.
+    public static func origin(_ author: Author, name: (AgentID) -> String?) -> String {
+        switch author {
+        case .user: "Você"
+        case .lume: "Lume"
+        case .system: "Órbita"
+        case .agent(let id): name(id) ?? id.rawValue
+        }
+    }
+
+    /// "d4 · aberta 09:12"
+    public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
+        "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
+    }
+
+    // MARK: Diferença de texto
+
+    public enum Change: Sendable, Equatable { case same, removed, added }
+
+    public struct DiffPart: Sendable, Equatable {
+        public let text: String
+        public let change: Change
+
+        public init(_ text: String, _ change: Change) {
+            self.text = text
+            self.change = change
+        }
+    }
+
+    /// O que sai e o que entra de um texto para o outro, palavra por palavra, na ordem de leitura.
+    public static func diff(before: String, after: String) -> [DiffPart] {
+        let old = words(before), new = words(after)
+        let difference = new.difference(from: old)
+        var removed: Set<Int> = [], added: Set<Int> = []
+        for change in difference {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): added.insert(offset)
+            }
+        }
+        var parts: [DiffPart] = []
+        func emit(_ text: String, _ change: Change) {
+            if let last = parts.last, last.change == change {
+                parts[parts.count - 1] = DiffPart(last.text + text, change)
+            } else {
+                parts.append(DiffPart(text, change))
+            }
+        }
+        var i = 0, j = 0
+        while i < old.count || j < new.count {
+            if i < old.count, removed.contains(i) {
+                emit(old[i], .removed)
+                i += 1
+            } else if j < new.count, added.contains(j) {
+                emit(new[j], .added)
+                j += 1
+            } else if i < old.count, j < new.count {
+                emit(new[j], .same)
+                i += 1
+                j += 1
+            } else {
+                break
+            }
+        }
+        return parts
+    }
+
+    /// As palavras e os espaços entre elas, cada um como um pedaço: juntos, dão o texto de volta.
+    static func words(_ text: String) -> [String] {
+        var pieces: [String] = []
+        var current = ""
+        var inSpace: Bool?
+        for character in text {
+            let isSpace = character.isWhitespace
+            if let inSpace, inSpace != isSpace {
+                pieces.append(current)
+                current = ""
+            }
+            current.append(character)
+            inSpace = isSpace
+        }
+        if !current.isEmpty { pieces.append(current) }
+        return pieces
+    }
+
+    /// A diferença desenhada num texto só: o que sai riscado, o que entra na cor de destaque.
+    public static func diffText(before: String, after: String) -> AttributedString {
+        var text = AttributedString()
+        for part in diff(before: before, after: after) {
+            var piece = AttributedString(part.text)
+            switch part.change {
+            case .same:
+                piece.foregroundColor = Tokens.Colors.textTertiary
+            case .removed:
+                piece.foregroundColor = Tokens.Colors.danger
+                piece.strikethroughStyle = .single
+            case .added:
+                piece.foregroundColor = Tokens.Colors.accent
+            }
+            text.append(piece)
+        }
+        return text
+    }
+
+    /// O que a diferença diz em voz: "sai: …; entra: …".
+    public static func spokenDiff(before: String, after: String) -> String {
+        let parts = diff(before: before, after: after)
+        func joined(_ change: Change) -> String {
+            parts.filter { $0.change == change }.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }.joined(separator: " … ")
+        }
+        let out = joined(.removed), into = joined(.added)
+        return [out.isEmpty ? nil : "sai: \(out)", into.isEmpty ? nil : "entra: \(into)"].compactMap { $0 }.joined(separator: "; ")
+    }
+
     public static func proposalState(_ state: Proposal.State) -> (text: String, tone: Tone) {
         switch state {
         case .pending: ("◐ ESPERA VOCÊ", .attention)
@@ -114,8 +262,20 @@ public enum CompanyPresentation {
 
     /// O texto de uma fala com `código` e **negrito** desenhados, mantendo as quebras de linha.
     /// O que não é Markdown válido sai como texto puro.
-    public static func rich(_ text: String) -> AttributedString {
+    /// Com `mentions`, cada "@Nome" de alguém da equipe sai na cor de destaque.
+    public static func rich(_ text: String, mentions: [String] = []) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        var rich = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        for name in mentions where !name.isEmpty {
+            var from = rich.startIndex
+            while from < rich.endIndex,
+                  let range = rich[from...].range(of: "@" + name, options: [.caseInsensitive, .diacriticInsensitive]) {
+                // "@Io" não pinta o começo de "@Iolanda".
+                let next = range.upperBound < rich.endIndex ? rich.characters[range.upperBound] : " "
+                if !next.isLetter, !next.isNumber { rich[range].foregroundColor = Tokens.Colors.accent }
+                from = range.upperBound
+            }
+        }
+        return rich
     }
 }

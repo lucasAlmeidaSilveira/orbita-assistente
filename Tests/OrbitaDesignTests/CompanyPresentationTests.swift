@@ -54,4 +54,61 @@ struct CompanyPresentationTests {
         #expect(text.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
         #expect(text.runs.contains { $0.inlinePresentationIntent == .code })
     }
+
+    @Test("Quem pede você mostra isso na barra lateral, menos durante um turno ou depois de uma falha")
+    func memberState() {
+        #expect(CompanyPresentation.memberState(.idle, needsUser: true).text == "◐ PEDE VOCÊ")
+        #expect(CompanyPresentation.memberState(.holding(2), needsUser: true).text == "◐ PEDE VOCÊ")
+        #expect(CompanyPresentation.memberState(.working, needsUser: true).text == "● TRABALHANDO")
+        #expect(CompanyPresentation.memberState(.failing("x"), needsUser: true).text == "✕ FALHOU")
+        #expect(CompanyPresentation.memberState(.holding(2), needsUser: false).text == "◐ 2 GUARDADAS")
+    }
+
+    @Test("Todo estado de demanda tem texto, e só urgente e alta chamam atenção")
+    func demand() throws {
+        let texts = Demand.State.allCases.map { CompanyPresentation.demandState($0).text }
+        #expect(texts == ["○ NOVA", "○ NA FILA", "● EM ANDAMENTO", "◐ PEDE VOCÊ", "● CONCLUÍDA", "✕ DESCARTADA"])
+        #expect(CompanyPresentation.demandState(.needsYou).tone == .attention)
+        #expect(CompanyPresentation.priorityTone(.urgent) == .danger)
+        #expect(CompanyPresentation.priorityTone(.high) == .attention)
+        #expect(CompanyPresentation.priorityTone(.normal) == .quiet)
+        #expect(CompanyPresentation.priorityTone(.low) == .quiet)
+        #expect(CompanyPresentation.origin(.user) { _ in nil } == "Você")
+        #expect(CompanyPresentation.origin(.lume) { _ in nil } == "Lume")
+        #expect(CompanyPresentation.origin(.agent(AgentID("io"))) { _ in "Io" } == "Io")
+        #expect(CompanyPresentation.origin(.agent(AgentID("io"))) { _ in nil } == "io")
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 10, minute: 30)))
+        let opened = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 9, minute: 12)))
+        let demand = Demand(number: 4, title: "Lume cria agentes vagos", origin: .user, conversationID: UUID(), createdAt: opened)
+        #expect(CompanyPresentation.demandLine(demand, now: now, calendar: calendar) == "d4 · aberta 09:12")
+    }
+
+    @Test("A diferença de um contexto mostra o que sai e o que entra, e junta de volta os dois textos")
+    func diff() {
+        let before = "Você é o Io.\nResponda curto."
+        let after = "Você é o Io.\nResponda curto e com exemplo."
+        let parts = CompanyPresentation.diff(before: before, after: after)
+        #expect(parts.filter { $0.change != .added }.map(\.text).joined() == before)
+        #expect(parts.filter { $0.change != .removed }.map(\.text).joined() == after)
+        #expect(parts.contains(CompanyPresentation.DiffPart("curto.", .removed)))
+        #expect(parts.first == CompanyPresentation.DiffPart("Você é o Io.\nResponda ", .same))
+        #expect(CompanyPresentation.spokenDiff(before: before, after: after) == "sai: curto.; entra: curto e com exemplo.")
+        #expect(CompanyPresentation.diff(before: "igual", after: "igual") == [CompanyPresentation.DiffPart("igual", .same)])
+        #expect(CompanyPresentation.diff(before: "", after: "novo") == [CompanyPresentation.DiffPart("novo", .added)])
+        #expect(CompanyPresentation.spokenDiff(before: "igual", after: "igual").isEmpty)
+        let drawn = CompanyPresentation.diffText(before: before, after: after)
+        #expect(drawn.runs.contains { $0.strikethroughStyle == .single })
+        #expect(String(drawn.characters).contains("curto.curto e com exemplo."))
+    }
+
+    @Test("O @ de alguém da equipe sai em destaque, sem pintar o começo de outro nome")
+    func mentions() {
+        let text = CompanyPresentation.rich("@Titã, olha isto. @io também. @Iolanda não é da equipe.", mentions: ["Titã", "Io"])
+        let painted = text.runs.filter { $0.foregroundColor == Tokens.Colors.accent }.map { String(text[$0.range].characters) }
+        #expect(painted == ["@Titã", "@io"])
+        #expect(CompanyPresentation.rich("@Titã", mentions: []).runs.allSatisfy { $0.foregroundColor == nil })
+    }
 }
