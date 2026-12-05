@@ -28,7 +28,7 @@ private enum Palette {
     static let borderStrong = hex(0x2A3A4C)  // Tokens.Colors.borderStrong
     static let borderSubtle = hex(0x121B25)  // Tokens.Colors.borderSubtle
     static let accent = hex(0x5FD4E6)  // Tokens.Colors.accent
-    static let starDust = hex(0x6B7B8E)  // Tokens.Colors.starDust
+    static let starDust = hex(0x6B7B8E)  // a poeira do céu, só do ícone
     static let lumeGlow = Color(.sRGB, red: 1, green: 190 / 255, blue: 90 / 255)  // Tokens.Colors.lumeGlow
     static let lumeGlowFar = Color(.sRGB, red: 1, green: 170 / 255, blue: 60 / 255)  // Tokens.Colors.lumeGlowFar
     static let star = [hex(0xFFF6DC), hex(0xFFD27A), hex(0xF29B38)]  // Tokens.Spheres.star
@@ -44,9 +44,8 @@ struct AppIcon: View {
     static let corner: CGFloat = 185.4
     /// A marca é desenhada num gabarito de 22; aqui cada unidade vale 30.
     static let unit: CGFloat = 30
-    /// Poeira do céu (`OrbitLayout.starDust`, numa prancheta de 880 × 848) levada ao corpo do
-    /// ícone, sem a que cai fora do canto e a que encosta no planeta. Raio 4× o do app, para
-    /// aparecer no Dock.
+    /// Poeira do céu, desenhada numa prancheta de 880 × 848 e levada ao corpo do ícone, sem a
+    /// que cai fora do canto e a que encosta no planeta. O raio é grande para aparecer no Dock.
     static let dust: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
         (220, 30, 0.8), (470, 70, 1.2), (700, 40, 0.8), (850, 150, 1), (160, 250, 0.8),
         (860, 560, 1), (60, 640, 1), (250, 700, 0.8), (640, 690, 1.2), (30, 420, 0.8),

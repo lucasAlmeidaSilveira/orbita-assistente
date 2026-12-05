@@ -163,7 +163,7 @@ public enum Tokens {
         public static let windowMin = CGSize(width: 1280, height: 800)
         public static let windowDefault = CGSize(width: 1440, height: 900)
         public static let header: CGFloat = 52
-        /// 220 de conteúdo mais 12 de respiro de cada lado, como no `.dc.html`.
+        /// 220 de conteúdo mais 12 de respiro de cada lado, como no desenho.
         public static let sidebar: CGFloat = 244
         public static let sidebarPadding: CGFloat = 12
         public static let inspector: CGFloat = 340

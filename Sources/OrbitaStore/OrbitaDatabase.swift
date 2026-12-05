@@ -11,7 +11,7 @@ public final class OrbitaDatabase: Sendable {
 
     public let settings: SettingsStore
     public let usage: UsageStore
-    // A empresa (`docs/EMPRESA.md`).
+    // A empresa (`docs/ARCHITECTURE.md`).
     public let agents: AgentStore
     public let conversations: ConversationStore
     public let proposals: ProposalStore

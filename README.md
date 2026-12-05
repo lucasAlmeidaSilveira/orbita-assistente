@@ -1,8 +1,24 @@
-# Órbita — assistente de IA com agentes
+# Órbita — empresa de agentes de IA
 
-App macOS em que agentes de IA ("planetas") orbitam um orquestrador ("Lume"): escutam o WhatsApp, criam tarefas, organizam por projeto e geram prompts para o Claude Code. Os modelos da Anthropic são chamados pela chave de API ou, desde a fase 8, pelo Claude Code logado no Mac, no limite do plano.
+App macOS em que agentes de IA ("planetas") trabalham como uma equipe: cada um tem cargo, contexto e habilidades, eles conversam entre si, dividem demandas e fazem propostas a você. O Lume, a estrela, é a recepção: é com ele que você cria e muda agentes.
 
-O app foi construído fase a fase com o Claude Code, a partir da especificação em `docs/` (o histórico das fases fica em `docs/phases/`). Ele está pronto: a fase 9 (planetas editáveis), a última, fechou em 04/12/2026, e o trabalho daqui em diante são ajustes e implementações pedidos direto, sem fases novas.
+- **Você cria a equipe conversando.** Diz ao Lume o que precisa ("um tech lead que priorize as demandas", "alguém que leia o grupo da obra e transforme pedidos em demandas"), ele faz uma entrevista curta e propõe a ficha. Nada vale antes do seu Aprovar.
+- **Os agentes são livres para conversar, ler e pesquisar.** Chamam-se com `@`, abrem demandas, comentam e decidem o que fazer primeiro.
+- **Código só muda com a sua permissão.** O agente propõe, você aprova, e ele trabalha numa branch só dele, faz commit e abre o PR. O merge é sempre seu, no GitHub.
+- **O WhatsApp é só leitura.** Um agente escuta as conversas que você escolher; ninguém envia mensagem por lá.
+- **Expediente.** Uma chave geral: desligada, a equipe só guarda o que chega, e só o Lume e as conversas diretas respondem.
+- **Tudo pelo Claude Code.** As chamadas saem pelo `claude` logado no Mac, no limite do seu plano. Não há chave de API.
+
+## Rodar
+
+Precisa do macOS 14+, das Command Line Tools (não precisa do Xcode) e do Claude Code instalado e logado. O `gh` é necessário só para os agentes abrirem PR; o Node, só para o WhatsApp.
+
+```sh
+swift build                     # compila
+Scripts/test.sh                 # roda os testes
+Scripts/run.sh -- --demo        # monta e abre com a equipe de demonstração, sem Helper
+Scripts/build-app.sh            # monta build/Orbita.app
+```
 
 ## Como mudar com o Claude Code
 
@@ -19,10 +35,11 @@ O app foi construído fase a fase com o Claude Code, a partir da especificação
 | `.claude/settings.json` | Hook que exige `swift build` passando antes de encerrar; bloqueio de leitura de segredos |
 | `.claude/rules/` | Regras que só carregam ao mexer em interface, WhatsApp ou runtime |
 | `.claude/agents/spec-reviewer.md` | Subagente que revisa o código contra o pedido e os contratos |
-| `docs/ARCHITECTURE.md` | Arquitetura |
-| `docs/CONTRACTS.md` | Tipos, JSON Schema, XPC e JSON-RPC (fonte da verdade) |
+| `docs/ARCHITECTURE.md` | Arquitetura: as peças, como um turno roda, o trabalho de código, o WhatsApp |
+| `docs/CONTRACTS.md` | Tipos, saídas do modelo, XPC, banco e JSON-RPC (fonte da verdade) |
 | `docs/DESIGN.md` | Tokens, componentes, estados e telas |
-| `docs/AGENTS.md` | Prompts e saídas de cada agente, como o Lume escolhe nomes de planetas |
-| `docs/phases/` | Histórico da construção: uma fase por arquivo, com escopo, critérios de aceite e plano |
-| `docs/design/` | Imagens, versões standalone e fontes HTML das telas |
-| `LICENSES/orbita-MIT.txt` | Licença MIT do Orbita antigo (`../orbita`), de onde vieram a leitura e a matemática dos limites do Claude Code (fase 7) |
+| `docs/AGENTS.md` | Os prompts e o que entra em cada chamada ao modelo |
+| `docs/design/` | Os desenhos de referência (imagem e versão standalone) |
+| `docs/phases/` | Histórico de como o app antigo, de trajetórias, foi construído. Cita telas e arquivos que não existem mais |
+| `Sidecars/whatsapp-bridge/` | O conector do WhatsApp (Node, somente leitura) |
+| `LICENSES/orbita-MIT.txt` | Licença MIT do Orbita antigo, de onde vieram a leitura e a matemática dos limites do Claude Code |

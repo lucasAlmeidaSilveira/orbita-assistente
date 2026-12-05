@@ -66,7 +66,7 @@ public struct ModelPrice: Sendable, Hashable {
 /// O consumo de hoje de cada agente e do Lume, para os Ajustes.
 public struct UsageReport: Codable, Sendable, Hashable {
     public struct Line: Codable, Sendable, Hashable, Identifiable {
-        /// O agente, ou `AgentID.lume` para o Lume (conversa, busca de nomes e teste de rascunho).
+        /// O agente, ou `AgentID.lume` para o Lume.
         public let account: AgentID
         public let tokens: Int
         public let calls: Int

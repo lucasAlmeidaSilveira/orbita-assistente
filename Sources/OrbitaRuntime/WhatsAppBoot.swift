@@ -9,7 +9,7 @@ import OrbitaProviders
 public enum WhatsAppBoot {
     /// Conta no Keychain (serviço `dev.orbita.assistente`) com a chave da sessão.
     public static let sessionAccount = "whatsapp.session"
-    /// Variável de ambiente que leva a chave ao bridge (CONTRACTS.md, seção 9).
+    /// Variável de ambiente que leva a chave ao bridge (CONTRACTS.md, seção 8).
     public static let sessionVariable = "ORBITA_SESSION_KEY"
 
     /// A chave de 32 bytes (base64) que cifra a sessão do WhatsApp. Nasce aqui na primeira vez

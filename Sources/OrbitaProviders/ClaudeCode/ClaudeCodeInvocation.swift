@@ -3,7 +3,7 @@ import OrbitaCore
 
 /// Tudo o que um processo `claude` recebe: o executável, os argumentos, o ambiente, a pasta
 /// de trabalho e a entrada padrão. Montado num lugar só, e é aqui que os testes conferem o que nunca
-/// pode faltar nem aparecer (`CONTRACTS.md`, seção 7, "Acesso pelo Claude Code").
+/// pode faltar nem aparecer (`ARCHITECTURE.md`, "Como um turno roda").
 struct ClaudeCodeInvocation: Sendable, Equatable {
     var executable: URL
     var arguments: [String]

@@ -1,182 +1,140 @@
 # Design — Observatório orbital
 
-Identidade: um observatório escuro em que os agentes são planetas orbitando o Lume (estrela). O HUD futurista fica na camada de presença (orbe, órbitas, labels mono); o trabalho acontece em cards legíveis. Todo estado tem texto além da cor.
+Identidade: um observatório escuro em que os agentes são planetas e o Lume é a estrela. O tema fica na camada de presença (as esferas como avatares, o brilho do Lume, os rótulos em mono); o trabalho acontece em conversas e cartões legíveis. Todo estado tem texto além da cor.
 
-Referências: as imagens em `design/*.png`, as versões que abrem no navegador em `design/standalone/` e as fontes com os valores exatos em `design/source/*.dc.html`. Na dúvida entre este arquivo e o HTML, vale o HTML.
+Referências: `design/empresa.png` e `design/limites.png`, com as versões que abrem no navegador em `design/standalone/`. Este arquivo descreve o app como ele é; onde o desenho diverge, vale este arquivo (ver "Diferenças do desenho").
 
 ## Tokens
 
-Implementar em `OrbitaDesign` como `enum Tokens` (cores num asset catalog ou como `Color` estáticas). App só em tema escuro na v1.
+Ficam em `OrbitaDesign`, no `enum Tokens`. Cor, fonte, espaço, raio e tamanho vêm sempre de lá, nunca de valor solto na View: um teste lê o código das telas e falha se aparecer. O app só tem tema escuro.
 
 ### Cores
 
 | Token | Hex | Uso |
 | --- | --- | --- |
-| `bg` | `#04070C` | Fundo do canvas e das áreas principais |
-| `bgChrome` | `#060A10` | Barra de título, sidebar, inspetor |
-| `surface` | `#070C12` | Cards de seção, nós de fonte e saída |
-| `surfaceRaised` | `#0A1017` | Campos, chips, linhas, cards internos |
-| `surfaceSelected` | `#0B1820` / `#0E1822` | Item selecionado (lista, nav) |
-| `borderSubtle` | `#121B25` | Divisórias |
-| `border` | `#1E2A37` | Bordas de campos e controles |
-| `borderStrong` | `#2A3A4C` | Bordas de botões secundários e chips |
+| `bg` | `#04070C` | Fundo das áreas principais |
+| `bgChrome` | `#060A10` | Cabeçalho e painéis |
+| `bgSidebar` | `#05090E` | Barra lateral |
+| `surfaceRaised` | `#0A1017` | Campos, chips, linhas, cartões |
+| `surfaceSelected` | `#0E1822` | Item selecionado |
+| `borderSubtle` / `border` / `borderStrong` | `#121B25` / `#1E2A37` / `#2A3A4C` | Divisórias; campos e controles; botões secundários e chips |
 | `textPrimary` | `#E6EDF3` | Texto principal |
 | `textSecondary` | `#C9D4E0` | Texto de apoio forte |
 | `textTertiary` | `#A9B6C6` | Descrições |
-| `textMuted` | `#8796A8` | Labels mono, horários (contraste ≥ 4.5:1 sobre `bg`) |
-| `accent` | `#5FD4E6` | Ciano: ativo, seleção, ação primária (texto sobre ele: `#031317`) |
-| `attention` | `#F2B04C` | Âmbar: "pede você", urgência (texto sobre ele: `#1B1203`) |
-| `attentionBg` / `attentionBorder` | `#15110A` / `#5C4518` | Cards de aprovação e lacunas |
-| `orbitComunicacao` | `#5FD4E6` | Planetas e anel da órbita Comunicação |
-| `orbitProjetos` | `#B49BFF` | Órbita Projetos; chips de projeto (`#C9B8FF` texto, `#3D3366` borda) |
-| `orbitMaquina` | `#7CE3A6` | Órbita Máquina |
-| `inferred` | `#C9B8FF` sobre borda `#4B3F7A` | Badge "deduzido" |
-| `danger` | `#FF9B8A` sobre borda `#4A2A2A` | Remover |
-| `star` | gradiente radial `#FFF6DC → #FFD27A → #F29B38` | Lume (com brilho `rgba(255,190,90,.55)`) |
+| `textMuted` | `#8796A8` | Rótulos mono, horários (contraste ≥ 4.5:1 sobre `bg`) |
+| `accent` | `#5FD4E6` | Ciano: ativo, seleção, ação primária, `@menção` (texto sobre ele: `onAccent`, `#031317`) |
+| `attention` | `#F2B04C` | Âmbar: "pede você", proposta esperando (texto sobre ele: `onAttention`, `#1B1203`) |
+| `attentionCard` / `attentionBorder` | `#120F09` / `#5C4518` | Cartão de proposta que espera |
+| `danger` / `dangerBorder` | `#FF9B8A` / `#4A2A2A` | Falha |
+| `success` | `#7CE3A6` | Conectado |
+| `lumeTitle` | `#FFD27A` | O nome do Lume |
+| `promptBg` / `promptBorder` | `#050B10` / `#1B3442` | Editor de texto longo (contexto, memória, manual) |
 
-Esferas dos planetas: gradiente radial com ponto de luz em 35%/30%. Ciano `#DFFBFF → #5FD4E6 → #0E5866`; violeta `#EEE6FF → #B49BFF → #4B3596`; verde `#E6FFF0 → #7CE3A6 → #1D6B45`; âmbar `#FFF4E0 → #F2B04C → #7A3D0A`; eclipse `#2A3644 → #0A1017` com borda `#6B7B8E`. A cor do planeta segue a órbita; agentes de urgência (Draugr) usam âmbar.
+Esferas dos planetas (`Tokens.Spheres`): gradiente radial com ponto de luz em 35%/30%. Ciano `#DFFBFF → #5FD4E6 → #0E5866`; violeta `#EEE6FF → #B49BFF → #4B3596`; verde `#E6FFF0 → #7CE3A6 → #1D6B45`; âmbar `#FFF4E0 → #F2B04C → #7A3D0A`. A estrela do Lume: `#FFF6DC → #FFD27A → #F29B38`, com dois brilhos. A cor do planeta é a da ficha (`PlanetColor`).
 
 ### Tipografia
 
 | Estilo | Fonte | Tamanho / peso | Uso |
 | --- | --- | --- | --- |
-| `display` | Space Grotesk | 21–26 / 600 | Título de tela (ex.: "Proxima", "Tarefas") |
-| `title` | Space Grotesk | 16–18 / 600 | Títulos de seção e de inspetor |
-| `planetName` | Space Grotesk | 13–14 / 600 | Nome do planeta no grafo |
-| `body` | SF Pro (sistema) | 13–14 / 400–500 | Texto corrido, campos, botões |
-| `caption` | SF Pro | 11–12 / 400 | Metadados |
-| `hudLabel` | JetBrains Mono | 10 / 400–500, espaçamento 0.12em, CAIXA ALTA | Labels de seção, estados ("● EM ÓRBITA") |
-| `mono` | JetBrains Mono | 11–12 | Horários, prompt, atalhos |
-| `planPercent` | Space Grotesk | 22 / 600 | Porcentagem de cada limite do Claude Code, com o sinal menor na mesma linha de base (fase 7) |
+| `brand` | Space Grotesk | 16 / 700 | A marca no cabeçalho |
+| `launchTitle`, `inspectorName`, `configName` | Space Grotesk | 18, 21, 26 / 600 | Títulos de seção, de tela e o nome na ficha |
+| `planPercent` | Space Grotesk | 22 / 600 | A porcentagem de cada limite do plano, com o sinal menor na mesma linha de base |
+| `body`, `bodyLarge` | SF Pro (sistema) | 13, 14 / 400–600 | Texto corrido, campos, botões, falas (14, com entrelinha de 5) |
+| `caption`, `small`, `badge` | SF Pro | 12, 11 | Metadados e selos |
+| `hudLabel` | JetBrains Mono | 10, CAIXA ALTA, espaçamento de `Tokens.Tracking` | Rótulos de seção e estados ("● TRABALHANDO") |
+| `mono11`, `mono12` | JetBrains Mono | 11, 12 | Horários, referências (`d4`), atalhos, editor de texto longo |
 
-Space Grotesk e JetBrains Mono embutidas no bundle (licença OFL).
+Space Grotesk e JetBrains Mono vão embutidas no pacote (licença OFL).
 
 ### Espaço, raios e tamanhos
 
-- Grade de 4 pt; espaçamentos usados: 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32. Abaixo da grade, só para ajuste fino: 2 e 3 (entrelinha, e um texto logo abaixo do outro) e 1 (o sinal colado ao número em "42%", `Space.s1`).
-- Raios: 4 (tags), 6 (botões pequenos), 8 (botões, campos), 10–12 (cards), 14–16 (chips pill = altura/2).
-- Janela mínima 1280×800. Sidebar 220 de conteúdo (244 com o respiro de 12 de cada lado, como no `.dc.html`). Inspetor 340 (detalhe de decisão: 480; manifesto: 440).
-- Botões: 32 (barra), 36 (padrão), 40 (ação final). Toggle 44×26 (como no `Orbital.dc.html`). Chips 28–34 de altura.
-- Limites do Claude Code (fase 7):
-  - barra de 16 pt de altura, com 40 segmentos de 8 pt e raio 1.5;
-  - os segmentos acesos com brilho de 1.5 pt a 55%, e o aceso só em parte começando em 30% de opacidade;
-  - marcador de ritmo de 1.5 × 16, com raio 1;
-  - botão de atualizar de 24, ponto de "Atualizado há" de 6 e cabeçalho da seção de 20.
-- Ícone da barra com leitura (fase 7): o disco a 22% do quadro e o anel de uso a 39%, com traço de 2 pt sobre um trilho a 30%.
-- Balão de ajuda e menu suspenso: balão até 300 de largura; menu de 200 a 420 de largura e até 400 de altura, linhas de 30 no mínimo, coluna da marca de 14, a 4 do gatilho e a 8 da borda da tela.
-- Fontes (fase 7):
-  - estrela da fonte com anel de 14 (a 30%) e disco de 6;
-  - desconectada, a estrela fica mais apagada: anel a 20% e disco a 55%;
-  - cada preferência numa linha de 52.
+- Grade de 4 pt; espaçamentos: 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 32. Abaixo da grade, só para ajuste fino: 1, 2 e 3.
+- Raios: 4 (tags), 6 (botões pequenos), 8 (botões, campos), 10 (cartões), 12 (painéis).
+- Janela mínima 1280×800, padrão 1440×900. Cabeçalho 52. Barra lateral 244 (220 de conteúdo mais 12 de cada lado).
+- Colunas de leitura: conversa 760, quadro de demandas 860, ficha 820.
+- Botões: 32 (barra), 36 (padrão). Campo 34. Chip 28. Toggle 44×26; o interruptor pequeno, 28×16. Avatar 36 (24 nas listas).
+- Painel de comando: 640 de largura, linhas de 40, a 96 do topo da janela.
+- Painel da barra de menus: 320 de largura, linhas de 28.
+- Limites do plano: barra de 16 pt de altura, com segmentos de 8 pt e raio 1.5; os acesos com brilho de 1.5 pt a 55%; marcador de ritmo de 1.5 × 16.
+- Ícone da barra de menus com leitura: o disco a 22% do quadro e o anel de uso a 39%, com traço de 2 pt sobre um trilho a 30%.
+- Balão de ajuda até 300 de largura; menu suspenso de 200 a 420 de largura e até 400 de altura, linhas de 30.
 
 ## Componentes
 
-| Componente | Descrição |
+Em `Sources/OrbitaDesign/Components/`. Todos têm prévia com dados fictícios.
+
+| Componente | O que é |
 | --- | --- |
-| `PlanetView` | Esfera com gradiente da órbita. Tamanhos 14 (lista), 24–28 (cards, inspetor), 30–36 (grafo), 48 (cabeçalho). Brilho suave ao redor quando ativo. No Órbitas, o texto do planeta é só o nome; fora de órbita, embaixo dele vem só o estado ("◐ PEDE VOCÊ", "○ ECLIPSE", "✕ FALHANDO", `StateLabel.orbitsText`). Em órbita é o normal, que a legenda explica, e fica sem linha (o planeta recém-lançado também: a esfera nova brilha). A função e o modelo ficam no inspetor, no balão do mouse (o resumo) e no rótulo falado. O texto fica à direita, ou à esquerda perto da borda ou do Lume, e embaixo da mira no selecionado (em cima, se embaixo cobrir uma esfera, o Lume ou o nome de um anel); se cruzar outro texto, uma esfera, o Lume ou o nome de um anel, vai para o outro lado, embaixo ou em cima (`OrbitLayout.labelSides`, com o tamanho medido por `PlanetLabelMetrics`). |
-| `LumeStar` | Estrela central (48 no grafo, 18–28 em avatares) com coroa pulsando. |
-| `OrbitRings` | Elipses concêntricas (rx/ry ≈ 2.1) com traço 1 pt na cor da órbita a 22–35% de opacidade e o nome da órbita em `hudLabel` no topo de cada anel. |
-| `Reticle` | Mira de HUD (quatro cantos) ao redor do planeta selecionado; gira em 18 s. |
-| `StateLabel` | Símbolo + texto em `hudLabel` na cor do estado. Nunca só cor. |
-| `Trajectory` | Ligação no céu do Órbitas. Entre planetas, feixe tracejado (6/14, 1.6 pt) em `accent` correndo no sentido do fluxo; de uma fonte, pontilhado fino (2/4) parado na cor da órbita de destino. Pausada (ou com um lado em eclipse): tracejado cinza parado. Selecionada: o feixe vai a 2.2 pt, com halo de 6 pt em `accent` a 18% por baixo (na fonte, o pontilhado fica `accent`, com o mesmo halo). Uma faixa de 12 pt em volta da curva pega o clique. |
-| `LinkTargetRing` | Durante o arraste de ligar, anel `accent` de 44 pt em volta de cada planeta que aceita a ligação (1.5 pt a 55%); o que está sob o cursor fica cheio, com 2 pt e brilho de 5 pt. |
-| `LinkHint` | Balão do arraste de ligar (fundo `hintBg`, borda `correctionBorder`, raio 8): "Solte num planeta para ligar" e, sobre um planeta, o que ele aceita ("Kepler aceita: tarefa"); sem destino possível, "Nenhum planeta aceita uma ligação nova de Hypatia". Na recusa, borda `dangerBorder`, título "Não dá para ligar" em `danger` e o motivo; some em 4 s ou no clique. Fica ao lado do cursor, do outro lado perto da borda direita ou de cima. |
-| `ManifestFieldRow` | Label mono 96 pt · valor · estado: `definido` (check ciano), `deduzido` (badge violeta), `sua resposta` (ponto âmbar), `deduzindo…` (barra shimmer). |
-| `LumeMessage` | Avatar estrela 28 + label "LUME" em `#FFD27A` + texto 14/1.55. Perguntas em cards com chips de resposta. |
-| `UserBubble` | Alinhada à direita, fundo `#10202B`, borda `#1B3442`, cantos 16/16/4/16. |
-| `ChoiceChip` | Pill; selecionado: borda `accent`, fundo `accent` a 12%, check. |
-| Correção no log | "CORRIGIR · O QUE DEVERIA TER ACONTECIDO?" com um `ChoiceChip` por opção. Decisão sobre mensagem: "Virar tarefa", "Ignorar", "Pedir minha confirmação", "Estava certo". Decisão do Kepler que pôs a tarefa num projeto: "Projeto errado" (abre o menu "Projeto certo", com a Caixa geral e os projetos, menos o lugar em que a tarefa já está, e "Aplicar correção" só liga depois da escolha) e "Estava certo". Decisão do Kepler que descartou a tarefa: "Não era duplicata" e "Estava certo". Nas demais decisões sobre tarefa, só "Estava certo", com uma linha que diz onde aquilo se resolve. O título do detalhe fala de tarefa nas decisões do Kepler ("Kepler descartou uma tarefa repetida"). A regra proposta ("Lume propõe uma regra nova") é pedida quando você escolhe a correção; digitar o motivo não pede nada. Com o motivo diferente do que foi junto no último pedido, aparece embaixo o botão secundário "Propor regra com o motivo". Trocar a opção ou o projeto certo tira da tela a proposta anterior até a nova chegar. |
-| `Segmented` | Fundo `surfaceRaised`, item ativo `#15212D`. É uma parada de foco só: ← → levam o anel de foco (borda `accent` de 1.5 pt) de um segmento ao outro sem mudar o valor, Espaço ou Enter confirmam. |
-| `VerdictTag` | Mono 10, raio 4, largura mínima 84: TAREFA (ciano), IGNORADA (cinza), URGENTE (âmbar), ATENÇÃO (`#8FE3EF`), PEDE VOCÊ (âmbar sobre `#2A2010`), ALERTA (verde), CORRIGIDA (violeta). |
-| `ApprovalCard` | Fundo `attentionBg`, borda `attentionBorder`, label mono âmbar, botão Aprovar âmbar + Recusar. Com `notice` (mesclar descarta um prompt), o título fica numa linha e o aviso vai embaixo, em âmbar 11 pt. 320 pt no Sistema; no painel da barra de menus ocupa a largura do painel. |
-| `GapCard` | Fundo `attentionCard`, borda `attentionBorder`, label mono âmbar "LACUNAS · 1 DE 2 RESOLVIDA", uma pergunta por bloco com `ChoiceChip`s e o campo "Outra resposta…"; divisória `#2A2010`. Marcadores ⟨…⟩ âmbar sobre `#2A2010` dentro do prompt. |
-| `PromptEditor` | `NSTextView` editável: mono 12/19, fundo `#050B10`, borda `#1B3442`, títulos `#` em ciano, o nome do projeto depois de "Projeto " em violeta (`projectChipText`), lacunas ⟨…⟩ em âmbar sobre fundo, sem quebrar a linha no meio. ⌘C sem seleção copia o prompt inteiro. |
-| `PromptVersionMenu` | No cabeçalho do prompt, "editável · v3" em 11 pt `textMuted` vira um menu (com a seta `chevron.down`) quando há versão anterior guardada. O `OrbitaMenu` abre com o título "VERSÃO ATUAL: V3" e uma linha por versão anterior, da mais nova para a mais antiga: "Restaurar v2" com a data à direita em mono ("ontem 18:40"; "sem data" nas de antes de o histórico existir). Restaurar cria uma versão nova com o texto antigo, e o que estava no editor é gravado antes. Com a tarefa concluída, ou sem versão anterior, fica o texto de sempre, sem menu. VoiceOver: "Versões do prompt, versão 3, editável; 2 anteriores guardadas". |
-| `Shimmer` | "◌ gerando prompt…": opacidade de 0.25 a 0.7 em 1.4 s, numa camada do Core Animation; parado (0.7) com Reduce Motion. |
-| `CommandBar` | Barra inferior 52 pt com estrela, campo "Pergunte ou peça qualquer coisa ao Lume…", microfone (`MicButton`); Enter abre a conversa com o Lume com o texto como primeira mensagem. |
-| `LumeActionCardView` | Uma mudança proposta pelo Lume na conversa: fundo `surfaceRaised`, borda `cardBorder` (`dangerBorder` quando é destrutiva), raio 12. Estado em mono ("◐ ESPERA VOCÊ" em `attention`, "● FEITO" em `success`, "○ RECUSADO" apagado, "✕ NÃO DEU" em `danger` com o motivo embaixo; no cartão de abrir, "↗ IR PARA" em `accent` e "● ABERTO"), o título 13 pt médio e o que acontece em 12 pt (em `danger` se destrutiva). Pendente, "Confirmar" (principal, ou `danger` se destrutiva) e "Recusar", de 32 pt; o cartão de abrir tem só o botão com o título. Enquanto o Helper executa, "◌ fazendo…" e os botões desligados. VoiceOver: "Confirmar: Pausar Kepler". |
-| `AgentMessageView` | A fala de um planeta no chat dele: `PlanetSphere` de 28 no lugar da estrela, o nome em `hudLabel` na cor da órbita e o texto 14/1.55 em `textSecondary`, como o `LumeMessage`. Embaixo, o cartão de mudança e "Ver no log" (secundário de 32 pt) quando a resposta fez alguma coisa. Pensando: "◌ pensando…" com `Shimmer`; no planeta com ferramentas, "◌ trabalhando… (até 10 min)". |
-| `AgentChatCardView` | A mudança na inteligência que o agente propõe no chat, nas cores do `LumeActionCardView`: "◐ ESPERA VOCÊ" (`attention`), "● FEITO" (`success`), "○ RECUSADO" e "○ NÃO VALE MAIS" apagados, "✕ NÃO DEU" (`danger`, com o motivo). Título ("Editar Vega") e o que muda, escritos em código; passar para Agir é destrutivo (borda `dangerBorder`, texto e Confirmar em `danger`). Pendente, "Confirmar" e "Recusar" de 32 pt; gravando, "◌ gravando…". |
-| `AgentChatNote` | O que o Órbita escreve no chat de um agente ("Confirmei: Editar Vega. Feito."): 12 pt `textTertiary`, alinhado ao texto das falas; a falha com "✕ " na frente, em `danger`. |
-| `LumeNote` | O que o app escreve na conversa sem ser fala do Lume ("✓ Draugr entrou em órbita."): 12 pt `textTertiary`, alinhado ao texto das falas. |
-| `MicButton` | O microfone da barra do Lume, do Lançar e do painel de comando: círculo de 36 pt com borda `borderStrong` e o ícone `mic` em `textSecondary`. Um clique liga o ditado no campo ao lado; ouvindo, o ícone vira `mic.fill` e a borda fica `accent`, com "● OUVINDO" em mono à esquerda (o estado em texto, sem animação). O que se fala entra depois do que já estava escrito. Desliga no segundo clique, no Enter, quando o campo sai da tela e sozinho depois de 60 s; ligar em outro campo desliga o primeiro. Se não der para começar (permissão negada, sem reconhecimento local, sem microfone), o ícone vira `mic.slash` em `attention` e um balão de 280 pt diz o motivo e o caminho nos Ajustes do Sistema; no painel de comando o motivo vai no rodapé, porque um balão tiraria o foco do painel e o fecharia. VoiceOver: "Ditar" e "Parar o ditado". |
-| `LaunchStepper` | Descrever · Ajustar · Lançar: ponto de 10 pt (atual com anel ciano, feito cheio), ligações de 28 pt. |
-| `Protoplanet` | Disco de poeira 220×120 girando em 30 s (camada do Core Animation, parado com Reduce Motion), núcleo e halo; "PROTOPLANETA DRAUGR · 5 DE 9 DEFINIDOS". |
-| `ManifestCard` | Caixa das linhas do manifesto, linhas de 40 pt com divisórias. |
-| `QuestionCard` | Pergunta do Lume com 2 a 4 `ChoiceChip`s; "Confirmar respostas" manda as escolhas numa mensagem só. |
-| `ListenSuggestionCard` | "Lume sugere", no fim de "Quem escutar": fundo `attentionCard`, borda tracejada `attentionBorder`, raio 12, estrela de 22 pt, "Lume sugere:" em `#FFD27A` semibold e o texto 13 pt: "Carlos está no projeto Loja e vocês conversaram esta semana. Escutar também?" ("vocês conversaram" porque a hora da última mensagem da conversa pode ser a de uma mensagem sua). Botão âmbar de 30 pt "Escutar Carlos" (primeiro nome; o VoiceOver ouve o nome inteiro) e o botão de texto "Agora não". Uma sugestão por vez; "Agora não", ou desligar a escuta da pessoa, guarda a sugestão dela por 7 dias. O texto do design ("mandou 3 pedidos com prazo") pediria ler conversa não escutada: o cartão só usa o projeto e a hora da última mensagem. |
-| `NameOptionButton` | Opção de nome do planeta: nome, sentido e o domínio da fonte; escolher aplica nome, sentido e fonte sem chamar o Lume. |
-| `ReplyButton` | Resposta rápida em pílula de 32 pt ("Trocar modelo"). |
-| `WidgetRenderer` | Desenha um `WidgetSpec` (CONTRACTS 6). Cada folha é um cartão (fundo `correctionBg`, borda `promptBorder`): título à esquerda e os trechos finais em caixa alta à direita em mono ("TESTE · 7 DIAS"). Métrica: número em Space Grotesk 28 e, com limite, barra de 6 pt (âmbar no limite ou acima). Linha: Swift Charts, 88 pt, eixo só à direita. Lista: etiqueta conhecida vira `VerdictTag`, as outras ficam neutras; linha ignorada ou com falha fica apagada. Tarefa: círculo, título, projeto e prazo. Pilha: cartões a 10 pt. No Lançar é a "INTERFACE GERADA", com a esfera do planeta novo antes do título; sem mensagens, a lista diz onde não achou. |
-| `PermissionList` | "PERMISSÕES": o que pode (check ciano) e o que não pode (✕ cinza). |
-| `NewPlanetSphere` | Esfera âmbar do planeta recém-lançado, com brilho; aparece no Lançar, no grafo e no inspetor até a primeira decisão. |
-| `UndoToast` | "Draugr entrou em órbita · escutando Grupo Produção" + Desfazer, no alto do grafo, por 30 s. O mesmo para a ligação removida ("Ligação removida"), com ⌘Z enquanto o foco está no grafo. |
-| `KeyboardHint` | Pílula mono de 24 pt, em `accent`, que aparece só enquanto o grafo tem o foco do teclado: "TECLADO · ← → NA ÓRBITA · ↑ ↓ ENTRE ÓRBITAS · ↵ INSPETOR · ESPAÇO PAUSA · T LIGAÇÕES" embaixo da legenda; com uma ligação selecionada, "TECLADO · T PRÓXIMA LIGAÇÃO · ↵ INSPETOR · ESPAÇO PAUSA · ⌫ REMOVER · ESC VOLTA AO PLANETA". |
-| `MenuBarGlyph` | Ícone da barra de menus: a estrela do Lume; com leitura do Claude Code (fase 7), o disco menor e o anel de uso do limite escolhido no lugar da coroa, com a porcentagem opcional ao lado. |
-| `PlanMeter` | Barra de um limite do Claude Code: 40 segmentos acesos até a fração usada (o último só em parte, mais fraco) e o marcador de quanto da janela já passou. Ciano (`accent`), âmbar a partir de 70% e `danger` a partir de 90%. Um `Canvas` só. |
-| `PlanLimitRow` | Linha de limite: nome e severidade ("△ ELEVADO", "▲ CRÍTICO"), detalhe, porcentagem em `planPercent`, a `PlanMeter`, o tempo até reiniciar e a hora em `textTertiary`. Antes da primeira leitura, a mesma altura, sem brilho correndo. |
-| `PlanUsageReadout` | Seção Claude Code do painel da barra e de Fontes: cabeçalho com o plano ("MAX") e o botão de atualizar, uma `PlanLimitRow` por limite e a hora da leitura, ou o erro com o título e o que fazer. Desconectada, o painel mostra a `PlanUsageDisconnectedRow`, que leva a Fontes. |
-| `ClaudeCodeSourceCard` / `WhatsAppSourceCard` | Cartões de Fontes: a `SourceGlyph`, o nome (e o plano), o estado e o botão do canto. O do Claude Code tem os limites nas mesmas linhas do painel, "Atualizar agora", as preferências (intervalo, o que o anel segue, a porcentagem), quem recebe os limites e a frase "🔒 Só leitura…". O do WhatsApp tem só o estado e o botão que abre a conexão na configuração do agente. |
-| `MiniToggle` | Interruptor pequeno (28 × 16) das linhas de menu, como "Abrir ao iniciar sessão" no rodapé do painel. Só mostra o estado: quem liga é a linha inteira, que diz o estado ao VoiceOver. |
-| `LegacyAppNotice` | Aviso do Orbita antigo no alto de Fontes. Fundo `attentionBg`, borda `attentionBorder`, raio 12, padding 16. De cima para baixo: "◐ ORBITA ANTIGO" em `hudLabel` âmbar, o texto em `body`, e a oferta de abrir ao iniciar sessão (linha com borda `attentionBorder` e raio 10, com o toggle, ou "Aprovar nos Ajustes" se o macOS espera aprovação). Por último, o botão âmbar compacto "Encerrar e mover para o Lixo…" e "Agora não" em `textTertiary`. O motivo de uma falha vem embaixo, em `danger`. Depois de "Agora não", fica a `LegacyAppLine` no fim da tela (mesmo fundo, o label, uma frase e o botão). Depois do Lixo, o recado "● ORBITA ANTIGO NO LIXO" em `surface`. |
-| `OrbitaTip` | O balão de ajuda do app, no lugar da dica do sistema (`.help`): `.orbitaTip("texto")`, com o atalho opcional (`shortcut: "⌘K"`). Fundo `correctionBg`, borda `correctionBorder`, raio 8, sombra da janela; texto 12 pt `textSecondary`, quebrando em até 300 pt; o atalho numa pílula mono 11 em `accent` com borda `codeTagBorder`. Abre com o mouse parado 0,6 s sobre o alvo; indo de um alvo a outro em menos de 0,5 s, abre na hora. Fica embaixo do alvo, centrado no x do mouse (em cima se embaixo não couber), numa janela própria no nível das dicas do sistema: passa por cima do painel da barra de menus e não é cortado por listas. Some ao sair, ao clicar, ao teclar, ao rolar e com o app fora da frente; depois de um clique, o alvo fica calado até o mouse sair dele. Com o painel do Lume ou o ⌘K aberto, o que está embaixo do véu não mostra balão (`orbitaTipsEnabled`). O VoiceOver lê o texto como dica. |
-| `OrbitaMenu` | O menu suspenso do app, no lugar do `Menu` do sistema: o gatilho é um botão com o rótulo de cada tela (`MenuLabel`, `FieldCard`, a caixa da condição), que recebe `isOpen` e acende a borda e a seta em `accent` enquanto o menu está aberto. A lista abre numa janela própria, 4 pt embaixo do gatilho e alinhada à esquerda dele (para cima se embaixo não couber), com a largura do conteúdo entre a do gatilho (mínimo 200) e 420 pt, e até 400 pt de altura (depois rola). Fundo `correctionBg`, borda `correctionBorder`, raio 8, respiro de 4. Linhas: título de seção em `hudLabel` ("MODELO", "ESFORÇO"); aviso em 12 pt (o do acesso em `attention`, "◐ Falta a chave da Anthropic"); divisória `rowDivider`; opção com a marca ✓ em `accent` numa coluna de 14 (só quando o menu é de escolha), o título 13 pt (médio na escolhida), o que vai à direita em mono 11 `textMuted` (preço, data) e o detalhe 11 pt `textMuted` embaixo, com altura mínima de 30. O destaque é `segmentActive` com raio 6: abre na opção escolhida e segue o movimento do mouse ou as setas. Escolher fecha, menos nas opções que ficam abertas (quem ouvir num grupo). |
-| `FlowLinkMenu` | "LIGAR DRAUGR A…": lista de 264 pt, linhas de 34, ao lado do cartão de origem, com os destinos compatíveis (esfera, nome e "leva tarefa"), o escolhido com fundo `segmentActive` e ↵ à direita, e o rodapé "↑↓ ESCOLHER · ↵ LIGAR · ESC FECHAR". Abre com a tecla L. |
+| `PlanetSphere`, `LumeStar`, `OrbitaGlyph` | A esfera do agente, a estrela do Lume e a marca |
+| `SpeakerAvatar`, `ConversationRow`, `ConversationNotice` | Quem fala, a fala (com `@Nome` em ciano) e o aviso do Órbita |
+| `ProposalCardView` | O cartão de proposta, em todos os tipos e estados |
+| `TeamMemberRow` | A linha de um agente na barra lateral: esfera, nome, cargo e estado |
+| `ShiftSwitch` | A cápsula do expediente |
+| `DemandRow`, `BoardTag`, `ParticipantStack` | A linha de uma demanda, os selos e os avatares empilhados |
+| `PlanMeter`, `PlanLimitRow`, `PlanUsageReadout`, `PlanUsageDisconnectedRow` | Os limites do plano |
+| `HUDLabel`, `Chip`, `ChoiceChip`, `SegmentedControl`, `OrbitaToggle`, `MiniToggle`, `PromptField`, `FieldCard`, `ReplyButton` | Controles |
+| `PromptEditor` | Editor de texto longo, um `NSTextView` de verdade |
+| `OrbitaMenu`, `OrbitaTipView`, `OrbitaFloating` | Menu suspenso, balão de ajuda e a camada flutuante dos dois |
+| `QRCodeView` | O QR do WhatsApp |
 
-## Estados de agente
+Os textos de estado e de cartão saem de `CompanyPresentation`, para a tela, o VoiceOver e os testes dizerem a mesma coisa.
 
-| Estado | Visual | Texto |
-| --- | --- | --- |
-| Em órbita (ativo) | Planeta colorido com brilho | `● EM ÓRBITA` (ou função + modelo) |
-| Pede você | Anel âmbar inclinado pulsando (erupção) | `◐ PEDE VOCÊ` |
-| Eclipse (pausado) | Esfera escura, borda tracejada | `○ ECLIPSE` |
-| Novo | Mira + trajetória de entrada âmbar | `● NOVO` |
-| Falhando | Esfera com contorno `danger` | `✕ FALHANDO`; no inspetor, o cartão vermelho diz o motivo. Não há estado de consumo: nenhum agente para por ter gastado tokens |
+## Estados
 
-## Movimento
+Sempre símbolo, texto e cor.
 
-Órbitas e mira: rotação lenta (18–24 s). Coroa do Lume: 4 s. Feixes: 1.6 s (âmbar na trajetória de um planeta novo). Erupção: 1.8 s. Shimmer: 1.4 s. Disco do protoplaneta: 30 s. Balão de ajuda: abre depois de 0.6 s parado (na hora, se outro fechou há menos de 0.5 s); balão e menu aparecem num esmaecer de 0.12 s, que some com Reduce Motion. Entrada do planeta novo: cresce uma vez em 0.8 s. Com Reduce Motion: tudo parado, só mudanças de estado (sem animação de posição).
+| O quê | Estados |
+| --- | --- |
+| Agente | `○ EM ESPERA` · `● TRABALHANDO` · `◐ N GUARDADAS` (expediente desligado) · `◐ PEDE VOCÊ` (proposta dele esperando, ou demanda dele em "pede você") · `✕ FALHOU` |
+| Demanda | `○ NOVA` · `○ NA FILA` · `● EM ANDAMENTO` · `◐ PEDE VOCÊ` · `● CONCLUÍDA` · `✕ DESCARTADA` |
+| Proposta | `◐ ESPERA VOCÊ` · `● APROVADA` · `○ RECUSADA` · `○ VOCÊ COMENTOU` · `○ NÃO VALE MAIS` · `✕ NÃO DEU` |
+| PR | `◐ PR #12 · ABERTO` (âmbar) · `● PR #12 · ACEITO` (ciano) · `○ PR #12 · FECHADO` (apagado) |
+| Conversa de equipe | `◐ PAUSADA`, quando a trava segurou |
+| Expediente | `EXPEDIENTE LIGADO` · `EXPEDIENTE DESLIGADO · N GUARDADAS` |
 
 ## Telas
 
-| Tela | Fonte | Pontos-chave |
-| --- | --- | --- |
-| Sistema · Órbitas | `Orbital.dc.html` | Lume no centro, 3 anéis, planetas por órbita, fontes como estrelas fixas, legenda de estados, ligações (feixes entre planetas e linhas das fontes), inspetor do planeta (autonomia, luas/saídas, raciocínio recente), barra do Lume, card de aprovação. No inspetor, o cartão Modelo (fase 9) diz o modelo e, numa segunda linha, o esforço ("Esforço baixo"), com a seta `chevron.down` no canto; ele abre o menu de Modelos (os modelos com quando usar e o preço, o aviso do acesso que não está pronto, e o esforço), que vale na hora, como a autonomia. O cartão Gatilho fica da mesma altura. |
-| Sistema · ligações | o inspetor da direita de `Fluxo.dc.html` (a tela Fluxo saiu: as ligações moram no Órbitas) | Arrastar um planeta até outro liga os dois: os planetas que aceitam ganham o `LinkTargetRing`, a linha tracejada segue o cursor (e encosta no planeta que aceita) e o `LinkHint` diz o que o planeta sob o cursor aceita. Soltar num que aceita liga e seleciona a ligação nova; num que não aceita, o balão diz por quê; no vazio ou no próprio planeta, nada. O clique numa ligação a seleciona (nenhum planeta fica com a mira) e o inspetor passa a ser o da trajetória: cabeçalho origem → destino com a frase, carga, condição, entrega imediata ou agrupada, o que passou hoje, Pausar e Remover. O clique no céu vazio ou num planeta volta ao planeta. Sem nada selecionado, o inspetor diz como ligar. Fonte não se liga arrastando: pelo ⌘K ("WhatsApp → Draugr"), no editor do planeta ou na conversa com o Lume. |
-| Planetas | sem desenho (fase 9) | Coluna de 760 pt, como Modelos: título, uma frase e "+ Lançar agente" (secundário, abre o Lançar). Um cartão por órbita, de dentro para fora, com o ponto da cor e "COMUNICAÇÃO · 2" em `hudLabel`; a órbita vazia diz "Nenhum planeta nesta órbita.". Cada linha: esfera de 26 (sem o arco de "pede você"), nome em `bodySemibold` com "PREDEFINIDO" em `hudLabel` nos nativos, a linha de estado com a função (`StateLabel`), o resumo em `caption` `textTertiary` e "Gatilho: Nova tarefa · Modelo: Claude Sonnet, esforço baixo" em `textMuted`; à direita, Conversar e Editar (secundários) e Apagar… (perigo), de 32 pt. Apagar abre a confirmação do sistema, com Cancelar no Esc: "Apagar Kepler?" e "As decisões continuam no log; as ligações saem e os pedidos em Aguardando você expiram. Não dá para desfazer."; num predefinido, mais "Kepler é um planeta predefinido: apagado, não volta." O VoiceOver ouve a linha numa frase. Sem Helper, o motivo no lugar da lista. |
-| Lançar · 1 Descrever | `Lancar1.dc.html` | Conversa com o Lume, até 3 perguntas com chips, manifesto em formação com estados por campo, protoplaneta. |
-| Lançar · 2 Ajustar | `Lancar2.dc.html` | Modelo escolhido com motivo, teste nos últimos 7 dias, interface gerada, sugestão de conexão, permissões (pode / não pode), "Lançar em órbita". |
-| Lançar · 3 Em órbita | `Lancar3.dc.html` | Planeta novo entra no anel com trajetória, aviso com Desfazer, inspetor do novo agente. |
-| Lume (a conversa) | sem desenho; segue o `Lancar1` e o painel de comando | Um painel por cima da tela em que se está, aberto pelo clique na estrela do Órbitas (o nó do Lume é botão: "Conversar com o Lume"), pelo Enter na barra do Lume e por "Pedir ao Lume" no ⌘K. Véu preto a 50% sobre a janela, que fica desligada (sem clique nem atalho) enquanto ele está aberto; o painel no centro, com 560 pt de largura e até 640 de altura (encolhe com a janela, com 32 pt de margem), fundo `bg` com o brilho do Lume no alto, borda `borderStrong`, raio 12 e a sombra do ⌘K. Cabeçalho de 52 pt: a estrela de 18, "Lume" em 13 semibold e o modelo da conversa em `textMuted`; à direita, "Nova conversa" e o ✕ de 32 pt ("Fechar a conversa com o Lume"). Esc, o ✕ e o clique fora fecham, e a conversa continua lá até "Nova conversa". Vazio, a estrela, "O que você quer saber ou mudar?", uma frase dizendo que nada muda sem Confirmar e três respostas prontas. As falas usam `UserBubble` e `LumeMessage`; embaixo da fala do Lume vêm os `LumeActionCardView`, as perguntas, os nomes, as respostas prontas e as conexões, como no Lançar. O agente novo aparece embaixo da última fala com rascunho: "AGENTE NOVO · RASCUNHO" em `accent` e o estado à direita ("FALTA RESPONDER", "FALTA CORRIGIR", "FALTA TESTAR" em `attention`, "PRONTO PARA LANÇAR" em `success`), o `ManifestCard` com os 9 campos (só leitura: "Para mudar um campo, peça ao Lume."), os problemas em `danger`, a interface gerada depois do teste, "Testar no histórico" e "Lançar em órbita ⌘↵". Um cartão "Abrir" fecha o painel e leva à tela. Embaixo, o campo de 52 pt "Pergunte ou peça qualquer coisa", com microfone e enviar. Se o Helper reinicia, o aviso âmbar oferece começar de novo. |
-| Editor do planeta (o do Proxima) | `Proxima.dc.html`; o resto sem desenho (fase 9) | Abre para todo planeta, predefinido também, por cima da tela de onde veio ("‹ Sistema" ou "‹ Planetas"). Cabeçalho do Proxima, com "PREDEFINIDO" em `hudLabel` ao lado do nome dos nativos. No cabeçalho, "Conversar" (secundário, abre o chat do agente) antes de "Em órbita". Abas Planeta · Ferramentas · [Conexão · Quem escutar · Projetos] · Função · [Privacidade] · Log de decisões; as do WhatsApp só com a fonte ligada no rascunho, e a linha rola de lado quando não cabe. **Planeta**: Nome e Função lado a lado, Resumo e Sentido do nome (`LabeledField`), a frase de que renomear não muda o histórico; Órbita (`Segmented`); "Quando age" (`Segmented` Evento · Agenda · Intervalo · Manual, com os eventos em `ChoiceChip`, o cron com a leitura "Sexta 18:00", os segundos, ou "Nada dispara este planeta sozinho."); "Recebe de" (WhatsApp, Claude Code), "Produz" (Tarefa, Alerta, Resumo, Prompt de código, cada uma dizendo a permissão que liga junto) e "Pode ler" (Ler mensagens, presa com o WhatsApp; Ler o repositório), em linhas com caixa e o que a opção faz; Autonomia (`Segmented`) ao lado do cartão Modelo (o menu do inspetor, valendo ao salvar); as ligações gravadas e onde mudá-las. Depois a seção **Ferramentas** (sempre visível, com a aba própria logo depois de Planeta): "Usar ferramentas" numa `OptionRow`; ligada, "Pode usar" com Pesquisar na web, Ler arquivos, Criar e editar arquivos e Rodar comandos (cada uma com o que faz), "Pastas" (ícone `folder`, o nome, o caminho curto com "~" em `textMuted`, a caixa "Escrita" e o ✕; "Adicionar pasta…" abre o painel do macOS, várias de uma vez), "Sites" (ícone `globe`, o domínio e o ✕; o campo "exemplo.com" e "Adicionar", que guarda só o domínio), "Tempo de cada execução" ("Até 10 min" num `Stepper` de 1 a 30) e as notas: com o WhatsApp, que as conversas vão para arquivos como dados; com criar ou rodar, o que a autonomia faz (em Sugerir, propõe e você aprova em Aguardando você); e, em Agir com o WhatsApp, o aviso em `attention` sobre `attentionBg`. Ligar põe o gatilho em Manual se ele era cada mensagem ou intervalo; desligar tira as permissões das ferramentas. O que muda ao salvar diz "Ferramentas: ligadas" ou "Ferramentas: + pasta site (escrita), + github.com, 10 → 15 min". Depois as seções do WhatsApp, como no desenho. **Função**: o cartão Instruções ("ORIGINAL" ou "SUAS INSTRUÇÕES" em âmbar, "390 de 4.000 caracteres", "Restaurar original" secundário, o `PromptEditor` de 320 pt e, em `textTertiary` com `</>`, a regra que o código aplica pela forma do manifesto); o cartão de regras, "O que vira tarefa" (Criar tarefa quando) em quem cria tarefa de mensagem e "Regras" (Fazer quando) nos outros, com a sensibilidade. Depois Privacidade e, no fim, o cartão "Apagar Kepler" com borda `dangerBorder`, o que sai e o que fica e o botão de perigo "Apagar Kepler…", que abre a mesma confirmação de Planetas. **À direita**: com a fonte WhatsApp, a prévia ao vivo; sem ela, "O que muda ao salvar" (uma linha por campo, as ligações em `attention` e "Antes de salvar, resolva" em `danger`). O rodapé tem "N alterações" ou "Tudo salvo", Descartar e Salvar; com a prévia ao lado, diz também as ligações que mudam e os problemas, e o Salvar fica desligado enquanto houver problema. A prévia não chama o modelo sozinha (fase 6): com mensagens sem prévia, a coluna mostra "◌ 12 de 20 mensagens sem prévia" em `attention` e o botão secundário "Atualizar prévia" ("Atualizando…" enquanto roda); o rodapé soma "· 12 sem prévia". |
-| Chat do agente | sem desenho; segue o painel do Lume | Um painel por cima da tela em que se está, com o véu e as medidas do painel do Lume (560 × até 640), aberto por "Conversar" no editor (cabeçalho, ao lado de "Em órbita"), "Conversar com Vega" no inspetor (largura inteira, em cima de "Editar manifesto" e "Ver log"), "Conversar" em cada linha de Planetas e "Conversar com Vega" no ⌘K. Um agente por vez; trocar de agente troca a conversa, e cada uma fica no Helper enquanto o app está aberto. Cabeçalho de 52 pt: a esfera de 18 (escura em eclipse), o nome em 13 semibold e o modelo em `textMuted` ("Claude Sonnet · ferramentas"); à direita, "Limpar" e o ✕ ("Fechar a conversa com Vega"). Vazio, a esfera de 48, "Converse com Vega", a frase de que o que ele fizer segue a autonomia, de que mudar a inteligência só vale com Confirmar e de que a conversa fica só enquanto o app está aberto, e três respostas prontas. As falas: `UserBubble`, `AgentMessageView` com o `AgentChatCardView`, e `AgentChatNote`. Embaixo, o campo de 52 pt "Escreva para Vega", com microfone e enviar; em eclipse, o campo fica desligado e a linha em `attention` diz "Vega está em eclipse. Retome para conversar."; a recusa do Helper aparece em `danger`. "Ver no log" fecha o painel e abre o log no agente. |
-| Log de decisões | `Log.dc.html` | Linha do tempo com filtros, detalhe com contexto, raciocínio passo a passo, correção que vira regra e reprocessamento. |
-| Modelos | sem desenho (fases 5, 6 e 8) | Coluna de 760 pt. Um cartão por provedor, com a chave. O da Anthropic tem, embaixo do nome, o `Segmented` compacto "Chave de API · Claude Code" (fase 8); o selo do canto segue o acesso escolhido ("● Chave no Keychain", "● Claude Code conectado", "◐ Sem login", "◐ Login vencido", "◐ Claude Code não instalado", "◐ Outra credencial", "● Outra credencial aceita", "◐ Verificando o Claude Code"), na cor da órbita Máquina quando pronto e em âmbar quando falta algo. Com o Claude Code, o campo da chave dá lugar ao painel: o estado em texto (`body` forte), a versão e até quando vale o login (`caption`, apagado), o que o estado quer dizer e o que fazer, o erro da última chamada em `danger` ("✕ Limite do plano do Claude Code até 19:07"), os botões ("Entrar no Claude Code", principal sem login ou com ele vencido; "Usar assim mesmo", com outro método de login; "Verificar de novo", principal quando o `claude` não está no Mac) e, sempre, o aviso de que as chamadas contam no mesmo limite do seu uso do Claude Code. "Modelo de cada agente": o Lume, com o menu "Conversa: Claude Sonnet" (o modelo da conversa no painel do Lume, com os mesmos itens do menu dos agentes) e a linha "A conversa usa o modelo escolhido aqui. O Lançar usa sempre o Claude Fable.", e cada planeta, com o menu do modelo (nome, quando usar e preço por milhão), o menu do esforço (padrão do agente, baixo, médio, alto) e, embaixo, o consumo de hoje em texto ("34.200 tokens hoje · ≈ US$ 0,09 · 41 chamadas"), sem barra e sem limite; o Lume tem a mesma linha. O menu do modelo avisa quando o acesso escolhido não está pronto ("Falta a chave da Anthropic", "O Claude Code não está pronto"). No alto da seção, o total do dia; embaixo, os preços de tabela e o aviso de que o custo é estimativa ou, pelo Claude Code, de que as chamadas contam no limite do plano e o custo é o que seria pela chave. |
-| Tarefas | `Tarefa.dc.html` | Lista por projeto com marca `</> código`, detalhe com origem, andamento, prompt editável, lacunas, contexto usado, Copiar / Abrir no Claude Code / modo plano. |
-| Aguardando você | sem desenho (fase 6) | Coluna de 760 pt, com título e uma frase. Um cartão por pedido, nas cores do `ApprovalCard`: esfera do agente (sem o arco: ali todos pedem), "◐ KEPLER PEDE" e a hora em mono, o título inteiro, o aviso do que sai junto (numa ação do planeta com ferramentas, o que ela faz: "Roda “npm run build” em site."), e os botões Ver no log, Recusar e Aprovar (âmbar). Sem pedido: "Nada esperando por você…"; sem Helper, o motivo. É para onde levam o "Ver todos" da barra de menus e a notificação de um pedido. |
-| Painel da barra de menus | sem desenho (fase 6) | 320 pt de largura, altura pelo conteúdo, fundo `bgChrome`, seções separadas por linha fina. **Lume**: estrela 28, "● ONLINE" (ou "◌ CONECTANDO", "✕ HELPER FORA DO AR") e "3 em órbita · 1 em eclipse". **Agentes**: linhas de 28 pt com esfera de 12, nome e o estado em texto ("◐ PEDE VOCÊ"); quem pede você ou falha vem primeiro; até 10, depois "+ 2 agentes"; clicar abre a janela no planeta. **Aguardando você · N**: até 3 `ApprovalCard` e "Ver todos" em âmbar. **Rodapé**: Abrir Órbita, Painel de comando (⌥Espaço; "⌥Espaço em uso" em `attention` se o sistema recusar o atalho) e Encerrar (⌘Q). O ícone da barra é a estrela do Lume (disco e coroa) em imagem de modelo; com uma leitura do Claude Code, vira o anel do limite escolhido (fase 7, linha "Barra de menus · limites"), com a porcentagem ao lado se ligada. Os pedidos aparecem ao lado como "◐ 2" quando há algum. |
-| Painel de comando | sem desenho (fase 6) | 640 pt de largura, fundo `surfaceRaised`, borda `borderStrong`, raio 12. Campo de 52 pt com a estrela do Lume (18) e "Buscar ou comandar…" em 14 pt. Até 8 linhas de 40 pt: o assunto em mono (IR PARA, AGENTE, PEDIDO em `attention`, TAREFA, LIGAR, LUME em `lumeTitle`) numa coluna de 60 pt, o título em 14 pt, o detalhe em 12 pt `textTertiary`. A linha escolhida tem fundo `surfaceSelected`, título em peso médio e "↵" à direita. Rodapé de 32 pt em `bgChrome`: "↑↓ escolher · ↵ executar · esc fechar" em mono, ou "✕ motivo" em `danger` quando um comando não deu certo; sem Helper, "✕ HELPER FORA DO AR" à direita. Com texto, a última linha é sempre "Pedir ao Lume: “…”". À direita do campo fica o microfone (`MicButton`): o que você dita vira o texto da busca. O ⌥Espaço abre isto numa janela flutuante, no terço de cima da tela do cursor; o ⌘K abre a mesma view dentro da janela, a 96 pt do topo, sobre um véu preto a 50%. |
-| Barra de menus · limites | `limites.png` (`standalone/limites.html`, fase 7) | O anel no ícone: sem leitura, normal, 70% e 90%, com e sem a porcentagem, com pedidos. A seção Claude Code do painel fica entre o Lume e os agentes, nos estados normal, 70%, 90%, erro com e sem números, carregando e desconectado. "Abrir ao iniciar sessão" fica no rodapé, com o `MiniToggle`. |
-| Fontes | `fontes.png` (`standalone/fontes.html`, fase 7) | Coluna de 760 pt com o cartão do Claude Code (conectado, com erro, desconectado) e o do WhatsApp. No alto, enquanto o Orbita antigo estiver instalado, fica o `LegacyAppNotice`. "Encerrar e mover para o Lixo…" abre a confirmação do sistema. |
-| Notificações | do macOS (fase 6) | **Pedido**: título "Kepler pede", corpo com o título do pedido e, na linha de baixo, o aviso do que sai junto; botões Aprovar e Recusar; sem som; com o app na frente vai só para a Central, sem faixa. Clicar no corpo abre "Aguardando você". **Alerta urgente**: título "Draugr · urgente", corpo só com o título do alerta (nunca o corpo dele, que pode trazer a mensagem), com o som padrão. Clicar abre o log na decisão. Alerta de nível ATENÇÃO não notifica. |
+A janela tem o cabeçalho, a barra lateral e a tela escolhida.
+
+- **Cabeçalho.** A marca, a cápsula do expediente (a cápsula inteira liga e desliga, com o interruptor pequeno dentro) e o campo "Buscar ou comandar", que abre o ⌘K.
+- **Barra lateral.** O Lume; EQUIPE, com cada agente (cargo e estado); Demandas, com quantas estão abertas; Propostas, com o selo âmbar do que espera você; CONVERSAS, só as de equipe, com `◐ PAUSADA` na que a trava segurou e um `+` que abre a Nova conversa; Ajustes.
+- **Lume e conversa direta.** As falas numa coluna de leitura, com os cartões de proposta no meio delas, e o campo embaixo. "Limpar conversa…" apaga o histórico com o Lume, com confirmação. Na empresa vazia, o Lume convida a criar o primeiro agente.
+- **Agente.** Duas abas: Conversa e Ficha.
+- **Ficha.** Nome, cargo, modelo e cor; o contexto e a memória em editores de texto longo; as habilidades em chips, com o que cada uma dá embaixo. Com Código, o cartão Repositórios (nome curto, caminho, Tirar e "Adicionar pasta…"). Com Ler WhatsApp, o cartão "Escuta no WhatsApp" (as conversas, Tirar e "Adicionar conversa…", que busca no bridge enquanto você escreve); sem o WhatsApp conectado, ele manda conectar em Ajustes. O cartão Rotina tem a chave e três menus (dias, hora e minuto, de 5 em 5); o horário que o Lume pôs e não cabe nos menus aparece como está. Tirar uma habilidade tira do rascunho o que dependia dela. Tudo vale ao Salvar; "Apagar <agente>…" pede confirmação.
+- **Conversa de equipe e de demanda.** O cabeçalho traz o tema e os participantes. Na de demanda, a referência, quem abriu e três selos que são menus: prioridade, responsável e estado ("pede você" é do responsável, e só aparece no menu quando é o estado atual); com PR, o selo dele, com "Abrir no GitHub" e "Conferir agora". A demanda que nasceu no WhatsApp mostra o pedido (onde, quem, quando e as palavras, com "Ver tudo" no texto longo). Ao escrever `@` no campo aparecem os nomes que casam. Quem "está escrevendo" é quem está num turno por causa daquela conversa. Pausada, a conversa mostra o Continuar. Com o expediente desligado, o campo avisa que a equipe guarda e responde quando ele ligar.
+- **Nova conversa.** Tema, primeira mensagem e um chip `@Nome` por agente. Exige chamar alguém.
+- **Demandas.** A lista por prioridade, com responsável, estado e a segunda linha ("d4 · aberta 09:12", "· PR #12 aberto", "do WhatsApp (<conversa>)"); as concluídas e descartadas recolhidas embaixo. O clique abre a conversa da demanda. A Nova demanda pede título, descrição, prioridade e responsável. A demanda muda no cabeçalho da conversa dela, não no quadro.
+- **Propostas.** As que esperam em cima e as respondidas embaixo (as últimas 100). Embaixo de cada cartão, a conversa em que ela nasceu, que o clique abre.
+- **Cartão de proposta.** O tipo em mono ("PROPOSTA · ALTERAÇÃO DE CÓDIGO"), quem propôs, o título, o corpo e Aprovar, Recusar e Comentar (que abre um campo no próprio cartão). A de contexto tem "Ver a diferença": o texto novo com o que entra em ciano e o que sai riscado, palavra por palavra. Na decisão, a pergunta é o título. A de código tem a grade (repositório com a branch, o que muda, como testa, rede), "Ver o plano" e a linha "Aprovado, <agente> trabalha na branch, faz commit e abre o PR. O merge é seu." A de agente diz a rotina em palavras.
+- **Ajustes.** Cartões: Claude Code (o estado, a versão, "Entrar no Claude Code", "Verificar de novo" e, com outra credencial, "Usar assim mesmo"), Limites do plano (conectar, a leitura, de quanto em quanto lê, o que o anel segue, a porcentagem na barra, desconectar), WhatsApp (o QR, o número sem mostrar inteiro, Conectar e Desconectar, que pede confirmação porque apaga a sessão e as mensagens lidas; o aviso de conexão não oficial; quem escuta quantas conversas; "Nunca ler", com a busca para acrescentar; o prazo de retenção; a transcrição de áudios), o manual da empresa, o consumo de hoje e Abrir ao iniciar sessão.
+- **Painel de comando.** No ⌘K, por cima da janela, e no ⌥Espaço, flutuando sobre qualquer app. Um campo e a lista de comandos, com o tipo de cada um à esquerda. Aprovar e recusar ficam no fim da lista, para o Enter depois do nome de um agente abrir a conversa e não responder a uma proposta. O que não casa vira "Pedir ao Lume".
+- **Barra de menus.** O ícone é o anel de uso do plano (com a porcentagem, se ligada) e "◐ N" com as propostas que esperam. O painel: o estado, a chave do expediente, a linha das propostas (abre a tela), os limites do plano (ou a linha que leva aos Ajustes para conectar), a linha do painel de comando (avisa se o atalho está em uso), Abrir, Abrir ao iniciar sessão e Encerrar.
+- **Notificações.** "<quem> pede você", com Aprovar e Recusar; o clique no corpo abre Propostas. Conversa pausada: o clique abre a conversa.
+
+### Diferenças do desenho (`design/empresa.png`)
+
+- A origem de uma demanda é quem criou, e o cabeçalho diz "aberta por você" em vez de "aberta por Ceres · origem: você, no Lume".
+- A segunda linha da demanda no quadro é "d4 · aberta 09:12".
+- O selo "IO · EM ANDAMENTO" virou dois menus (responsável e estado).
+- O título do cartão de código é o da demanda, e o cartão ganhou o "Ver o plano".
+- O Lume é uma tela, não um painel por cima; a ficha é uma aba ao lado da conversa do agente.
+
+## Movimento
+
+Poucas coisas se mexem: o interruptor (0.15 s), o brilho de "está escrevendo" (shimmer, 1.4 s), o balão de ajuda (abre depois de 0.6 s parado; na hora, se outro fechou há menos de 0.5 s) e o esmaecer de balões e menus (0.12 s). Com Reduce Motion, ou com `--still`, nada disso roda: só as mudanças de estado. Animação em ciclo não usa `repeatForever` nem `TimelineView(.animation)`, que redesenham a cada quadro e gastam CPU com o app parado.
 
 ## Ícone do app
 
-A marca do cabeçalho (`OrbitaGlyph`: anel `accent` de 20 × 9 inclinado -20°, sol de raio 4 e planeta de raio 1.6, num gabarito de 22) sobre o céu do app, no gabarito de ícone do macOS: tela de 1024, corpo de 824 com cantos contínuos de 185.4 e nada fora dele (sem sombra, para o macOS 26 não pôr o ícone dentro de outro quadrado). Cada unidade da marca vale 30. O sol é pintado como o `LumeStar` (gradiente `star` e os dois brilhos) e o planeta como uma esfera ciano. O fundo vai de `surfaceRaised` a `bg` com borda de `borderStrong` a `borderSubtle`. A poeira do céu (`starDust`) tem 4× o raio do app. Abaixo de 64 px saem a poeira e a borda, e o anel tem pelo menos 1 px. `Scripts/make-icon.swift` gera `Resources/AppIcon.icns` e o `build-app.sh` só copia o arquivo.
+A marca do cabeçalho (`OrbitaGlyph`: anel `accent` de 20 × 9 inclinado -20°, sol de raio 4 e planeta de raio 1.6, num gabarito de 22) sobre um céu escuro, no gabarito de ícone do macOS: tela de 1024, corpo de 824 com cantos contínuos de 185.4 e nada fora dele (sem sombra, para o macOS 26 não pôr o ícone dentro de outro quadrado). Cada unidade da marca vale 30. O sol é pintado como o `LumeStar` (gradiente `star` e os dois brilhos) e o planeta como uma esfera ciano. O fundo vai de `surfaceRaised` a `bg` com borda de `borderStrong` a `borderSubtle`. A poeira do céu (pontos `#6B7B8E`) só existe no ícone, com as posições e as cores copiadas no script. Abaixo de 64 px saem a poeira e a borda, e o anel tem pelo menos 1 px. `Scripts/make-icon.swift` gera `Resources/AppIcon.icns` e o `build-app.sh` só copia o arquivo.
 
 ## Acessibilidade
 
 - Contraste mínimo 4.5:1 para texto (3:1 a partir de 24 pt).
-- Todo controle é `Button`/`Toggle`/`TextField` real, com `accessibilityLabel` em botões só de ícone.
-- Planetas têm rótulo VoiceOver completo: "Proxima, escuta WhatsApp, em órbita"; recém-lançado, "…, em órbita, novo". O rótulo falado nunca leva os símbolos da tela (●, ◐, ·).
-- Cada planeta tem uma ação do VoiceOver por destino compatível ("Ligar a Kepler"): é o caminho sem arrastar. Cada ligação é um elemento no meio da curva, lido como "Trajetória de Draugr para Kepler, tarefa" (e "pausada"), que abre o inspetor dela.
-- Títulos de seção são cabeçalhos para o VoiceOver. Cada linha do log e cada tarefa é lida como uma frase: "Proxima criou uma tarefa às 14:32. “Consegue…?”. Tarefa criada: … Confiança alta." e "Corrigir o frete, tarefa de código, prompt pronto, urgente, Ana, amanhã".
-- Barra de menus (fase 7): o ícone diz o estado por extenso ("Órbita, sessão do Claude Code 42 por cento usada, …"), e cada linha de limite é lida como uma frase com o nome, a porcentagem, a severidade e quando reinicia. "Abrir ao iniciar sessão" é uma linha só, com o estado como valor.
-- `OrbitaMenu`: com o menu aberto, ↑ ↓ andam pelas opções (pulando títulos, avisos e opções desligadas, e dando a volta), Enter ou Espaço escolhem, Esc ou Tab fecham; um atalho com ⌘ fecha e segue para o app; um clique fora só fecha. A janela de baixo continua ativa e o foco não sai do gatilho. O VoiceOver ouve "Menu, 3 opções" ao abrir e cada opção ao andar ("Claude Sonnet, intermediário…, US$ 2 / 10 por milhão, escolhido"); cada opção é um botão, marcado como selecionado quando é a escolhida.
-- ⌘K busca/comando, ⌥Espaço painel global. No ⌘K o Tab não sai do campo: o painel cobre a tela, e quem sai é o Esc.
-- **Teclado no grafo.** O Órbitas é uma parada de foco, mesmo com "Navegação por teclado" desligada nos Ajustes do macOS. Ordem do Tab: barra do Lume → grafo → inspetor (Autonomia, ou Entrega com uma ligação selecionada). O clique numa ligação, ou soltar um arraste que ligou, leva o foco ao grafo. A janela abre com o foco na barra do Lume. Com o foco no grafo aparece o `KeyboardHint`.
-  - **Setas** escolhem: ← → andam na mesma órbita (dando a volta) e ↑ ↓ trocam de órbita: ↑ para a de fora, ↓ para a de dentro, no planeta mais perto. Com uma ligação selecionada, a seta a solta e anda a partir do planeta. Sem ninguém selecionado, a primeira seta (ou Enter) escolhe o primeiro.
-  - **Enter** leva o foco ao inspetor; **Esc** no inspetor devolve ao grafo. **Espaço** pausa ou retoma a ligação selecionada ou, sem ela, o planeta.
-  - **T** percorre as ligações do planeta selecionado, primeiro as que saem, e depois da última volta ao planeta; **⌫** remove a ligação selecionada e **⌘Z** desfaz enquanto o aviso "Ligação removida" está na tela; **Esc** fecha o balão da recusa ou solta a ligação e volta ao planeta.
-- No editor de prompt o Tab passa para o campo seguinte (⌥Tab escreve a tabulação). No manifesto em JSON o Tab escreve a tabulação; sai-se com Esc ou ⌘↩ (Aplicar).
-- Os demais botões seguem o macOS: entram na ordem do Tab com "Navegação por teclado" ligada nos Ajustes. Sem ela, o ⌘K alcança as telas, os agentes, os pedidos, as tarefas e "Ligar".
+- Todo controle é `Button`, `Toggle` ou `TextField` real, com `accessibilityLabel` em botões só de ícone.
+- O rótulo falado nunca leva os símbolos da tela (●, ◐, ·): o estado de um agente é lido como "trabalhando", e uma fala como "Io, 09:12: …".
+- Títulos de seção são cabeçalhos para o VoiceOver. Cada linha de demanda e cada cartão de proposta é lido como uma frase.
+- Barra de menus: o ícone diz o estado por extenso ("Órbita, sessão do Claude Code 42 por cento usada, …"), e cada linha de limite é lida como uma frase com o nome, a porcentagem, a severidade e quando reinicia. "Abrir ao iniciar sessão" é uma linha só, com o estado como valor.
+- `OrbitaMenu`: com o menu aberto, ↑ ↓ andam pelas opções (pulando títulos e opções desligadas, e dando a volta), Enter ou Espaço escolhem, Esc ou Tab fecham; um clique fora só fecha. O foco não sai do gatilho. O VoiceOver ouve "Menu, 3 opções" ao abrir e cada opção ao andar.
+- ⌘K busca e comanda; ⌥Espaço abre o painel de qualquer app. No ⌘K o Tab não sai do campo: o painel cobre a tela, e quem sai é o Esc. ↑ ↓ andam pelos comandos e Enter roda.
+- Nos editores de texto longo o Tab passa para o campo seguinte (⌥Tab escreve a tabulação).
+- Os demais botões seguem o macOS: entram na ordem do Tab com "Navegação por teclado" ligada nos Ajustes do Sistema. Sem ela, o ⌘K alcança as telas, os agentes, as conversas e as propostas.

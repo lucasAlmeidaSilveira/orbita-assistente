@@ -8,7 +8,7 @@ public struct JSONRPCNotification: Sendable, Hashable {
     public let params: Data
 }
 
-/// Cliente JSON-RPC 2.0, uma mensagem por linha (CONTRACTS.md, seção 9). O Helper é o cliente.
+/// Cliente JSON-RPC 2.0, uma mensagem por linha (CONTRACTS.md, seção 8). O Helper é o cliente.
 public actor JSONRPCClient {
     public nonisolated let notifications: AsyncStream<JSONRPCNotification>
 

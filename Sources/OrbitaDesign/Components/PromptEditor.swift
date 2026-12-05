@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Editor do prompt para Claude Code (`Tarefa.dc.html`): mono 12/19 sobre `promptBg`, títulos `#`
-/// em ciano, o nome do projeto em violeta ("Projeto Loja") e marcadores ⟨…⟩ de lacuna em âmbar,
-/// inteiros numa linha. É um `NSTextView` de verdade: seleção, desfazer, busca e VoiceOver vêm do sistema.
+/// Editor de texto longo (o contexto e a memória da ficha, o manual): mono 12/19 sobre `promptBg`,
+/// títulos `#` em ciano, o nome do projeto em violeta ("Projeto Loja"), quando dado, e marcadores
+/// ⟨…⟩ de lacuna em âmbar, inteiros numa linha. É um `NSTextView` de verdade: seleção, desfazer, busca e VoiceOver vêm do sistema.
 public struct PromptEditor: View {
     @Binding private var text: String
     private let project: String?
