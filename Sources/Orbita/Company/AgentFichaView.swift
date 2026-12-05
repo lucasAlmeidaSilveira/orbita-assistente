@@ -47,8 +47,8 @@ struct FichaDraft: Equatable {
     }
 }
 
-/// A ficha do agente: o contexto, que é o que o define, as habilidades, a memória, o nome, o cargo,
-/// o modelo e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
+/// A ficha do agente: o contexto, que é o que o define, as habilidades, a memória, os repositórios
+/// e a escuta (só com a habilidade), a rotina, o nome, o cargo, o modelo e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
 struct AgentFichaView: View {
     let model: CompanyModel
     /// A ficha como o Helper a tem agora.
@@ -73,6 +73,10 @@ struct AgentFichaView: View {
                             memory
                         }
                         if agent.skills.contains(.code) { repositories }
+                        if agent.skills.contains(.readWhatsApp) {
+                            ListenCard(model: model, planet: saved.planet, listen: $draft.agent.listen)
+                        }
+                        RoutineCard(planet: saved.planet, routine: $draft.agent.routine)
                         identity
                         Color.clear.frame(height: 0).id(Self.endID)
                     }
@@ -129,6 +133,7 @@ struct AgentFichaView: View {
                             draft.agent.skills.remove(skill)
                             // A habilidade que sai leva junto o que só ela usa.
                             if skill == .code { draft.agent.repositories = [] }
+                            if skill == .readWhatsApp { draft.agent.listen = [] }
                         } else {
                             draft.agent.skills.insert(skill)
                         }

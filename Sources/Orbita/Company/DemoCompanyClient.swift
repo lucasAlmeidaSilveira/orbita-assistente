@@ -195,9 +195,15 @@ actor DemoCompany {
             ),
             ConversationMessage(conversationID: vagueTalk.id, author: .agent(io), text: code.title, proposalID: code.id, createdAt: time),
         ]
-        let (budget, budgetTalk) = demand(
+        var (budget, budgetTalk) = demand(
             2, "Responder o orçamento da gráfica", "A gráfica pediu a confirmação das medidas até sexta.",
             by: .agent(europa), .urgent, nil, .new, with: [europa]
+        )
+        // A Europa escuta o grupo da gráfica: a demanda guarda o pedido de onde nasceu.
+        budget.quote = DemandQuote(
+            messageID: "demo-1", chat: Self.chats[1].id, chatName: Self.chats[1].name, isGroup: true, senderName: "Marina",
+            text: "Oi! Preciso que confirmem as medidas do banner até sexta, senão a gráfica não entrega no prazo.",
+            sentAt: start.addingTimeInterval(-540)
         )
         let (review, reviewTalk) = demand(
             3, "Revisar o contexto do Io", "", by: .agent(ceres), .normal, titan, .needsYou, with: [ceres, titan]

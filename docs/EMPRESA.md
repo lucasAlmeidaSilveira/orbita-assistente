@@ -533,6 +533,11 @@ Etapa 4 (05/12/2026):
 - **Contrato XPC:** pedidos `whatsappStatus`, `whatsappConnect`, `whatsappDisconnect`, `listChats`, `neverRead`, `setNeverRead`, `privacy`, `setPrivacy` e `transcription`; respostas `whatsapp`, `chats`, `neverRead`, `privacy` e `transcription`; aviso `whatsapp`, com o estado da conexão (e o QR).
 - **Lume:** o prompt deixou de dizer que as habilidades ainda não dão ferramentas. A escuta é escolhida pelo Lucas na ficha (o Lume não escolhe conversa); a leitura de uma ficha diz a rotina e quantas conversas o agente escuta, sem os nomes.
 - **Testes:** `CompanyOutsideTests` (o que é guardado, a espera com um relógio de teste, a pendência, o turno, a citação, a rotina e a web), mais os do banco, dos tipos e do provedor.
+- **Ajustes · WhatsApp:** um cartão com a conexão (o QR, o número sem mostrar inteiro, Conectar e Desconectar, que pede confirmação porque apaga a sessão e as mensagens lidas), o aviso de conexão não oficial, quem escuta quantas conversas, "Nunca ler" (a lista, com a busca de conversas para acrescentar), o prazo de retenção e a transcrição de áudios. A linha "Pré-filtrar no Mac" saiu: não era uma opção.
+- **Ficha · escuta:** com a habilidade Ler WhatsApp, o cartão "Escuta no WhatsApp" lista as conversas, com o Tirar e o "Adicionar conversa…", que abre a busca (pergunta ao bridge enquanto você escreve, nunca a um modelo). Conversa que está em "Nunca ler" não pode ser escolhida, e a que já estava na escuta aparece marcada. Sem o WhatsApp conectado, o cartão manda conectar em Ajustes. Tirar a habilidade tira a escuta do rascunho. Vale ao Salvar.
+- **Ficha · rotina:** o cartão "Rotina" tem a chave e três menus (dias, hora e minuto, de 5 em 5). O horário que o Lume pôs e não cabe nos menus aparece como está, com "Trocar por dias e hora".
+- **Demanda que nasceu no WhatsApp:** o cabeçalho da conversa mostra o pedido (onde, quem, quando e as palavras, com "Ver tudo" no texto longo), e a linha dela no quadro leva "do WhatsApp (<conversa>)".
+- **Demonstração:** o WhatsApp está conectado, com cinco conversas de mentira; a Europa escuta "Grupo da obra" e "Clientes · Gráfica", "Família" e "Mãe" estão em "Nunca ler", a Titã tem rotina às sextas, 17h, e a d2 guarda o pedido da gráfica.
 
 ## Etapas
 

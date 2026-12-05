@@ -197,6 +197,37 @@ struct CompanyModelTests {
         #expect(FichaDraft.repositoryName(for: "/c/orbita", among: existing) == "orbita-3")
         model.stop()
     }
+
+    @Test("Na demonstração, o WhatsApp está conectado, a Europa escuta dois grupos, a busca acha conversas, “Nunca ler” e a privacidade mudam, e a demanda da gráfica guarda o pedido")
+    func outside() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected && model.whatsapp.state == .connected }
+        #expect(model.agent(AgentID("europa"))?.listen.map(\.name) == ["Grupo da obra", "Clientes · Gráfica"])
+        #expect(model.agent(AgentID(planet: "Titã"))?.routine == "0 17 * * 5")
+        #expect(model.neverRead.map(\.name) == ["Família", "Mãe"])
+        #expect(await model.chats(matching: "obra").map(\.name) == ["Grupo da obra", "João (obra)"])
+        #expect(await model.chats(matching: "").count == 5)
+
+        await model.setNeverRead(model.neverRead.filter { $0.name != "Mãe" })
+        #expect(model.neverRead.map(\.name) == ["Família"])
+        var privacy = model.privacy
+        privacy.retentionDays = 14
+        #expect(await model.setPrivacy(privacy))
+        #expect(model.privacy.retentionDays == 14)
+        await model.loadTranscription()
+        #expect(model.transcription == .ready)
+
+        let demand = try #require(model.snapshot.demands.first { $0.quote != nil })
+        #expect(demand.title == "Responder o orçamento da gráfica")
+        #expect(demand.quote?.chatName == "Clientes · Gráfica" && demand.quote?.senderName == "Marina")
+
+        await model.disconnectWhatsApp()
+        #expect(model.whatsapp.state == .disconnected)
+        await model.connectWhatsApp()
+        #expect(model.whatsapp.state == .connected)
+        model.stop()
+    }
 }
 
 /// Um provedor que devolve sempre a mesma saída, para o caminho inteiro pelo XPC.

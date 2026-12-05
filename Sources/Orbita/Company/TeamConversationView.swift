@@ -23,6 +23,7 @@ struct TeamConversationScreen: View {
         if let summary {
             VStack(spacing: 0) {
                 header(summary)
+                if let quote = demand?.quote { DemandQuoteBlock(quote: quote) }
                 if summary.state == .paused { paused }
                 Hairline(axis: .horizontal)
                 ConversationView(

@@ -2,8 +2,8 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), o manual que todo agente lê
-/// e o consumo de hoje.
+/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), o WhatsApp (conexão, Nunca
+/// ler, retenção e transcrição), o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
     let model: CompanyModel
     /// O manual em edição; `nil` sem edição (a tela mostra o do Helper).
@@ -24,6 +24,7 @@ struct CompanySettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 claudeCode
+                WhatsAppCard(model: model)
                 manual
                 usage
             }

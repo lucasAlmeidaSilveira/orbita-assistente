@@ -154,4 +154,70 @@ struct CompanyPresentationTests {
         request.number = nil
         #expect(CompanyPresentation.pullRequest(request) == ("○ PR · FECHADO", .quiet))
     }
+
+    @Test("O WhatsApp nos Ajustes: o estado em frase, o número sem mostrar inteiro, quem escuta e a transcrição com o motivo")
+    func whatsapp() {
+        let now = Date(timeIntervalSince1970: 1_796_212_800)
+        #expect(CompanyPresentation.maskedNumber("5511987654342:12@s.whatsapp.net") == "+55 11 •••• ••42")
+        #expect(CompanyPresentation.maskedNumber("Lucas") == nil && CompanyPresentation.maskedNumber(nil) == nil)
+        let connected = WhatsAppStatus(state: .connected, me: "5511987654342@s.whatsapp.net", lastSyncAt: now.addingTimeInterval(-200))
+        #expect(CompanyPresentation.whatsappTitle(connected) == "Conectado como dispositivo vinculado")
+        #expect(CompanyPresentation.whatsappDetail(connected, now: now) == "+55 11 •••• ••42 · somente leitura · sincronizado há 3 min")
+        #expect(CompanyPresentation.whatsappDetail(WhatsAppStatus(state: .connected), now: now) == "somente leitura")
+        #expect(CompanyPresentation.whatsappTitle(WhatsAppStatus(state: .waitingForQR)) == "Aponte o WhatsApp do celular para o código")
+        #expect(CompanyPresentation.whatsappDetail(WhatsAppStatus(state: .disconnected)).contains("somente leitura"))
+        #expect(CompanyPresentation.elapsed(since: now.addingTimeInterval(-30), now: now) == "há 30 s")
+        #expect(CompanyPresentation.elapsed(since: now.addingTimeInterval(-7_300), now: now) == "há 2 h")
+        #expect(CompanyPresentation.elapsed(since: now.addingTimeInterval(-200_000), now: now) == "há 2 d")
+
+        #expect(CompanyPresentation.chatKind(isGroup: true, participants: 7) == "grupo · 7 pessoas")
+        #expect(CompanyPresentation.chatKind(isGroup: true) == "grupo")
+        #expect(CompanyPresentation.chatKind(isGroup: false, participants: 2) == "pessoa")
+        #expect(CompanyPresentation.retention(1) == "1 dia" && CompanyPresentation.retention(14) == "14 dias")
+
+        let group = ListenedChat(id: "g@g.us", name: "Grupo da obra", isGroup: true)
+        let other = ListenedChat(id: "h@g.us", name: "Clientes", isGroup: true)
+        let europa = Agent(id: AgentID("europa"), planet: "Europa", role: "Demandas", context: "Você é a Europa.", skills: [.readWhatsApp], listen: [group, other])
+        let io = Agent(id: AgentID("io"), planet: "Io", role: "Dev", context: "Você é o Io.", skills: [.code])
+        var calisto = europa
+        calisto.planet = "Calisto"
+        calisto.listen = [group]
+        #expect(CompanyPresentation.listeners([io]) == nil)
+        #expect(CompanyPresentation.listeners([europa, io, calisto]) == "Europa escuta 2 conversas · Calisto escuta 1 conversa")
+
+        #expect(CompanyPresentation.transcriptionDetail(.ready, isOn: true) == "Áudios das conversas escutadas viram texto neste Mac, antes de o agente ler")
+        let denied = TranscriptionStatus(state: .denied, reason: "A permissão de fala foi negada.")
+        #expect(CompanyPresentation.transcriptionDetail(denied, isOn: false) == "A permissão de fala foi negada.")
+        #expect(CompanyPresentation.transcriptionDetail(denied, isOn: true) == "Ligada, mas parada. A permissão de fala foi negada.")
+        #expect(CompanyPresentation.transcriptionDetail(TranscriptionStatus(state: .needsPermission), isOn: false).hasSuffix("ao ligar, o macOS pede a permissão de fala"))
+        #expect(!CompanyPresentation.canToggleTranscription(denied, isOn: false))
+        #expect(CompanyPresentation.canToggleTranscription(denied, isOn: true))
+        #expect(CompanyPresentation.canToggleTranscription(TranscriptionStatus(state: .needsPermission), isOn: false))
+    }
+
+    @Test("A demanda que nasceu no WhatsApp diz de onde veio, e a rotina aparece em palavras")
+    func quoteAndRoutine() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        let now = Date(timeIntervalSince1970: 1_796_212_800)
+        var quote = DemandQuote(
+            messageID: "A1", chat: "g@g.us", chatName: "Grupo da obra", isGroup: true, senderName: "João",
+            text: "Preciso do orçamento até sexta", sentAt: now.addingTimeInterval(-600)
+        )
+        #expect(CompanyPresentation.quoteHeader(quote, now: now, calendar: calendar) == "PEDIDO NO WHATSAPP · GRUPO DA OBRA · JOÃO · 08:50")
+        var demand = Demand(number: 2, title: "Orçamento", origin: .agent(AgentID("europa")), conversationID: UUID(), quote: quote, createdAt: now)
+        #expect(CompanyPresentation.demandLine(demand, now: now, calendar: calendar) == "d2 · aberta 09:00 · do WhatsApp (Grupo da obra)")
+        quote.isGroup = false
+        quote.chatName = "João"
+        demand.quote = quote
+        #expect(CompanyPresentation.quoteHeader(quote, now: now, calendar: calendar) == "PEDIDO NO WHATSAPP · JOÃO · 08:50")
+        #expect(CompanyPresentation.demandLine(demand, now: now, calendar: calendar) == "d2 · aberta 09:00 · do WhatsApp (João)")
+
+        #expect(CompanyPresentation.routine(nil) == "Sem rotina")
+        #expect(CompanyPresentation.routine("0 9 * * 1-5") == "Dias úteis às 09:00")
+        #expect(CompanyPresentation.routine("0 9,18 * * *") == "No horário 0 9,18 * * *")
+        #expect(CompanyPresentation.minuteChoices(including: 30).count == 12)
+        #expect(CompanyPresentation.minuteChoices(including: 17) == [0, 5, 10, 15, 17, 20, 25, 30, 35, 40, 45, 50, 55])
+        #expect(CompanyPresentation.twoDigits(7) == "07" && CompanyPresentation.twoDigits(17) == "17")
+    }
 }

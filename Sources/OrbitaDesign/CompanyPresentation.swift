@@ -101,14 +101,125 @@ public enum CompanyPresentation {
 
     /// "d4 · aberta 09:12"
     public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
+        var line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
+        if let quote = demand.quote { line += " · do WhatsApp (\(quote.place))" }
         guard let request = demand.pullRequest else { return line }
         return "\(line) · \(request.title) \(request.state.label)"
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Coordenar e Prompts já valem nas demandas e nas propostas. Ler WhatsApp e Web ficam na ficha, e o agente sabe que as tem, mas as ferramentas delas ainda não chegaram."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Coordenar e Prompts valem nas demandas e nas propostas."
 
+
+    // MARK: WhatsApp
+
+    /// "+55 11 •••• ••42": o número da conta, sem mostrar inteiro.
+    public static func maskedNumber(_ me: String?) -> String? {
+        guard let me else { return nil }
+        let digits = me.prefix { $0 != "@" && $0 != ":" }.filter(\.isNumber)
+        guard digits.count >= 6 else { return nil }
+        return "+\(digits.prefix(2)) \(digits.dropFirst(2).prefix(2)) •••• ••\(digits.suffix(2))"
+    }
+
+    /// "há 3 min"
+    public static func elapsed(since date: Date, now: Date = Date()) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        switch seconds {
+        case ..<60: return "há \(seconds) s"
+        case ..<3600: return "há \(seconds / 60) min"
+        case ..<86_400: return "há \(seconds / 3600) h"
+        default: return "há \(seconds / 86_400) d"
+        }
+    }
+
+    public static func whatsappTitle(_ status: WhatsAppStatus) -> String {
+        switch status.state {
+        case .connected: "Conectado como dispositivo vinculado"
+        case .connecting: "Conectando…"
+        case .waitingForQR: "Aponte o WhatsApp do celular para o código"
+        case .disconnected: "Desconectado"
+        }
+    }
+
+    public static func whatsappDetail(_ status: WhatsAppStatus, now: Date = Date()) -> String {
+        switch status.state {
+        case .connected:
+            var parts: [String] = []
+            if let number = maskedNumber(status.me) { parts.append(number) }
+            parts.append("somente leitura")
+            if let sync = status.lastSyncAt { parts.append("sincronizado \(elapsed(since: sync, now: now))") }
+            return parts.joined(separator: " · ")
+        case .connecting:
+            return "Abrindo a sessão guardada neste Mac."
+        case .waitingForQR:
+            return "No celular: WhatsApp → Dispositivos conectados → Conectar dispositivo. O código se renova sozinho."
+        case .disconnected:
+            return "Conecte para os agentes com Ler WhatsApp receberem as conversas que você escolher na ficha de cada um. O Órbita entra como dispositivo vinculado, somente leitura."
+        }
+    }
+
+    /// "grupo · 7 pessoas", "pessoa"
+    public static func chatKind(isGroup: Bool, participants: Int? = nil) -> String {
+        guard isGroup else { return "pessoa" }
+        guard let participants, participants > 0 else { return "grupo" }
+        return "grupo · \(participants) \(participants == 1 ? "pessoa" : "pessoas")"
+    }
+
+    public static func retention(_ days: Int) -> String {
+        days == 1 ? "1 dia" : "\(days) dias"
+    }
+
+    /// A linha abaixo de "Transcrever áudios": o que ela faz e, se não pode ligar, por quê.
+    public static func transcriptionDetail(_ status: TranscriptionStatus, isOn: Bool) -> String {
+        let base = "Áudios das conversas escutadas viram texto neste Mac, antes de o agente ler"
+        guard status.state != .ready else { return base }
+        let reason = status.reason ?? "A transcrição não está disponível."
+        if isOn { return "Ligada, mas parada. \(reason)" }
+        if status.state == .needsPermission { return "\(base) · ao ligar, o macOS pede a permissão de fala" }
+        return reason
+    }
+
+    /// A transcrição pode ser ligada (ou já está ligada, e então pode ser desligada).
+    public static func canToggleTranscription(_ status: TranscriptionStatus, isOn: Bool) -> Bool {
+        isOn || (status.state != .denied && status.state != .unavailable)
+    }
+
+    /// "Europa escuta 2 conversas · Calisto escuta 1 conversa"; `nil` quando ninguém escuta.
+    public static func listeners(_ agents: [Agent]) -> String? {
+        let listening = agents.filter { $0.skills.contains(.readWhatsApp) && !$0.listen.isEmpty }
+        guard !listening.isEmpty else { return nil }
+        return listening.map { "\($0.planet) escuta \($0.listen.count) \($0.listen.count == 1 ? "conversa" : "conversas")" }
+            .joined(separator: " · ")
+    }
+
+    /// "PEDIDO NO WHATSAPP · GRUPO DA OBRA · JOÃO · 09:12"
+    public static func quoteHeader(_ quote: DemandQuote, now: Date = Date(), calendar: Calendar = .current) -> String {
+        var parts = ["Pedido no WhatsApp"]
+        if quote.isGroup { parts.append(quote.place) }
+        parts.append(quote.senderName)
+        parts.append(time(quote.sentAt, now: now, calendar: calendar))
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ").uppercased()
+    }
+
+    // MARK: Rotina
+
+    /// O que a ficha diz da rotina: "Sem rotina", "Dias úteis às 09:00" ou o horário como está.
+    public static func routine(_ cron: String?) -> String {
+        guard let cron else { return "Sem rotina" }
+        let text = Routine.describe(cron)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// Os minutos que o menu oferece: de 5 em 5, mais o de agora se for outro.
+    public static func minuteChoices(including minute: Int) -> [Int] {
+        var choices = Array(stride(from: 0, to: 60, by: 5))
+        if !choices.contains(minute) { choices = (choices + [minute]).sorted() }
+        return choices
+    }
+
+    public static func twoDigits(_ value: Int) -> String {
+        value < 10 ? "0\(value)" : "\(value)"
+    }
 
     // MARK: Menções
 
