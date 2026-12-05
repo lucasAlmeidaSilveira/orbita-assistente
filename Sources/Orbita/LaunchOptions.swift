@@ -13,6 +13,7 @@ import OrbitaDesign
 ///     Orbita --demo=limites              o mesmo, com o Cassini (vigia do plano) ligado à fonte Claude Code
 ///     Orbita --demo=ligacoes             o mesmo, com o Draugr ligado ao WhatsApp e ao Kepler (a ligação
 ///                                        Draugr → Kepler tem condição e o que passou hoje)
+///     Orbita --demo=ferramentas          o mesmo, com a Vega (planeta com ferramentas) e um comando dela esperando você
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
 ///     Orbita --claude-code=<estado>      na demonstração, as chamadas da Anthropic pelo Claude Code, nesse
@@ -34,6 +35,7 @@ import OrbitaDesign
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --screen=lancar             abre Lançar agente
 ///     Orbita --screen=lume               abre o painel da conversa com o Lume (o da estrela) por cima do Sistema
+///     Orbita --screen=chat:<id>          abre o chat do agente por cima do Sistema (com --lume, as mensagens vão a ele)
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
 ///                                        os cliques de --click caem no painel
 ///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
@@ -69,6 +71,8 @@ struct LaunchOptions: Sendable {
     var claudeCodeWatch = false
     /// `--demo=ligacoes`: o Draugr ligado ao WhatsApp e ao Kepler.
     var linked = false
+    /// `--demo=ferramentas`: a Vega, planeta com ferramentas.
+    var toolPlanet = false
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
     var plan: DemoSystem.PlanSample?
     /// `--claude-code=<estado>`: o acesso pelo Claude Code na demonstração (fase 8).
@@ -111,6 +115,8 @@ struct LaunchOptions: Sendable {
     var showsPalette = false
     /// Abre o painel do Lume ao abrir a janela (`--screen=lume`).
     var showsLume = false
+    /// Abre o chat deste agente ao abrir a janela (`--screen=chat:<id>`).
+    var chat: AgentID?
     /// `--type=<texto>`: o que digitar no campo com o foco.
     var typed: String?
     /// `--key=<tecla>`: teclas depois do texto, na ordem.
@@ -143,6 +149,9 @@ struct LaunchOptions: Sendable {
             case ("--demo", "ligacoes"?):
                 demo = true
                 linked = true
+            case ("--demo", "ferramentas"?):
+                demo = true
+                toolPlanet = true
             case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
             case ("--claude-code", let name?): claudeCode = DemoSystem.ClaudeCodeSample(option: name)
             case ("--antigo", let name?): legacy = LegacySample(rawValue: name)
@@ -175,6 +184,8 @@ struct LaunchOptions: Sendable {
             case ("--tab-tour", let count?): tabTour = Int(count) ?? 0
             case ("--window", "fechada"?): startsClosed = true
             case ("--lume", let text?): lume.append(text)
+            case ("--screen", let name?) where name.hasPrefix("chat:"):
+                chat = AgentID(String(name.dropFirst("chat:".count)))
             case ("--screen", let name?) where name.hasPrefix("config:"):
                 detail = .config(AgentID(String(name.dropFirst("config:".count))))
             case ("--screen", let name?): route = Route(rawValue: name) ?? .sistema
@@ -200,6 +211,7 @@ extension LaunchOptions {
             sample.claudeCode = DemoSystem.claudeCode(claudeCode)
         }
         if claudeCodeWatch { sample = sample.withClaudeCodeWatch() }
+        if toolPlanet { sample = sample.withToolPlanet() }
         return sample
     }
 

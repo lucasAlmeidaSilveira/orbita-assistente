@@ -9,6 +9,7 @@ struct SystemScreen: View {
     let links: TrajectoryModel
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
+    var onChat: (AgentID) -> Void = { _ in }
     /// O que você digitou na barra do Lume: abre Lançar com essa mensagem.
     var onLume: (String) -> Void = { _ in }
 
@@ -22,7 +23,7 @@ struct SystemScreen: View {
                 if let trajectory = links.selected {
                     TrajectoryInspector(model: links, trajectory: trajectory, focus: $focus)
                 } else if let agent = model.selectedAgent {
-                    InspectorView(model: model, agent: agent, focus: $focus, onConfigure: onConfigure, onLog: onLog)
+                    InspectorView(model: model, agent: agent, focus: $focus, onConfigure: onConfigure, onLog: onLog, onChat: onChat)
                 } else {
                     VStack(alignment: .leading, spacing: Tokens.Space.s8) {
                         HUDLabel("Inspetor").accessibilityAddTraits(.isHeader)
@@ -67,6 +68,7 @@ struct InspectorView: View {
     let focus: FocusState<SystemFocus?>.Binding
     var onConfigure: (AgentID) -> Void = { _ in }
     var onLog: (AgentID) -> Void = { _ in }
+    var onChat: (AgentID) -> Void = { _ in }
 
 
     private var status: AgentStatus { model.status(of: agent.id) }
@@ -155,6 +157,9 @@ struct InspectorView: View {
 
             Spacer(minLength: 0)
 
+            Button("Conversar com \(agent.planet)") { onChat(agent.id) }
+                .buttonStyle(.orbita(.secondary, fillsWidth: true))
+                .help("Perguntar, pedir uma ação ou mudar como \(agent.planet) pensa")
             HStack(spacing: Tokens.Space.s8) {
                 Button("Editar manifesto") { onConfigure(agent.id) }
                     .buttonStyle(.orbita(.secondary, fillsWidth: true))

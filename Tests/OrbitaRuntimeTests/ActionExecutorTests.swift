@@ -162,3 +162,14 @@ struct ActionRuntimeTests {
         #expect(await service.provider(for: makeManifest()) as? AnthropicAccessProvider === router)
     }
 }
+
+@Suite("Ações aprovadas: o aviso do pedido")
+struct ActionNoticeTests {
+    @Test("O aviso diz o comando inteiro numa linha, cortado em 200 caracteres, e o arquivo com o tamanho")
+    func notice() {
+        #expect(RuntimeService.actionNotice(AgentAction(kind: .runCommand, folder: "/Users/x/Dev/site", command: "npm ci\nnpm run build")) == "Roda “npm ci ⏎ npm run build” em site.")
+        let long = String(repeating: "a", count: 250)
+        #expect(RuntimeService.actionNotice(AgentAction(kind: .runCommand, folder: "/x/site", command: long)) == "Roda “\(String(repeating: "a", count: 200))…” em site.")
+        #expect(RuntimeService.actionNotice(AgentAction(kind: .writeFile, folder: "/x/site", path: "notas/hoje.md", content: String(repeating: "b", count: 1234))) == "Grava notas/hoje.md em site (1.234 caracteres).")
+    }
+}

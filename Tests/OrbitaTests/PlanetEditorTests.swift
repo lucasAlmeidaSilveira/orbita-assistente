@@ -28,7 +28,7 @@ struct PlanetEditorTests {
     func keplerLoads() async throws {
         let (model, client) = try await editor(kepler)
         #expect(!model.hasWhatsApp)
-        #expect(AgentConfigScreen.Anchor.visible(hasWhatsApp: model.hasWhatsApp) == [.planeta, .funcao])
+        #expect(AgentConfigScreen.Anchor.visible(hasWhatsApp: model.hasWhatsApp) == [.planeta, .ferramentas, .funcao])
         let original = try #require(model.original)
         #expect(original.contains("Kepler"))
         #expect(model.instructionsText == original)
@@ -45,8 +45,8 @@ struct PlanetEditorTests {
 
     @Test("As abas: as do WhatsApp só com a fonte; --scroll=regras, o nome de antes, leva à Função")
     func anchors() {
-        #expect(AgentConfigScreen.Anchor.visible(hasWhatsApp: true) == [.planeta, .conexao, .quem, .projetos, .funcao, .privacidade])
-        #expect(AgentConfigScreen.Anchor.visible(hasWhatsApp: false).map(\.title) == ["Planeta", "Função"])
+        #expect(AgentConfigScreen.Anchor.visible(hasWhatsApp: true) == [.planeta, .ferramentas, .conexao, .quem, .projetos, .funcao, .privacidade])
+        #expect(AgentConfigScreen.Anchor.visible(hasWhatsApp: false).map(\.title) == ["Planeta", "Ferramentas", "Função"])
         #expect(AgentConfigScreen.Anchor(launchName: "regras") == .funcao)
         #expect(AgentConfigScreen.Anchor(launchName: "quem") == .quem)
         #expect(AgentConfigScreen.Anchor(launchName: "fim") == nil)

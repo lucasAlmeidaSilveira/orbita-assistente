@@ -849,6 +849,7 @@ final class AgentConfigModel {
         let permissions = Self.diff(saved.permissions.subtracting(implied), draft.permissions.subtracting(implied)) { $0.displayName.lowercased() }
         if !permissions.isEmpty { lines.append("Permissões: \(permissions)") }
         if draft.autonomy != saved.autonomy { lines.append("Autonomia: \(saved.autonomy.displayName) → \(draft.autonomy.displayName)") }
+        if let tools = Self.toolsLine(saved.tools, draft.tools) { lines.append(tools) }
         if !draft.model.isSameModel(as: saved.model) { lines.append("Modelo: \(saved.model.displayName) → \(draft.model.displayName)") }
         if draft.model.effort != saved.model.effort {
             lines.append("Esforço: \(Self.effortName(saved)) → \(Self.effortName(draft))")
@@ -950,6 +951,9 @@ final class AgentConfigModel {
         case "instructions": "Instruções"
         case "rules": "Regras"
         case "trigger": "Gatilho"
+        case "tools": "Ferramentas"
+        case "model": "Modelo"
+        case "permissions": "Permissões"
         default: field
         }
     }
@@ -1094,6 +1098,7 @@ final class AgentConfigModel {
         keep(\.permissions)
         keep(\.outputs)
         keep(\.instructions)
+        keep(\.tools)
         keep(\.model.effort)
         if !draft.model.isSameModel(as: saved.model) {
             merged.model.provider = draft.model.provider
@@ -1124,7 +1129,7 @@ final class AgentConfigModel {
     }
 
     /// Uma mudança num campo: a prévia (de quem escuta o WhatsApp) e o original acompanham.
-    private func edit<Value: Equatable>(_ key: WritableKeyPath<AgentManifest, Value>, _ value: Value) {
+    func edit<Value: Equatable>(_ key: WritableKeyPath<AgentManifest, Value>, _ value: Value) {
         guard draft[keyPath: key] != value else { return }
         draft[keyPath: key] = value
         changed()

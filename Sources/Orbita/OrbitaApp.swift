@@ -95,7 +95,7 @@ struct OrbitaApp: App {
             AppShell(
                 model: model, links: links, providers: providers, plan: plan, router: router, defaults: defaults,
                 legacy: legacy, loginItem: menuBar.loginItem, route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette,
-                showsLume: options.showsLume
+                showsLume: options.showsLume, chat: options.chat
             )
             .environment(\.orbitaMotionDisabled, options.still)
             .task { await SnapshotRunner.run(options, model: model, links: links, router: router, commandPanel: commandPanel) }

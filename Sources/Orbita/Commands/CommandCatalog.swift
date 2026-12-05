@@ -13,6 +13,8 @@ enum CommandAction: Hashable, Sendable {
     case openAgent(AgentID)
     case setEnabled(AgentID, Bool)
     case configure(AgentID)
+    /// O chat do agente.
+    case chat(AgentID)
     case resolve(ApprovalRequest.ID, approve: Bool)
     case openTask(TaskItem.ID)
     case connect(from: EmitterID, to: AgentID)
@@ -111,6 +113,7 @@ enum CommandCatalog {
                     : Command(id: "\(key):retomar", kind: .agent, title: "Retomar \(agent.planet)", detail: "Volta à órbita", keywords: ["ligar", "órbita"], action: .setEnabled(agent.id, true)),
             ]
             list.append(Command(id: "\(key):editar", kind: .agent, title: "Editar \(agent.planet)", detail: "Nome, função, instruções, entradas e saídas", keywords: ["configurar", "manifesto", "instruções"], action: .configure(agent.id)))
+            list.append(Command(id: "\(key):conversar", kind: .agent, title: "Conversar com \(agent.planet)", detail: "Perguntar, pedir uma ação ou mudar como ele pensa", keywords: ["chat", "falar", "pedir"], action: .chat(agent.id)))
             list.append(Command(id: "\(key):log", kind: .agent, title: "Ver o log de \(agent.planet)", detail: "As decisões dele", keywords: ["decisões"], action: .log(agent.id)))
             return list
         }

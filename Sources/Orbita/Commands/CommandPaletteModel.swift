@@ -104,6 +104,12 @@ final class CommandPaletteModel {
             finish(.route(.sistema))
         case .configure(let id):
             finish(.config(id))
+        case .chat(let id):
+            guard isOnline else {
+                problem = "O Helper precisa estar no ar para conversar com um agente."
+                return
+            }
+            finish(.chat(id))
         case .openTask(let id):
             finish(.task(id))
         case .launch:

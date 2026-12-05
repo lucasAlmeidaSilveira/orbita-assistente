@@ -65,6 +65,9 @@ struct AppShell: View {
     /// A conversa do painel do Lume: continua viva quando o painel fecha ou se navega.
     @State private var lume: LaunchModel?
     @State private var isLumeOpen = false
+    /// O chat de um agente: um por vez; a conversa fica no Helper.
+    @State private var agentChat: AgentChatModel?
+    @State private var isChatOpen = false
     @State private var sources: SourcesModel
     /// O ⌘K: a mesma lista do painel ⌥Espaço, por cima da janela.
     @State private var palette: CommandPaletteModel
@@ -74,6 +77,7 @@ struct AppShell: View {
     private let showsLume: Bool
     /// Onde ficam as sugestões dispensadas no editor do planeta; a demonstração usa um domínio só dela.
     private let defaults: UserDefaults
+    private let chatAtLaunch: AgentID?
 
     /// Sem `plan`, usa o das ligações ou cria um (as prévias e os testes). Sem `legacy`, não há
     /// Orbita antigo; sem `loginItem`, o item de início fica na memória.
@@ -81,8 +85,9 @@ struct AppShell: View {
         model: SystemModel, links: TrajectoryModel? = nil, providers: ProvidersModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
         defaults: UserDefaults = .standard, legacy: LegacyAppModel? = nil, loginItem: LoginItemModel? = nil,
         route: Route = .sistema, detail: ShellDetail? = nil, lumeScript: [String] = [], showsPalette: Bool = false,
-        showsLume: Bool = false
+        showsLume: Bool = false, chat: AgentID? = nil
     ) {
+        self.chatAtLaunch = chat
         self.lumeScript = lumeScript
         self.showsPalette = showsPalette
         self.showsLume = showsLume
@@ -120,8 +125,32 @@ struct AppShell: View {
         detail = .config(id)
     }
 
+    /// Abre o chat do agente por cima da tela em que se está. `script` vai em seguida, uma de cada
+    /// vez (a captura pela linha de comando).
+    private func openChat(_ id: AgentID, script: [String] = []) {
+        if agentChat?.agent != id {
+            agentChat?.stop()
+            let fresh = AgentChatModel(agent: id, client: model.client, hub: model.hub)
+            fresh.start()
+            agentChat = fresh
+        }
+        isChatOpen = true
+        guard let chat = agentChat, !script.isEmpty else { return }
+        Task {
+            for text in script {
+                await chat.send(text)
+                while chat.isThinking { try? await Task.sleep(for: .milliseconds(100)) }
+            }
+        }
+    }
+
     /// O planeta do editor saiu (apagado): o editor fecha e volta para a tela de onde veio.
     private func dropDeleted() {
+        if let chat = agentChat, !model.agents.contains(where: { $0.id == chat.agent }) {
+            chat.stop()
+            agentChat = nil
+            isChatOpen = false
+        }
         guard let config, !model.agents.contains(where: { $0.id == config.saved.id }) else { return }
         config.stop()
         self.config = nil
@@ -223,6 +252,9 @@ struct AppShell: View {
             openLaunch(script)
         case .lume(let script):
             openLume(script)
+        case .chat(let id):
+            if detail == .launch { leaveDetail() }
+            openChat(id)
         case .task(let id):
             leaveDetail()
             tasks.tab = .open
@@ -241,7 +273,10 @@ struct AppShell: View {
     }
 
     private var system: some View {
-        SystemScreen(model: model, links: links, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onLume: { openLume($0.isEmpty ? [] : [$0]) })
+        SystemScreen(
+            model: model, links: links, onConfigure: openConfig, onLog: { openLog(agent: $0) }, onChat: { openChat($0) },
+            onLume: { openLume($0.isEmpty ? [] : [$0]) }
+        )
     }
 
     @ViewBuilder private var screen: some View {
@@ -255,7 +290,7 @@ struct AppShell: View {
         case (.config(let id), _):
             if let config, config.saved.id == id {
                 AgentConfigScreen(
-                    model: config, origin: route, onBack: { detail = nil }, onLog: { openLog(agent: id) },
+                    model: config, origin: route, onBack: { detail = nil }, onLog: { openLog(agent: id) }, onChat: { openChat(id) },
                     // Apagado, o planeta sai de `model.agents` e o `dropDeleted` fecha o editor.
                     onDelete: { agent in Task { await model.deleteAgent(agent) } }
                 )
@@ -267,7 +302,7 @@ struct AppShell: View {
         case (.log, _):
             DecisionLogScreen(model: log, agents: model.agents)
         case (nil, .planetas):
-            PlanetsScreen(model: model, onEdit: openConfig, onLaunch: { openLaunch([]) })
+            PlanetsScreen(model: model, onEdit: openConfig, onChat: { openChat($0) }, onLaunch: { openLaunch([]) })
         case (nil, .modelos):
             ModelsScreen(model: providers, system: model)
         case (nil, .fontes):
@@ -306,13 +341,14 @@ struct AppShell: View {
             }
         }
         // Com o painel do Lume aberto, a janela atrás não recebe clique nem atalho (Esc, ⌘↩).
-        .disabled(isLumeOpen)
+        .disabled(isLumeOpen || isChatOpen)
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
         .onChange(of: model.connection) { old, new in
             // Voltou depois de cair: o Helper reiniciou e a conversa com o Lume se perdeu.
             if new == .connected, old != .connected {
                 launch?.helperRestarted()
                 lume?.helperRestarted()
+                agentChat?.helperRestarted()
             }
         }
         .overlay {
@@ -326,6 +362,28 @@ struct AppShell: View {
                     LumePanel(
                         model: lume, modelName: model.snapshot.lumeModel.displayName,
                         onClose: { isLumeOpen = false }, onOpen: open, onLaunched: launchedFromLume
+                    )
+                    .shadow(color: .black.opacity(Tokens.Glow.toast.opacity), radius: Tokens.Glow.toast.radius, y: Tokens.Glow.toast.y)
+                    .padding(Tokens.Space.s32)
+                    .accessibilityAddTraits(.isModal)
+                }
+            }
+        }
+        .overlay {
+            if isChatOpen, let agentChat {
+                ZStack {
+                    // Clicar fora fecha, como o Esc; a conversa fica no Helper.
+                    Color.black.opacity(Tokens.Opacity.scrim)
+                        .contentShape(Rectangle())
+                        .onTapGesture { isChatOpen = false }
+                        .accessibilityHidden(true)
+                    AgentChatPanel(
+                        model: agentChat, agent: model.agents.first { $0.id == agentChat.agent },
+                        onClose: { isChatOpen = false },
+                        onLog: { id in
+                            isChatOpen = false
+                            openLog(agent: id)
+                        }
                     )
                     .shadow(color: .black.opacity(Tokens.Glow.toast.opacity), radius: Tokens.Glow.toast.radius, y: Tokens.Glow.toast.y)
                     .padding(Tokens.Space.s32)
@@ -351,6 +409,7 @@ struct AppShell: View {
         .task {
             if showsPalette { openPalette() }
             if showsLume { openLume(lumeScript) }
+            if let chatAtLaunch { openChat(chatAtLaunch, script: lumeScript) }
         }
         // O pedido pode chegar com a janela aberta (muda) ou antes de ela existir (já está lá ao montar).
         .onChange(of: router?.pending, initial: true) { follow() }

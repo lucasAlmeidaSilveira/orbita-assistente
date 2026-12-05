@@ -13,15 +13,18 @@ struct AgentConfigScreen: View {
     var origin: Route = .sistema
     var onBack: () -> Void = {}
     var onLog: () -> Void = {}
+    /// O chat do planeta, por cima do editor.
+    var onChat: () -> Void = {}
     /// Apagar, depois da confirmação. A casca fecha o editor quando o planeta sai.
     var onDelete: (AgentID) -> Void = { _ in }
 
     enum Anchor: String, CaseIterable {
-        case planeta, conexao, quem, projetos, funcao, privacidade
+        case planeta, ferramentas, conexao, quem, projetos, funcao, privacidade
 
         var title: String {
             switch self {
             case .planeta: "Planeta"
+            case .ferramentas: "Ferramentas"
             case .conexao: "Conexão"
             case .quem: "Quem escutar"
             case .projetos: "Projetos"
@@ -32,7 +35,7 @@ struct AgentConfigScreen: View {
 
         /// As abas do editor (fase 9, decisão 8): as do WhatsApp só com a fonte ligada no rascunho.
         static func visible(hasWhatsApp: Bool) -> [Anchor] {
-            hasWhatsApp ? allCases : [.planeta, .funcao]
+            hasWhatsApp ? allCases : [.planeta, .ferramentas, .funcao]
         }
 
         /// O nome de `--scroll=`; "regras", o de antes da fase 9, leva à Função.
@@ -55,6 +58,7 @@ struct AgentConfigScreen: View {
                     ScrollView {
                         VStack(spacing: Tokens.Space.s16) {
                             PlanetSection(model: model).id(Anchor.planeta)
+                            AgentToolsSection(model: model).id(Anchor.ferramentas)
                             if model.hasWhatsApp {
                                 ConnectionSection(model: model).id(Anchor.conexao)
                                 ListenSection(model: model).id(Anchor.quem)
@@ -133,6 +137,10 @@ struct AgentConfigScreen: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: Tokens.Space.s16)
+                Button("Conversar", action: onChat)
+                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
+                    .help("Conversar com \(agent.planet): o que está gravado vale, não o rascunho")
+                    .accessibilityLabel("Conversar com \(agent.planet)")
                 Text(model.isEnabled ? "Em órbita" : "Em eclipse")
                     .font(Tokens.Fonts.body)
                     .foregroundStyle(Tokens.Colors.textTertiary)
@@ -429,7 +437,7 @@ private struct TriggerEditor: View {
 }
 
 /// Uma opção do editor do planeta: a caixa, o nome e o que ela faz. Presa, não muda e diz por quê.
-private struct OptionRow: View {
+struct OptionRow: View {
     let title: String
     let detail: String
     let isOn: Bool

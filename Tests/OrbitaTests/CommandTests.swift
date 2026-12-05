@@ -104,14 +104,14 @@ struct CommandCatalogTests {
         #expect(list.last?.kind == .lume)
     }
 
-    @Test("Por agente: abrir, pausar ou retomar, editar (todos, os predefinidos também) e ver o log")
+    @Test("Por agente: abrir, pausar ou retomar, editar (todos, os predefinidos também), conversar e ver o log")
     func agentCommands() {
         let commands = CommandCatalog.commands(designInput())
         func actions(_ id: AgentID) -> [CommandAction] {
             commands.filter { $0.id.hasPrefix("agente:\(id.rawValue):") }.map(\.action)
         }
-        #expect(actions(proxima) == [.openAgent(proxima), .setEnabled(proxima, false), .configure(proxima), .log(proxima)])
-        #expect(actions(kepler) == [.openAgent(kepler), .setEnabled(kepler, false), .configure(kepler), .log(kepler)])
+        #expect(actions(proxima) == [.openAgent(proxima), .setEnabled(proxima, false), .configure(proxima), .chat(proxima), .log(proxima)])
+        #expect(actions(kepler) == [.openAgent(kepler), .setEnabled(kepler, false), .configure(kepler), .chat(kepler), .log(kepler)])
         // A Hypatia está em eclipse: o comando é retomar.
         #expect(actions(hypatia).contains(.setEnabled(hypatia, true)))
         #expect(commands.first { $0.id == "agente:hypatia:retomar" }?.title == "Retomar Hypatia")

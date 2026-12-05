@@ -149,7 +149,7 @@ public struct ApprovalRequest: Codable, Sendable, Identifiable, Hashable {
     public var status: Status
     public let createdAt: Date
     /// O que aprovar descarta junto, posto pelo runtime a cada snapshot (não é gravado):
-    /// "O prompt de “X” sai junto." num pedido de mesclar.
+    /// "O prompt de “X” sai junto." num pedido de mesclar; "Roda “npm run build” em site." numa ação.
     public var notice: String?
 
     public init(

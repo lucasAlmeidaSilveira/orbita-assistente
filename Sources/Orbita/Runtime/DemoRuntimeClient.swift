@@ -1523,6 +1523,47 @@ struct DemoSystem: Sendable {
         return sample
     }()
 
+    /// `--demo=ferramentas`: a Vega, planeta com ferramentas que cuida do site, com um comando
+    /// esperando a sua aprovação.
+    func withToolPlanet() -> DemoSystem {
+        var sample = self
+        let created = (sample.agents.map(\.createdAt).max() ?? Date()).addingTimeInterval(3600)
+        let home = NSHomeDirectory()
+        var vega = AgentManifest(
+            id: AgentID("vega"), planet: "Vega", planetMeaning: "A estrela que foi a polar há 14 mil anos e voltará a ser.",
+            role: "Cuida do site", summary: "Confere as dependências do site toda manhã e propõe o que atualizar.",
+            orbit: .maquina, trigger: .schedule(cron: "0 9 * * 1-5"), model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"),
+            autonomy: .suggest, permissions: [.useWeb, .readFiles, .writeFiles, .runCommands, .createNotes], outputs: [.summary],
+            isEnabled: true, createdAt: created, updatedAt: created
+        )
+        vega.tools = AgentTools(
+            folders: [FolderGrant(path: home + "/Dev/site", canWrite: true), FolderGrant(path: home + "/Documents/Notas")],
+            sites: ["github.com", "registry.npmjs.org"], maxMinutes: 10
+        )
+        sample.agents.append(vega)
+        let input = UUID()
+        let decision = Decision(
+            agent: vega.id, input: input, correlationID: input, verdict: .needsApproval, confidence: .high,
+            summary: "Atualizar o Astro para 5.2 e rodar o build",
+            steps: [
+                ReasoningStep(kind: .info, text: "Leu site/package.json"),
+                ReasoningStep(kind: .info, text: "Pesquisou na web: astro 5.2 release notes"),
+                ReasoningStep(kind: .info, text: "Abriu github.com/withastro/astro/releases"),
+                ReasoningStep(kind: .ok, text: "A 5.2 corrige o build com imagens remotas, que o site usa."),
+            ],
+            rulesApplied: [], usage: Usage(model: vega.model, inputTokens: 18_400, outputTokens: 1_250, latencyMs: 74_000),
+            outputs: [], createdAt: Date().addingTimeInterval(-25 * 60)
+        )
+        sample.decisions.insert(decision, at: 0)
+        let action = AgentAction(kind: .runCommand, folder: home + "/Dev/site", command: "npm install astro@5.2 && npm run build")
+        sample.approvals.append(ApprovalRequest(
+            agent: vega.id, decision: decision.id, title: decision.summary,
+            proposed: [OrbitEvent(emitter: .agent(vega.id), payload: .action(action), correlationID: input)],
+            createdAt: decision.createdAt, notice: "Roda “\(action.command)” em site."
+        ))
+        return sample
+    }
+
     /// `--demo=limites`: a amostra com um agente dos limites do Claude Code (disparado por métrica),
     /// ligado à fonte com "Só quando passar de 90%". É o que a estrela da fonte e a ligação dela
     /// precisam para aparecer no Sistema.

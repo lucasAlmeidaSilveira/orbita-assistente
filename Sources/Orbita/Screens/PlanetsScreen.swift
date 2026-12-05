@@ -8,6 +8,7 @@ import OrbitaDesign
 struct PlanetsScreen: View {
     let model: SystemModel
     var onEdit: (AgentID) -> Void = { _ in }
+    var onChat: (AgentID) -> Void = { _ in }
     var onLaunch: () -> Void = {}
 
     /// O planeta da confirmação aberta.
@@ -105,6 +106,7 @@ struct PlanetsScreen: View {
                         agent: agent, status: model.status(of: agent.id), isNew: model.isNew(agent.id),
                         isLocked: model.busy.contains(agent.id) || !isOnline,
                         onEdit: { onEdit(agent.id) },
+                        onChat: { onChat(agent.id) },
                         onDelete: { deleting = agent }
                     )
                     .overlay(alignment: .top) { if index > 0 { RowDivider() } }
@@ -133,6 +135,7 @@ struct PlanetRow: View {
     var isNew = false
     var isLocked = false
     var onEdit: () -> Void = {}
+    var onChat: () -> Void = {}
     var onDelete: () -> Void = {}
 
     /// "Gatilho: Nova tarefa · Modelo: Claude Sonnet, esforço baixo".
@@ -178,6 +181,11 @@ struct PlanetRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Self.spokenLabel(agent, status: status, isNew: isNew))
 
+            Button("Conversar", action: onChat)
+                .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
+                .disabled(isLocked)
+                .help("Conversar com \(agent.planet)")
+                .accessibilityLabel("Conversar com \(agent.planet)")
             Button("Editar", action: onEdit)
                 .buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
                 .disabled(isLocked)

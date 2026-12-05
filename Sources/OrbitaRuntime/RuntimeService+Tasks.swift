@@ -104,6 +104,32 @@ extension RuntimeService {
         return Self.mergeNotice(titles)
     }
 
+    /// O aviso de um pedido, escrito em código: o que uma mesclagem descarta e o que cada ação faz,
+    /// para você aprovar vendo o comando ou o arquivo, não só o resumo do modelo.
+    func approvalNotice(_ approval: ApprovalRequest) async -> String? {
+        var parts = [await mergeNotice(approval)].compactMap { $0 }
+        for event in approval.proposed {
+            if case .action(let action) = event.payload { parts.append(Self.actionNotice(action)) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// Quanto do comando vai no aviso; o inteiro fica no log.
+    static let actionNoticeLimit = 200
+
+    /// "Roda “npm run build” em site." ou "Grava notas/hoje.md em site (1.234 caracteres)."
+    static func actionNotice(_ action: AgentAction) -> String {
+        let folder = (action.folder as NSString).lastPathComponent
+        switch action.kind {
+        case .writeFile:
+            return "Grava \(action.path) em \(folder) (\(UsageMeter.grouped(action.content.count)) caracteres)."
+        case .runCommand:
+            var command = action.command.split(whereSeparator: \.isNewline).joined(separator: " ⏎ ")
+            if command.count > actionNoticeLimit { command = String(command.prefix(actionNoticeLimit)) + "…" }
+            return "Roda “\(command)” em \(folder)."
+        }
+    }
+
     static func mergeNotice(_ titles: [String]) -> String? {
         let quoted = titles.map { "“\($0)”" }
         guard let last = quoted.last else { return nil }
