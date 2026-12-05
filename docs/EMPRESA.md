@@ -584,6 +584,8 @@ Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scrip
    - A barra de menus nova e o painel de comando novo.
 
    *Pronto quando:* um agente que escuta um grupo transforma um pedido em demanda com a citação, e a rotina acorda um agente na hora.
+
+   *Estado (05/12/2026):* implementada na branch `empresa`: o motor (escuta por agente, espera da conversa parar, demanda com citação, rotinas, Web) e a janela (cartão do WhatsApp nos Ajustes, escuta e rotina na ficha, citação na demanda, limites do plano na barra de menus e nos Ajustes, painel de comando no ⌘K e no ⌥Espaço). Conferida com a suíte, as capturas da demonstração e o "pronto quando" com o `claude` de verdade (`CompanyRealClaudeTests/stageFour`): a Europa leu duas mensagens do grupo, deixou o cumprimento de lado e abriu a demanda do orçamento com a citação da mensagem certa; a rotina do Titã venceu na virada do minuto e ele escreveu na conversa direta 10 s depois. As mensagens do teste entram pelo mesmo ponto que o bridge usa (`Company.store`); o bridge de verdade e as ferramentas de Web com o `claude` de verdade não foram exercitados.
 5. **Limpeza.**
    - Sai o que sobrou do modelo antigo, com os testes dele.
    - `ARCHITECTURE.md`, `CONTRACTS.md`, `DESIGN.md`, `AGENTS.md`, `README.md` e `CLAUDE.md` passam a descrever o app novo, e este arquivo sai.

@@ -5,7 +5,7 @@ import OrbitaProviders
 import OrbitaStore
 @testable import OrbitaRuntime
 
-/// Os caminhos das etapas 1, 2 e 3 com o `claude` deste Mac, sem o Helper e num banco em memória.
+/// Os caminhos das etapas 1, 2, 3 e 4 com o `claude` deste Mac, sem o Helper e num banco em memória.
 /// Só roda a pedido, porque chama o modelo (conta no limite do plano):
 ///
 ///     ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests
@@ -126,6 +126,91 @@ struct CompanyRealClaudeTests {
         #expect(proposal.author == .agent(io.id))
         #expect(proposal.conversationID == talk)
         #expect(proposal.demandID == demand.id)
+
+        await company.stop()
+        await provider.shutdown()
+    }
+
+    @Test("Quem escuta um grupo do WhatsApp transforma o pedido em demanda com a citação, e a rotina acorda o agente na hora", .timeLimit(.minutes(20)))
+    func stageFour() async throws {
+        let connection = ClaudeCodeConnection()
+        let provider = ClaudeCodeProvider(connection: connection)
+        let database = try OrbitaDatabase.inMemory()
+        let group = ListenedChat(id: "1203630001@g.us", name: "Clientes · Gráfica", isGroup: true)
+        let europa = Agent(
+            id: AgentID(planet: "Europa"), planet: "Europa", role: "Demandas",
+            context: "Você é a Europa. Você escuta o grupo dos clientes no WhatsApp. Quando alguém pede um trabalho no grupo, você abre uma demanda com o pedido, citando a mensagem em que ele foi feito. Cumprimento e conversa solta não viram demanda.",
+            skills: [.readWhatsApp], listen: [group], color: .green
+        )
+        // A rotina vence na virada do próximo minuto, na hora de verdade.
+        let calendar = Calendar.current
+        // (com menos de 15 s até ela, na seguinte: a empresa ainda vai subir).
+        let start = Date().timeIntervalSinceReferenceDate
+        let boundary = (start / 60).rounded(.down) * 60 + 60
+        let due = Date(timeIntervalSinceReferenceDate: boundary - start < 15 ? boundary + 60 : boundary)
+        let parts = calendar.dateComponents([.minute, .hour], from: due)
+        let tita = Agent(
+            id: AgentID(planet: "Titã"), planet: "Titã", role: "Resumo",
+            context: "Você é o Titã. Quando a sua rotina vence, você escreve na conversa direta com o Lucas, em uma frase, quantas demandas abertas a equipe tem.",
+            routine: "\(parts.minute ?? 0) \(parts.hour ?? 0) * * *", color: .violet
+        )
+        for agent in [europa, tita] { try await database.agents.upsert(agent) }
+        // Só a espera da conversa parar (3 min) é encurtada; a da rotina corre no relógio de verdade.
+        let company = Company(database: database, provider: provider, claudeCode: connection, calendar: calendar, schedulerSleep: { duration in
+            let isQuietWait = duration > .seconds(170) && duration <= .seconds(180)
+            try await Task.sleep(for: isQuietWait ? .seconds(1) : duration)
+        })
+        try await company.start()
+        guard case .claudeCode(let status?) = await company.handle(.refreshClaudeCode) else {
+            Issue.record("o Helper não leu o Claude Code")
+            return
+        }
+        try #require(status.isReady, "o Claude Code não está pronto: \(status.text)")
+        _ = await company.handle(.setShift(true))
+        print("[rotina] \(tita.routine ?? "") vence às \(due)")
+
+        func message(_ id: String, _ text: String) -> IncomingMessage {
+            IncomingMessage(
+                id: id, chat: group.id, chatName: group.name, isGroup: true, sender: "5511990000001@s.whatsapp.net",
+                senderName: "Marina", text: text, sentAt: Date()
+            )
+        }
+        await company.store(message("A1", "Bom dia, pessoal"), isMine: false)
+        await company.store(message("A2", "Lucas, preciso do orçamento de 500 cartões de visita, frente e verso, até sexta. Consegue?"), isMine: false)
+
+        // Espera a demanda com a citação e a mensagem do Titã depois da hora da rotina, ou o prazo.
+        func titaSpoke() async throws -> ConversationMessage? {
+            guard let direct = try await database.conversations.all().first(where: { $0.agent == tita.id }) else { return nil }
+            return try await database.conversations.messages(of: direct.id, limit: 20).first { $0.author == .agent(tita.id) }
+        }
+        let deadline = ContinuousClock.now + .seconds(900)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .seconds(1))
+            let snapshot = await company.snapshot()
+            let isQuiet = !snapshot.activity.values.contains(.working)
+            if isQuiet, !snapshot.demands.isEmpty, try await titaSpoke() != nil { break }
+            if isQuiet, snapshot.activity.values.contains(where: { if case .failing = $0 { true } else { false } }) { break }
+        }
+        let snapshot = await company.snapshot()
+        for (agent, activity) in snapshot.activity { print("[estado] \(agent): \(activity)") }
+        for demand in snapshot.demands {
+            print("[demanda] \(demand.ref) · \(demand.title) · \(demand.details) · citação: \(demand.quote.map { "\($0.senderName): \($0.text)" } ?? "nenhuma")")
+        }
+        for conversation in try await database.conversations.all() {
+            for line in try await database.conversations.messages(of: conversation.id, limit: 20) {
+                print("[\(conversation.ref)] \(line.author) · \(line.createdAt): \(line.text)")
+            }
+        }
+
+        #expect(snapshot.demands.count == 1, "o cumprimento virou demanda, ou o pedido não virou")
+        let demand = try #require(snapshot.demands.first, "o pedido do grupo não virou demanda")
+        #expect(demand.origin == .agent(europa.id))
+        let quote = try #require(demand.quote, "a demanda veio sem a citação")
+        #expect(quote.messageID == "A2" && quote.chatName == group.name && quote.senderName == "Marina")
+        #expect(quote.text.contains("500 cartões de visita"))
+        let spoke = try #require(try await titaSpoke(), "a rotina não acordou o Titã")
+        #expect(spoke.createdAt >= due, "o Titã falou antes da hora da rotina")
+        #expect(spoke.createdAt < due.addingTimeInterval(600), "o Titã demorou mais de 10 min depois da hora")
 
         await company.stop()
         await provider.shutdown()
