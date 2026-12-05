@@ -498,7 +498,21 @@ struct CompanySnapshot: Codable, Sendable, Hashable {
     var demands: [Demand]                      // as abertas
     var lumeIsThinking: Bool
     var planPausedUntil: Date?                 // o plano esgotou: a equipe espera até aqui
+    var calls: [AgentCall]                     // quem responde ao chamado de quem, agora
 }
+
+/// `to` está num turno porque `from` o chamou com `@` nesta conversa: o sinal da tela Órbitas.
+struct AgentCall: Codable, Sendable, Hashable {
+    let from: AgentID
+    let to: AgentID
+    let conversation: UUID
+}
+
+// Uma chamada entra em `calls` enquanto quem foi chamado tem trabalhador e a pendência `mention`
+// dela ainda espera (ela só é consumida depois de o turno gravar tudo), e só se quem chamou é um
+// agente que continua na equipe: o `@` do usuário não é sinal. Com o expediente desligado, ou com
+// a conversa pausada, a pendência fica guardada e não conta. As ligações da tela Órbitas não vêm
+// no retrato: o app as tira dos `participants` das conversas de equipe (`CompanySnapshot.relations`).
 
 struct ConversationDetail: Codable, Sendable, Hashable {
     var conversation: Conversation

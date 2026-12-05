@@ -8,6 +8,8 @@ enum CompanyRoute: Hashable, Sendable {
 
     /// A conversa com o Lume: a recepção.
     case lume
+    /// O céu: a equipe nos anéis, quem divide conversa com quem e quem responde a quem agora.
+    case orbits
     case agent(AgentID, AgentTab)
     /// O quadro de demandas.
     case demands
@@ -191,7 +193,7 @@ struct CompanyShell: View {
         case .conversation(let id):
             await model.reload(id)
             conversation = model.conversations[id] == nil ? nil : id
-        case .demands, .proposals, .newConversation, .settings: return
+        case .orbits, .demands, .proposals, .newConversation, .settings: return
         }
         if route == .lume { await flushLume() }
         guard let conversation, !didRunScript, !script.isEmpty else { return }
@@ -232,6 +234,8 @@ struct CompanyShell: View {
         switch route {
         case .lume:
             lume
+        case .orbits:
+            OrbitsView(model: model) { route = $0 }
         case .agent(let id, let tab):
             if let agent = model.agent(id) {
                 agentScreen(agent, tab: tab)
@@ -418,7 +422,7 @@ struct CompanyHeader: View {
 
 // MARK: Barra lateral
 
-/// A barra lateral: o Lume, a equipe com o estado de cada um em texto e os Ajustes.
+/// A barra lateral: o Lume, as Órbitas, a equipe com o estado de cada um em texto e os Ajustes.
 struct CompanySidebar: View {
     let model: CompanyModel
     @Binding var route: CompanyRoute
@@ -440,6 +444,7 @@ struct CompanySidebar: View {
                     .font(Tokens.Fonts.small)
                     .foregroundStyle(Tokens.Colors.textMuted)
             }
+            orbits
 
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
@@ -486,6 +491,20 @@ struct CompanySidebar: View {
         .frame(width: Tokens.Size.sidebar)
         .background(Tokens.Colors.bgSidebar)
         .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
+    }
+
+    /// A tela Órbitas, com o selo de quantos sinais correm agora.
+    private var orbits: some View {
+        let signals = model.snapshot.liveCalls.count
+        let spoken = signals == 0 ? "Órbitas" : signals == 1 ? "Órbitas, 1 agente responde a um colega agora" : "Órbitas, \(signals) agentes respondem a colegas agora"
+        return SidebarRow(isSelected: route == .orbits, label: spoken) { route = .orbits } content: {
+            OrbitaGlyph(size: Tokens.Size.lumeBar)
+            Text("Órbitas").font(route == .orbits ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
+            Spacer(minLength: 0)
+            if let badge = OrbitsPresentation.signalsBadge(signals) {
+                Text(badge).font(Tokens.Fonts.hudLabel).foregroundStyle(Tokens.Colors.accent)
+            }
+        }
     }
 
     /// Demandas e Propostas, com quantas estão abertas e quantas esperam você.
@@ -620,6 +639,7 @@ struct CompanyShell_Previews: PreviewProvider {
         shell(.team).previewDisplayName("Empresa · Lume com proposta")
         shell(.team, route: .agent(AgentID("tita"), .chat)).previewDisplayName("Empresa · conversa direta")
         shell(.team, route: .agent(AgentID("tita"), .ficha)).previewDisplayName("Empresa · ficha")
+        shell(.team, route: .orbits).previewDisplayName("Empresa · Órbitas")
         shell(.team, route: .demands).previewDisplayName("Empresa · Demandas")
         shell(.team, route: .proposals).previewDisplayName("Empresa · Propostas")
         shell(.team, route: .newConversation).previewDisplayName("Empresa · nova conversa")

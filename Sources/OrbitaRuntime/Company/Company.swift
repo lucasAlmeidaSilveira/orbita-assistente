@@ -191,9 +191,11 @@ public actor Company {
 
     public func snapshot() async -> CompanySnapshot {
         var held: [AgentID: Int] = [:]
-        for pending in (try? await database.pendings.waiting()) ?? [] where !isEligible(pending) {
+        let waiting = (try? await database.pendings.waiting()) ?? []
+        for pending in waiting where !isEligible(pending) {
             held[pending.agent, default: 0] += 1
         }
+        let calls = await calls(in: waiting)
         var activity: [AgentID: AgentActivity] = [:]
         for agent in agents {
             if workers[agent.id] != nil {
@@ -217,8 +219,31 @@ public actor Company {
         return CompanySnapshot(
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: conversations,
             proposals: (try? await database.proposals.pending()) ?? [], demands: (try? await database.demands.open()) ?? [],
-            lumeIsThinking: lumeWork != nil, planPausedUntil: planWait.flatMap { $0.until > now() ? $0.until : nil }
+            lumeIsThinking: lumeWork != nil, planPausedUntil: planWait.flatMap { $0.until > now() ? $0.until : nil },
+            calls: calls
         )
+    }
+
+    /// Quem está num turno porque um colega o chamou: tem trabalhador e uma menção de outro
+    /// agente que ainda espera (a pendência só é consumida depois de o turno gravar tudo). A
+    /// chamada do usuário não entra: o sinal é entre planetas.
+    private func calls(in waiting: [Pending]) async -> [AgentCall] {
+        var mentions: [(to: AgentID, conversation: UUID, message: UUID)] = []
+        for pending in waiting where workers[pending.agent] != nil && isEligible(pending) {
+            if case .mention(let conversation, let message) = pending.reason {
+                mentions.append((pending.agent, conversation, message))
+            }
+        }
+        guard !mentions.isEmpty else { return [] }
+        let authors = (try? await database.conversations.authors(of: mentions.map(\.message))) ?? [:]
+        var calls: [AgentCall] = []
+        for mention in mentions {
+            guard case .agent(let from)? = authors[mention.message], from != mention.to,
+                  agents.contains(where: { $0.id == from }) else { continue }
+            let call = AgentCall(from: from, to: mention.to, conversation: mention.conversation)
+            if !calls.contains(call) { calls.append(call) }
+        }
+        return calls
     }
 
     /// Quem está num turno por causa desta conversa: tem trabalhador e uma pendência dela que

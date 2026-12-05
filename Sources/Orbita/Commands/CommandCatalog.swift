@@ -82,6 +82,10 @@ enum CommandCatalog {
         let waiting = input.proposals.count
         return [
             Command(id: "ir:lume", kind: .navigate, title: "Lume", detail: "Criar e ajustar agentes e o manual", keywords: ["recepção", "estrela", "novo", "agente"], action: .go(.lume)),
+            Command(
+                id: "ir:orbitas", kind: .navigate, title: "Órbitas", detail: "A equipe nos anéis e quem fala com quem",
+                keywords: ["céu", "planetas", "ligações", "relação", "mapa", "grafo", "sinais"], action: .go(.orbits)
+            ),
             Command(id: "ir:demandas", kind: .navigate, title: "Demandas", detail: plural(input.demands.count, "aberta", "abertas"), keywords: ["quadro", "trabalho", "tarefas"], action: .go(.demands)),
             Command(
                 id: "ir:propostas", kind: .navigate, title: "Propostas",

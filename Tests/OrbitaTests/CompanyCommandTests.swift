@@ -25,7 +25,7 @@ struct CompanyCommandTests {
     func catalog() async throws {
         let (company, model, _) = await Self.started()
         let commands = model.commands
-        #expect(commands.prefix(6).map(\.id) == ["ir:lume", "ir:demandas", "ir:propostas", "ir:nova-conversa", "ir:ajustes", "expediente:desligar"])
+        #expect(commands.prefix(7).map(\.id) == ["ir:lume", "ir:orbitas", "ir:demandas", "ir:propostas", "ir:nova-conversa", "ir:ajustes", "expediente:desligar"])
         #expect(commands.first { $0.id == "ir:demandas" }?.detail == "5 abertas")
         #expect(commands.first { $0.id == "ir:propostas" }?.detail == "4 esperam você")
         #expect(model.results.count == CommandCatalog.limit)

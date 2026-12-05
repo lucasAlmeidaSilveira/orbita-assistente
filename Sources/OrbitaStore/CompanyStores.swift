@@ -193,6 +193,24 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    /// Quem escreveu cada uma destas mensagens. A que não existe mais fica de fora.
+    public func authors(of messages: [UUID]) async throws -> [UUID: Author] {
+        guard !messages.isEmpty else { return [:] }
+        return try await queue.read { db in
+            let marks = Array(repeating: "?", count: messages.count).joined(separator: ", ")
+            let rows = try Row.fetchAll(
+                db, sql: "SELECT json FROM conversation_messages WHERE id IN (\(marks))",
+                arguments: StatementArguments(messages.map(\.uuidString))
+            )
+            var authors: [UUID: Author] = [:]
+            for row in rows {
+                let message = try row.decoded(ConversationMessage.self)
+                authors[message.id] = message.author
+            }
+            return authors
+        }
+    }
+
     /// Apaga as mensagens e as propostas de uma conversa, que continua existindo ("Nova conversa").
     public func clear(_ id: UUID) async throws {
         try await queue.write { db in

@@ -16,7 +16,9 @@ struct CompanyModelTests {
         model.start()
         await eventually { model.isConnected }
         #expect(model.agents.map(\.planet) == ["Ceres", "Titã", "Io", "Europa"])
-        #expect(model.statusLine == "4 NA EQUIPE · 5 PEDEM VOCÊ")
+        // A Ceres trabalha e a Titã responde ao chamado dela (o sinal da tela Órbitas).
+        #expect(model.statusLine == "4 NA EQUIPE · 2 TRABALHANDO · 5 PEDEM VOCÊ")
+        #expect(model.snapshot.calls.map { [$0.from, $0.to] } == [[AgentID("ceres"), AgentID("tita")]])
         #expect(model.manual.text.hasPrefix("Somos uma equipe pequena"))
         #expect(model.claudeCode??.isReady == true)
 
@@ -38,7 +40,7 @@ struct CompanyModelTests {
         // A equipe nova chega pelo aviso do Helper.
         await eventually { model.agents.map(\.planet).contains("Calisto") }
         #expect(!model.snapshot.proposals.contains { $0.id == proposal.id })
-        #expect(model.statusLine == "5 NA EQUIPE · 4 PEDEM VOCÊ")
+        #expect(model.statusLine == "5 NA EQUIPE · 2 TRABALHANDO · 4 PEDEM VOCÊ")
 
         // A ficha: o Helper devolve o problema, e o que vale é gravado.
         var io = try #require(model.agent(AgentID("io")))

@@ -71,6 +71,21 @@ struct CompanyStoreTests {
         #expect(try await database.conversations.get(lume.id) != nil)
     }
 
+    @Test("O autor de cada mensagem sai pelo id dela; a que não existe fica de fora")
+    func authors() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let talk = try await database.conversations.create(Conversation(kind: .team(topic: "Tema"), createdAt: Self.date))
+        let fromUser = ConversationMessage(conversationID: talk.id, author: .user, text: "@Titã, olha isso.", createdAt: Self.date)
+        let fromAgent = ConversationMessage(conversationID: talk.id, author: .agent(AgentID("tita")), text: "@Io, e você?", createdAt: Self.date)
+        try await database.conversations.append(fromUser)
+        try await database.conversations.append(fromAgent)
+        let gone = UUID()
+        #expect(try await database.conversations.authors(of: [fromAgent.id, gone, fromUser.id]) == [
+            fromUser.id: .user, fromAgent.id: .agent(AgentID("tita")),
+        ])
+        #expect(try await database.conversations.authors(of: []).isEmpty)
+    }
+
     @Test("Nada altera uma mensagem nem um turno gravados")
     func appendOnly() async throws {
         let database = try OrbitaDatabase.inMemory()

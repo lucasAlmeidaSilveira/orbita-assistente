@@ -165,6 +165,54 @@ struct CompanyTeamTests {
         #expect(request.user.contains("Titã: @Io, o prompt está no código?"))
     }
 
+    @Test("Enquanto um agente responde ao chamado de um colega, o retrato diz quem chamou quem; o chamado do usuário não conta, e o sinal some com a resposta")
+    func calls() async throws {
+        let (company, _, _) = try await Self.company(route: { request in
+            if Self.isTurn(of: "Titã", request) {
+                return Self.output(messages: [Self.message("@Io, o prompt está no código?", in: "c1", mentions: ["io"])])
+            }
+            if Self.isTurn(of: "Io", request) {
+                return Self.output(messages: [Self.message("Está no prompt.", in: "c1")])
+            }
+            return nil
+        })
+        // Os retratos que a janela recebe, na ordem.
+        let updates = await company.updates()
+        let watcher = Task { () -> [CompanySnapshot] in
+            var seen: [CompanySnapshot] = []
+            for await update in updates {
+                if case .snapshot(let snapshot) = update { seen.append(snapshot) }
+            }
+            return seen
+        }
+        let opened = try await Self.open(company, "Prompt do Lume", "@Titã, olha o prompt do Lume.")
+        let last = try await Self.quiet(company)
+        #expect(last.calls.isEmpty)
+        await company.stop()
+        let seen = await watcher.value
+
+        let call = AgentCall(from: Self.tita, to: Self.io, conversation: opened.conversation.id)
+        // O Io trabalhou respondendo à Titã, e a janela soube enquanto ele trabalhava.
+        #expect(seen.contains { $0.calls == [call] && $0.activity[Self.io] == .working })
+        // A Titã foi chamada pelo usuário: trabalhou, mas isso não é sinal entre planetas.
+        #expect(seen.contains { $0.activity[Self.tita] == .working })
+        #expect(!seen.contains { snapshot in snapshot.calls.contains { $0.to == Self.tita } })
+        // Depois da resposta do Io, ninguém chama ninguém.
+        #expect(seen.last?.calls.isEmpty == true)
+    }
+
+    @Test("Com o expediente desligado, o chamado fica guardado e não vira sinal")
+    func callsWaitForShift() async throws {
+        let (company, _, database) = try await Self.company(shift: false)
+        let talk = try await database.conversations.create(Conversation(kind: .team(topic: "Tema"), participants: [Self.tita], createdAt: testDate))
+        let message = ConversationMessage(conversationID: talk.id, author: .agent(Self.tita), text: "@Io, vê isso?", mentions: [Self.io], createdAt: testDate)
+        try await database.conversations.append(message)
+        try await database.pendings.insert(Pending(agent: Self.io, reason: .mention(conversation: talk.id, message: message.id), createdAt: testDate))
+        let snapshot = try await Self.snapshot(company)
+        #expect(snapshot.activity[Self.io] == .holding(1))
+        #expect(snapshot.calls.isEmpty)
+    }
+
     @Test("\"@Io\" não chama a Iolanda, e abrir conversa sem chamar ninguém é recusado")
     func mentionBoundaries() async throws {
         let (company, provider, _) = try await Self.company(agents: [Self.agent("Io"), Self.agent("Iolanda")], route: { _ in

@@ -57,6 +57,16 @@ public enum Tokens {
         // A estrela
         public static let lumeGlow = Color(red: 1, green: 190 / 255, blue: 90 / 255)
         public static let lumeGlowFar = Color(red: 1, green: 170 / 255, blue: 60 / 255)
+
+        // O céu da tela Órbitas
+        /// A poeira de estrelas do fundo.
+        public static let starDust = Color(hex: 0x6B7B8E)
+        /// A linha entre dois planetas que dividem uma conversa.
+        public static let link = Color(hex: 0x5B6B7E)
+        /// Os dois discos em volta da estrela.
+        public static let corona = Color(hex: 0xFFB547)
+        /// A nebulosa violeta no canto do céu.
+        public static let nebula = Color(red: 120 / 255, green: 90 / 255, blue: 220 / 255)
     }
 
     /// Gradientes das esferas: luz, cor da órbita e sombra.
@@ -270,6 +280,18 @@ public enum Tokens {
         public static let memoryEditor: CGFloat = 140
         /// A bolinha de cor da ficha.
         public static let colorSwatch: CGFloat = 22
+
+        // Órbitas
+        /// Os dois discos em volta da estrela.
+        public static let coronaOuter: CGFloat = 92
+        public static let coronaInner: CGFloat = 68
+        /// A área de clique de um planeta e a largura da de uma linha.
+        public static let planetHit: CGFloat = 44
+        public static let linkHit: CGFloat = 14
+        /// A ponta da seta do sinal, junto de quem foi chamado.
+        public static let signalArrow: CGFloat = 7
+        /// A amostra de linha na legenda.
+        public static let legendSample: CGFloat = 26
     }
 
     /// Traços.
@@ -280,6 +302,11 @@ public enum Tokens {
         /// O anel de uso do Claude Code no ícone da barra de menus.
         public static let menuBarRing: CGFloat = 2
         public static let beam: CGFloat = 1.6
+        /// O sinal entre dois planetas: o tracejado que corre, quanto ele anda a cada ciclo e o
+        /// halo por baixo dele e da ligação escolhida.
+        public static let beamDash: [CGFloat] = [6, 14]
+        public static let beamTravel: CGFloat = 40
+        public static let beamHalo: CGFloat = 6
         /// Anel de foco do teclado nos controles próprios (controle segmentado).
         public static let focus: CGFloat = 1.5
     }
@@ -300,6 +327,14 @@ public enum Tokens {
         public static let selectedFill: Double = 0.12
         /// A borda da cápsula do expediente ligado: a cor de destaque a 45%.
         public static let shiftBorder: Double = 0.45
+        /// Órbitas: os brilhos do fundo, os discos da estrela, a linha entre dois planetas (a mais
+        /// fraca é a que não toca o planeta escolhido) e o halo do sinal e da ligação escolhida.
+        public static let halo: Double = 0.10
+        public static let coronaOuter: Double = 0.10
+        public static let coronaInner: Double = 0.16
+        public static let link: Double = 0.7
+        public static let linkDimmed: Double = 0.3
+        public static let beamHalo: Double = 0.18
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.
@@ -309,6 +344,9 @@ public enum Tokens {
         public static let lumeNear: (radius: CGFloat, opacity: Double) = (12, 0.7)
         public static let lumeFar: (radius: CGFloat, opacity: Double) = (30, 0.35)
         public static let lumeSmall: (radius: CGFloat, opacity: Double) = (7, 0.55)
+        /// Órbitas: até onde vão o brilho quente do Lume e a nebulosa, em fração da área.
+        public static let lumeHalo: CGFloat = 0.2
+        public static let nebulaHalo: CGFloat = 0.42
         /// Os segmentos acesos da barra de um limite: `0 0 3px` a 55%.
         public static let planSegment: (radius: CGFloat, opacity: Double) = (1.5, 0.55)
         /// Sombra do aviso flutuante: `0 10px 30px rgba(0,0,0,.5)`.
@@ -328,6 +366,8 @@ public enum Tokens {
         public static let tipDelay: Double = 0.6
         public static let tipGrace: Double = 0.5
         public static let floatingFade: Double = 0.12
+        /// O sinal entre dois planetas: um ciclo do tracejado.
+        public static let beam: Double = 1.6
     }
 }
 

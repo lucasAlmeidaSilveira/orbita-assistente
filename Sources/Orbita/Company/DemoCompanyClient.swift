@@ -46,6 +46,10 @@ actor DemoCompany {
     private var proposals: [Proposal] = []
     private var demands: [Demand] = []
     private var thinking: Set<UUID> = []
+    /// Quem responde ao chamado de quem: o sinal que a tela Órbitas mostra correndo.
+    private var calls: [AgentCall] = []
+    /// Quem está num turno sem ter sido chamado por um colega.
+    private var busy: Set<AgentID> = []
     private var manual = CompanyManual.empty
     private var shiftIsOn = false
     private var claudeCode: ClaudeCodeStatus?
@@ -401,6 +405,9 @@ actor DemoCompany {
             if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
         }
         proposals += [code, context, decision]
+        // A Ceres chamou a Titã na conversa da d1 e também trabalha: é o que o cabeçalho do desenho diz.
+        calls = [AgentCall(from: ceres, to: titan, conversation: vagueTalk.id)]
+        busy = [ceres]
         clock = time
     }
 
@@ -429,7 +436,8 @@ actor DemoCompany {
         var activity: [AgentID: AgentActivity] = [:]
         for agent in agents {
             let direct = conversations.first { $0.agent == agent.id }
-            activity[agent.id] = direct.map { thinking.contains($0.id) } == true ? .working : .idle
+            let isAnswering = direct.map { thinking.contains($0.id) } == true || calls.contains { $0.to == agent.id }
+            activity[agent.id] = isAnswering || busy.contains(agent.id) ? .working : .idle
         }
         let summaries = conversations.sorted { $0.updatedAt > $1.updatedAt }.map { conversation in
             let last = messages[conversation.id]?.last
@@ -439,7 +447,8 @@ actor DemoCompany {
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: summaries,
             proposals: proposals.filter { $0.state == .pending },
             demands: demands.filter(\.state.isOpen).sorted(by: Demand.boardOrder),
-            lumeIsThinking: conversations.first.map { thinking.contains($0.id) } ?? false
+            lumeIsThinking: conversations.first.map { thinking.contains($0.id) } ?? false,
+            calls: calls.filter { call in agents.contains { $0.id == call.from } && agents.contains { $0.id == call.to } }
         )
     }
 

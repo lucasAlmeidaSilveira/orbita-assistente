@@ -43,11 +43,13 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
     public var lumeIsThinking: Bool
     /// O plano do Claude Code esgotou: os turnos esperam até esta hora.
     public var planPausedUntil: Date?
+    /// Quem está num turno porque um colega o chamou com `@`: os sinais da tela Órbitas.
+    public var calls: [AgentCall]
 
     public init(
         agents: [Agent] = [], activity: [AgentID: AgentActivity] = [:], shiftIsOn: Bool = false,
         conversations: [ConversationSummary] = [], proposals: [Proposal] = [], demands: [Demand] = [],
-        lumeIsThinking: Bool = false, planPausedUntil: Date? = nil
+        lumeIsThinking: Bool = false, planPausedUntil: Date? = nil, calls: [AgentCall] = []
     ) {
         self.agents = agents
         self.activity = activity
@@ -57,6 +59,7 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
         self.demands = demands
         self.lumeIsThinking = lumeIsThinking
         self.planPausedUntil = planPausedUntil
+        self.calls = calls
     }
 
     public static let empty = CompanySnapshot()

@@ -13,7 +13,7 @@ import OrbitaDesign
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
 ///                                        vencido, nao-instalado, outra-credencial, aceita ou limite
-///     Orbita --screen=<tela>             onde a janela abre: demandas, propostas, nova-conversa, ajustes,
+///     Orbita --screen=<tela>             onde a janela abre: orbitas, demandas, propostas, nova-conversa, ajustes,
 ///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
 ///                                        os cliques de --click caem no painel
@@ -104,6 +104,7 @@ struct LaunchOptions: Sendable {
             case ("--demo", let name?): demo = DemoCompanyClient.Sample(rawValue: name) ?? .team
             case ("--plano", let name?): plan = DemoCompany.PlanSample(option: name)
             case ("--claude-code", let name?): claudeCode = DemoCompany.ClaudeCodeSample(option: name)
+            case ("--screen", "orbitas"?): route = .orbits
             case ("--screen", "ajustes"?): route = .settings
             case ("--screen", "demandas"?): route = .demands
             case ("--screen", "propostas"?): route = .proposals

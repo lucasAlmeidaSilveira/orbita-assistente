@@ -2,7 +2,7 @@
 
 Identidade: um observatório escuro em que os agentes são planetas e o Lume é a estrela. O tema fica na camada de presença (as esferas como avatares, o brilho do Lume, os rótulos em mono); o trabalho acontece em conversas e cartões legíveis. Todo estado tem texto além da cor.
 
-Referências: `design/empresa.png` e `design/limites.png`, com as versões que abrem no navegador em `design/standalone/`. Este arquivo descreve o app como ele é; onde o desenho diverge, vale este arquivo (ver "Diferenças do desenho").
+Referências: `design/empresa.png` e `design/limites.png`, com as versões que abrem no navegador em `design/standalone/`. Este arquivo descreve o app como ele é; onde o desenho diverge, vale este arquivo (ver "Diferenças do desenho"). A tela Órbitas não tem desenho: vale o que está escrito aqui.
 
 ## Tokens
 
@@ -29,6 +29,10 @@ Ficam em `OrbitaDesign`, no `enum Tokens`. Cor, fonte, espaço, raio e tamanho v
 | `success` | `#7CE3A6` | Conectado |
 | `lumeTitle` | `#FFD27A` | O nome do Lume |
 | `promptBg` / `promptBorder` | `#050B10` / `#1B3442` | Editor de texto longo (contexto, memória, manual) |
+| `starDust` | `#6B7B8E` | Órbitas: a poeira de estrelas do céu |
+| `link` | `#5B6B7E` | Órbitas: a linha entre dois planetas que dividem uma conversa (a 70%; a 30% quando não toca o que está escolhido) |
+| `corona` | `#FFB547` | Órbitas: os dois discos em volta do Lume (92 pt a 10% e 68 pt a 16%) |
+| `nebula` | `rgb(120, 90, 220)` | Órbitas: a nebulosa no canto do céu, a 10% |
 
 Esferas dos planetas (`Tokens.Spheres`): gradiente radial com ponto de luz em 35%/30%. Ciano `#DFFBFF → #5FD4E6 → #0E5866`; violeta `#EEE6FF → #B49BFF → #4B3596`; verde `#E6FFF0 → #7CE3A6 → #1D6B45`; âmbar `#FFF4E0 → #F2B04C → #7A3D0A`. A estrela do Lume: `#FFF6DC → #FFD27A → #F29B38`, com dois brilhos. A cor do planeta é a da ficha (`PlanetColor`).
 
@@ -58,6 +62,7 @@ Space Grotesk e JetBrains Mono vão embutidas no pacote (licença OFL).
 - Limites do plano: barra de 16 pt de altura, com segmentos de 8 pt e raio 1.5; os acesos com brilho de 1.5 pt a 55%; marcador de ritmo de 1.5 × 16.
 - Ícone da barra de menus com leitura: o disco a 22% do quadro e o anel de uso a 39%, com traço de 2 pt sobre um trilho a 30%.
 - Balão de ajuda até 300 de largura; menu suspenso de 200 a 420 de largura e até 400 de altura, linhas de 30.
+- Órbitas: o céu é desenhado em 856 × 848 (o que sobra de 1440 × 900 sem o cabeçalho, a barra lateral e o painel de 340) e escala de 0,6 a 1,4 com a área. Três anéis, com semieixos 150 × 70, 270 × 128 e 390 × 186. Esfera de 28 (36 a escolhida), com 44 de área de clique; o Lume, 48. A linha entre dois planetas tem 1 pt e 14 de área de clique. O sinal é um tracejado de 1,6 pt (6 aceso, 14 apagado) sobre um halo de 6 pt a 18%, com uma seta de 7 pt junto de quem responde.
 
 ## Componentes
 
@@ -76,8 +81,9 @@ Em `Sources/OrbitaDesign/Components/`. Todos têm prévia com dados fictícios.
 | `PromptEditor` | Editor de texto longo, um `NSTextView` de verdade |
 | `OrbitaMenu`, `OrbitaTipView`, `OrbitaFloating` | Menu suspenso, balão de ajuda e a camada flutuante dos dois |
 | `QRCodeView` | O QR do WhatsApp |
+| `OrbitSky`, `SkyBackdrop`, `SkySignals`, `SkyCurve`, `OrbitLegend` | O céu das Órbitas: o fundo parado (poeira, anéis, discos do Lume e linhas), os sinais que correm, a curva de uma ligação e a legenda |
 
-Os textos de estado e de cartão saem de `CompanyPresentation`, para a tela, o VoiceOver e os testes dizerem a mesma coisa.
+Os textos de estado e de cartão saem de `CompanyPresentation`, e os das Órbitas de `OrbitsPresentation`, para a tela, o VoiceOver e os testes dizerem a mesma coisa. A geometria das Órbitas (anéis, vagas, curvas e o lado de cada nome) é o `OrbitLayout`, sem SwiftUI.
 
 ## Estados
 
@@ -91,14 +97,18 @@ Sempre símbolo, texto e cor.
 | PR | `◐ PR #12 · ABERTO` (âmbar) · `● PR #12 · ACEITO` (ciano) · `○ PR #12 · FECHADO` (apagado) |
 | Conversa de equipe | `◐ PAUSADA`, quando a trava segurou |
 | Expediente | `EXPEDIENTE LIGADO` · `EXPEDIENTE DESLIGADO · N GUARDADAS` |
+| Órbitas | `● N SINAIS` na barra lateral, enquanto alguém responde a um colega · `● AGORA` na ligação com sinal · no painel, `● Ceres → Titã` com "Titã responde em “<conversa>”" |
+
+No céu das Órbitas, o planeta em espera mostra só o nome: é a única exceção ao estado sempre escrito, e o painel ao lado diz o estado por extenso. Fora da espera, o estado vai embaixo do nome (`● TRABALHANDO`, `◐ PEDE VOCÊ`, `◐ N GUARDADAS`, `✕ FALHOU`).
 
 ## Telas
 
 A janela tem o cabeçalho, a barra lateral e a tela escolhida.
 
 - **Cabeçalho.** A marca, a cápsula do expediente (a cápsula inteira liga e desliga, com o interruptor pequeno dentro) e o campo "Buscar ou comandar", que abre o ⌘K.
-- **Barra lateral.** O Lume; EQUIPE, com cada agente (cargo e estado); Demandas, com quantas estão abertas; Propostas, com o selo âmbar do que espera você; CONVERSAS, só as de equipe, com `◐ PAUSADA` na que a trava segurou e um `+` que abre a Nova conversa; Ajustes.
+- **Barra lateral.** O Lume; Órbitas, com `● N SINAIS` enquanto alguém responde a um colega; EQUIPE, com cada agente (cargo e estado); Demandas, com quantas estão abertas; Propostas, com o selo âmbar do que espera você; CONVERSAS, só as de equipe, com `◐ PAUSADA` na que a trava segurou e um `+` que abre a Nova conversa; Ajustes.
 - **Lume e conversa direta.** As falas numa coluna de leitura, com os cartões de proposta no meio delas, e o campo embaixo. "Limpar conversa…" apaga o histórico com o Lume, com confirmação. Na empresa vazia, o Lume convida a criar o primeiro agente.
+- **Órbitas.** O céu e, à direita, um painel de 340. No céu, o Lume no centro (o clique abre a conversa com ele, e "escrevendo…" aparece embaixo do nome enquanto ele responde) e a equipe em três anéis, na ordem de criação: os anéis enchem de dentro para fora (2, 3 e 4 planetas), cada um numa vaga fixa, e ninguém muda de lugar quando chega mais um; acima de nove, os que sobram se repartem na mesma proporção. Uma linha fina liga dois planetas que estão na mesma conversa de equipe, curvada para longe do Lume. Enquanto um agente responde ao chamado (`@`) de um colega, um tracejado ciano corre de quem chamou para ele, por cima da linha, com a seta na chegada; some quando a resposta sai. O nome fica embaixo da esfera, ou em cima quando ali cruza menos linhas. A legenda fica no alto, à esquerda. O clique num planeta ou numa linha escolhe: as ligações dele ficam em ciano e as outras apagam; o clique no céu vazio ou o Esc solta. O painel, sem escolha, traz o resumo ("4 planetas · 4 ligações · 1 sinal agora"), AGORA (cada sinal, e o clique abre a conversa) e LIGAÇÕES (cada par, com quantas conversas e a hora da última); com um planeta, o nome, o cargo, o estado, Conversar e Ficha, com quem ele divide conversa e as conversas de equipe dele; com uma ligação, as conversas dos dois. A tela sai toda do retrato que a janela já tem: abrir, escolher e voltar não pedem nada ao Helper nem ao modelo.
 - **Agente.** Duas abas: Conversa e Ficha.
 - **Ficha.** Nome, cargo, modelo e cor; o contexto e a memória em editores de texto longo; as habilidades em chips, com o que cada uma dá embaixo. Com Código, o cartão Repositórios (nome curto, caminho, Tirar e "Adicionar pasta…"). Com Ler WhatsApp, o cartão "Escuta no WhatsApp" (as conversas, Tirar e "Adicionar conversa…", que busca no bridge enquanto você escreve); sem o WhatsApp conectado, ele manda conectar em Ajustes. O cartão Rotina tem a chave e três menus (dias, hora e minuto, de 5 em 5); o horário que o Lume pôs e não cabe nos menus aparece como está. Tirar uma habilidade tira do rascunho o que dependia dela. Tudo vale ao Salvar; "Apagar <agente>…" pede confirmação.
 - **Conversa de equipe e de demanda.** O cabeçalho traz o tema e os participantes. Na de demanda, a referência, quem abriu e três selos que são menus: prioridade, responsável e estado ("pede você" é do responsável, e só aparece no menu quando é o estado atual); com PR, o selo dele, com "Abrir no GitHub" e "Conferir agora". A demanda que nasceu no WhatsApp mostra o pedido (onde, quem, quando e as palavras, com "Ver tudo" no texto longo). Ao escrever `@` no campo aparecem os nomes que casam. Quem "está escrevendo" é quem está num turno por causa daquela conversa. Pausada, a conversa mostra o Continuar. Com o expediente desligado, o campo avisa que a equipe guarda e responde quando ele ligar.
@@ -121,7 +131,7 @@ A janela tem o cabeçalho, a barra lateral e a tela escolhida.
 
 ## Movimento
 
-Poucas coisas se mexem: o interruptor (0.15 s), o brilho de "está escrevendo" (shimmer, 1.4 s), o balão de ajuda (abre depois de 0.6 s parado; na hora, se outro fechou há menos de 0.5 s) e o esmaecer de balões e menus (0.12 s). Com Reduce Motion, ou com `--still`, nada disso roda: só as mudanças de estado. Animação em ciclo não usa `repeatForever` nem `TimelineView(.animation)`, que redesenham a cada quadro e gastam CPU com o app parado.
+Poucas coisas se mexem: o interruptor (0.15 s), o brilho de "está escrevendo" (shimmer, 1.4 s), o sinal das Órbitas (o tracejado anda 40 pt a cada 1.6 s, numa camada do Core Animation), o balão de ajuda (abre depois de 0.6 s parado; na hora, se outro fechou há menos de 0.5 s) e o esmaecer de balões e menus (0.12 s). Com Reduce Motion, ou com `--still`, nada disso roda: só as mudanças de estado. O sinal parado continua lá, tracejado e com a seta, e o painel diz o sentido em texto. Animação em ciclo não usa `repeatForever` nem `TimelineView(.animation)`, que redesenham a cada quadro e gastam CPU com o app parado.
 
 ## Ícone do app
 
@@ -135,6 +145,7 @@ A marca do cabeçalho (`OrbitaGlyph`: anel `accent` de 20 × 9 inclinado -20°, 
 - Títulos de seção são cabeçalhos para o VoiceOver. Cada linha de demanda e cada cartão de proposta é lido como uma frase.
 - Barra de menus: o ícone diz o estado por extenso ("Órbita, sessão do Claude Code 42 por cento usada, …"), e cada linha de limite é lida como uma frase com o nome, a porcentagem, a severidade e quando reinicia. "Abrir ao iniciar sessão" é uma linha só, com o estado como valor.
 - `OrbitaMenu`: com o menu aberto, ↑ ↓ andam pelas opções (pulando títulos e opções desligadas, e dando a volta), Enter ou Espaço escolhem, Esc ou Tab fecham; um clique fora só fecha. O foco não sai do gatilho. O VoiceOver ouve "Menu, 3 opções" ao abrir e cada opção ao andar.
+- Órbitas: cada planeta é um botão lido como uma frase ("Titã, Engenharia de prompt, trabalhando, respondendo a Ceres, na mesma conversa que Ceres e Io"). As linhas do céu não entram no VoiceOver nem no Tab: as mesmas ligações e os mesmos sinais estão no painel, como botões.
 - ⌘K busca e comanda; ⌥Espaço abre o painel de qualquer app. No ⌘K o Tab não sai do campo: o painel cobre a tela, e quem sai é o Esc. ↑ ↓ andam pelos comandos e Enter roda.
 - Nos editores de texto longo o Tab passa para o campo seguinte (⌥Tab escreve a tabulação).
 - Os demais botões seguem o macOS: entram na ordem do Tab com "Navegação por teclado" ligada nos Ajustes do Sistema. Sem ela, o ⌘K alcança as telas, os agentes, as conversas e as propostas.
