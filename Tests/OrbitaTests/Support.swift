@@ -55,6 +55,8 @@ final class StagedClient: RuntimeClient {
     var holdsAccess = false
     private var heldAccess: [CheckedContinuation<Void, Never>] = []
     private var held: [CheckedContinuation<Void, Never>] = []
+    /// A stack que o Helper detectaria na pasta: o projeto sem stack é gravado com ela.
+    var detectedStack: String?
 
     init(_ base: DemoRuntimeClient) {
         self.base = base
@@ -127,8 +129,12 @@ final class StagedClient: RuntimeClient {
             accessRequests.append("login")
         case .deleteProject:
             writes.append("apagar projeto")
-        case .upsertProject:
+        case .upsertProject(var project):
             writes.append("projeto")
+            if let detectedStack, project.stack == nil {
+                project.stack = detectedStack
+                return await base.send(.upsertProject(project))
+            }
         default:
             break
         }

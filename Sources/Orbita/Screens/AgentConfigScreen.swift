@@ -884,8 +884,8 @@ struct Checkbox: View {
 
 private struct ProjectsSection: View {
     let model: AgentConfigModel
+    /// O projeto aberto no editor: um dos gravados ou um novo, ainda fora da lista.
     @State private var editing: Project?
-    @State private var isAdding = false
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: Tokens.Space.s12, alignment: .top), count: 3)
 
@@ -899,11 +899,8 @@ private struct ProjectsSection: View {
                     Button { editing = project } label: { ProjectCard(project: project, people: project.people.map { model.name(of: $0) }) }
                         .buttonStyle(.plain)
                         .accessibilityHint("Editar projeto")
-                        .popover(isPresented: Binding(get: { editing?.id == project.id }, set: { if !$0 { editing = nil } })) {
-                            ProjectEditor(model: model, project: project) { editing = nil }
-                        }
                 }
-                Button { isAdding = true } label: {
+                Button { editing = Project(name: "") } label: {
                     VStack(spacing: Tokens.Space.s6) {
                         Image(systemName: "plus").font(Tokens.Fonts.iconBar)
                         Text("Novo projeto").font(Tokens.Fonts.bodyMedium)
@@ -917,13 +914,15 @@ private struct ProjectsSection: View {
                     .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.panel))
                 }
                 .buttonStyle(.plain)
-                .popover(isPresented: $isAdding) {
-                    ProjectEditor(model: model, project: Project(name: "")) { isAdding = false }
-                }
             }
             Text("Mensagens que não combinam com nenhum projeto viram tarefa na \(Text("Caixa geral").fontWeight(.medium).foregroundStyle(Tokens.Colors.textSecondary)).")
                 .font(Tokens.Fonts.caption)
                 .foregroundStyle(Tokens.Colors.textMuted)
+        }
+        // Folha, não popover: o popover fecha no clique do painel de "Escolher pasta…" e leva
+        // junto o nome e a pasta digitados.
+        .sheet(item: $editing) { project in
+            ProjectEditor(model: model, project: project) { editing = nil }
         }
     }
 }
@@ -1032,8 +1031,9 @@ private struct ProjectEditor: View {
                 .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(Tokens.Space.s16)
-        .frame(width: Tokens.Size.popover, alignment: .leading)
+        // As medidas da folha "Configurar projeto" de Tarefas.
+        .padding(Tokens.Space.s20)
+        .frame(width: Tokens.Size.banner, alignment: .leading)
         .background(Tokens.Colors.bgChrome)
         .preferredColorScheme(.dark)
     }
@@ -1658,6 +1658,15 @@ struct AgentConfigScreen_Previews: PreviewProvider {
             .preferredColorScheme(.dark)
     }
 
+    /// A folha de projeto do Proxima: nova, ou de um projeto que já está na lista.
+    @MainActor
+    private static func projectEditor(_ project: Project) -> some View {
+        let sample = DemoSystem.design
+        let model = AgentConfigModel(agent: sample.agents[0], client: DemoRuntimeClient(sample: sample), dismissals: .inMemory())
+        sample.projects.forEach(model.saveProject)
+        return ProjectEditor(model: model, project: project) {}
+    }
+
     static var previews: some View {
         editor("kepler").previewDisplayName("Kepler · predefinido, sem WhatsApp")
         editor("kepler") { $0.setInstructions("Você é o Kepler. Coloque cada tarefa no projeto do cliente que a pediu.") }
@@ -1698,6 +1707,8 @@ struct AgentConfigScreen_Previews: PreviewProvider {
             $0.transcription = LocalTranscriberSample.unavailable
         }
         .previewDisplayName("Proxima · transcrição ligada, mas parada")
+        projectEditor(Project(name: "")).previewDisplayName("Folha · novo projeto")
+        projectEditor(DemoSystem.design.projects[0]).previewDisplayName("Folha · editar projeto")
         VStack(alignment: .leading, spacing: Tokens.Space.s12) {
             PreviewRefreshRow(text: "12 de 20 mensagens sem prévia", isLoading: false) {}
             PreviewRefreshRow(text: "12 de 20 mensagens sem prévia", isLoading: true) {}

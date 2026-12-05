@@ -28,7 +28,8 @@ import OrbitaDesign
 ///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
 ///                                        pode repetir: os cliques acontecem na ordem; com um menu
-///                                        aberto, o clique em cima dele cai nele, e fora dele só fecha
+///                                        aberto, o clique em cima dele cai nele, e fora dele só fecha;
+///                                        se um deles abre uma folha, a captura é da folha
 ///     Orbita --hover=<x>,<y>             no fim, mostra o balão de ajuda do que está nesse ponto,
 ///                                        como o mouse parado ali; a captura junta o balão e o menu
 ///                                        abertos por cima da janela
@@ -378,6 +379,9 @@ enum SnapshotRunner {
         if let panel = target, !panel.isVisible { target = mainWindow(router) }
         // ...ou ao painel de comando, que fica por cima de tudo.
         if commandPanel.isVisible { target = commandPanel.window }
+        // ...ou abriu uma folha (o editor de projeto): a captura é dela. A folha do SwiftUI não
+        // aparece no `attachedSheet` da janela.
+        if let sheet = target?.attachedSheet ?? NSApp.windows.first(where: { $0.isSheet && $0.isVisible }) { target = sheet }
         let saved = capture(target, to: destination)
         FileHandle.standardError.write(Data((saved ? "captura gravada em \(destination.path)\n" : "não consegui capturar a janela\n").utf8))
         exit(saved ? EXIT_SUCCESS : EXIT_FAILURE)

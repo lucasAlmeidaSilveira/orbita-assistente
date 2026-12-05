@@ -112,6 +112,25 @@ struct AgentConfigModelTests {
         #expect(!privacy.transcribeAudio)
     }
 
+    @Test("Projeto novo com pasta: depois de salvar, a tela fica com o que o Helper gravou")
+    func savesProjectAsStored() async throws {
+        let client = StagedClient(DemoRuntimeClient(sample: .design))
+        client.detectedStack = "Swift (SwiftPM)"
+        let model = AgentConfigModel(agent: DemoSystem.design.agents[0], client: client, previewDelay: .milliseconds(10), dismissals: .inMemory())
+        await model.load()
+
+        model.saveProject(Project(name: "Órbita", repositoryPath: "~/Dev/orbita"))
+        #expect(model.changeCount == 1)
+        await model.save()
+
+        #expect(model.notice == nil)
+        #expect(!model.hasChanges)
+        #expect(client.writes == ["projeto"])
+        let stored = try #require(model.projects.first { $0.name == "Órbita" })
+        #expect(stored.stack == "Swift (SwiftPM)")
+        #expect(stored.repositoryPath == "~/Dev/orbita")
+    }
+
     @Test("Transcrever áudios: liga e grava quando o Mac transcreve")
     func turnsTranscriptionOn() async throws {
         let (model, client) = await loaded()

@@ -1015,10 +1015,17 @@ final class AgentConfigModel {
             for removed in savedProjects where !projects.contains(where: { $0.id == removed.id }) {
                 try await expectOK(.deleteProject(removed.id))
             }
+            let projectsChanged = projects != savedProjects
             for project in projects where !savedProjects.contains(project) {
                 try await expectOK(.upsertProject(project))
             }
-            savedProjects = projects
+            // A pasta com `~` e a stack detectada quem põe é o Helper: o que vale é o que ele gravou.
+            if projectsChanged, case .projects(let stored)? = try? await client.send(.projects) {
+                savedProjects = stored
+                projects = stored
+            } else {
+                savedProjects = projects
+            }
 
             if privacy != savedPrivacy {
                 switch try await client.send(.setPrivacy(privacy)) {
