@@ -26,6 +26,12 @@ final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
     }
 }
 
+/// Cliente que sempre falha: o que as telas mostram sem o Helper (prévias e testes).
+struct DeadCompanyClient: CompanyClient {
+    func send(_ request: CompanyRequest) async throws -> CompanyResponse { throw RuntimeClientError.unavailable }
+    func subscribe() async throws -> AsyncStream<CompanyUpdate> { throw RuntimeClientError.unavailable }
+}
+
 actor DemoCompany {
     static let connected = ClaudeCodeStatus(state: .connected, version: "2.1.337", authMethod: ClaudeCodeStatus.planAuthMethod, plan: "max")
 
@@ -40,8 +46,8 @@ actor DemoCompany {
     private var plan = PlanUsageState.disconnected
     private let replyDelay: Duration
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
-    /// A hora das mensagens de exemplo: fixa, para as capturas saírem iguais.
-    private var clock = Date(timeIntervalSince1970: 1_796_385_600) // 2026-12-04T12:00:00Z
+    /// A hora das mensagens de exemplo: hoje às 9h, para as capturas saírem iguais.
+    private var clock = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600)
 
     init(sample: DemoCompanyClient.Sample, claudeCode: ClaudeCodeStatus?, replyDelay: Duration) {
         self.claudeCode = claudeCode

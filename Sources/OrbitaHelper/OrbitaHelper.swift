@@ -8,18 +8,19 @@ import OrbitaRuntime
 import OrbitaStore
 
 /// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
-/// serviço Mach; é o único que abre o banco, chama os provedores e toca no Keychain.
+/// serviço Mach; é o único que abre o banco e roda o `claude`. Aqui mora a empresa
+/// (`docs/EMPRESA.md`): a equipe, as conversas e os turnos.
 @main
 enum OrbitaHelper {
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "helper")
 
     static func main() async {
         do {
-            let (server, anthropic) = try await boot()
-            let termination = stopOnTerminate(anthropic)
+            let (server, provider) = try await boot()
+            let termination = stopOnTerminate(provider)
             server.resume()
             log.info("Helper no ar")
-            // Fica vivo sem acordar a CPU: tudo acontece por XPC e pelos agentes agendados.
+            // Fica vivo sem acordar a CPU: tudo acontece por XPC e pelos turnos da equipe.
             await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
             withExtendedLifetime((server, termination)) {}
         } catch {
@@ -28,38 +29,28 @@ enum OrbitaHelper {
         }
     }
 
-    private static func boot() async throws -> (RuntimeXPCServer, AnthropicAccessProvider) {
+    private static func boot() async throws -> (RuntimeXPCServer, ClaudeCodeProvider) {
         let database = try OrbitaDatabase(url: OrbitaDatabase.defaultURL)
-        let secrets = KeychainStore()
-        let keyring = ProviderKeyring(store: secrets)
-        // As chamadas da Anthropic saem pela chave ou pelo Claude Code do Mac (fase 8); a escolha
-        // fica em `settings` e o runtime a aplica ao subir.
+        // Tudo sai pelo Claude Code deste Mac, com o login do plano: não há chave de API.
         let claudeCode = ClaudeCodeConnection()
-        let anthropic = AnthropicAccessProvider(
-            apiKey: AnthropicProvider(apiKey: { try keyring.key(for: .anthropic) }),
-            claudeCode: ClaudeCodeProvider(connection: claudeCode),
-            connection: claudeCode
-        )
-        let runtime = RuntimeService(
-            database: database, providers: [anthropic], keyring: keyring, whatsapp: whatsapp(secrets: secrets),
-            planUsage: planUsage(), legacyPlan: { LegacyOrbitaPreferences.read() }
-        )
-        try await runtime.start(seed: seed())
+        let provider = ClaudeCodeProvider(connection: claudeCode)
+        let company = Company(database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage())
+        try await company.start()
 
         let listener = NSXPCListener(machServiceName: OrbitaXPC.machServiceName)
-        return (RuntimeXPCServer(runtime: runtime, listener: listener, acceptsPeer: isTheApp), anthropic)
+        return (RuntimeXPCServer(port: company, listener: listener, acceptsPeer: isTheApp), provider)
     }
 
     /// O SIGTERM do launchd (logout, `launchctl bootout`): antes de sair, os processos do `claude`
     /// que ainda rodam são encerrados pelo PID (SIGTERM e, 3 s depois, SIGKILL). Depois o Helper
-    /// sai pelo mesmo sinal, como saía antes da fase 8.
-    private static func stopOnTerminate(_ anthropic: AnthropicAccessProvider) -> any DispatchSourceSignal {
+    /// sai pelo mesmo sinal.
+    private static func stopOnTerminate(_ provider: ClaudeCodeProvider) -> any DispatchSourceSignal {
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: DispatchQueue(label: "helper.terminate"))
         source.setEventHandler {
             Task.detached {
                 log.info("SIGTERM: encerrando os processos do Claude Code")
-                await anthropic.shutdown()
+                await provider.shutdown()
                 signal(SIGTERM, SIG_DFL)
                 raise(SIGTERM)
             }
@@ -68,18 +59,7 @@ enum OrbitaHelper {
         return source
     }
 
-    /// O conector do WhatsApp, se o pacote foi montado com o bridge. Sem ele o resto do app funciona
-    /// e a tela do Proxima avisa que o conector não está instalado.
-    private static func whatsapp(secrets: any SecretStore) -> WhatsAppSource? {
-        guard let resources = Bundle.main.resourceURL,
-              let installation = WhatsAppBoot.Installation.find(in: resources) else {
-            log.info("Bridge do WhatsApp ausente do pacote ou Node não encontrado")
-            return nil
-        }
-        return WhatsAppBoot.source(installation, secrets: secrets)
-    }
-
-    /// Os limites do plano do Claude Code (fase 7): o login salvo é lido só na hora de cada leitura,
+    /// Os limites do plano do Claude Code: o login salvo é lido só na hora de cada leitura,
     /// e nada é lido enquanto a fonte está desligada.
     private static func planUsage() -> PlanUsageClient {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -88,17 +68,6 @@ enum OrbitaHelper {
             configuration: .init(userAgent: PlanUsageClient.userAgent(version: version)),
             send: PlanUsageClient.ephemeralSend()
         )
-    }
-
-    /// Planetas de exemplo, gravados só na primeira execução.
-    private static func seed() -> SeedData? {
-        guard let resources = Bundle.main.resourceURL else { return nil }
-        do {
-            return try SeedData.load(from: resources)
-        } catch {
-            log.error("Dados de exemplo ilegíveis: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
     }
 
     /// Só aceita conexão do executável do app que mora no mesmo pacote que este Helper.

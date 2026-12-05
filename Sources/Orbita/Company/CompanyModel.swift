@@ -63,7 +63,7 @@ final class CompanyModel {
 
     func activity(of id: AgentID) -> AgentActivity { snapshot.activity[id] ?? .idle }
 
-    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 AGENTES · 1 TRABALHANDO".
+    /// Linha de estado do cabeçalho: "4 NA EQUIPE · 2 TRABALHANDO · 1 PEDE VOCÊ".
     var statusLine: String {
         switch connection {
         case .connecting:
@@ -71,12 +71,13 @@ final class CompanyModel {
         case .unavailable:
             return "HELPER INDISPONÍVEL"
         case .connected:
-            var parts = ["LUME ONLINE", agents.count == 1 ? "1 AGENTE" : "\(agents.count) AGENTES"]
+            guard !agents.isEmpty else { return "EQUIPE VAZIA · PEÇA UM AGENTE AO LUME" }
+            var parts = ["\(agents.count) NA EQUIPE"]
             let working = snapshot.activity.values.filter { $0 == .working }.count
             if working > 0 { parts.append("\(working) TRABALHANDO") }
-            if !snapshot.proposals.isEmpty {
-                parts.append(snapshot.proposals.count == 1 ? "1 PROPOSTA" : "\(snapshot.proposals.count) PROPOSTAS")
-            }
+            let asking = snapshot.proposals.count
+            if asking > 0 { parts.append(asking == 1 ? "1 PEDE VOCÊ" : "\(asking) PEDEM VOCÊ") }
+            if !snapshot.shiftIsOn, parts.count == 1 { parts.append("SÓ O LUME E AS CONVERSAS DIRETAS RESPONDEM") }
             return parts.joined(separator: " · ")
         }
     }
@@ -114,9 +115,11 @@ final class CompanyModel {
             let updates = try await client.subscribe()
             guard case .snapshot(let fresh) = try await client.send(.snapshot) else { throw RuntimeClientError.badReply }
             snapshot = fresh
+            // O manual e o Claude Code chegam antes de a janela se dizer conectada: a primeira
+            // tela já sai inteira.
+            await loadSide()
             connection = .connected
             didRepair = false
-            await loadSide()
             // As conversas abertas antes da queda: o Helper pode ter andado sem a janela ver.
             for id in conversations.keys { await reload(id) }
             for await update in updates { apply(update) }
@@ -289,9 +292,12 @@ final class CompanyModel {
         await request(.refreshClaudeCode)
     }
 
-    func loginToClaudeCode() async {
+    /// Abre o Terminal com o login do Claude Code. Devolve se abriu.
+    @discardableResult
+    func loginToClaudeCode() async -> Bool {
         notice = nil
-        await request(.claudeCodeLogin)
+        if case .ok? = await request(.claudeCodeLogin) { return true }
+        return false
     }
 
     func acceptClaudeCodeCredential() async {

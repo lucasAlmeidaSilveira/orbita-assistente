@@ -5,7 +5,14 @@ import OrbitaDesign
 
 /// Opções de linha de comando, para conferir a interface sem clicar:
 ///
-///     Orbita --demo                      sistema fictício do design, sem Helper
+///     Orbita                             a empresa de verdade, pelo Helper
+///     Orbita --demo=empresa              a empresa do desenho (Ceres, Titã, Io e Europa), sem Helper
+///     Orbita --demo=empresa-vazia        a empresa no primeiro dia: só o Lume
+///     Orbita --screen=agente:<id>        na empresa, abre a conversa direta com o agente
+///     Orbita --screen=ficha:<id>         na empresa, abre a ficha do agente (--scroll=fim rola até o fim)
+///     Orbita --screen=ajustes            na empresa, abre os Ajustes
+///     Orbita --demo                      a casca antiga (o sistema de planetas), fictícia, sem Helper;
+///                                        as opções daqui até --antigo são dela
 ///     Orbita --demo=cheio                o mesmo, com 10 planetas em Projetos
 ///     Orbita --demo=previa               o mesmo, sem prévia calculada: a configuração do agente abre
 ///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
@@ -65,7 +72,13 @@ import OrbitaDesign
 /// Os valores vão colados com `=`: um argumento solto seria lido pelo AppKit como arquivo
 /// para abrir, e o app não criaria a janela.
 struct LaunchOptions: Sendable {
+    /// `--demo=empresa` e `--demo=empresa-vazia`: a empresa em memória.
+    var companyDemo: DemoCompanyClient.Sample?
+    /// Onde a janela da empresa abre.
+    var companyRoute = CompanyRoute.lume
+    /// A demonstração da casca antiga. Sem ela, o app é a empresa.
     var demo = false
+    var usesLegacyShell: Bool { demo }
     /// `--demo=cheio`: 10 planetas em Projetos, para ver os nomes numa órbita cheia.
     var crowded = false
     /// `--demo=previa`: nenhuma mensagem com prévia, como depois de mudar uma regra.
@@ -141,6 +154,13 @@ struct LaunchOptions: Sendable {
             let value = parts.count == 2 ? parts[1] : nil
             switch (parts.first, value) {
             case ("--demo", nil): demo = true
+            case ("--demo", let name?) where DemoCompanyClient.Sample(rawValue: name) != nil:
+                companyDemo = DemoCompanyClient.Sample(rawValue: name)
+            case ("--screen", "ajustes"?): companyRoute = .settings
+            case ("--screen", let name?) where name.hasPrefix("agente:"):
+                companyRoute = .agent(AgentID(String(name.dropFirst("agente:".count))), .chat)
+            case ("--screen", let name?) where name.hasPrefix("ficha:"):
+                companyRoute = .agent(AgentID(String(name.dropFirst("ficha:".count))), .ficha)
             case ("--demo", "cheio"?):
                 demo = true
                 crowded = true
@@ -244,39 +264,20 @@ enum SnapshotRunner {
     /// A janela já foi fechada por `--window=fechada` nesta execução.
     private static var didClose = false
 
-    static func run(
-        _ options: LaunchOptions, model: SystemModel, links: TrajectoryModel, router: AppRouter, commandPanel: CommandPanelController
-    ) async {
-        if options.startsClosed, !didClose {
-            didClose = true
-            // Fora da tarefa da janela: fechar a janela cancela a tarefa dela.
-            Task { @MainActor in
-                await wait(seconds: 15) { model.connection == .connected }
-                router.window?.close()
-                try? await Task.sleep(for: .milliseconds(600))
-                // Sem captura, o app fica só na barra de menus. Com captura, volta por onde a barra abre.
-                if options.snapshot != nil { router.open() }
-            }
-            return
-        }
-        guard let destination = options.snapshot else { return }
-        await wait(seconds: 15) { model.connection == .connected }
-        if let size = options.size, let window = mainWindow(router) {
-            window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
-        }
-        // A janela onde caem os cliques e de onde sai a captura.
-        var target = mainWindow(router)
-        if options.showsMenuBarPanel {
-            target = await openMenuBarPanel()
-            if target == nil { FileHandle.standardError.write(Data("o painel da barra de menus não abriu\n".utf8)) }
-        }
-        if options.showsCommandPanel {
-            // O mesmo caminho do atalho: o ⌥Espaço chama `toggle()`.
-            commandPanel.toggle()
-            await wait(seconds: 3) { commandPanel.isVisible }
-            target = commandPanel.window
-        }
+    /// O que a captura precisa saber da casca que está na janela (a da empresa ou a antiga).
+    struct Host {
+        var isConnected: @MainActor () -> Bool
+        /// Guarda o estado de agora e devolve como perguntar se ele mudou (um clique que muda o
+        /// sistema é esperado).
+        var watch: @MainActor () -> (@MainActor () -> Bool)
+        /// O que a casca faz antes dos cliques: selecionar, ligar e pausar, na antiga.
+        var prepare: @MainActor (LaunchOptions) async -> Void = { _ in }
+        /// O painel ⌥Espaço, onde há.
+        var commandPanel: CommandPanelController?
+    }
 
+    /// `--select` e `--toggle`, que são do sistema de planetas.
+    static func prepareLegacy(_ options: LaunchOptions, model: SystemModel, links: TrajectoryModel) async {
         if let agent = options.select { model.selection = agent }
         if let pair = options.trajectory {
             let match = model.snapshot.trajectories.first { trajectory in
@@ -294,25 +295,60 @@ enum SnapshotRunner {
             await model.setEnabled(agent, !manifest.isEnabled)
             await wait(seconds: 5) { model.status(of: agent) != before }
         }
+    }
+
+    static func run(_ options: LaunchOptions, host: Host, router: AppRouter) async {
+        let commandPanel = host.commandPanel
+        if options.startsClosed, !didClose {
+            didClose = true
+            // Fora da tarefa da janela: fechar a janela cancela a tarefa dela.
+            Task { @MainActor in
+                await wait(seconds: 15) { host.isConnected() }
+                router.window?.close()
+                try? await Task.sleep(for: .milliseconds(600))
+                // Sem captura, o app fica só na barra de menus. Com captura, volta por onde a barra abre.
+                if options.snapshot != nil { router.open() }
+            }
+            return
+        }
+        guard let destination = options.snapshot else { return }
+        await wait(seconds: 15) { host.isConnected() }
+        if let size = options.size, let window = mainWindow(router) {
+            window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
+        }
+        // A janela onde caem os cliques e de onde sai a captura.
+        var target = mainWindow(router)
+        if options.showsMenuBarPanel {
+            target = await openMenuBarPanel()
+            if target == nil { FileHandle.standardError.write(Data("o painel da barra de menus não abriu\n".utf8)) }
+        }
+        if options.showsCommandPanel, let commandPanel {
+            // O mesmo caminho do atalho: o ⌥Espaço chama `toggle()`.
+            commandPanel.toggle()
+            await wait(seconds: 3) { commandPanel.isVisible }
+            target = commandPanel.window
+        }
+
+        await host.prepare(options)
         if !options.clicks.isEmpty {
             // As telas carregam os próprios dados depois de conectar: espera o alvo existir.
             try? await Task.sleep(for: .milliseconds(600))
         }
         for point in options.clicks {
-            let before = model.snapshot
+            let changed = host.watch()
             click(at: point, in: target)
             // Um clique que muda o sistema é esperado; os outros só mudam a tela.
-            await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { model.snapshot != before }
+            await wait(seconds: options.clicks.count == 1 ? 5 : 0.8) { changed() }
         }
         if let drag = options.drag {
             if options.clicks.isEmpty { try? await Task.sleep(for: .milliseconds(600)) }
-            let before = model.snapshot
+            let changed = host.watch()
             await self.drag(from: drag.from, to: drag.to, releases: !options.holdsDrag, in: target)
             // Soltar num planeta que aceita liga: espera a lista nova voltar do Helper.
             if options.holdsDrag {
                 try? await Task.sleep(for: .milliseconds(300))
             } else {
-                await wait(seconds: 3) { model.snapshot != before }
+                await wait(seconds: 3) { changed() }
             }
         }
         if options.typed != nil || !options.keys.isEmpty || options.tabTour > 0 {
@@ -348,7 +384,7 @@ enum SnapshotRunner {
                 reportFocus("no Tab \(step + 1)", in: target)
             }
         }
-        if options.showsCommandPanel {
+        if options.showsCommandPanel, let commandPanel {
             FileHandle.standardError.write(Data("painel de comando \(commandPanel.isVisible ? "aberto" : "fechado")\n".utf8))
         }
         if OrbitaFloating.isMenuOpen {
@@ -378,7 +414,7 @@ enum SnapshotRunner {
         // Um clique no painel pode ter levado à janela (que fecha o painel): a captura segue para ela.
         if let panel = target, !panel.isVisible { target = mainWindow(router) }
         // ...ou ao painel de comando, que fica por cima de tudo.
-        if commandPanel.isVisible { target = commandPanel.window }
+        if let commandPanel, commandPanel.isVisible { target = commandPanel.window }
         // ...ou abriu uma folha (o editor de projeto): a captura é dela. A folha do SwiftUI não
         // aparece no `attachedSheet` da janela.
         if let sheet = target?.attachedSheet ?? NSApp.windows.first(where: { $0.isSheet && $0.isVisible }) { target = sheet }

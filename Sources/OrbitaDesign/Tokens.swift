@@ -437,8 +437,6 @@ public enum Tokens {
         public static let conversationColumn: CGFloat = 760
         /// A coluna da ficha do agente e dos Ajustes.
         public static let fichaColumn: CGFloat = 820
-        /// O interruptor do expediente dentro da cápsula do cabeçalho: o de sempre, menor.
-        public static let shiftToggleScale: CGFloat = 0.72
         /// A altura mínima do editor do contexto e a da memória e do manual.
         public static let contextEditor: CGFloat = 260
         public static let memoryEditor: CGFloat = 140

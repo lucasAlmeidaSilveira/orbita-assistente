@@ -6,6 +6,8 @@ App macOS nativo (SwiftUI) em que agentes de IA ("planetas") orbitam um orquestr
 ## Como o trabalho anda
 O app está pronto. Não há fases novas: o trabalho agora são ajustes e implementações pedidos direto pelo usuário, sem spec nem plano de fase. A fase 9 (`docs/phases/fase-9.md` e `fase-9-plano.md`), a última, fechou em 04/12/2026: `docs/phases/` é só o histórico de como o app foi construído.
 
+Nesta branch (`empresa`) o miolo está sendo refeito como uma empresa de agentes que conversam: o desenho, as etapas e o estado de cada uma estão em `docs/EMPRESA.md`, que vale sobre os documentos abaixo onde eles divergem. O Helper daqui só atende a empresa; a casca antiga só abre nas demonstrações antigas (`--demo`, `--demo=cheio`…) e a nova, em `--demo=empresa`.
+
 ## Documentação (como o app funciona hoje; leia a parte que a mudança toca)
 - Arquitetura: `docs/ARCHITECTURE.md`
 - Contratos (tipos, JSON Schema, XPC, JSON-RPC): `docs/CONTRACTS.md` — prevalece sobre a arquitetura em caso de conflito

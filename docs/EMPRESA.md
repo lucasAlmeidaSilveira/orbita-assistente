@@ -458,6 +458,14 @@ O desenho acima é o alvo. Estas são as diferenças decididas na implementaçã
 - **Memória:** quando o agente grava a memória, a versão da ficha não sobe. A versão é do que o usuário decide (tela ou proposta aprovada), e é ela que expira as propostas antigas.
 - **Prompts:** ficam em `Prompts/empresa/agente.md` e `Prompts/empresa/lume.md`, ao lado dos antigos até a etapa 5.
 - **Contrato XPC:** `CompanyRequest`, `CompanyResponse` e `CompanyUpdate` (`Sources/OrbitaCore/Company/CompanyMessages.swift`), separados do `RuntimeRequest` antigo.
+- **Porta XPC e Helper:** o servidor XPC atende qualquer `XPCPort` (`RuntimeService` e `Company`). Desde a etapa 1 o Helper sobe só a `Company`, com o `ClaudeCodeProvider` direto (sem `AnthropicAccessProvider` nem chave). O runtime antigo não roda mais no Helper desta branch: o WhatsApp, os planetas antigos e as tarefas ficam parados até as etapas que os trazem de volta. O código dele segue compilando e testado até a etapa 5.
+- **Limites do plano:** o `PlanUsageMonitor` guarda a leitura dentro da `Company`, com as mesmas chaves de `settings`. A tela deles volta com a barra de menus nova (etapa 4).
+- **App em dois modos:** sem `--demo`, ou com `--demo=empresa`, o app abre a casca da empresa (`CompanyShell`, em `Sources/Orbita/Company/`). As demonstrações antigas (`--demo`, `--demo=cheio`…) seguem abrindo a `AppShell` antiga com o `DemoRuntimeClient`, até a etapa 5. A conexão XPC virou um transporte em JSON (`XPCTransport`) que os dois clientes usam.
+- **Modelo de tela:** um só, o `CompanyModel`, com a equipe, o expediente, as conversas abertas, o manual, o consumo e o Claude Code. As edições por salvar (mensagem, ficha, manual) moram na casca, para não se perderem ao trocar de tela. Não há `ConversationModel`, `AgentSheetModel` nem `SettingsModel`.
+- **Janela da etapa 1:** o Lume é uma tela, e não um painel por cima. A ficha fica numa aba ao lado da conversa do agente (Conversa | Ficha) e mostra contexto, habilidades, memória, nome, cargo, modelo e cor. Escuta, repositórios e rotina entram na ficha com as etapas deles. As habilidades já ficam na ficha, e a tela diz que ainda não dão ferramentas. Não há ⌘K, painel ⌥Espaço nem notificações nesta etapa, e a barra de menus é mínima: estado, chave do expediente, propostas esperando, Abrir, Abrir ao iniciar sessão e Encerrar.
+- **Chave do expediente:** a cápsula inteira do cabeçalho liga e desliga, com o interruptor pequeno dentro.
+- **Demonstração:** `--demo=empresa` (a equipe do desenho, com uma proposta do Lume esperando e o expediente desligado) e `--demo=empresa-vazia` (o primeiro dia). `--screen=` aceita `agente:<id>`, `ficha:<id>` e `ajustes`; `--lume=<mensagem>` escreve na conversa aberta; `--scroll=fim` rola a ficha.
+- **Teste com o `claude` de verdade:** `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` roda a etapa 1 inteira (o Lume propõe, o Aprovar cria, o agente responde) num banco em memória, sem o Helper. Chama o modelo três vezes e conta no limite do plano: só a pedido.
 
 ## Etapas
 
@@ -473,6 +481,8 @@ Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scrip
    - A demonstração `--demo=empresa`.
 
    *Pronto quando:* o Lucas cria um agente pelo Lume, conversa com ele direto e edita a ficha, com o expediente desligado.
+
+   *Estado (05/12/2026):* implementada na branch `empresa`. Conferida com a suíte, as capturas da demonstração e o teste com o `claude` de verdade. Falta o Lucas usar no app montado (`Scripts/run.sh` toma o Helper da cópia instalada enquanto estiver aberto).
 2. **Equipe.**
    - Conversas de equipe com `@`.
    - `Demand`, a tela Demandas e a habilidade Coordenar.

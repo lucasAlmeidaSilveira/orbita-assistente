@@ -272,11 +272,14 @@ public struct TeamMemberRow: View {
     }
 }
 
-/// A chave do expediente no cabeçalho: o texto do estado e o interruptor, numa cápsula.
+/// A chave do expediente no cabeçalho: o texto do estado e o interruptor, numa cápsula. A cápsula
+/// inteira liga e desliga.
 public struct ShiftSwitch: View {
     private let isOn: Bool
     private let held: Int
     private let toggle: @MainActor (Bool) -> Void
+
+    @Environment(\.isEnabled) private var isEnabled
 
     public init(isOn: Bool, held: Int, toggle: @escaping @MainActor (Bool) -> Void) {
         self.isOn = isOn
@@ -285,21 +288,28 @@ public struct ShiftSwitch: View {
     }
 
     public var body: some View {
-        HStack(spacing: Tokens.Space.s10) {
-            Text(CompanyPresentation.shiftLabel(isOn: isOn, held: held))
-                .font(Tokens.Fonts.mono11)
-                .tracking(Tokens.Tracking.status)
-                .foregroundStyle(isOn ? Tokens.Colors.accent : Tokens.Colors.textTertiary)
-                .accessibilityHidden(true)
-            OrbitaToggle(isOn: Binding(get: { isOn }, set: { toggle($0) }), label: "Expediente")
-                .scaleEffect(Tokens.Size.shiftToggleScale)
-                .frame(width: Tokens.Size.toggle.width * Tokens.Size.shiftToggleScale, height: Tokens.Size.toggle.height * Tokens.Size.shiftToggleScale)
+        Button {
+            toggle(!isOn)
+        } label: {
+            HStack(spacing: Tokens.Space.s10) {
+                Text(CompanyPresentation.shiftLabel(isOn: isOn, held: held))
+                    .font(Tokens.Fonts.mono11)
+                    .tracking(Tokens.Tracking.status)
+                    .foregroundStyle(isOn ? Tokens.Colors.accent : Tokens.Colors.textTertiary)
+                MiniToggle(isOn: isOn)
+            }
+            .padding(.leading, Tokens.Space.s12)
+            .padding(.trailing, Tokens.Space.s8)
+            .frame(height: Tokens.Size.buttonBar)
+            .overlay(Capsule().strokeBorder(isOn ? Tokens.Colors.accent.opacity(Tokens.Opacity.shiftBorder) : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+            .contentShape(Capsule())
+            .opacity(isEnabled ? 1 : Tokens.Opacity.disabled)
         }
-        .padding(.leading, Tokens.Space.s12)
-        .padding(.trailing, Tokens.Space.s6)
-        .frame(height: Tokens.Size.buttonBar)
-        .overlay(Capsule().strokeBorder(isOn ? Tokens.Colors.accent.opacity(Tokens.Opacity.shiftBorder) : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+        .buttonStyle(.plain)
         .orbitaTip(CompanyPresentation.shiftTip(isOn: isOn, held: held))
+        .accessibilityLabel("Expediente")
+        .accessibilityValue(String(CompanyPresentation.shiftLabel(isOn: isOn, held: held).dropFirst("EXPEDIENTE ".count)).lowercased())
+        .accessibilityAddTraits(.isToggle)
     }
 }
 

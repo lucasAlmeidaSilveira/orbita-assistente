@@ -6,55 +6,142 @@ import OrbitaDesign
 @main
 struct OrbitaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model: SystemModel
-    /// As ligações entre planetas no Sistema: arrastar, o inspetor da trajetória e o "Ligar" do ⌘K.
-    @State private var links: TrajectoryModel
-    @State private var providers: ProvidersModel
-    @State private var menuBar: MenuBarModel
-    /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
-    @State private var plan: PlanUsageModel
-    /// O Orbita antigo, enquanto estiver instalado (fase 7, decisão 9).
-    @State private var legacy: LegacyAppModel
+    /// O que o app é nesta execução: a empresa, ou a casca antiga na demonstração dela.
+    private let root: AppRoot
     private let router = AppRouter.shared
     private let options = LaunchOptions.current
-    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
-    private let commandPanel: CommandPanelController
-    private let hotKey: GlobalHotKey
-    /// As notificações. `nil` sem pacote `.app` e na demonstração.
-    private let notifier: Notifier?
-    /// Onde o app guarda as preferências da janela; a demonstração usa um domínio só dela.
-    private let defaults: UserDefaults
 
     init() {
         FontRegistry.registerBundledFonts()
         let options = LaunchOptions.current
-        let client: any RuntimeClient = options.demo
-            ? DemoRuntimeClient(sample: options.demoSample)
-            : XPCRuntimeClient()
-        let isDemo = options.demo
-        let register: @MainActor () async -> String? = { isDemo ? nil : await HelperRegistration.ensureRegistered() }
+        root = options.usesLegacyShell ? .legacy(LegacyRoot(options: options)) : .company(CompanyRoot(options: options))
+    }
+
+    var body: some Scene {
+        Window(AppRouter.windowTitle, id: AppRouter.windowID) {
+            switch root {
+            case .company(let company):
+                CompanyShell(model: company.model, router: router, route: options.companyRoute, script: options.lume)
+                    .environment(\.orbitaMotionDisabled, options.still)
+                    .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }
+            case .legacy(let legacy):
+                AppShell(
+                    model: legacy.model, links: legacy.links, providers: legacy.providers, plan: legacy.plan, router: router,
+                    defaults: legacy.defaults, legacy: legacy.legacy, loginItem: legacy.menuBar.loginItem, route: options.route,
+                    detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette,
+                    showsLume: options.showsLume, chat: options.chat
+                )
+                .environment(\.orbitaMotionDisabled, options.still)
+                .task { await SnapshotRunner.run(options, host: legacy.snapshotHost, router: router) }
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
+        .windowResizability(.contentMinSize)
+        .commands {
+            // Uma janela só: sem "Nova janela".
+            CommandGroup(replacing: .newItem) {}
+        }
+
+        MenuBarExtra {
+            switch root {
+            case .company(let company):
+                CompanyMenuBarContent(model: company.model, loginItem: company.loginItem, router: router)
+            case .legacy(let legacy):
+                MenuBarContent(model: legacy.menuBar, router: router, commandPanel: legacy.commandPanel)
+            }
+        } label: {
+            switch root {
+            case .company(let company): CompanyMenuBarLabel(model: company.model)
+            case .legacy(let legacy): MenuBarLabel(model: legacy.menuBar)
+            }
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+@MainActor
+enum AppRoot {
+    case company(CompanyRoot)
+    case legacy(LegacyRoot)
+}
+
+/// A empresa (`docs/EMPRESA.md`): um modelo só, ligado ao Helper ou à demonstração.
+@MainActor
+final class CompanyRoot {
+    let model: CompanyModel
+    let loginItem: LoginItemModel
+
+    init(options: LaunchOptions) {
+        let client: any CompanyClient
+        if let sample = options.companyDemo {
+            let claudeCode = options.claudeCode.map { DemoSystem.claudeCode($0) } ?? DemoCompany.connected
+            client = DemoCompanyClient(sample: sample, claudeCode: claudeCode)
+        } else {
+            client = XPCCompanyClient()
+        }
+        let isDemo = options.companyDemo != nil
         let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
-        let repair = isDemo ? nil : repairRegistration
-        let system = SystemModel(client: client, registerHelper: register, repairHelper: repair)
-        _model = State(initialValue: system)
+        model = CompanyModel(
+            client: client,
+            registerHelper: { isDemo ? nil : await HelperRegistration.ensureRegistered() },
+            repairHelper: isDemo ? nil : repairRegistration
+        )
+        // A demonstração não mexe nos itens de início do Mac.
+        loginItem = isDemo ? .inMemory() : .system()
+        // O app é residente: a conexão com o Helper nasce com o app, não com a janela.
+        model.start()
+    }
+
+    var snapshotHost: SnapshotRunner.Host {
+        let model = model
+        return SnapshotRunner.Host(
+            isConnected: { model.isConnected },
+            watch: {
+                let before = (model.snapshot, model.conversations)
+                return { model.snapshot != before.0 || model.conversations != before.1 }
+            }
+        )
+    }
+}
+
+/// A casca antiga, que a demonstração dela ainda abre (`--demo`, `--demo=cheio`…): os modelos de
+/// tela do sistema de planetas, o painel ⌥Espaço e o atalho dele.
+@MainActor
+final class LegacyRoot {
+    let model: SystemModel
+    /// As ligações entre planetas no Sistema: arrastar, o inspetor da trajetória e o "Ligar" do ⌘K.
+    let links: TrajectoryModel
+    let providers: ProvidersModel
+    let menuBar: MenuBarModel
+    /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
+    let plan: PlanUsageModel
+    /// O Orbita antigo de mentira (`--antigo=`).
+    let legacy: LegacyAppModel
+    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
+    let commandPanel: CommandPanelController
+    private let hotKey: GlobalHotKey
+    /// Preferências só desta sessão de demonstração (as sugestões dispensadas no editor do planeta).
+    let defaults: UserDefaults
+
+    init(options: LaunchOptions) {
+        let client: any RuntimeClient = DemoRuntimeClient(sample: options.demoSample)
+        let system = SystemModel(client: client, registerHelper: { nil }, repairHelper: nil)
+        model = system
         let plan = PlanUsageModel(system: system)
         plan.start()
-        _plan = State(initialValue: plan)
+        self.plan = plan
         let links = TrajectoryModel(system: system, plan: plan)
-        _links = State(initialValue: links)
-        defaults = isDemo ? Self.demoDefaults() : .standard
-        _providers = State(initialValue: ProvidersModel(client: client))
+        self.links = links
+        defaults = Self.demoDefaults()
+        providers = ProvidersModel(client: client)
         // A demonstração não mexe nos itens de início do Mac.
-        let menuBar = MenuBarModel(system: system, plan: plan, loginItem: isDemo ? .inMemory() : .system())
-        _menuBar = State(initialValue: menuBar)
-        // O Orbita antigo de verdade só fora da demonstração. A demonstração e as capturas não
-        // guardam "Agora não" nem "o aviso já apareceu".
-        let legacy = isDemo
-            ? options.demoLegacy()
-            : LegacyAppModel(control: SystemLegacyApp(), defaults: options.snapshot == nil ? .standard : nil)
-        _legacy = State(initialValue: legacy)
-        // Na abertura (não pelo login nem numa captura), enquanto o aviso do Orbita antigo não
-        // apareceu, a janela abre em Fontes.
+        let menuBar = MenuBarModel(system: system, plan: plan, loginItem: .inMemory())
+        self.menuBar = menuBar
+        let legacy = options.demoLegacy()
+        self.legacy = legacy
+        // Na abertura (não numa captura), enquanto o aviso do Orbita antigo não apareceu, a janela
+        // abre em Fontes.
         if options.snapshot == nil {
             AppDelegate.onLaunch = { atLogin in
                 if !atLogin, legacy.opensSourcesAtLaunch() { AppRouter.shared.open(.route(.fontes)) }
@@ -69,51 +156,28 @@ struct OrbitaApp: App {
         if options.snapshot == nil || options.forcesHotKey {
             Task { @MainActor in menuBar.shortcutUnavailable = !hotKey.register() }
         }
-        // Sem notificação na demonstração e na captura de tela; sem pacote `.app` não há central.
-        notifier = isDemo || options.snapshot != nil ? nil : Self.makeNotifier(system: system)
-        notifier?.start()
-        // O app é residente: a conexão com o Helper nasce com o app, não com a janela. Com a
-        // janela fechada, a barra de menus (e depois as notificações) continuam recebendo os avisos.
         system.start()
     }
 
-    /// Liga as notificações do sistema ao app. A resposta (Aprovar, Recusar, clique) volta para o
-    /// mesmo `Notifier`, que só passa a existir depois da central: daí a caixa.
-    private static func makeNotifier(system: SystemModel) -> Notifier? {
-        final class Box { weak var notifier: Notifier? }
-        let box = Box()
-        guard let center = SystemNotificationCenter.make(onResponse: { [box] id, action, info in
-            await box.notifier?.respond(to: id, action: action, info: info)
-        }) else { return nil }
-        let notifier = Notifier(system: system, center: center) { AppRouter.shared.open($0) }
-        box.notifier = notifier
-        return notifier
+    var snapshotHost: SnapshotRunner.Host {
+        let model = model
+        let links = links
+        return SnapshotRunner.Host(
+            isConnected: { model.connection == .connected },
+            watch: {
+                let before = model.snapshot
+                return { model.snapshot != before }
+            },
+            prepare: { options in await SnapshotRunner.prepareLegacy(options, model: model, links: links) },
+            commandPanel: commandPanel
+        )
     }
 
-    var body: some Scene {
-        Window(AppRouter.windowTitle, id: AppRouter.windowID) {
-            AppShell(
-                model: model, links: links, providers: providers, plan: plan, router: router, defaults: defaults,
-                legacy: legacy, loginItem: menuBar.loginItem, route: options.route, detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette,
-                showsLume: options.showsLume, chat: options.chat
-            )
-            .environment(\.orbitaMotionDisabled, options.still)
-            .task { await SnapshotRunner.run(options, model: model, links: links, router: router, commandPanel: commandPanel) }
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
-        .windowResizability(.contentMinSize)
-        .commands {
-            // Uma janela só: sem "Nova janela".
-            CommandGroup(replacing: .newItem) {}
-        }
-
-        MenuBarExtra {
-            MenuBarContent(model: menuBar, router: router, commandPanel: commandPanel)
-        } label: {
-            MenuBarLabel(model: menuBar)
-        }
-        .menuBarExtraStyle(.window)
+    private static func demoDefaults() -> UserDefaults {
+        let name = "orbita-assistente.demo"
+        let defaults = UserDefaults(suiteName: name) ?? .standard
+        defaults.removePersistentDomain(forName: name)
+        return defaults
     }
 }
 
@@ -141,13 +205,20 @@ private struct MenuBarContent: View {
     }
 }
 
-extension OrbitaApp {
-    /// Preferências só desta sessão de demonstração (as sugestões dispensadas no editor do planeta).
-    private static func demoDefaults() -> UserDefaults {
-        let name = "orbita-assistente.demo"
-        let defaults = UserDefaults(suiteName: name) ?? .standard
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+/// O painel da empresa dentro do `MenuBarExtra`: fecha quando a ação leva à janela.
+private struct CompanyMenuBarContent: View {
+    let model: CompanyModel
+    let loginItem: LoginItemModel
+    let router: AppRouter
+    @State private var dismisser = MenuBarDismisser.Holder()
+
+    var body: some View {
+        CompanyMenuBarPanel(model: model, loginItem: loginItem) { atLume in
+            dismisser.dismiss()
+            router.open(atLume ? .lume([]) : nil)
+        }
+        .background(MenuBarDismisser(holder: dismisser))
+        .background(WindowOpenerLink(router: router))
     }
 }
 

@@ -212,7 +212,7 @@ struct MenuBarPanel: View {
 
 /// "Abrir ao iniciar sessão", com o interruptor pequeno do desenho: a linha inteira liga e desliga.
 /// Esperando a aprovação do macOS, ela leva aos Ajustes; fora do pacote `.app`, fica apagada.
-private struct LoginItemRow: View {
+struct LoginItemRow: View {
     let model: LoginItemModel
 
     var body: some View {
@@ -237,7 +237,7 @@ private struct LoginItemRow: View {
 }
 
 /// Uma linha clicável do painel, com realce ao passar o mouse.
-private struct MenuRow<Label: View>: View {
+struct MenuRow<Label: View>: View {
     let help: String
     let action: () -> Void
     @ViewBuilder let label: () -> Label

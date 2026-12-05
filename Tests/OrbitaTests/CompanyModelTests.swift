@@ -15,7 +15,7 @@ struct CompanyModelTests {
         model.start()
         await eventually { model.isConnected }
         #expect(model.agents.map(\.planet) == ["Ceres", "Titã", "Io", "Europa"])
-        #expect(model.statusLine == "LUME ONLINE · 4 AGENTES · 1 PROPOSTA")
+        #expect(model.statusLine == "4 NA EQUIPE · 1 PEDE VOCÊ")
         #expect(model.manual.text.hasPrefix("Somos uma equipe pequena"))
         #expect(model.claudeCode??.isReady == true)
 
@@ -53,6 +53,21 @@ struct CompanyModelTests {
         #expect(model.agent(AgentID("io")) == nil)
         #expect(model.directConversations[AgentID("io")] == nil)
         #expect(model.conversations[direct] == nil)
+        model.stop()
+    }
+
+    @Test("Sem o Helper, a janela diz que ele está indisponível e nenhuma ação derruba o app")
+    func offline() async {
+        let model = CompanyModel(client: DeadCompanyClient(), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.connection != .connecting }
+        #expect(model.isConnected == false)
+        #expect(model.statusLine == "HELPER INDISPONÍVEL")
+        #expect(model.agents.isEmpty)
+        #expect(await model.openLume() == nil)
+        #expect(model.notice != nil)
+        await model.setShift(true)
+        #expect(model.snapshot.shiftIsOn == false)
         model.stop()
     }
 
