@@ -151,6 +151,18 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     }
 }
 
+/// Um `git` de mentira que aceita tudo: toda pasta é a raiz de um repositório, e nada roda de verdade.
+struct AcceptingRunner: CommandRunning {
+    func run(_ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval) async throws -> CommandResult {
+        if arguments.contains("--show-toplevel"), arguments.count > 1 { return CommandResult(output: arguments[1]) }
+        return CommandResult()
+    }
+}
+
+extension CodeTools {
+    static let accepting = CodeTools(runner: AcceptingRunner(), gh: nil)
+}
+
 enum Outputs {
     static func task(
         verdict: String = "task", confidence: String = "high", title: String = "Enviar orçamento revisado",

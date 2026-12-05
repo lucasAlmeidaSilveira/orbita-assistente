@@ -229,4 +229,29 @@ struct CompanyStoreTests {
         #expect(recent.first?.state == .commented)
         #expect(recent.first?.note == "Só os antigos.")
     }
+
+    @Test("A liberação de código fica ativa até terminar, uma por demanda, e a que terminou continua no registro")
+    func codeGrants() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let demand = UUID()
+        let grant = CodeGrant(
+            demandID: demand, agentID: AgentID("io"), repository: "orbita", repositoryPath: "/Users/x/orbita",
+            folder: "/Users/x/orbita-io-d1", branch: "orbita/io/d1", baseBranch: "main", sites: ["registry.npmjs.org"],
+            createdAt: Self.date
+        )
+        try await database.grants.insert(grant)
+        #expect(try await database.grants.active() == [grant])
+        #expect(try await database.grants.active(of: demand) == grant)
+        #expect(try await database.grants.active(of: UUID()) == nil)
+
+        let end = Self.date.addingTimeInterval(60)
+        try await database.grants.end(grant.id, at: end)
+        // Encerrar de novo não troca a hora.
+        try await database.grants.end(grant.id, at: end.addingTimeInterval(60))
+        #expect(try await database.grants.active().isEmpty)
+        #expect(try await database.grants.active(of: demand) == nil)
+        let all = try await database.grants.all(of: demand)
+        #expect(all.map(\.endedAt) == [end])
+        #expect(all.first?.isActive == false)
+    }
 }

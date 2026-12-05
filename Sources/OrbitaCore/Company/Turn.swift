@@ -205,9 +205,13 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             case createAgent(AgentDraft)
             /// Uma pergunta de sim ou não ao usuário.
             case decision(String)
+            /// Alterar um repositório (pede a habilidade Código). `demand` é a referência da demanda
+            /// (`d12`), ou `TurnOutput.newDemand` para a primeira criada neste turno.
+            case code(demand: String, CodeChange)
         }
 
-        /// A referência da conversa onde o cartão aparece.
+        /// A referência da conversa onde o cartão aparece. A proposta de código não usa: o cartão
+        /// dela vai para a conversa da demanda.
         public var conversation: String
         public var kind: Kind
 
@@ -218,11 +222,12 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
 
         private enum CodingKeys: String, CodingKey {
             case conversation, kind, agent, planet, role, context, skills, model, text
+            case demand, repository, summary, plan, testing, sites
         }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            conversation = try container.decode(String.self, forKey: .conversation)
+            conversation = try container.decodeIfPresent(String.self, forKey: .conversation) ?? ""
             func text(_ key: CodingKeys) throws -> String { try container.decodeIfPresent(String.self, forKey: key) ?? "" }
             let name = try container.decode(String.self, forKey: .kind)
             switch name {
@@ -243,10 +248,33 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 ))
             case "decision":
                 kind = .decision(try text(.text))
+            case "code":
+                kind = .code(demand: try text(.demand), CodeChange(
+                    repository: try text(.repository), summary: try text(.summary), plan: try text(.plan),
+                    testing: try text(.testing), sites: try container.decodeIfPresent([String].self, forKey: .sites) ?? []
+                ))
             default:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "proposta desconhecida: \(name)")
             }
         }
+    }
+
+    /// O pedido de abrir (ou atualizar) o PR de uma demanda com liberação de código. O Helper
+    /// confere, sobe a branch e abre o PR; o merge é do usuário.
+    public struct PullRequest: Sendable, Hashable, Decodable {
+        /// A referência da demanda (`d12`).
+        public var demand: String
+        public var title: String
+        public var body: String
+
+        public init(demand: String, title: String, body: String = "") {
+            self.demand = demand
+            self.title = title
+            self.body = body
+        }
+
+        public static let maxTitle = 120
+        public static let maxBody = 8_000
     }
 
     public var messages: [Message]
@@ -254,22 +282,31 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     public var demandUpdates: [DemandUpdate]
     public var newDemands: [NewDemand]
     public var proposals: [ProposalRequest]
+    /// `nil` quando o turno não pede PR.
+    public var pullRequest: PullRequest?
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
-        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], memory: String? = nil
+        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], pullRequest: PullRequest? = nil,
+        memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
         self.demandUpdates = demandUpdates
         self.newDemands = newDemands
         self.proposals = proposals
+        self.pullRequest = pullRequest
         self.memory = memory
     }
 
-    private enum CodingKeys: String, CodingKey { case messages, newConversations, demandUpdates, newDemands, proposals, memory }
+    private enum CodingKeys: String, CodingKey {
+        case messages, newConversations, demandUpdates, newDemands, proposals, pullRequest, memory
+    }
+
+    /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
+    public static let newDemand = "nova"
 
     /// Na chamada ao modelo a memória vai plana, sem `null`: `update` diz se ela troca.
     private struct FlatMemory: Decodable {
@@ -284,6 +321,13 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         demandUpdates = try container.decodeIfPresent([DemandUpdate].self, forKey: .demandUpdates) ?? []
         newDemands = try container.decodeIfPresent([NewDemand].self, forKey: .newDemands) ?? []
         proposals = try container.decodeIfPresent([ProposalRequest].self, forKey: .proposals) ?? []
+        // Plano, sem `null`: a demanda vazia diz que não há pedido de PR.
+        if let request = try container.decodeIfPresent(PullRequest.self, forKey: .pullRequest),
+           !request.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pullRequest = request
+        } else {
+            pullRequest = nil
+        }
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -333,11 +377,13 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             ]),
             "newDemands": list(["title": text, "details": text, "priority": ["enum": priorities], "assignee": text]),
             "proposals": list([
-                "kind": ["enum": ["editContext", "createAgent", "decision"]], "conversation": text, "agent": text,
+                "kind": ["enum": ["editContext", "createAgent", "decision", "code"]], "conversation": text, "agent": text,
                 "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
                 "model": ["enum": [""] + aliases], "text": text,
+                "demand": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names,
             ]),
+            "pullRequest": object(["demand": text, "title": text, "body": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()

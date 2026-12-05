@@ -6,12 +6,13 @@ import OrbitaCore
 extension Company {
     /// O que uma proposta mudaria. Uma nova com o mesmo alvo toma o lugar da que esperava.
     /// Uma decisão não tem alvo: cada pergunta é uma.
-    private static func target(of kind: Proposal.Kind) -> String? {
-        switch kind {
+    private static func target(of proposal: Proposal) -> String? {
+        switch proposal.kind {
         case .createAgent(let draft): "create:\(AgentID(planet: draft.planet).rawValue)"
         case .editAgent(let id, _), .editContext(let id, _, _): "edit:\(id.rawValue)"
         case .editManual: "manual"
         case .decision: nil
+        case .code: proposal.demandID.map { "code:\($0.uuidString)" }
         }
     }
 
@@ -19,7 +20,7 @@ extension Company {
     static func changesAgent(_ kind: Proposal.Kind) -> AgentID? {
         switch kind {
         case .editAgent(let id, _), .editContext(let id, _, _): id
-        case .createAgent, .editManual, .decision: nil
+        case .createAgent, .editManual, .decision, .code: nil
         }
     }
 
@@ -79,6 +80,9 @@ extension Company {
                 problem = "A pergunta passa de \(UsageMeter.grouped(Self.maxDecision)) caracteres."
             }
             return make(.decision(question), "Decisão", question, problem: problem)
+        case .code(_, let change):
+            // A de código nasce em `codeProposal`, com a demanda já achada: por aqui ela não tem onde ficar.
+            return make(.code(change), "Alterar código", change.summary, problem: "A proposta de código precisa de uma demanda.")
         }
     }
 
@@ -170,8 +174,8 @@ extension Company {
     /// Grava a proposta com a mensagem que a carrega. Uma que nasce valendo toma o lugar das que
     /// esperavam com o mesmo alvo.
     func add(_ proposal: Proposal, turn: UUID? = nil) async throws {
-        if proposal.state == .pending, let target = Self.target(of: proposal.kind) {
-            await expireProposals(note: "Uma proposta mais nova tomou o lugar.") { Self.target(of: $0.kind) == target }
+        if proposal.state == .pending, let target = Self.target(of: proposal) {
+            await expireProposals(note: "Uma proposta mais nova tomou o lugar.") { Self.target(of: $0) == target }
         }
         try await database.proposals.insert(proposal)
         try await database.conversations.append(ConversationMessage(
@@ -295,6 +299,8 @@ extension Company {
         case .decision:
             // Só registra a resposta: quem perguntou lê e segue.
             return (.approved, nil)
+        case .code(let change):
+            return try await grantCode(proposal, change)
         }
     }
 }

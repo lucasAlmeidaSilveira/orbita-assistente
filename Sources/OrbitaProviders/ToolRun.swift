@@ -57,10 +57,13 @@ public struct ToolRunAccess: Sendable, Hashable {
     public var commands: Bool
     /// Pastas que nenhum comando lê (dados do Órbita, chaves, logins).
     public var deniedReads: [String]
+    /// Caminhos dentro das pastas com escrita em que nada escreve: nem os comandos, nem criar e editar.
+    public var protectedWrites: [String]
 
     public init(
         readFolders: [String] = [], writeFolders: [String] = [], sites: [String] = [],
-        web: Bool = false, edits: Bool = false, commands: Bool = false, deniedReads: [String] = []
+        web: Bool = false, edits: Bool = false, commands: Bool = false, deniedReads: [String] = [],
+        protectedWrites: [String] = []
     ) {
         self.readFolders = readFolders
         self.writeFolders = writeFolders
@@ -69,6 +72,7 @@ public struct ToolRunAccess: Sendable, Hashable {
         self.edits = edits
         self.commands = commands
         self.deniedReads = deniedReads
+        self.protectedWrites = protectedWrites
     }
 
     /// As ferramentas que existem na execução, com os nomes do Claude Code: ler e procurar sempre;

@@ -200,4 +200,46 @@ struct ClaudeCodeToolRunTests {
             _ = try await Plain().runTools(Self.request(), returning: Steps.self)
         }
     }
+
+    @Test("No trabalho de código, cria, edita e roda só na pasta de trabalho; a configuração e os ganchos do git dela não são de ninguém")
+    func codeWork() throws {
+        let access = ToolRunAccess(
+            readFolders: ["/Users/teste/Dev/outro"], writeFolders: ["/Users/teste/Dev/site-io-d4"], edits: true, commands: true,
+            deniedReads: ["/Users/teste/.ssh", "/Users/teste/.config"],
+            protectedWrites: ["/Users/teste/Dev/site-io-d4/.git/config", "/Users/teste/Dev/site-io-d4/.git/hooks"]
+        )
+        let invocation = try Self.invocation(access)
+        let arguments = invocation.arguments
+        // Criar e editar, só na pasta de trabalho; a pasta original do repositório não entra em lugar nenhum.
+        #expect(ClaudeCodeInvocation.allowedTools(access) == [
+            "Read", "Glob", "Grep", "Write(//Users/teste/Dev/site-io-d4/**)", "Edit(//Users/teste/Dev/site-io-d4/**)",
+        ])
+        let folders = try #require(arguments.firstIndex(of: "--add-dir"))
+        #expect(Array(arguments[(folders + 1)...(folders + 2)]) == ["/Users/teste/Dev/outro", "/Users/teste/Dev/site-io-d4"])
+        #expect(!arguments.contains("/Users/teste/Dev/site"))
+
+        let data = Data(try ClaudeCodeInvocation.settings(access).utf8)
+        let settings = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let sandbox = try #require(settings["sandbox"] as? [String: Any])
+        let filesystem = try #require(sandbox["filesystem"] as? [String: [String]])
+        #expect(filesystem["allowWrite"] == ["/Users/teste/Dev/site-io-d4"])
+        #expect(filesystem["denyWrite"] == [
+            "/Users/teste/Dev/outro", "/Users/teste/Dev/site-io-d4/.git/config", "/Users/teste/Dev/site-io-d4/.git/hooks",
+        ])
+        #expect(filesystem["denyRead"] == ["/Users/teste/.ssh", "/Users/teste/.config"])
+        // Sem site aprovado, os comandos não têm rede.
+        #expect((sandbox["network"] as? [String: [String]])?["allowedDomains"] == [])
+        #expect((settings["permissions"] as? [String: [String]])?["deny"] == [
+            "Write(//Users/teste/Dev/site-io-d4/.git/config)", "Edit(//Users/teste/Dev/site-io-d4/.git/config)",
+            "Write(//Users/teste/Dev/site-io-d4/.git/config/**)", "Edit(//Users/teste/Dev/site-io-d4/.git/config/**)",
+            "Write(//Users/teste/Dev/site-io-d4/.git/hooks)", "Edit(//Users/teste/Dev/site-io-d4/.git/hooks)",
+            "Write(//Users/teste/Dev/site-io-d4/.git/hooks/**)", "Edit(//Users/teste/Dev/site-io-d4/.git/hooks/**)",
+        ])
+        // Commit e PR sem a assinatura do Claude Code.
+        #expect(settings["attribution"] as? [String: String] == ["commit": "", "pr": ""])
+        #expect(settings["includeCoAuthoredBy"] as? Bool == false)
+        // Sem caminho protegido, não há regra de negar.
+        let plain = Data(try ClaudeCodeInvocation.settings(Self.fullAccess).utf8)
+        #expect((try JSONSerialization.jsonObject(with: plain) as? [String: Any])?["permissions"] == nil)
+    }
 }

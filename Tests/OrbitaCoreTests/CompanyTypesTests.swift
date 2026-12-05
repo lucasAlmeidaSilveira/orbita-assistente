@@ -345,6 +345,66 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["demandUpdates","memory","messages","newConversations","newDemands","proposals"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequest"]"#))
+    }
+
+    @Test("A proposta de código e o pedido de PR vêm planos; sem demanda, o turno não pede PR")
+    func codeOutput() throws {
+        let output = try OrbitaJSON.decode(TurnOutput.self, from: #"""
+            {"messages":[],"newConversations":[],"demandUpdates":[],"newDemands":[],
+             "proposals":[{"kind":"code","conversation":"","agent":"","planet":"","role":"","context":"","skills":[],"model":"","text":"",
+                           "demand":"d12","repository":"orbita-assistente","summary":"Muda o prompt.","plan":"1. Editar.","testing":"Scripts/test.sh","sites":["registry.npmjs.org"]}],
+             "pullRequest":{"demand":"d12","title":"Muda o prompt","body":"O que mudou."},
+             "memory":{"update":false,"text":""}}
+            """#)
+        #expect(output.proposals.map(\.kind) == [.code(demand: "d12", CodeChange(
+            repository: "orbita-assistente", summary: "Muda o prompt.", plan: "1. Editar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"]
+        ))])
+        #expect(output.pullRequest == TurnOutput.PullRequest(demand: "d12", title: "Muda o prompt", body: "O que mudou."))
+
+        let none = try OrbitaJSON.decode(TurnOutput.self, from: #"""
+            {"messages":[],"newConversations":[],"demandUpdates":[],"newDemands":[],"proposals":[],
+             "pullRequest":{"demand":" ","title":"","body":""},"memory":{"update":false,"text":""}}
+            """#)
+        #expect(none.pullRequest == nil)
+        // A saída de antes desta etapa, sem o campo, continua valendo.
+        let old = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"memory":{"update":false,"text":""}}"#)
+        #expect(old.pullRequest == nil)
+    }
+
+    @Test("A alteração de código: textos aparados, sites reduzidos ao domínio e o que falta dito")
+    func codeChange() {
+        let change = CodeChange(
+            repository: " orbita ", summary: " Muda X. ", plan: "Passos.", testing: "Testes.",
+            sites: ["https://Registry.npmjs.org/pacote", "registry.npmjs.org", " github.com:443 "]
+        ).normalized
+        #expect(change.repository == "orbita" && change.summary == "Muda X.")
+        #expect(change.sites == ["registry.npmjs.org", "github.com"])
+        #expect(change.problem == nil)
+        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "", testing: "t").problem == "A proposta de código veio sem o plano.")
+        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "p", testing: "").problem == "A proposta de código não diz como vai testar.")
+        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "p", testing: "t", sites: ["localhost"]).problem == "“localhost” não é um domínio.")
+        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "p", testing: "t", sites: ["a b.com"]).problem == "“a b.com” não é um domínio.")
+        #expect(!CodeChange.isDomain("-x.com") && CodeChange.isDomain("api.github.com"))
+    }
+
+    @Test("A liberação diz a branch e o que ninguém escreve na pasta de trabalho; a demanda antiga não tem PR")
+    func codeGrant() throws {
+        let grant = CodeGrant(
+            demandID: UUID(), agentID: AgentID("io"), repository: "orbita", repositoryPath: "/Users/x/orbita",
+            folder: "/Users/x/orbita-io-d12", branch: CodeGrant.branch(planet: "io", demand: "d12"), baseBranch: "main"
+        )
+        #expect(grant.branch == "orbita/io/d12" && grant.isActive)
+        // A configuração e os ganchos do git do clone: rodariam comando na mão de quem usasse a pasta.
+        #expect(grant.protectedPaths == ["/Users/x/orbita-io-d12/.git/config", "/Users/x/orbita-io-d12/.git/hooks"])
+
+        let demand = Demand(title: "Título", origin: .user, conversationID: UUID(), createdAt: Date(timeIntervalSince1970: 1_796_212_800))
+        var text = try OrbitaJSON.encodeString(demand)
+        #expect(try OrbitaJSON.decode(Demand.self, from: text).pullRequest == nil)
+        var withRequest = demand
+        withRequest.pullRequest = PullRequestRef(url: "https://github.com/a/b/pull/12", number: 12, branch: "orbita/io/d12", checkedAt: Date(timeIntervalSince1970: 1_796_212_800))
+        text = try OrbitaJSON.encodeString(withRequest)
+        #expect(try OrbitaJSON.decode(Demand.self, from: text) == withRequest)
+        #expect(withRequest.pullRequest?.title == "PR #12")
     }
 }

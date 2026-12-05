@@ -36,6 +36,25 @@ struct TurnAssembler: Sendable {
         var proposals: [Proposal] = []
     }
 
+    /// O que o turno pode fazer com código: o que o agente lê e, com liberação, onde escreve.
+    struct CodeContext: Sendable {
+        struct Grant: Sendable {
+            var grant: CodeGrant
+            var demand: Demand
+        }
+
+        /// Os repositórios da ficha cuja pasta existe.
+        var repositories: [AgentRepository]
+        /// Os da ficha cuja pasta não foi achada.
+        var missing: [String] = []
+        /// As liberações ativas do agente, na ordem do quadro.
+        var grants: [Grant] = []
+        /// A liberação em que este turno trabalha: a pasta da execução é a pasta de trabalho dela.
+        var working: Grant?
+        /// O `CLAUDE.md` da raiz da pasta de trabalho, que o modo seguro do Claude Code não carrega.
+        var instructions: String?
+    }
+
     struct AgentPrompt: Sendable {
         /// A parte que se repete entre os turnos do agente.
         var system: String
@@ -46,6 +65,8 @@ struct TurnAssembler: Sendable {
         var conversations: [String: UUID]
         /// A referência curta de cada demanda que o turno mostra (`d12`) e o id dela.
         var demands: [String: UUID] = [:]
+        /// A liberação de código em que o turno trabalhou, se foi um turno de escrita.
+        var grant: CodeGrant?
     }
 
     struct ReceptionPrompt: Sendable {
@@ -68,7 +89,8 @@ struct TurnAssembler: Sendable {
     /// agente vê, que entram só pela referência.
     func agentTurn(
         agent: Agent, team: [Agent], manual: CompanyManual, shiftIsOn: Bool = true, pendings: [Pending],
-        conversations: [ConversationContext], demands: [Demand] = [], linked: [Conversation] = [], now: Date
+        conversations: [ConversationContext], demands: [Demand] = [], linked: [Conversation] = [],
+        code: CodeContext? = nil, now: Date
     ) -> AgentPrompt {
         let skills = agent.sortedSkills.map(\.label).joined(separator: ", ")
         var can = [
@@ -79,16 +101,29 @@ struct TurnAssembler: Sendable {
         if agent.skills.contains(.prompts) {
             can.append("ler o contexto e a memória dos colegas em <fichas_da_equipe> e propor contexto novo ou agente novo (Prompts)")
         }
-        let later = agent.sortedSkills.filter { [.readWhatsApp, .web, .code].contains($0) }.map(\.label)
+        let readsCode = agent.skills.contains(.code) && code != nil
+        if readsCode {
+            can.append(
+                "ler os seus repositórios com Read, Glob e Grep e, com a proposta de código aprovada, alterar o repositório na "
+                    + "pasta de trabalho da demanda (Código)"
+            )
+        }
+        let later = agent.sortedSkills.filter { [.readWhatsApp, .web].contains($0) }.map(\.label)
+        var tools = readsCode
+            ? "Ferramentas: as de arquivo, nos repositórios de <codigo>. Você não lê sites nem mensagens de fora."
+            : "Você não tem ferramentas: não lê arquivos, sites nem mensagens de fora."
+        if agent.skills.contains(.code), !readsCode {
+            tools = "Você tem Código, mas nenhum repositório da sua ficha foi achado: você não lê arquivos agora. "
+                + "Peça ao usuário para apontar a pasta do repositório na sua ficha."
+        }
+        // As ferramentas das outras habilidades entram aqui quando forem ligadas.
+        if !later.isEmpty { tools += " Ainda sem ferramenta: \(later.joined(separator: ", "))." }
         let identity = [
             "Nome: \(Self.escape(agent.planet))",
             "Cargo: \(Self.escape(agent.role))",
             "Habilidades na ficha: \(skills.isEmpty ? "nenhuma além de conversar" : skills)",
             "O que você pode fazer neste turno: \(can.joined(separator: "; ")).",
-            // As ferramentas de cada habilidade entram aqui quando forem ligadas.
-            later.isEmpty
-                ? "Você não tem ferramentas: não lê arquivos, sites nem mensagens de fora."
-                : "Ainda sem ferramenta (\(later.joined(separator: ", "))): você não lê arquivos, sites nem mensagens de fora agora.",
+            tools,
         ].joined(separator: "\n")
 
         let colleagues = team.filter { $0.id != agent.id }
@@ -96,13 +131,21 @@ struct TurnAssembler: Sendable {
             ? "Você é o único agente por enquanto."
             : colleagues.map(Self.teamLine).joined(separator: "\n")
 
-        let system = [
+        var parts = [
             prompts.agent,
             tag("voce", identity),
             tag("seu_contexto", Self.escape(agent.context)),
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
             tag("equipe", teamLines),
-        ].joined(separator: "\n\n")
+        ]
+        if let instructions = code?.instructions, let working = code?.working {
+            // As regras do repositório, escritas pelo dono dele: valem para o trabalho de código.
+            parts.append(
+                "<instrucoes_do_repositorio repositorio=\"\(Self.attribute(working.grant.repository))\" arquivo=\"CLAUDE.md\">\n"
+                    + Self.escape(instructions) + "\n</instrucoes_do_repositorio>"
+            )
+        }
+        let system = parts.joined(separator: "\n\n")
 
         let suffix = tag("sua_memoria", agent.memory.isEmpty ? "(vazia)" : Self.escape(agent.memory))
 
@@ -159,6 +202,9 @@ struct TurnAssembler: Sendable {
             let title = board ? "O quadro inteiro, na ordem de prioridade:" : "As suas demandas, na ordem de prioridade:"
             user.append(tag("demandas", ([title] + lines).joined(separator: "\n")))
         }
+        if let code, agent.skills.contains(.code) {
+            user.append(tag("codigo", codeLines(code).joined(separator: "\n")))
+        }
         if agent.skills.contains(.prompts), !colleagues.isEmpty {
             user.append(tag("fichas_da_equipe", colleagues.map(reading(of:)).joined(separator: "\n")))
         }
@@ -166,7 +212,63 @@ struct TurnAssembler: Sendable {
             let body = history(context, team: team, viewer: agent.id)
             user.append("<conversa \(attributes(of: context.conversation, demands: demandsByID))>\n\(body)\n</conversa>")
         }
-        return AgentPrompt(system: system, suffix: suffix, user: user.joined(separator: "\n\n"), conversations: refs, demands: demandRefs)
+        return AgentPrompt(
+            system: system, suffix: suffix, user: user.joined(separator: "\n\n"), conversations: refs, demands: demandRefs,
+            grant: code?.working?.grant
+        )
+    }
+
+    /// O que o agente lê, as liberações ativas e o que este turno pode fazer com elas.
+    private func codeLines(_ code: CodeContext) -> [String] {
+        var lines: [String] = []
+        if !code.repositories.isEmpty {
+            lines.append("Repositórios que você lê com Read, Glob e Grep (use o caminho inteiro):")
+            lines += code.repositories.map { "- \(Self.escape($0.name)): \(Self.escape($0.path))" }
+        }
+        for name in code.missing {
+            lines.append("- \(Self.escape(name)): a pasta não foi achada; avise o usuário.")
+        }
+        if !code.grants.isEmpty {
+            lines.append("Liberações de código ativas (proposta aprovada):")
+            lines += code.grants.map { item in
+                var parts = [
+                    item.demand.ref, Self.escape(item.grant.repository), "branch \(item.grant.branch)",
+                    "pasta de trabalho \(Self.escape(item.grant.folder))",
+                ]
+                if let request = item.demand.pullRequest { parts.append(Self.pullRequestText(request)) }
+                return "- " + parts.joined(separator: " · ")
+            }
+        }
+        if let working = code.working {
+            let network = working.grant.sites.isEmpty
+                ? "sem rede" : "com rede só para \(working.grant.sites.joined(separator: ", "))"
+            lines.append(
+                "Neste turno você trabalha na liberação da \(working.demand.ref): a pasta atual é a pasta de trabalho (um clone só seu do repositório), na branch "
+                    + "\(working.grant.branch). Você cria e edita arquivos só nela, roda comandos com o Bash (no sandbox, \(network)) "
+                    + "e faz commit com o git. Não há push nem gh: quando os commits estiverem prontos, peça o PR em \"pullRequest\"."
+            )
+            if code.grants.count > 1 {
+                lines.append("As outras liberações ficam para o turno da conversa de cada demanda.")
+            }
+        } else if code.grants.isEmpty {
+            lines.append("Neste turno você só lê. Para alterar um repositório, mande a proposta de código (\"code\") e espere o Aprovar.")
+        } else {
+            lines.append(
+                "Neste turno você só lê: ele não veio da conversa de uma demanda com liberação. O trabalho na pasta de trabalho "
+                    + "acontece no turno da conversa da demanda (ou da conversa direta com o usuário)."
+            )
+        }
+        return lines
+    }
+
+    /// "PR #12 aberto (https://…)"
+    static func pullRequestText(_ request: PullRequestRef) -> String {
+        let state = switch request.state {
+        case .open: "aberto, esperando o merge do usuário"
+        case .merged: "aceito: o usuário fez o merge"
+        case .closed: "fechado sem merge"
+        }
+        return "\(request.title) \(state) (\(escape(request.url)))"
     }
 
     /// `ref="c7" tipo="de equipe" tema="…" demanda="d4" estado="pausada"`
@@ -188,6 +290,7 @@ struct TurnAssembler: Sendable {
         }
         var parts = [demand.ref, demand.priority.label, demand.state.label, owner]
         if let conversation { parts.append("conversa \(conversation.ref)") }
+        if let request = demand.pullRequest { parts.append(Self.pullRequestText(request)) }
         parts.append("“\(Self.escape(demand.title))”")
         var line = "- " + parts.joined(separator: " · ")
         if withDetails, !demand.details.isEmpty {
@@ -290,7 +393,9 @@ struct TurnAssembler: Sendable {
         return context.messages.enumerated().map { index, message in
             let stamp = "[\(shortDate(message.createdAt))]"
             if let proposal = message.proposalID.flatMap({ proposals[$0] }) {
-                return "\(stamp) [proposta “\(Self.escape(proposal.title))”: \(Self.stateText(proposal))]"
+                var what = "proposta"
+                if case .code = proposal.kind { what = "proposta de código" }
+                return "\(stamp) [\(what) “\(Self.escape(proposal.title))”: \(Self.stateText(proposal))]"
             }
             var text = message.text
             if index < firstFull, text.count > Self.oldMessageLimit {

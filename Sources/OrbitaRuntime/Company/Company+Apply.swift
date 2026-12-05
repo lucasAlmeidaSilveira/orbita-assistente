@@ -18,6 +18,8 @@ extension Company {
         var answered: Set<UUID> = []
         /// As conversas que mudaram, para avisar as telas.
         var touched: Set<UUID> = []
+        /// As demandas que este turno criou, na ordem: a proposta de código cita a primeira como "nova".
+        var created: [Demand] = []
 
         mutating func refuse(_ text: String) { rejections.append(Rejection(text: text)) }
     }
@@ -136,10 +138,11 @@ extension Company {
                 }
             }
             do {
-                let (_, created) = try await createDemand(
+                let (demand, created) = try await createDemand(
                     title: item.title, details: item.details, priority: item.priority, assignee: assignee,
                     by: .agent(agent.id), turn: turn
                 )
+                applied.created.append(demand)
                 applied.touched.insert(created.id)
             } catch {
                 applied.refuse("Demanda “\(item.title.prefix(60))”: \(Self.text(of: error))")
@@ -182,13 +185,43 @@ extension Company {
             }
         }
 
+        // O PR
+        if let request = output.pullRequest {
+            if let target = await demand(request.demand) {
+                await openPullRequest(request, for: target, of: agent, turn: turn, into: &applied)
+            } else {
+                applied.refuse("PR em “\(request.demand)”: essa demanda não veio neste turno.")
+            }
+        } else if let grant = prompt.grant {
+            await pushReview(of: grant, by: agent, turn: turn, into: &applied)
+        }
+
         // Propostas
         for item in capped(output.proposals, Self.turnProposals, "propostas", &applied) {
-            guard let target = await conversation(item.conversation) else {
-                applied.refuse("Proposta em “\(item.conversation)”: essa conversa não veio neste turno.")
-                continue
+            let proposal: Proposal
+            let target: Conversation
+            if case .code(let ref, let change) = item.kind {
+                // O cartão de código vai para a conversa da demanda, que pode ter nascido neste turno.
+                let isNew = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == TurnOutput.newDemand
+                let wanted = isNew ? applied.created.first : await demand(ref)
+                guard let wanted, let place = try? await database.conversations.get(wanted.conversationID) else {
+                    applied.refuse(
+                        isNew
+                            ? "Proposta de código na demanda “nova”: este turno não criou demanda."
+                            : "Proposta de código em “\(ref)”: essa demanda não veio neste turno."
+                    )
+                    continue
+                }
+                target = place
+                proposal = await codeProposal(change, for: wanted, in: place, by: agent)
+            } else {
+                guard let place = await conversation(item.conversation) else {
+                    applied.refuse("Proposta em “\(item.conversation)”: essa conversa não veio neste turno.")
+                    continue
+                }
+                target = place
+                proposal = self.proposal(for: item.kind, in: place, by: agent)
             }
-            let proposal = proposal(for: item.kind, in: target, by: agent)
             do {
                 try await add(proposal, turn: turn)
                 applied.touched.insert(target.id)

@@ -110,8 +110,20 @@ extension Company {
         return visible.sorted(by: Demand.boardOrder)
     }
 
-    private func runTurn(of agent: Agent, pendings: [Pending], worker: UUID) async {
+    private func runTurn(of agent: Agent, pendings waiting: [Pending], worker: UUID) async {
         let startedAt = now()
+        // O turno trabalha numa liberação de código só: as pendências das outras ficam para o seguinte.
+        var pendings = waiting
+        let code = await codeContext(for: agent, pendings: &pendings)
+        if code != nil {
+            // Os PRs abertos do agente, como estão agora no GitHub: é assim que ele sabe do merge.
+            await beginChange()
+            for demand in (try? await database.demands.open()) ?? [] where demand.assignee == agent.id {
+                await refreshPullRequest(of: demand, telling: false)
+            }
+            endChange()
+            guard isCurrent(worker, of: agent.id) else { return }
+        }
         var contexts: [TurnAssembler.ConversationContext] = []
         var seen: Set<UUID> = []
         for pending in pendings where seen.insert(pending.conversationID).inserted {
@@ -129,15 +141,23 @@ extension Company {
         guard isCurrent(worker, of: agent.id) else { return }
         let prompt = assembler.agentTurn(
             agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
-            demands: demands, linked: linked, now: startedAt
-        )
-        let request = CompletionRequest(
-            model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
-            schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout
+            demands: demands, linked: linked, code: code, now: startedAt
         )
         let result: Result<Completion<TurnOutput>, any Error>
+        var uses: [ToolUse] = []
         do {
-            result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
+            if let code {
+                // Quem tem Código roda com as ferramentas de arquivo; na pasta de trabalho, com a liberação.
+                let run = try await runCodeTurn(of: agent, prompt: prompt, code: code)
+                uses = run.uses
+                result = .success(run.completion)
+            } else {
+                let request = CompletionRequest(
+                    model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
+                    schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout
+                )
+                result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
+            }
         } catch {
             result = .failure(error)
         }
@@ -149,14 +169,17 @@ extension Company {
         if case .failure(let error) = result, error is CancellationError { return }
         // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.
         if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
-        await finishTurn(of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result)
+        await finishTurn(
+            of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
+            uses: uses
+        )
     }
 
     /// Confere e aplica cada item da saída. O que não vale é recusado com o motivo, que fica no
     /// registro do turno e num aviso na conversa; o resto segue.
     private func finishTurn(
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
-        result: Result<Completion<TurnOutput>, any Error>
+        result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = []
     ) async {
         let turnID = UUID()
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
@@ -170,6 +193,12 @@ extension Company {
                 calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
                 cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
             )
+            // O que ele fez na pasta de trabalho fica dito na conversa da demanda, antes do que ele escreveu.
+            if let grant = prompt.grant, let summary = Self.workSummary(uses),
+               let demand = try? await database.demands.get(grant.demandID) {
+                await notice("\(planet) trabalhou na pasta de trabalho da \(demand.ref): \(summary).", in: demand.conversationID, turn: turnID)
+                applied.touched.insert(demand.conversationID)
+            }
             if let agent = agents.first(where: { $0.id == agentID }) {
                 await apply(completion.output, of: agent, prompt: prompt, turn: turnID, into: &applied)
             }

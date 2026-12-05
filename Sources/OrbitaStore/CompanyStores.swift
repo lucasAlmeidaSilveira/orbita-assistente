@@ -428,3 +428,69 @@ public struct DemandStore: Sendable {
         }
     }
 }
+
+/// As liberações de código (`CodeGrant`). Uma liberação nunca é apagada: quando termina, ganha a
+/// hora do fim e fica como registro do que foi liberado.
+public struct CodeGrantStore: Sendable {
+    let queue: DatabaseQueue
+
+    private static let columns = "json, endedAt"
+
+    private static func grant(_ row: Row) throws -> CodeGrant {
+        var grant = try row.decoded(CodeGrant.self)
+        let endedAt: Double? = row["endedAt"]
+        grant.endedAt = endedAt.map(Date.init(timeIntervalSince1970:))
+        return grant
+    }
+
+    public func insert(_ grant: CodeGrant) async throws {
+        let json = try OrbitaJSON.encodeString(grant)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO code_grants (id, demand, agent, createdAt, endedAt, json) VALUES (?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    grant.id.uuidString, grant.demandID.uuidString, grant.agentID.rawValue,
+                    grant.createdAt.timeIntervalSince1970, grant.endedAt?.timeIntervalSince1970, json,
+                ]
+            )
+        }
+    }
+
+    /// As ativas, da mais antiga para a mais nova.
+    public func active() async throws -> [CodeGrant] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM code_grants WHERE endedAt IS NULL ORDER BY createdAt, rowid")
+                .map(Self.grant)
+        }
+    }
+
+    /// A liberação ativa de uma demanda. Há no máximo uma.
+    public func active(of demand: UUID) async throws -> CodeGrant? {
+        try await queue.read { db in
+            try Row.fetchOne(
+                db, sql: "SELECT \(Self.columns) FROM code_grants WHERE demand = ? AND endedAt IS NULL ORDER BY createdAt, rowid",
+                arguments: [demand.uuidString]
+            ).map(Self.grant)
+        }
+    }
+
+    /// Todas as de uma demanda, ativas ou não, da mais antiga para a mais nova.
+    public func all(of demand: UUID) async throws -> [CodeGrant] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT \(Self.columns) FROM code_grants WHERE demand = ? ORDER BY createdAt, rowid",
+                arguments: [demand.uuidString]
+            ).map(Self.grant)
+        }
+    }
+
+    /// Encerra a liberação. A que já terminou fica com a hora de antes.
+    public func end(_ id: UUID, at date: Date) async throws {
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE code_grants SET endedAt = ? WHERE id = ? AND endedAt IS NULL",
+                arguments: [date.timeIntervalSince1970, id.uuidString]
+            )
+        }
+    }
+}

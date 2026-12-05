@@ -30,7 +30,7 @@ struct CompanyTests {
         let database = try database ?? OrbitaDatabase.inMemory()
         for agent in agents { try await database.agents.upsert(agent) }
         let provider = FixtureProvider(replies, latch: latch)
-        let company = Company(database: database, provider: provider, calendar: calendar, now: { testDate })
+        let company = Company(database: database, provider: provider, calendar: calendar, codeTools: .accepting, now: { testDate })
         try await company.start()
         return (company, provider, database)
     }

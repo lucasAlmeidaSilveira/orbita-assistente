@@ -28,6 +28,7 @@ public final class OrbitaDatabase: Sendable {
     public let pendings: PendingStore
     public let turns: TurnStore
     public let demands: DemandStore
+    public let grants: CodeGrantStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -75,6 +76,7 @@ public final class OrbitaDatabase: Sendable {
         self.pendings = PendingStore(queue: queue)
         self.turns = TurnStore(queue: queue)
         self.demands = DemandStore(queue: queue)
+        self.grants = CodeGrantStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -366,6 +368,20 @@ public final class OrbitaDatabase: Sendable {
                     json TEXT NOT NULL
                 );
                 CREATE INDEX demands_state ON demands(state);
+                """)
+        }
+        migrator.registerMigration("empresa-3") { db in
+            try db.execute(sql: """
+                -- As liberações de código. `endedAt` vale pela coluna: vazia, a liberação está ativa.
+                CREATE TABLE code_grants (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    demand TEXT NOT NULL,
+                    agent TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    endedAt REAL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX code_grants_demand ON code_grants(demand);
                 """)
         }
         return migrator

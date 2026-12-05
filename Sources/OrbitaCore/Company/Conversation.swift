@@ -190,6 +190,8 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         case editContext(AgentID, before: String, after: String)
         /// Uma pergunta ao usuário ("posso seguir assim?"). O Aprovar só registra a resposta.
         case decision(String)
+        /// Alterar um repositório, na demanda da proposta. O Aprovar cria a liberação de código.
+        case code(CodeChange)
     }
 
     public enum State: String, Codable, Sendable {

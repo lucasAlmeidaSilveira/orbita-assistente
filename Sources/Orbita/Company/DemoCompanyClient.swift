@@ -387,6 +387,25 @@ actor DemoCompany {
             if let problem = demands[index].apply(change, at: tick()) { return .failure(message: problem) }
             publish(demands[index].conversationID)
             return .snapshot(snapshot())
+        case .refreshPullRequest(let id):
+            // Na demonstração, conferir o PR é ver o merge feito.
+            guard let index = demands.firstIndex(where: { $0.id == id }), var request = demands[index].pullRequest else {
+                return .failure(message: "Essa demanda não tem PR.")
+            }
+            if request.state == .open {
+                request.state = .merged
+                request.checkedAt = tick()
+                demands[index].pullRequest = request
+                append(ConversationMessage(
+                    conversationID: demands[index].conversationID, author: .system,
+                    text: "O \(request.title) foi aceito no GitHub: o merge está feito.", createdAt: clock
+                ))
+            }
+            publish(demands[index].conversationID)
+            guard let conversation = conversations.first(where: { $0.id == demands[index].conversationID }) else {
+                return .failure(message: "Essa conversa não existe mais.")
+            }
+            return .conversation(detail(conversation))
         case .clearLumeConversation:
             let lume = conversations[0]
             messages[lume.id] = []
@@ -469,7 +488,7 @@ actor DemoCompany {
                 agents[position].context = context
                 agents[position].version += 1
             }
-        case .decision:
+        case .decision, .code:
             break
         }
     }

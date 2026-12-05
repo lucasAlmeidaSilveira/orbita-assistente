@@ -259,6 +259,27 @@ public enum CompanyPresentation {
         case .editManual: "PROPOSTA · MANUAL DA EMPRESA"
         case .editContext: "PROPOSTA · CONTEXTO DE UM AGENTE"
         case .decision: "PROPOSTA · DECISÃO"
+        case .code: "PROPOSTA · ALTERAÇÃO DE CÓDIGO"
+        }
+    }
+
+    /// As linhas do cartão de alteração de código: o rótulo e o texto de cada uma. `place` é o
+    /// repositório com a branch ("orbita-assistente → branch orbita/io/d4").
+    public static func codeLines(_ change: CodeChange, place: String) -> [(label: String, text: String)] {
+        [
+            ("Repositório", place.isEmpty ? change.repository : place),
+            ("O que muda", change.summary),
+            ("Como testa", change.testing),
+            ("Rede", change.sites.isEmpty ? "Nenhuma" : change.sites.joined(separator: ", ")),
+        ]
+    }
+
+    /// "PR #12 · ABERTO" e o tom: aberto pede o merge do usuário.
+    public static func pullRequest(_ request: PullRequestRef) -> (text: String, tone: Tone) {
+        switch request.state {
+        case .open: ("◐ \(request.title.uppercased()) · ABERTO", .attention)
+        case .merged: ("● \(request.title.uppercased()) · ACEITO", .active)
+        case .closed: ("○ \(request.title.uppercased()) · FECHADO", .quiet)
         }
     }
 
@@ -270,6 +291,7 @@ public enum CompanyPresentation {
         case .editManual(let text): ("Manual", text)
         case .editContext(_, _, let after): ("Contexto novo", after)
         case .decision: nil
+        case .code(let change): ("Plano", change.plan)
         }
     }
 

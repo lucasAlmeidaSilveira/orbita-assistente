@@ -145,6 +145,8 @@ public enum CompanyRequest: Codable, Sendable {
     /// Uma demanda criada pelo usuário. Devolve a conversa dela.
     case createDemand(DemandDraft)
     case updateDemand(UUID, DemandChange)
+    /// Lê no GitHub como está o PR da demanda ("Conferir"). Devolve a conversa dela.
+    case refreshPullRequest(UUID)
     /// As últimas propostas, respondidas ou não, da mais nova para a mais antiga.
     case proposals
     /// Apaga as mensagens da conversa com o Lume e cancela a resposta em andamento.

@@ -169,7 +169,32 @@ public struct ProposalCardView: View {
         return nil
     }
 
+    private var code: CodeChange? {
+        if case .code(let change) = proposal.kind { return change }
+        return nil
+    }
+
     private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// As linhas da alteração de código: o rótulo à esquerda e o texto à direita.
+    private func codeGrid(_ change: CodeChange) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: Tokens.Space.s12, verticalSpacing: Tokens.Space.s6) {
+            ForEach(CompanyPresentation.codeLines(change, place: proposal.detail), id: \.label) { line in
+                GridRow {
+                    Text(line.label)
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(Tokens.Colors.textMuted)
+                        .gridColumnAlignment(.leading)
+                    Text(line.text)
+                        .font(line.label == "O que muda" ? Tokens.Fonts.caption : Tokens.Fonts.mono12)
+                        .foregroundStyle(Tokens.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
 
     public var body: some View {
         let state = CompanyPresentation.proposalState(proposal.state)
@@ -189,7 +214,9 @@ public struct ProposalCardView: View {
                 .foregroundStyle(isPending || proposal.state == .approved ? Tokens.Colors.textPrimary : Tokens.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
-            if !proposal.detail.isEmpty, !isDecision {
+            if let code {
+                codeGrid(code)
+            } else if !proposal.detail.isEmpty, !isDecision {
                 Text(proposal.detail)
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textTertiary)
@@ -233,6 +260,12 @@ public struct ProposalCardView: View {
             } else {
                 buttons(full: full)
             }
+            if code != nil, isPending {
+                Text("Aprovado, \(author.map { $0.capitalized } ?? "o agente") trabalha na branch, faz commit e abre o PR. O merge é seu.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, Tokens.Space.s14)
         .padding(.horizontal, Tokens.Space.s16)
@@ -261,7 +294,7 @@ public struct ProposalCardView: View {
                 .orbitaTip("Nem sim nem não: o comentário vai para a conversa e quem propôs responde.")
             }
             if !full.text.isEmpty {
-                let what = difference == nil ? "o texto" : "a diferença"
+                let what = difference != nil ? "a diferença" : code != nil ? "o plano" : "o texto"
                 Button(showsText ? "Esconder \(what)" : "Ver \(what)") { showsText.toggle() }
                     .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
                     .accessibilityLabel("\(showsText ? "Esconder" : "Ver") \(what) de \(proposal.title)")

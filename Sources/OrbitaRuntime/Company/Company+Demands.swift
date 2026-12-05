@@ -120,6 +120,12 @@ extension Company {
         let parts = Self.changes(from: demand, to: edited) { self.name(of: .agent($0)) }
         await notice("Demanda \(edited.ref) · \(parts.joined(separator: " · ")) · \(by(author)).", in: edited.conversationID, turn: turn)
         await progress(in: edited.conversationID)
+        // A liberação de código é de um agente numa demanda aberta: fechar ou trocar o dono a encerra.
+        if !edited.state.isOpen {
+            await endGrant(of: edited, because: "a demanda foi \(edited.state == .done ? "concluída" : "descartada")")
+        } else if edited.assignee != demand.assignee, demand.assignee != nil {
+            await endGrant(of: edited, because: "a demanda trocou de responsável")
+        }
 
         if edited.assignee != demand.assignee {
             if let assignee = edited.assignee {

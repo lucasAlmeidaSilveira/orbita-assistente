@@ -39,6 +39,9 @@ public actor Company {
     let claudeCode: (any ClaudeCodeAccessing)?
     let terminal: any TerminalLauncher
     let plan: PlanUsageMonitor
+    /// O `git` e o `gh` do trabalho de código, sempre fora do sandbox do agente.
+    let workspaces: CodeWorkspace
+    let pullRequests: PullRequestService
 
     var agents: [Agent] = []
     var manual = CompanyManual.empty
@@ -56,6 +59,8 @@ public actor Company {
     var paused: Set<UUID> = []
     /// O plano do Claude Code esgotou: os turnos esperam até a hora da volta, e a tarefa acorda todos.
     var planWait: (until: Date, task: Task<Void, Never>)?
+    /// A conferência dos PRs abertos em andamento.
+    var pullRequestCheck: Task<Void, Never>?
     let sleep: @Sendable (Duration) async throws -> Void
 
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
@@ -65,7 +70,7 @@ public actor Company {
     public init(
         database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
         terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
-        calendar: Calendar = .current, prompts: CompanyPrompts = .bundled,
+        calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -74,6 +79,8 @@ public actor Company {
         self.claudeCode = claudeCode
         self.terminal = terminal
         self.now = now
+        workspaces = CodeWorkspace(tools: codeTools)
+        pullRequests = PullRequestService(tools: codeTools)
         sleep = schedulerSleep ?? { try await Task.sleep(for: $0) }
         plan = PlanUsageMonitor(settings: database.settings, source: planUsage, now: now, sleep: schedulerSleep)
         meter = UsageMeter(store: database.usage, calendar: calendar, now: now)
@@ -109,6 +116,8 @@ public actor Company {
         lumeWork = nil
         planWait?.task.cancel()
         planWait = nil
+        pullRequestCheck?.cancel()
+        pullRequestCheck = nil
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
     }
@@ -246,7 +255,7 @@ public actor Company {
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
         case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
-             .openConversation, .resumeConversation, .createDemand, .updateDemand:
+             .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest:
             true
         default:
             false
@@ -277,11 +286,15 @@ public actor Company {
         case .resumeConversation(let id):
             return try await resumeConversation(id)
         case .demands:
+            // Quem abre o quadro vê os PRs como estão: a conferência corre depois da resposta.
+            refreshOpenPullRequests()
             return .demands(try await database.demands.recent(limit: Self.demandListLimit))
         case .createDemand(let draft):
             return try await createDemand(draft)
         case .updateDemand(let id, let change):
             return try await updateDemand(id, change)
+        case .refreshPullRequest(let id):
+            return try await refreshPullRequest(id)
         case .proposals:
             return .proposals(try await database.proposals.recent(limit: Self.proposalListLimit))
         case .clearLumeConversation:
@@ -383,6 +396,7 @@ public actor Company {
 
         let issues = validator.validate(edited, existing: agents, mode: .update)
         guard issues.isEmpty else { return .invalid(issues) }
+        if let issue = await repositoryProblem(in: edited, from: current) { return .invalid([issue]) }
         try await store(edited, replacing: current)
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))
@@ -412,6 +426,7 @@ public actor Company {
         await expireProposals(note: "\(agent.planet) saiu da equipe.") { proposal in
             proposal.author == .agent(id) || Self.changesAgent(proposal.kind) == id
         }
+        await endGrants(of: agent)
         await releaseDemands(of: agent)
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))
