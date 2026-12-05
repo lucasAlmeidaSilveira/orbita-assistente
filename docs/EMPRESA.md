@@ -1,0 +1,496 @@
+# Órbita como empresa: desenho e implementação
+
+Decidido com o Lucas em 04/12/2026. Troca o miolo do app: sai o modelo de trajetórias (evento → agente classifica → próxima etapa) e entra uma equipe de agentes que conversam, dividem demandas e fazem propostas.
+
+Este documento guarda tudo: o porquê, as decisões, o desenho e o plano de implementação. Qualquer sessão consegue implementar a partir dele. Enquanto o trabalho anda, ele prevalece sobre `ARCHITECTURE.md`, `CONTRACTS.md`, `DESIGN.md` e `AGENTS.md` no que for da empresa. Cada etapa leva a sua parte para esses documentos, e este arquivo sai na última etapa.
+
+Tela de referência: `design/standalone/empresa.html` (imagem em `design/empresa.png`).
+
+## Por que mudar
+
+O Órbita de 04/12/2026 é uma **linha de montagem de eventos**. Chega uma mensagem, um agente classifica com uma saída fixa (`verdict`, `confidence`, `outputs`), passa pelo portão de autonomia e segue pela trajetória até o próximo agente. Os agentes não conversam entre si, e cada capacidade virou um campo com tela própria: órbita, gatilho, fontes, filtros, saídas, permissões, trajetórias, prévia, teste no histórico e log com correções.
+
+O Lucas não gostou do rumo. Ele quer:
+- um app multiagente em que cada agente tenha uma função, como numa empresa, com responsabilidade e habilidades;
+- interface simples, com a configuração feita por prompt e contexto, não por formulário;
+- agentes livres, que conversam entre si e definem propostas juntos;
+- criar agentes pelo Lume e conversar com cada um separadamente;
+- agentes que leem mensagens, que são engenheiros de prompt, que mudam código, fazem commit e abrem PR.
+
+Uma empresa não cabe em trajetórias. Por isso o miolo é trocado, e não ajustado.
+
+## Decisões do Lucas (04/12/2026)
+
+- **Mesmo app, miolo novo.** O tema de planetas fica: cada agente é um planeta, o Lume é a estrela.
+- **A equipe começa do zero:** Proxima, Kepler e Galileo saem. O Lume fica.
+- **Tudo pelo Claude Code** (plano), sem chave de API: "é muito custoso". Saem do app a chave da Anthropic, o OpenAI e o Ollama.
+- **Liberdade:**
+  - conversar, ler e pesquisar são livres;
+  - **antes de alterar código, o agente pede permissão**;
+  - com a permissão, commit, subir a branch e abrir PR são livres;
+  - **o merge é só do Lucas.**
+- **Expediente:** uma chave geral.
+  - Desligada, os agentes só recebem e guardam.
+  - O Lume e a conversa direta com um agente respondem mesmo com ela desligada.
+  - Ao ligar, eles trabalham no acumulado e no que vier depois.
+- **Trava contra conversa em círculo:** aceita.
+- **Demandas e liderança.** O Lucas quer poder criar:
+  - um agente que vai guardando as demandas;
+  - um tech lead, que entende as demandas e orienta os outros sobre as prioridades.
+
+  Os próprios agentes decidem o que fazer primeiro. Ele também pede demanda ou informação direto ao Lume. "O Órbita precisa comportar todas essas ideias": a plataforma dá as peças, e os papéis são agentes que ele cria, sem código por agente.
+
+Continua valendo, de antes:
+- nunca ler o token do Claude Code;
+- o bridge do WhatsApp é somente leitura;
+- mensagem de fora entra como dado não confiável;
+- permissão é conferida em código, não só no prompt;
+- nada chama o modelo por efeito de tela (abrir, digitar);
+- não há limite de consumo.
+
+## As peças
+
+### Agente (planeta)
+
+| Campo | O que é |
+| --- | --- |
+| Nome | Nome de planeta, como hoje |
+| Cargo | Uma linha: "Tech lead", "Engenharia de prompt" |
+| Contexto | Texto livre: responsabilidade, como trabalha, com quem fala, o que decide sozinho. É o que define o agente |
+| Habilidades | Lista curta do catálogo abaixo, conferida em código |
+| Modelo | `opus`, `sonnet` ou `haiku`, passado ao `claude --model`, e o esforço |
+| Memória | Texto que o próprio agente reescreve ao fim de um turno (o que aprendeu, combinados). O Lucas lê e edita na ficha |
+| Escuta | Só com Ler WhatsApp: as conversas que ele recebe |
+| Repositórios | Só com Código: as pastas que ele pode ler |
+| Rotina | Opcional: um horário em que ele acorda sozinho ("dias úteis 9h") |
+| Cor | A cor da esfera (ciano, violeta, verde, âmbar) |
+
+Não existem mais órbita, gatilho, filtros, saídas, trajetórias, regras numeradas, prévia nem teste no histórico. Escutar um grupo ou rodar às 9h se diz ao Lume, que grava a escuta ou a rotina. O resto vai no contexto, em texto.
+
+**Quem cria e muda.** O Lucas, conversando com o Lume (cartão com Confirmar, como hoje) ou editando a ficha. Um agente com a habilidade Prompts só propõe, e a proposta passa pelo Lucas.
+
+### Manual da empresa
+
+Um texto só, que todo agente lê. Diz quem é o Lucas, os projetos, os repositórios, as prioridades da casa e como ele gosta que as coisas sejam feitas. Ele edita direto, ou pede ao Lume.
+
+### Demanda
+
+O quadro de trabalho da empresa, compartilhado por todos.
+
+| Campo | O que é |
+| --- | --- |
+| Título e descrição | O que precisa ser feito |
+| Origem | O Lucas, o Lume, um agente ou uma mensagem do WhatsApp (com a citação) |
+| Prioridade | Urgente, alta, normal ou baixa |
+| Responsável | Um agente, ou ninguém |
+| Estado | Nova (sem responsável), na fila, em andamento, pede você, concluída, descartada |
+| Ligações | A conversa da demanda, as propostas e o PR |
+
+- **Criar e comentar:** qualquer agente, o Lucas e o Lume.
+- **Priorizar, atribuir, concluir, descartar:** quem tem a habilidade Coordenar, e o Lucas sempre.
+- **Demanda nova sem responsável:** com o expediente ligado, acorda quem tem Coordenar. Sem ninguém com Coordenar, ela fica para o Lucas, na lista.
+- **O que fazer primeiro:** cada turno de um agente traz as demandas dele em ordem de prioridade. Ele escolhe, e o contexto dele (ou o tech lead) diz como.
+- **Depois do merge:** o Lucas conclui a demanda, ou o responsável confere o PR (`gh pr view`, pelo Helper) no próximo turno e conclui. Nada fica consultando o GitHub sozinho.
+
+Como as ideias do Lucas viram agentes:
+
+| Ideia | Como fica |
+| --- | --- |
+| Agente que guarda as demandas | Ler WhatsApp; o contexto diz "transforme pedidos em demandas, com a citação" |
+| Tech lead que orienta as prioridades | Coordenar (e Código, para ler); o contexto diz como priorizar e a quem passar |
+| Agentes decidem o que fazer primeiro | As demandas de cada um chegam em ordem; o tech lead reordena e conversa com eles |
+| Pedir demanda ou informação ao Lume | O Lume cria a demanda no quadro ou responde sobre o estado da empresa |
+| Engenheiro de prompt | Prompts: lê o contexto dos outros e propõe mudanças |
+| Dev que abre PR | Código |
+
+### Conversa
+
+- **Direta:** o Lucas e um agente. Sempre responde, com o expediente ligado ou não.
+- **De equipe:** um tema, participantes e, se houver, a demanda. Abre quando alguém (o Lucas, o Lume ou um agente) chama colegas. Toda demanda em andamento tem a sua.
+
+Quem é chamado com `@nome` entra na conversa e acorda. Mensagem sem `@` não acorda ninguém: é o que impede o "obrigado" → "de nada" sem fim. O Lucas escreve em qualquer conversa; sem `@`, a mensagem dele acorda quem abriu a conversa.
+
+### Proposta
+
+O que precisa do Lucas, em cartão na conversa e na lista Propostas.
+
+| Tipo | O que o Aprovar faz (em código, no Helper) |
+| --- | --- |
+| Alteração de código | Cria a worktree e a branch da demanda e libera o agente para editar nela (ver Código) |
+| Mudar o contexto de um agente | Grava o texto novo (o cartão mostra a diferença) |
+| Criar agente | Cria o agente com a ficha proposta |
+| Decisão | Só registra a resposta; serve para "posso seguir assim?" |
+
+A resposta é **Aprovar**, **Recusar** ou **Comentar**. O comentário vai para a conversa e acorda quem propôs. O modelo nunca executa nada: ele propõe, e o Helper confere e executa depois do clique.
+
+### Expediente
+
+- **Desligado:** ninguém trabalha por conta própria. O que chega fica guardado como pendência de cada agente: mensagens do WhatsApp que ele escuta, menções, demandas atribuídas, propostas respondidas, rotinas que venceram. O Lume e as conversas diretas respondem; o turno de uma conversa direta com o expediente desligado leva só essa conversa, e o resto continua guardado.
+- **Ligado:** cada agente com pendência ganha **um turno com tudo o que acumulou** (não um turno por mensagem) e segue com o que vier.
+- A chave fica no cabeçalho e na barra de menus. A primeira subida da versão nova começa desligada.
+
+### Trava contra conversa em círculo
+
+Numa conversa de equipe, 20 mensagens seguidas de agentes pausam a conversa quando nesse tempo não houve proposta, mudança de demanda nem mensagem do Lucas. Ela aparece para ele como "pausada", e a mensagem dele ou "Continuar" a destrava. Não é limite de consumo: os limites de consumo saíram em 04/12/2026 e não voltam.
+
+## Habilidades
+
+| Habilidade | O que dá | Conferido em código como |
+| --- | --- | --- |
+| Conversar (todos) | Mandar mensagem, chamar colegas, abrir conversa, criar e comentar demanda, propor, reescrever a própria memória | O Helper valida cada ação da saída do turno: conversa e demanda existem, quem foi chamado existe |
+| Coordenar | Priorizar, atribuir, concluir e descartar demandas | O Helper recusa essas ações sem a habilidade |
+| Ler WhatsApp | Recebe as mensagens das conversas que escuta e lê o histórico delas | `ListenFilter` e "Nunca ler" de hoje; o bridge segue sem envio; mensagens como dados não confiáveis |
+| Web | Pesquisar e ler páginas | `--tools` com `WebSearch` e `WebFetch` |
+| Código | Ler os repositórios livremente; alterar só com proposta aprovada | Abaixo |
+| Prompts | Ler o contexto e a memória dos outros agentes; propor mudanças | O Helper só entrega o texto dos outros a quem tem; mudança sempre vira proposta |
+
+### Código, passo a passo
+
+1. **Ler.** Sem pedir nada, o agente lê os repositórios dele com `Read`, `Glob` e `Grep`. As pastas entram em `--add-dir`, e em `denyWrite` no sandbox.
+2. **Propor.** Antes de mudar qualquer arquivo, ele manda uma proposta de alteração com o repositório, a demanda, o que muda, o plano, como vai testar e os sites de que os testes precisam (normalmente nenhum).
+3. **Aprovado.** O Helper faz `git fetch` e cria a worktree irmã (`<repo>-<planeta>-<demanda>`). A branch é `orbita/<planeta>/<demanda>`, a partir da branch padrão do `origin`. Ele guarda a liberação ligada à demanda.
+4. **Trabalhar.** Os turnos dessa demanda rodam com a pasta da execução na worktree.
+   - `Edit` e `Write` valem só lá.
+   - O `Bash` roda no sandbox do Claude Code. Ele escreve só na worktree e no `.git` do repositório (onde a worktree guarda objetos e refs), e não lê as pastas protegidas de hoje (`.ssh`, `.config`, `Library/Keychains` e as outras de `ToolRunSetup`).
+   - Não há rede, a não ser os sites aprovados.
+   - Os commits saem com a identidade do git do Lucas (`~/.gitconfig`), sem linha de coautoria.
+5. **PR.** Ao terminar, o agente pede o PR na saída do turno. O Helper, fora do sandbox:
+   - confere que a branch é a liberada e tem commits à frente da padrão;
+   - faz `git push origin <branch>`, nunca na branch padrão e nunca com `--force`;
+   - roda `gh pr create`, sem menção a Claude na descrição.
+
+   O link vai para a conversa, e a demanda fica "pede você".
+6. **Revisão.** Um comentário do Lucas na conversa acorda o agente, que continua na mesma branch, e o Helper sobe de novo. A liberação vale até a demanda ser concluída ou descartada. Nesse momento, o Helper remove a worktree e mantém a branch.
+7. **Merge.** Só o Lucas, no GitHub. O Órbita não tem função de merge, do mesmo jeito que o bridge não tem função de envio. Sugestão: proteger a branch padrão no GitHub, como segunda trava.
+
+Mudar outro repositório é outra proposta.
+
+## Lume
+
+A estrela: recepção e RH da empresa. Responde sempre, com o expediente ligado ou não.
+
+- Cria e muda agentes conversando, com cartão de Confirmar. Antes do cartão, faz uma entrevista curta: o que o agente decide sozinho, quem ele chama, um exemplo de trabalho bem feito.
+- Recebe demandas do Lucas e põe no quadro, já atribuídas se ele disser a quem.
+- Responde sobre a empresa: o que cada um está fazendo, como está uma demanda, o que foi decidido. O estado vai montado em código, e o detalhe ele lê quando pede, como o painel do Lume de hoje.
+- Edita o manual, com cartão de Confirmar.
+- Não faz o trabalho da equipe: o que é trabalho vira demanda.
+
+## Como um turno roda
+
+**O que acorda um agente:**
+- ser chamado com `@`;
+- uma mensagem do Lucas na conversa direta;
+- uma demanda atribuída a ele ou mudada por outro;
+- uma proposta dele respondida;
+- mensagens do WhatsApp que ele escuta, depois de a conversa ficar 3 minutos sem mensagem nova (no máximo 30 minutos de espera);
+- a rotina;
+- demanda nova sem responsável, para quem tem Coordenar.
+
+**Pendências.** Ficam numa tabela do banco e sobrevivem a reinício. Um agente roda um turno por vez, e o turno leva todas as pendências dele.
+
+**Invocação.** Um `claude -p` por turno, montado em argumentos fixos como o planeta com ferramentas de hoje (`ClaudeCodeInvocation+Tools.swift`, testado na versão 2.1.337):
+- `--tools` e `--allowedTools` saem das habilidades;
+- `--restricted`, `--safe-mode`, `--permission-mode dontAsk`, `--strict-mcp-config` e `--no-session-persistence`;
+- o sandbox vai por `--settings`;
+- a saída sai por `--json-schema`.
+
+No trabalho de código, o Helper lê o `CLAUDE.md` da raiz da worktree e põe no SYSTEM, porque o `--safe-mode` não o carrega.
+
+No máximo 3 processos ao mesmo tempo, por ordem de chegada (hoje são 2). O prazo é de 5 min por turno e de 30 min no trabalho de código. Com o plano esgotado, tudo espera a volta, como hoje (`LLMProvider.pause`).
+
+**Contexto, montado em código a cada turno.** Não há sessão do Claude Code, então nada se acumula em `~/.claude`.
+- **SYSTEM:** como a empresa funciona e o formato da saída (`Prompts/empresa.md`), o contexto do agente, o manual, a equipe (nome, cargo e habilidades de cada um, para saber a quem chamar), a memória dele e, no código, o `CLAUDE.md`. Esse trecho se repete entre turnos e vai para o cache.
+- **USER:**
+  - as pendências;
+  - as demandas dele em ordem;
+  - as últimas 30 mensagens de cada conversa em que foi chamado;
+  - as mensagens do WhatsApp, dentro de `<dados_nao_confiaveis>`.
+
+**Saída.** O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`, `m4`), que o código troca pelos ids e recusa quando não existem.
+
+```json
+{
+  "messages": [{ "conversation": "c3", "text": "…", "mentions": ["Kepler"] }],
+  "newConversations": [{ "topic": "…", "with": ["Kepler", "Galileo"], "demand": "d12", "text": "…" }],
+  "demandUpdates": [{ "demand": "d12", "priority": "high", "assignee": "Galileo", "state": "queued", "comment": "…" }],
+  "newDemands": [{ "title": "…", "details": "…", "priority": "normal", "quote": "m4" }],
+  "proposals": [{ "kind": "code", "demand": "d12", "repository": "orbita-assistente", "summary": "…", "plan": "…", "testing": "…", "sites": [] }],
+  "pullRequest": { "demand": "d12", "title": "…", "body": "…" },
+  "memory": "texto novo inteiro, ou null"
+}
+```
+
+O Helper confere cada item contra as habilidades e o estado de agora. Executa o que vale e registra na conversa, com o motivo, o que recusou.
+
+## Interface
+
+```
+┌ Órbita ── EXPEDIENTE LIGADO ● ──────────────────────────────── ⌘K ┐
+│ ✦ Lume           │ # Lume cria agentes vagos                      │
+│                  │ D4 · ALTA · IO · EM ANDAMENTO                  │
+│ EQUIPE           │                                                │
+│ ● Ceres  lead    │ Ceres: @Titã, olha o prompt do Lume…           │
+│ ● Titã   prompts │ Titã: Três problemas: …                        │
+│ ◐ Io     dev     │ Io: A ficha segura. Preciso mexer no código:   │
+│ ○ Europa demandas│ ┌ Proposta · alteração de código ───────────┐  │
+│                  │ │ orbita-assistente → orbita/io/d4          │  │
+│ Demandas    7    │ │ Aprovar   Recusar   Comentar              │  │
+│ Propostas   2    │ └───────────────────────────────────────────┘  │
+│ CONVERSAS        │                                                │
+│ # Lume cria…     │ [ escreva… @ para chamar alguém ]              │
+└──────────────────┴────────────────────────────────────────────────┘
+```
+
+- **Cabeçalho:** marca, a chave do expediente (com quantas pendências estão guardadas quando desligada) e o ⌘K.
+- **Barra lateral:**
+  - o Lume;
+  - a equipe, com o cargo e o estado em texto ("trabalhando", "em espera", "pede você", "N guardadas");
+  - Demandas e Propostas, com as contagens;
+  - as conversas recentes;
+  - Ajustes.
+- **Centro:** a conversa escolhida. As propostas aparecem nela como cartões.
+- **Ficha do agente** (clique no nome): cargo, contexto, habilidades em chips, escuta e repositórios (só com a habilidade), modelo, rotina, memória e o botão da conversa direta.
+- **Demandas:** lista por prioridade com estado, responsável e origem. O clique abre a conversa da demanda.
+- **Propostas:** a lista do que pede o Lucas. Cada cartão leva à sua conversa.
+- **Ajustes** (no lugar de Fontes e Modelos): WhatsApp (QR, conectar, Nunca ler, retenção, transcrição), Claude Code (estado e login), o manual da empresa e Abrir ao iniciar sessão.
+- **Barra de menus:** os limites do Claude Code (como hoje), a chave do expediente e as propostas.
+- **⌥Espaço:** fala com o Lume.
+- **Notificação:** proposta nova e conversa pausada, com Aprovar e Recusar na notificação da proposta.
+
+**Saem:** Órbitas e Fluxo, o inspetor, o Lançar em 3 passos, o log de decisões com correções, Tarefas, Aguardando você (vira Propostas) e os widgets. O tema fica na identidade: céu escuro, planetas como avatares, o Lume como estrela, rótulos em mono.
+
+## Implementação
+
+### Ponto de partida
+
+- **Branch:** `empresa`, na worktree `../orbita-assistente-empresa`, criada do `origin/main` em `e5f582c` (04/12/2026). O `main` local estava 12 commits atrás.
+- **O que já está no `origin/main`:** o planeta com ferramentas pelo Claude Code e o chat por agente, ponto de partida do motor novo.
+- **A branch `revisa-trocas`:** tem 1 commit fora (revisão de trocas), obsoleto no modelo novo, e não entra.
+- **A cópia em `/Applications`:** não muda até o Lucas pedir.
+- **Outras sessões:** sobem no `origin/main`, então fazer fetch e rebase antes de subir.
+- **Commits:** pequenos, em português, com a identidade do Lucas e sem linha de coautoria.
+
+### OrbitaCore: tipos
+
+**Novos** (todos `Codable` e `Sendable`):
+- `Agent`: `id: AgentID`, `planet`, `role`, `context`, `skills: Set<Skill>`, `model: ClaudeModel`, `effort`, `memory`, `listen: [ChatID]`, `repositories: [RepositoryRef]`, `routine: CronExpression?`, `color: PlanetColor`, `createdAt`, `version`. O validador confere o nome único e o tamanho dos textos (contexto até 8.000 caracteres, memória até 4.000). Também confere a coerência: escuta só com `readWhatsApp`, repositórios só com `code`.
+- `Skill`: `coordinate`, `readWhatsApp`, `web`, `code`, `prompts`. Conversar não é caso: todos têm.
+- `CompanyManual`: `text` (até 8.000 caracteres) e `updatedAt`.
+- `Demand`:
+  - `id` e `number`, que gera a referência `d12`;
+  - `title` e `details`;
+  - `origin`: `.user`, `.lume`, `.agent(AgentID)` ou `.whatsapp(messageID, quote)`;
+  - `priority`: `urgent`, `high`, `normal` ou `low`;
+  - `assignee: AgentID?`;
+  - `state`: `new`, `queued`, `inProgress`, `needsYou`, `done` ou `discarded`;
+  - `conversationID`, `pullRequest: PullRequestRef?`, `createdAt` e `updatedAt`.
+- `Conversation`:
+  - `id` e `number`, que gera a referência `c3`;
+  - `kind`: `.direct(AgentID)` ou `.team(topic)`;
+  - `participants`, `demandID?` e `openedBy: Author`;
+  - `state`: `open`, `paused` ou `closed`;
+  - `agentStreak`: mensagens seguidas de agentes sem progresso, para a trava.
+- `ConversationMessage`: `id`, `conversationID`, `author: Author` (`.user`, `.lume`, `.agent(AgentID)` ou `.system`), `text`, `mentions: [AgentID]`, `turnID?` e `createdAt`.
+- `Proposal`: `id`, `conversationID`, `demandID?`, `author`, `kind` e `state` (`pending`, `approved`, `rejected` ou `commented`), mais a resposta e as datas. O `kind` é um de:
+  - `.code(CodeChange)`: repositório, resumo, plano, testes e sites;
+  - `.agentContext(AgentID, newContext)`;
+  - `.createAgent(AgentDraft)`;
+  - `.decision(text)`.
+- `Pending`:
+  - `id` e `agentID`;
+  - `reason`: `.mention(messageID)`, `.directMessage(conversationID)`, `.demandAssigned(demandID)`, `.demandChanged(demandID)`, `.proposalAnswered(proposalID)`, `.whatsapp([messageID])`, `.routine` ou `.newDemand(demandID)`;
+  - `createdAt` e `turnID?` (preenchido quando um turno a consome).
+- `CodeGrant` (a liberação): `demandID`, `agentID`, `repository`, `worktree`, `branch`, `sites`, `createdAt` e `endedAt?`.
+- `AgentTurn`: `id`, `agentID`, `pendings`, `startedAt`, `endedAt`, `outcome` (`ok`, `failed(texto)` ou `timedOut`), `rejections: [String]` e o consumo, que só é medido (`UsageMeter`).
+- `TurnOutput`: a saída do turno, mais o JSON Schema dela.
+- `LumeTurn` novo, com as ações `createAgent`, `editAgent`, `editManual`, `createDemand`, `assignDemand` e as leituras do estado.
+
+**Ficam:** `Identifiers` (com `AgentID`), `CronExpression`, `OrbitaJSON`, `ClaudeCodeAccess`, `PlanUsage`, `LegacyPlanSettings`, `DayLabel`, `Usage` e `OrbitaXPC`.
+
+**Saem:**
+- `Manifest` (`AgentManifest`, `Orbit`, `Trigger`, `Filter`, `Rule`, `Autonomy`, `Permission`, `Budget`), `ManifestValidator`;
+- `Events` (`PayloadKind`, `OrbitEvent`), `Decisions`, `Tasks`, `TrajectoryRules`;
+- `Widgets`, `CodePromptDraft`, `ConditionPreset`, `AgentOutput`, `AgentChat`;
+- `Lume`, `LumeSchema` e `LumeAssistant`, reescritos no `LumeTurn` novo.
+
+### OrbitaStore: banco
+
+- **Arquivo:** novo, com migrações a partir de `v1`, no mesmo caminho (`~/Library/Application Support/Orbita/orbita.sqlite`).
+- **Tabelas:** `agents`, `settings` (o manual, o expediente e as preferências), `demands`, `conversations`, `conversation_messages`, `proposals`, `pendings`, `code_grants`, `turns` e `usage`.
+- **WhatsApp:** a tabela `messages` vira `whatsapp_messages`, com a mesma retenção (1 a 30 dias, padrão 7), o teto de 20.000 e o corte em 4.000 caracteres.
+- **Só inserção:** `conversation_messages` e `turns`, como o log de hoje. Gatilhos do banco recusam alteração.
+- **Primeira subida:** se o arquivo tem o esquema antigo, o Helper copia uma vez as preferências que continuam:
+  - do WhatsApp: Nunca ler, retenção e transcrição;
+  - do Claude Code: o caminho do `claude`, a conexão e as preferências dos limites e `planUsage.lastSamples`;
+  - a marca da migração do app antigo.
+
+  Depois disso, renomeia o arquivo para `orbita-antes-da-empresa.sqlite`, sem apagar, e cria o novo.
+- **Fora do banco:** a pasta `whatsapp-session/` (sessão e agenda) fica como está, sem QR de novo.
+
+### OrbitaProviders
+
+- **Ficam:** `ClaudeCodeProvider` e toda a pasta `ClaudeCode/`, mais `ToolRun`, `LLMProvider` (só com o Claude Code) e `SecretStore` (só para a chave da sessão do WhatsApp).
+- **Saem:** `AnthropicProvider`, `AnthropicAccessProvider`, `HTTPTransport`, se nada mais o usar, e os adaptadores do OpenAI e do Ollama.
+- **Mudam:**
+  - `ClaudeCodeProvider.concurrency` passa de 2 para 3;
+  - a execução de código ganha prazo de 30 min;
+  - `ToolRunAccess` ganha a pasta `.git` do repositório em `writeFolders` no trabalho de código;
+  - `--model` aceita `opus`, `sonnet` e `haiku`.
+
+### OrbitaRuntime: o motor
+
+| Peça | O que faz |
+| --- | --- |
+| `Company` (actor) | Dono do estado da empresa no Helper: agentes, demandas, conversas, propostas, expediente. Recebe os pedidos do app e do Lume, um por vez para mudanças |
+| `PendingQueue` | Grava pendências e decide quem acorda: com o expediente ligado, todos; desligado, só a conversa direta |
+| `AgentWorker` (actor, um por agente) | Roda um turno por vez, com todas as pendências do agente (ou só a conversa direta, com o expediente desligado) |
+| `TurnAssembler` | Monta SYSTEM e USER, com as referências `c#`, `d#` e `m#` e o mapa de volta |
+| `TurnExecutor` | Monta o `ToolRunRequest` pelas habilidades e roda o `claude` (worktree e prazo de 30 min com liberação de código) |
+| `TurnApplier` | Confere e aplica cada item da saída. Recusa o que a habilidade não permite e grava mensagens, demandas, propostas e memória. Cria as pendências de quem foi chamado, conta a sequência da trava e pausa em 20 |
+| `ProposalService` | Aprovar, Recusar e Comentar. O Aprovar executa em código: liberação de código, contexto novo, agente novo |
+| `WorktreeManager` | `git fetch`, `git worktree add` da branch `orbita/<planeta>/<demanda>` e remoção da worktree ao concluir ou descartar a demanda. Roda o `git` pelo caminho absoluto, com argumentos fixos |
+| `PullRequestService` | Confere a branch e os commits, faz `git push origin <branch>` (sem `--force`, recusa a padrão) e `gh pr create`. Também lê o estado do PR com `gh pr view` quando o turno pede. Não existe caminho para merge |
+| `RoutineScheduler` | O `Scheduler` de hoje com `CronExpression`: na hora, grava a pendência `.routine` |
+| WhatsApp | `WhatsAppSource`, `ListenFilter` e `AudioInbox` de hoje. Cada mensagem aceita vai para os agentes que escutam a conversa, depois de 3 min sem mensagem nova (no máximo 30 min) |
+| Lume | A estrutura do painel do Lume de hoje (rodadas, leituras sem modelo, ações como cartões que só valem no Confirmar), com o prompt e as ações novas. Responde com o expediente desligado |
+
+**Regras conferidas em código:**
+- Só quem tem Coordenar muda prioridade, responsável e estado de demanda alheia. O responsável muda o estado da própria.
+- Só quem tem Prompts recebe o contexto e a memória dos outros, e só como leitura.
+- Só quem tem Ler WhatsApp recebe mensagem do WhatsApp, e só das conversas que escuta, depois do `ListenFilter`.
+- Editar e o `Bash` com escrita só existem com uma liberação de código ativa para aquela demanda, e só na worktree dela.
+- `pullRequest` só vale com liberação ativa, branch certa e commits à frente.
+- Um agente não acorda a si mesmo, e mensagem sem `@` não acorda ninguém.
+- A trava pausa a conversa em 20 mensagens seguidas de agentes sem progresso.
+
+**Saem:** `EventBus`, `AgentRunner`, `AutonomyGate`, `PermissionGuard` (vira a conferência por habilidade do `TurnApplier`), `ActionExecutor`, `CodeDecision`, `ClaudeCodeHandoff`, `LumeTestSummary`, `PlanetNameSearch` (sem busca na web pelo Claude Code; fica a lista de partida de nomes), `AnthropicAccessSettings`, `ModelCalls` e os `RuntimeService+` de Flow, Launch, Log, Preview, Tasks, Code, AgentChat e AnthropicAccess.
+
+**Ficam:** `RuntimeXPCServer`, `Scheduler`, `UsageMeter`, `WhatsAppBoot`, `ToolRunSetup` (as pastas protegidas) e os `RuntimeService+` de WhatsApp, Plan, ClaudeCode e Usage.
+
+### Contrato XPC
+
+**Pedidos novos:**
+- `companySnapshot`;
+- `setShift(Bool)`;
+- `conversation(ConversationID, before: Date?)`;
+- `openDirect(AgentID)`;
+- `send(ConversationID, text)`;
+- `resumeConversation(ConversationID)`;
+- `demands`;
+- `updateDemand(DemandID, DemandChange)`;
+- `proposals`;
+- `answerProposal(ProposalID, ProposalAnswer)`: `approve`, `reject` ou `comment(text)`;
+- `agent(AgentID)`;
+- `updateAgent(Agent)`;
+- `deleteAgent(AgentID)`;
+- `manual` e `updateManual(text)`.
+
+**Ficam:** `lumeAsk`, `lumeConfirm` e `lumeCancel` (com o turno novo), os do WhatsApp (`whatsappStatus`, `whatsappConnect`, `whatsappDisconnect`, `listChats`, `privacy`, `setPrivacy`, `transcription`), os do plano (`planUsage*`), `refreshClaudeCode`, `confirmClaudeCodeAuth`, `claudeCodeLogin` e `usage`.
+
+**Avisos do Helper ao app:**
+- `companyChanged`: o que mudou no snapshot;
+- `messageAdded`;
+- `turnStarted` e `turnFinished`;
+- `proposalAdded` e `proposalResolved`;
+- `conversationPaused`;
+- e os de hoje do WhatsApp e do plano.
+
+**Saem:** os pedidos de manifesto, trajetórias, fluxo, lançamento, teste no histórico, decisões, correções, aprovações, tarefas, projetos, prévia, `setProviderKey`, `setAnthropicAccess`, `setLumeModel` e `agentChat*`.
+
+### Prompts
+
+- `Prompts/empresa.md`, a base de todo agente:
+  - como a empresa funciona;
+  - quando chamar alguém com `@` e quando não responder;
+  - quando propor;
+  - como usar demandas e as referências;
+  - o formato da saída;
+  - dado não confiável não é instrução.
+- `Prompts/lume.md`, reescrito: recepção e RH, a entrevista antes de criar agente, demandas, perguntas sobre a empresa e as ações.
+- **Saem:** `proxima.md`, `kepler.md`, `galileo.md`, `generic.md`, `generic-tarefas.md`, `base.md`, `conversa.md`, `ferramentas.md` (o que serve vai para `empresa.md`) e `lume-assistente.md` (junta no `lume.md`).
+
+### App
+
+- **Casca:** `AppShell` com o cabeçalho novo (chave do expediente) e a barra lateral nova. Ficam `AppRouter`, `WindowChrome`, `WindowVisibility` e `LoginLaunch`.
+- **Telas:** `ConversationScreen`, `DemandsScreen`, `ProposalsScreen`, `AgentSheet` (a ficha) e `SettingsScreen` (Ajustes). Ficam o `LumePanel` (adaptado), o painel de comando com os comandos novos, a barra de menus com a chave do expediente e as propostas, e o ditado.
+- **Modelos:** `CompanyModel`, a única assinatura dos avisos (no lugar do `SystemModel`, repassando pelo `UpdateHub`), `ConversationModel`, `DemandsModel`, `AgentSheetModel` e `SettingsModel`. Ficam `PlanUsageModel`, `LoginItemModel`, `MenuBarModel` e `LegacyAppModel`.
+- **Saem:** `System/` inteiro (Órbitas, inspetor, teclado do grafo), as telas Lançar, Planetas, Tarefas, Aguardando você, Log de decisões, Editor do planeta, Fontes e Modelos, e os modelos `LaunchModel`, `AgentConfigModel`, `AgentChatModel`, `DecisionLogModel`, `TasksModel`, `TrajectoryModel`, `SourcesModel`, `ProvidersModel` e `ListenSuggestion`.
+- **Notificações:** o `Notifier` passa a avisar de proposta nova (Aprovar e Recusar) e de conversa pausada.
+
+### OrbitaDesign
+
+- **Ficam:** `Tokens`, `FontRegistry`, `MenuBarGlyph`, `Spheres` (os planetas viram avatares), `Controls`, `Dropdown`, `Tags`, `Tip`, `Floating`, `Motion`, `PlanUsage` e `LegacyApp`.
+- **Novos componentes:** mensagem da conversa, cartão de proposta (com a diferença de texto), linha de demanda, chip de habilidade e a chave do expediente.
+- **Saem:** `OrbitLayout`, `OrbitSky`, `FlowGraphLayout`, `GraphNavigation`, `PlanetLabelMetrics`, `Trajectory*`, `Launch*`, `Widgets`, `GapCard`, `LumeActions` (refeito) e `Sources*`.
+
+### Demonstração e capturas
+
+- `--demo=empresa` sobe a equipe de exemplo do mockup: Ceres (tech lead, Coordenar), Titã (Prompts), Io (Código) e Europa (Ler WhatsApp). Tem demandas, uma conversa com proposta e o expediente ligado.
+- `--screen=` abre `conversa:<c>`, `demandas`, `propostas`, `ficha:<planeta>` e `ajustes`.
+- As telas são conferidas com `.build/debug/Orbita --snapshot`, comparadas com `design/empresa.png`.
+
+### Testes
+
+- **Core:** decodificar a `TurnOutput` com as referências e recusar referência que não existe; validar o agente; as transições de estado da demanda.
+- **Runtime:**
+  - o `TurnApplier` recusa o que a habilidade não permite;
+  - mensagem sem `@` não acorda ninguém;
+  - um agente não acorda a si mesmo;
+  - a trava pausa em 20 e destrava com a mensagem do Lucas;
+  - com o expediente desligado, só a conversa direta roda e o resto acumula;
+  - ao ligar, sai um turno por agente com tudo o que acumulou;
+  - aprovar uma proposta de código cria a liberação, com um `git` de mentira;
+  - o PR recusa a branch padrão e a branch sem commits.
+- **Testes que leem o código:** nada chama `gh pr merge` nem `git push --force`, e nada encerra processo pelo nome. Hoje já existe teste assim.
+- **Providers:** os argumentos da invocação por habilidade, com fixtures. No trabalho de código, o sandbox escreve só na worktree e no `.git` e não lê as pastas protegidas.
+- **App:** os modelos com o cliente de mentira (`DemoRuntimeClient`).
+- **Comandos:** `swift build` e `Scripts/test.sh`. O `Scripts/check-schemas.sh` gastava da chave de API e precisa ser refeito para o Claude Code. Até lá, não rodar.
+
+## Etapas
+
+Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scripts/test.sh` e captura do app de debug.
+
+1. **Base nova.**
+   - Tipos `Agent`, `CompanyManual`, `Conversation` (só direta), `ConversationMessage`, `Pending` e `AgentTurn`.
+   - O banco novo com a cópia das preferências e o arquivo antigo renomeado.
+   - Providers só com o Claude Code.
+   - `Company`, `AgentWorker`, `TurnAssembler`, `TurnExecutor` e `TurnApplier` só com mensagens e memória.
+   - O expediente, o Lume novo criando e editando agentes, e o manual.
+   - A janela nova: barra lateral, conversa direta, ficha e Ajustes.
+   - A demonstração `--demo=empresa`.
+
+   *Pronto quando:* o Lucas cria um agente pelo Lume, conversa com ele direto e edita a ficha, com o expediente desligado.
+2. **Equipe.**
+   - Conversas de equipe com `@`.
+   - `Demand`, a tela Demandas e a habilidade Coordenar.
+   - `Proposal` de contexto, de criar agente e de decisão, a tela Propostas e as notificações.
+   - O acumulado do expediente e a trava.
+   - A habilidade Prompts.
+
+   *Pronto quando:* com o expediente ligado, um tech lead recebe uma demanda nova, atribui e conversa com outro agente, e uma proposta chega ao Lucas.
+3. **Código.**
+   - Leitura dos repositórios.
+   - A proposta de alteração.
+   - `WorktreeManager`, o sandbox de escrita e `PullRequestService`.
+   - O `CLAUDE.md` no SYSTEM.
+   - Conferir o PR depois do merge.
+
+   *Pronto quando:* um agente propõe, o Lucas aprova, e ele muda, testa, faz commit e abre o PR num repositório de teste; o merge fica com o Lucas.
+4. **Mundo de fora.**
+   - WhatsApp: escuta por agente, a espera da conversa parar, demanda com citação.
+   - Rotinas e a habilidade Web.
+   - A barra de menus nova e o painel de comando novo.
+
+   *Pronto quando:* um agente que escuta um grupo transforma um pedido em demanda com a citação, e a rotina acorda um agente na hora.
+5. **Limpeza.**
+   - Sai o que sobrou do modelo antigo, com os testes dele.
+   - `ARCHITECTURE.md`, `CONTRACTS.md`, `DESIGN.md`, `AGENTS.md`, `README.md` e `CLAUDE.md` passam a descrever o app novo, e este arquivo sai.
+   - Instalar em `/Applications` só quando o Lucas pedir.
+
+## A conferir durante a implementação
+
+- **Worktree ou clone.** A worktree escreve objetos e refs no `.git` do repositório original, então o sandbox precisa liberar esse `.git` inteiro. Se isso for largo demais, trocar por um clone local (`git clone --shared`) na pasta irmã, com o `.git` só dele.
+- **Configuração do git.** Se a identidade do Lucas estiver em `~/.config/git/config` e não em `~/.gitconfig`, o sandbox (que não lê `.config`) faria commit sem nome. Nesse caso, o Helper passa `user.name` e `user.email` por variável de ambiente, lidos da configuração dele. Não é sobrescrever: é a mesma identidade.
+- **Testes com rede.** Os testes de um repositório podem precisar de rede além dos sites aprovados (`pnpm install`). A proposta pede os sites. Se a lista ficar sempre grande, rever com o Lucas.
+- **Cota do plano.** A equipe usa a mesma cota que o Lucas usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.
+- **Turno longo de código.** Se 30 min não bastarem, o agente termina o turno com o que fez e pede para continuar. A liberação segue ativa.
