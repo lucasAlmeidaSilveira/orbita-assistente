@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import OrbitaDesign
 
-/// Herança da fase 3: o "◌ gerando prompt…" para com Reduzir movimento.
+/// O "◌ pensando…" para com Reduzir movimento.
 @MainActor
 @Suite("Shimmer")
 struct ShimmerTests {

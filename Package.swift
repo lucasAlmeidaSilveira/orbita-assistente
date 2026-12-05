@@ -41,7 +41,7 @@ let package = Package(
             resources: [.copy("Fonts")]
         ),
 
-        // Interface SwiftUI. Fala com o Helper só pelo RuntimeClient (XPC).
+        // Interface SwiftUI. Fala com o Helper só pelo CompanyClient (XPC).
         .executableTarget(name: "Orbita", dependencies: ["OrbitaCore", "OrbitaDesign"]),
 
         // Processo em segundo plano que roda o runtime.

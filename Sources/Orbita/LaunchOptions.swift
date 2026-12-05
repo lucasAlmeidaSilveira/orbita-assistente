@@ -6,54 +6,35 @@ import OrbitaDesign
 /// Opções de linha de comando, para conferir a interface sem clicar:
 ///
 ///     Orbita                             a empresa de verdade, pelo Helper
-///     Orbita --demo=empresa              a empresa do desenho (Ceres, Titã, Io e Europa), sem Helper
+///     Orbita --demo                      a empresa do desenho (Ceres, Titã, Io e Europa), sem Helper;
+///                                        o mesmo que --demo=empresa
 ///     Orbita --demo=empresa-vazia        a empresa no primeiro dia: só o Lume
-///     Orbita --screen=agente:<id>        na empresa, abre a conversa direta com o agente
-///     Orbita --screen=ficha:<id>         na empresa, abre a ficha do agente (--scroll=fim rola até o fim)
-///     Orbita --screen=ajustes            na empresa, abre os Ajustes
-///     Orbita --demo                      a casca antiga (o sistema de planetas), fictícia, sem Helper;
-///                                        as opções daqui até --antigo são dela
-///     Orbita --demo=cheio                o mesmo, com 10 planetas em Projetos
-///     Orbita --demo=previa               o mesmo, sem prévia calculada: a configuração do agente abre
-///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
-///     Orbita --demo=organiza             o mesmo, com duas decisões do Kepler sem correção no topo do log
-///     Orbita --demo=limites              o mesmo, com o Cassini (vigia do plano) ligado à fonte Claude Code
-///     Orbita --demo=ligacoes             o mesmo, com o Draugr ligado ao WhatsApp e ao Kepler (a ligação
-///                                        Draugr → Kepler tem condição e o que passou hoje)
-///     Orbita --demo=ferramentas          o mesmo, com a Vega (planeta com ferramentas) e um comando dela esperando você
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
-///     Orbita --claude-code=<estado>      na demonstração, as chamadas da Anthropic pelo Claude Code, nesse
-///                                        estado: conectado, sem-login, vencido, nao-instalado,
-///                                        outra-credencial, aceita ou limite
-///     Orbita --antigo=<estado>           na demonstração, um Orbita antigo de mentira: aviso, dispensado
-///                                        (depois de "Agora não"), falha (não encerrou) ou lixo
+///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
+///                                        vencido, nao-instalado, outra-credencial, aceita ou limite
+///     Orbita --screen=<tela>             onde a janela abre: demandas, propostas, nova-conversa, ajustes,
+///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>
+///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
+///                                        os cliques de --click caem no painel
+///     Orbita --screen=painel             abre o painel de comando (o do ⌥Espaço) e captura o painel
+///     Orbita --screen=comandos           abre o ⌘K dentro da janela
+///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
+///                                        com --snapshot, reabre pela barra antes da captura
 ///     Orbita --snapshot=<arquivo.png>    grava uma captura da janela e sai
-///     Orbita --select=<id>               seleciona um planeta antes da captura
-///     Orbita --select=<origem>><destino> seleciona a ligação no Sistema e abre o inspetor dela
-///                                        (ex.: "draugr>kepler", "whatsapp>proxima")
-///     Orbita --toggle=<id>               liga/pausa o agente (pelo runtime) antes da captura
+///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
+///     Orbita --scroll=fim                na ficha e nos Ajustes, rola até o fim da tela
+///     Orbita --lume=<mensagem>           manda essa mensagem na conversa que a janela abre; pode repetir:
+///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
 ///                                        pode repetir: os cliques acontecem na ordem; com um menu
 ///                                        aberto, o clique em cima dele cai nele, e fora dele só fecha;
 ///                                        se um deles abre uma folha, a captura é da folha
+///     Orbita --drag=<x>,<y>><x>,<y>      depois dos cliques, arrasta de um ponto ao outro da janela e solta
+///     Orbita --segura                    com --drag, não solta antes da captura
 ///     Orbita --hover=<x>,<y>             no fim, mostra o balão de ajuda do que está nesse ponto,
 ///                                        como o mouse parado ali; a captura junta o balão e o menu
 ///                                        abertos por cima da janela
-///     Orbita --drag=<x>,<y>><x>,<y>      depois dos cliques, arrasta de um ponto ao outro da janela e solta
-///                                        (ex.: de um planeta a outro, para ligar)
-///     Orbita --segura                    com --drag, não solta antes da captura: aparecem os anéis e o balão
-///     Orbita --screen=modelos            abre em outra tela (planetas, tarefas, modelos, log, config:<id do agente>)
-///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
-///     Orbita --screen=lancar             abre Lançar agente
-///     Orbita --screen=lume               abre o painel da conversa com o Lume (o da estrela) por cima do Sistema
-///     Orbita --screen=chat:<id>          abre o chat do agente por cima do Sistema (com --lume, as mensagens vão a ele)
-///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
-///                                        os cliques de --click caem no painel
-///     Orbita --window=fechada            fecha a janela ao abrir: o app fica só na barra de menus;
-///                                        com --snapshot, reabre pela barra antes da captura
-///     Orbita --screen=painel             abre o painel de comando (o do ⌥Espaço) e captura o painel
-///     Orbita --screen=comandos           abre o ⌘K dentro da janela
 ///     Orbita --type=<texto>              digita no campo que tem o foco (painel, ⌘K), tecla por tecla
 ///     Orbita --key=<tecla>               depois de digitar: down, up, left, right, enter, esc, space, tab,
 ///                                        delete, cmd-k, cmd-z ou uma letra (l, t); pode repetir
@@ -61,10 +42,6 @@ import OrbitaDesign
 ///                                        parou a cada uma: é como se confere a ordem do Tab de uma tela
 ///     Orbita --atalho                    registra o ⌥Espaço mesmo numa captura (que por padrão não o toma),
 ///                                        para ver no painel da barra se o sistema aceitou o registro
-///     Orbita --lume=<mensagem>           manda essa mensagem ao Lume ao abrir Lançar ou a conversa; pode repetir:
-///                                        cada uma sai depois da resposta à anterior
-///     Orbita --scroll=<seção>            no editor do planeta, rola até a seção (ex.: funcao);
-///                                        no editor e em Fontes, --scroll=fim rola até o fim da tela
 ///     Orbita --still                     sem animações em ciclo
 ///     Orbita --measure=<segundos>        antes da captura, fica esse tempo parado e diz no stderr quanto
 ///                                        de CPU o app gastou nele (com o painel aberto, se foi pedido)
@@ -72,43 +49,18 @@ import OrbitaDesign
 /// Os valores vão colados com `=`: um argumento solto seria lido pelo AppKit como arquivo
 /// para abrir, e o app não criaria a janela.
 struct LaunchOptions: Sendable {
-    /// `--demo=empresa` e `--demo=empresa-vazia`: a empresa em memória.
-    var companyDemo: DemoCompanyClient.Sample?
-    /// Onde a janela da empresa abre.
-    var companyRoute = CompanyRoute.lume
+    /// `--demo`, `--demo=empresa` e `--demo=empresa-vazia`: a empresa em memória, sem Helper.
+    var demo: DemoCompanyClient.Sample?
+    /// Onde a janela abre.
+    var route = CompanyRoute.lume
     /// `--screen=conversa:<número>`: a conversa que a janela abre quando o retrato chegar.
-    var companyConversation: Int?
-    /// A demonstração da casca antiga. Sem ela, o app é a empresa.
-    var demo = false
-    var usesLegacyShell: Bool { demo }
-    /// `--demo=cheio`: 10 planetas em Projetos, para ver os nomes numa órbita cheia.
-    var crowded = false
-    /// `--demo=previa`: nenhuma mensagem com prévia, como depois de mudar uma regra.
-    var stalePreview = false
-    /// `--demo=organiza`: decisões do Kepler ainda sem correção no log.
-    var organizing = false
-    /// `--demo=limites`: um agente ligado à fonte Claude Code.
-    var claudeCodeWatch = false
-    /// `--demo=ligacoes`: o Draugr ligado ao WhatsApp e ao Kepler.
-    var linked = false
-    /// `--demo=ferramentas`: a Vega, planeta com ferramentas.
-    var toolPlanet = false
+    var conversation: Int?
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
-    var plan: DemoSystem.PlanSample?
-    /// `--claude-code=<estado>`: o acesso pelo Claude Code na demonstração (fase 8).
-    var claudeCode: DemoSystem.ClaudeCodeSample?
-    /// `--antigo=<estado>`: o Orbita antigo de mentira na demonstração.
-    var legacy: LegacySample?
-
-    enum LegacySample: String, Sendable {
-        case aviso, dispensado, falha, lixo
-    }
+    var plan: DemoCompany.PlanSample?
+    /// `--claude-code=<estado>`: o Claude Code na demonstração.
+    var claudeCode: DemoCompany.ClaudeCodeSample?
     var still = false
     var snapshot: URL?
-    var select: AgentID?
-    /// "draugr>kepler": a ligação a selecionar no Sistema.
-    var trajectory: (from: String, to: AgentID)?
-    var toggle: AgentID?
     var clicks: [CGPoint] = []
     /// `--drag=<x>,<y>><x>,<y>`: de onde a onde arrastar, depois dos cliques.
     var drag: (from: CGPoint, to: CGPoint)?
@@ -119,13 +71,10 @@ struct LaunchOptions: Sendable {
     /// `--measure=<segundos>`: quanto tempo medir a CPU com a tela parada, antes da captura.
     var measure: Double?
     var click: CGPoint? { clicks.first }
-    var route = Route.sistema
-    var detail: ShellDetail?
     var size: CGSize?
-    /// Seção da tela de configuração a mostrar no topo (conexao, quem, projetos, regras, privacidade);
-    /// em Fontes, `fim` rola até o fim da tela.
+    /// `--scroll=fim`: a ficha e os Ajustes rolam até o fim da tela.
     var scroll: String?
-    /// Mensagens ao Lume, em ordem, quando a tela Lançar abre pela linha de comando.
+    /// Mensagens à conversa que a janela abre, em ordem.
     var lume: [String] = []
     /// `--screen=barra`: a captura é do painel da barra de menus, aberto pelo item da barra.
     var showsMenuBarPanel = false
@@ -135,10 +84,6 @@ struct LaunchOptions: Sendable {
     var showsCommandPanel = false
     /// `--screen=comandos`: o ⌘K aberto dentro da janela.
     var showsPalette = false
-    /// Abre o painel do Lume ao abrir a janela (`--screen=lume`).
-    var showsLume = false
-    /// Abre o chat deste agente ao abrir a janela (`--screen=chat:<id>`).
-    var chat: AgentID?
     /// `--type=<texto>`: o que digitar no campo com o foco.
     var typed: String?
     /// `--key=<tecla>`: teclas depois do texto, na ordem.
@@ -155,49 +100,27 @@ struct LaunchOptions: Sendable {
             let parts = argument.split(separator: "=", maxSplits: 1).map(String.init)
             let value = parts.count == 2 ? parts[1] : nil
             switch (parts.first, value) {
-            case ("--demo", nil): demo = true
-            case ("--demo", let name?) where DemoCompanyClient.Sample(rawValue: name) != nil:
-                companyDemo = DemoCompanyClient.Sample(rawValue: name)
-            case ("--screen", "ajustes"?): companyRoute = .settings
-            case ("--screen", "demandas"?): companyRoute = .demands
-            case ("--screen", "propostas"?): companyRoute = .proposals
-            case ("--screen", "nova-conversa"?): companyRoute = .newConversation
+            case ("--demo", nil): demo = .team
+            case ("--demo", let name?): demo = DemoCompanyClient.Sample(rawValue: name) ?? .team
+            case ("--plano", let name?): plan = DemoCompany.PlanSample(option: name)
+            case ("--claude-code", let name?): claudeCode = DemoCompany.ClaudeCodeSample(option: name)
+            case ("--screen", "ajustes"?): route = .settings
+            case ("--screen", "demandas"?): route = .demands
+            case ("--screen", "propostas"?): route = .proposals
+            case ("--screen", "nova-conversa"?): route = .newConversation
+            case ("--screen", "barra"?): showsMenuBarPanel = true
+            case ("--screen", "painel"?): showsCommandPanel = true
+            case ("--screen", "comandos"?): showsPalette = true
             case ("--screen", let name?) where name.hasPrefix("conversa:"):
-                companyConversation = Int(name.dropFirst("conversa:".count))
+                conversation = Int(name.dropFirst("conversa:".count))
             case ("--screen", let name?) where name.hasPrefix("agente:"):
-                companyRoute = .agent(AgentID(String(name.dropFirst("agente:".count))), .chat)
+                route = .agent(AgentID(String(name.dropFirst("agente:".count))), .chat)
             case ("--screen", let name?) where name.hasPrefix("ficha:"):
-                companyRoute = .agent(AgentID(String(name.dropFirst("ficha:".count))), .ficha)
-            case ("--demo", "cheio"?):
-                demo = true
-                crowded = true
-            case ("--demo", "previa"?):
-                demo = true
-                stalePreview = true
-            case ("--demo", "organiza"?):
-                demo = true
-                organizing = true
-            case ("--demo", "limites"?):
-                demo = true
-                claudeCodeWatch = true
-            case ("--demo", "ligacoes"?):
-                demo = true
-                linked = true
-            case ("--demo", "ferramentas"?):
-                demo = true
-                toolPlanet = true
-            case ("--plano", let name?): plan = DemoSystem.PlanSample(option: name)
-            case ("--claude-code", let name?): claudeCode = DemoSystem.ClaudeCodeSample(option: name)
-            case ("--antigo", let name?): legacy = LegacySample(rawValue: name)
+                route = .agent(AgentID(String(name.dropFirst("ficha:".count))), .ficha)
             case ("--still", nil): still = true
             case ("--measure", let seconds?): measure = Double(seconds)
             case ("--atalho", nil): forcesHotKey = true
             case ("--snapshot", let path?): snapshot = URL(fileURLWithPath: path)
-            case ("--select", let pair?) where pair.contains(">"):
-                let ends = pair.split(separator: ">", maxSplits: 1).map(String.init)
-                if ends.count == 2 { trajectory = (ends[0], AgentID(ends[1])) }
-            case ("--select", let id?): select = AgentID(id)
-            case ("--toggle", let id?): toggle = AgentID(id)
             case ("--click", let point?):
                 let numbers = point.split(separator: ",").compactMap { Double($0) }
                 if numbers.count == 2 { clicks.append(CGPoint(x: numbers[0], y: numbers[1])) }
@@ -210,22 +133,11 @@ struct LaunchOptions: Sendable {
             case ("--hover", let point?):
                 let numbers = point.split(separator: ",").compactMap { Double($0) }
                 if numbers.count == 2 { hover = CGPoint(x: numbers[0], y: numbers[1]) }
-            case ("--screen", "log"?): detail = .log
-            case ("--screen", "lancar"?): detail = .launch
-            case ("--screen", "lume"?): showsLume = true
-            case ("--screen", "barra"?): showsMenuBarPanel = true
-            case ("--screen", "painel"?): showsCommandPanel = true
-            case ("--screen", "comandos"?): showsPalette = true
             case ("--type", let text?): typed = text
             case ("--key", let name?): keys.append(name)
             case ("--tab-tour", let count?): tabTour = Int(count) ?? 0
             case ("--window", "fechada"?): startsClosed = true
             case ("--lume", let text?): lume.append(text)
-            case ("--screen", let name?) where name.hasPrefix("chat:"):
-                chat = AgentID(String(name.dropFirst("chat:".count)))
-            case ("--screen", let name?) where name.hasPrefix("config:"):
-                detail = .config(AgentID(String(name.dropFirst("config:".count))))
-            case ("--screen", let name?): route = Route(rawValue: name) ?? .sistema
             case ("--scroll", let name?): scroll = name
             case ("--size", let text?):
                 let numbers = text.split(separator: "x").compactMap { Double($0) }
@@ -236,72 +148,20 @@ struct LaunchOptions: Sendable {
     }
 }
 
-extension LaunchOptions {
-    /// A carga fictícia que o `--demo` pediu.
-    var demoSample: DemoSystem {
-        var sample: DemoSystem = linked ? .linked
-            : crowded ? .crowded : organizing ? .organizing : .design
-        sample.previewCached = !stalePreview
-        if let plan { sample.plan = DemoSystem.plan(plan) }
-        if let claudeCode {
-            sample.anthropicAccess = .claudeCode
-            sample.claudeCode = DemoSystem.claudeCode(claudeCode)
-        }
-        if claudeCodeWatch { sample = sample.withClaudeCodeWatch() }
-        if toolPlanet { sample = sample.withToolPlanet() }
-        return sample
-    }
-
-    /// O Orbita antigo de mentira que o `--antigo` pediu. Sem ele, a demonstração não tem app antigo.
-    @MainActor
-    func demoLegacy() -> LegacyAppModel {
-        switch legacy {
-        case nil: .absent()
-        case .aviso: LegacyAppModel(control: MemoryLegacyApp(), defaults: nil)
-        case .dispensado: LegacyAppModel(control: MemoryLegacyApp(), defaults: nil, isDismissed: true)
-        case .falha: LegacyAppModel(control: MemoryLegacyApp(quits: false), defaults: nil, phase: .failed(LegacyAppPresentation.didNotQuit))
-        case .lixo: LegacyAppModel(control: MemoryLegacyApp(presence: nil), defaults: nil, phase: .trashed)
-        }
-    }
-}
-
 /// Roda as ações pedidas na linha de comando, captura a janela e encerra o app.
 @MainActor
 enum SnapshotRunner {
     /// A janela já foi fechada por `--window=fechada` nesta execução.
     private static var didClose = false
 
-    /// O que a captura precisa saber da casca que está na janela (a da empresa ou a antiga).
+    /// O que a captura precisa saber do que está na janela.
     struct Host {
         var isConnected: @MainActor () -> Bool
         /// Guarda o estado de agora e devolve como perguntar se ele mudou (um clique que muda o
         /// sistema é esperado).
         var watch: @MainActor () -> (@MainActor () -> Bool)
-        /// O que a casca faz antes dos cliques: selecionar, ligar e pausar, na antiga.
-        var prepare: @MainActor (LaunchOptions) async -> Void = { _ in }
-        /// O painel ⌥Espaço, onde há.
+        /// O painel ⌥Espaço.
         var commandPanel: CommandPanelController?
-    }
-
-    /// `--select` e `--toggle`, que são do sistema de planetas.
-    static func prepareLegacy(_ options: LaunchOptions, model: SystemModel, links: TrajectoryModel) async {
-        if let agent = options.select { model.selection = agent }
-        if let pair = options.trajectory {
-            let match = model.snapshot.trajectories.first { trajectory in
-                guard trajectory.to == pair.to else { return false }
-                switch trajectory.from {
-                case .source(let source): return source.rawValue == pair.from
-                case .agent(let agent): return agent.rawValue == pair.from
-                case .lume, .user: return false
-                }
-            }
-            if let match { links.select(trajectory: match.id) }
-        }
-        if let agent = options.toggle, let manifest = model.agents.first(where: { $0.id == agent }) {
-            let before = model.status(of: agent)
-            await model.setEnabled(agent, !manifest.isEnabled)
-            await wait(seconds: 5) { model.status(of: agent) != before }
-        }
     }
 
     static func run(_ options: LaunchOptions, host: Host, router: AppRouter) async {
@@ -336,7 +196,6 @@ enum SnapshotRunner {
             target = commandPanel.window
         }
 
-        await host.prepare(options)
         if !options.clicks.isEmpty {
             // As telas carregam os próprios dados depois de conectar: espera o alvo existir.
             try? await Task.sleep(for: .milliseconds(600))

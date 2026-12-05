@@ -6,12 +6,6 @@ public enum OrbitaJSON {
         try encode(value, formatting: pretty ? [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes] : [.sortedKeys])
     }
 
-    /// JSON para ir num prompt: uma linha só e sem barra escapada. Indentação e `\/` não dizem
-    /// nada ao modelo e são cobrados como tokens.
-    public static func promptString<Value: Encodable>(_ value: Value) throws -> String {
-        String(decoding: try encode(value, formatting: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
-    }
-
     private static func encode<Value: Encodable>(_ value: Value, formatting: JSONEncoder.OutputFormatting) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = formatting

@@ -1,31 +1,20 @@
 import SwiftUI
 import OrbitaCore
 
-/// Esfera de um planeta. A cor vem da órbita; o estado muda o desenho:
-/// eclipse apaga a esfera e deixa só o contorno, "pede você" ganha um arco âmbar pulsando.
-/// O texto do estado fica por conta de `StateLabel`: a esfera sozinha nunca é a única pista.
+/// Esfera de um planeta, na cor da ficha do agente. Falhando, ganha o contorno de erro. O texto
+/// do estado fica ao lado: a esfera sozinha nunca é a única pista.
 public struct PlanetSphere: View {
     /// Luz, cor e sombra da esfera, e a cor do brilho em volta.
     private let colors: [Color]
     private let tint: Color
-    private let status: AgentStatus
+    private let isFailing: Bool
     private let size: CGFloat
     private let isSelected: Bool
 
-    public init(orbit: Orbit, status: AgentStatus = .orbiting, size: CGFloat = Tokens.Size.planetGraph, isSelected: Bool = false) {
-        self.colors = orbit.sphereColors
-        self.tint = orbit.color
-        self.status = status
-        self.size = size
-        self.isSelected = isSelected
-    }
-
-    /// O planeta de um agente da empresa, na cor da ficha. Falhando, ganha o contorno de erro (o
-    /// texto do estado fica ao lado, como sempre).
     public init(color: PlanetColor, isFailing: Bool = false, size: CGFloat = Tokens.Size.planetGraph, isSelected: Bool = false) {
         self.colors = color.sphereColors
         self.tint = color.tint
-        self.status = isFailing ? .failing("") : .orbiting
+        self.isFailing = isFailing
         self.size = size
         self.isSelected = isSelected
     }
@@ -33,28 +22,14 @@ public struct PlanetSphere: View {
     public var body: some View {
         sphere
             .frame(width: size, height: size)
-            // O arco é maior que a esfera e não entra na conta do tamanho.
-            .background {
-                if status == .waitingForYou {
-                    Flare(scale: size / Tokens.Size.planetGraph).fixedSize()
-                }
-            }
             .accessibilityHidden(true)
     }
 
     @ViewBuilder
     private var sphere: some View {
-        switch status {
-        case .eclipse:
-            Circle()
-                .fill(RadialGradient(
-                    stops: [.init(color: Tokens.Spheres.eclipse[0], location: 0), .init(color: Tokens.Spheres.eclipse[1], location: 0.7)],
-                    center: UnitPoint(x: 0.7, y: 0.7), startRadius: 0, endRadius: size * 0.99
-                ))
-                .overlay(Circle().strokeBorder(Tokens.Colors.eclipseBorder, lineWidth: Tokens.Stroke.hairline))
-        case .failing:
+        if isFailing {
             lit.overlay(Circle().strokeBorder(Tokens.Colors.danger, lineWidth: Tokens.Stroke.beam))
-        case .orbiting, .waitingForYou:
+        } else {
             lit
         }
     }
@@ -70,16 +45,6 @@ public struct PlanetSphere: View {
                 center: UnitPoint(x: 0.35, y: 0.30), startRadius: 0, endRadius: size * 0.955
             ))
             .shadow(color: tint.opacity(glow.opacity), radius: glow.radius * size / Tokens.Size.planetGraph)
-    }
-}
-
-/// Arco âmbar de "erupção": o agente pede você.
-struct Flare: View {
-    let scale: CGFloat
-
-    var body: some View {
-        SkyLayer(animation: .flare(scale: scale))
-            .frame(width: Tokens.Size.flare.width * scale + Tokens.Space.s8, height: Tokens.Size.flare.width * scale + Tokens.Space.s8)
     }
 }
 
@@ -114,43 +79,6 @@ public struct LumeStar: View {
     }
 }
 
-/// Coroa do Lume: dois discos que respiram devagar atrás da estrela.
-public struct Corona: View {
-    public init() {}
-
-    public var body: some View {
-        // Folga em volta para o disco crescer sem ser cortado.
-        let side = Tokens.Size.coronaOuter * Tokens.Motion.coronaSwell + Tokens.Space.s8
-        SkyLayer(animation: .corona).frame(width: side, height: side)
-    }
-}
-
-/// Mira em volta do planeta selecionado: quatro cantos que giram devagar.
-public struct Reticle: View {
-    public init() {}
-
-    public var body: some View {
-        SkyLayer(animation: .reticle).frame(width: Tokens.Size.reticle, height: Tokens.Size.reticle)
-    }
-}
-
-/// Os quatro cantos da mira, no quadro de 92 pt do design.
-struct ReticleShape: Shape {
-    func path(in rect: CGRect) -> Path {
-        let unit = rect.width / 92
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * unit, y: rect.minY + y * unit)
-        }
-        var path = Path()
-        for corner in [[(8, 26), (8, 8), (26, 8)], [(66, 8), (84, 8), (84, 26)], [(84, 66), (84, 84), (66, 84)], [(26, 84), (8, 84), (8, 66)]] {
-            path.move(to: point(CGFloat(corner[0].0), CGFloat(corner[0].1)))
-            path.addLine(to: point(CGFloat(corner[1].0), CGFloat(corner[1].1)))
-            path.addLine(to: point(CGFloat(corner[2].0), CGFloat(corner[2].1)))
-        }
-        return path
-    }
-}
-
 /// Marca do Órbita: uma órbita inclinada, a estrela no centro e um planeta.
 public struct OrbitaGlyph: View {
     private let size: CGFloat
@@ -180,52 +108,20 @@ public struct OrbitaGlyph: View {
     }
 }
 
-/// Estrela de quatro pontas que marca uma fonte de eventos.
-public struct SourceStar: Shape {
-    public init() {}
-
-    public func path(in rect: CGRect) -> Path {
-        let unit = rect.width / 24
-        let points: [(CGFloat, CGFloat)] = [(12, 2), (13.6, 10.4), (22, 12), (13.6, 13.6), (12, 22), (10.4, 13.6), (2, 12), (10.4, 10.4)]
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX + points[0].0 * unit, y: rect.minY + points[0].1 * unit))
-        for point in points.dropFirst() {
-            path.addLine(to: CGPoint(x: rect.minX + point.0 * unit, y: rect.minY + point.1 * unit))
-        }
-        path.closeSubpath()
-        return path
-    }
-}
-
-extension Orbit {
-    /// Luz, cor e sombra da esfera desta órbita.
-    public var sphereColors: [Color] {
-        switch self {
-        case .comunicacao: Tokens.Spheres.cyan
-        case .projetos: Tokens.Spheres.violet
-        case .maquina: Tokens.Spheres.green
-        }
-    }
-}
-
 #if DEBUG
 struct Spheres_Previews: PreviewProvider {
     static var previews: some View {
         HStack(spacing: Tokens.Space.s32) {
-            PlanetSphere(orbit: .comunicacao, size: Tokens.Size.planetGraphSelected, isSelected: true)
-                .frame(width: Tokens.Size.reticle, height: Tokens.Size.reticle)
-                .background(Reticle())
-            PlanetSphere(orbit: .projetos, status: .waitingForYou)
-            PlanetSphere(orbit: .comunicacao, status: .eclipse)
-            PlanetSphere(orbit: .maquina)
-            PlanetSphere(orbit: .maquina, status: .failing("Falta a chave de API"))
-            ZStack { Corona(); LumeStar() }
+            PlanetSphere(color: .cyan, size: Tokens.Size.planetGraphSelected, isSelected: true)
+            ForEach(PlanetColor.allCases, id: \.self) { PlanetSphere(color: $0) }
+            PlanetSphere(color: .green, isFailing: true)
+            LumeStar()
             LumeStar(size: Tokens.Size.lumeAvatar)
             OrbitaGlyph()
         }
         .padding(Tokens.Space.s32)
         .background(Tokens.Colors.bg)
-        .previewDisplayName("Esferas por estado")
+        .previewDisplayName("Esferas")
     }
 }
 #endif

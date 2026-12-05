@@ -2,7 +2,7 @@ import Foundation
 import OrbitaCore
 
 /// Lado do Helper na conexão XPC: aceita conexões do app e liga cada uma à porta que recebeu
-/// (o `RuntimeService` ou a `Company`).
+/// (a `Company`).
 public final class RuntimeXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     /// Decide se uma conexão recém-chegada é aceita (ex.: checar se o processo é o app).
     public typealias PeerCheck = @Sendable (NSXPCConnection) -> Bool
@@ -10,10 +10,6 @@ public final class RuntimeXPCServer: NSObject, NSXPCListenerDelegate, @unchecked
     private let port: any XPCPort
     private let listener: NSXPCListener
     private let acceptsPeer: PeerCheck
-
-    public convenience init(runtime: RuntimeService, listener: NSXPCListener, acceptsPeer: @escaping PeerCheck = { _ in true }) {
-        self.init(port: runtime, listener: listener, acceptsPeer: acceptsPeer)
-    }
 
     public init(port: any XPCPort, listener: NSXPCListener, acceptsPeer: @escaping PeerCheck = { _ in true }) {
         self.port = port

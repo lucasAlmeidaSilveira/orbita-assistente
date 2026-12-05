@@ -4,7 +4,7 @@ import Testing
 import OrbitaCore
 @testable import OrbitaProviders
 
-/// A saída estruturada do resultado de sucesso da etapa 0.
+/// A saída estruturada do resultado de sucesso, como o `claude` de verdade devolveu.
 private struct Reply: Decodable, Sendable, Equatable {
     let resposta: String
     let viuGraphify: Bool
@@ -29,7 +29,7 @@ private func isEmpty(_ folder: URL) throws -> Bool {
     try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty
 }
 
-/// O processo `claude` de verdade, com o `claude` falso (fase 8, etapa 3).
+/// O processo `claude` de verdade, com o `claude` falso.
 @Suite("Acesso pelo Claude Code · o processo")
 struct ClaudeCodeProcessTests {
     @Test("Critério de aceite: o processo recebe só o ambiente montado, o pedido pela entrada padrão e o SYSTEM num arquivo 0600")
@@ -278,19 +278,6 @@ struct ClaudeCodeProcessTests {
         #expect(fake.spawnedPIDs.allSatisfy(processIsGone))
     }
 
-    @Test("Sem stream e sem busca na web pelo Claude Code")
-    func streamAndSearchUnavailable() async throws {
-        let fake = try await FakeClaude()
-        let provider = fake.provider()
-        await #expect(throws: ProviderError.unavailable(.anthropic)) {
-            for try await _ in provider.stream(request()) {}
-        }
-        await #expect(throws: ClaudeCodeSearchUnavailable()) {
-            try await provider.searchWeb(WebSearchRequest(model: "claude-haiku-5-5", system: "", user: "", allowedDomains: []))
-        }
-        #expect(ClaudeCodeSearchUnavailable().localizedDescription == "a busca de nomes não funciona pelo Claude Code")
-        #expect(fake.runs.isEmpty)
-    }
 }
 
 /// Uma lista que várias tarefas podem preencher.

@@ -1,2 +1,0 @@
-Para cada tarefa: título curto no imperativo; projectHint pelo projeto cujas pessoas ou sinais combinam (null quando nenhum combina); prazo só se estiver explícito ou claramente implícito; needsCode = true quando o pedido exigir alterar software, site ou sistema (os projetos com "código" têm repositório).
-Em details, o que o título não diz e quem recebe a tarefa depois de você precisa saber: o que aconteceu, quem pediu e o que a conversa já combinou. Uma ou duas frases, sem inventar; null quando o título basta.

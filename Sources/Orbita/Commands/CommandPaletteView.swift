@@ -2,31 +2,10 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// O que a view do painel de comando pede ao modelo dele: o texto, os resultados, a linha escolhida
-/// e a execução.
-@MainActor
-protocol CommandPalette: AnyObject, Observable {
-    var query: String { get set }
-    var results: [Command] { get }
-    var selected: Command? { get }
-    /// Por que o último comando não deu certo. O painel fica aberto para você ler.
-    var problem: String? { get }
-    /// Um comando em andamento: Enter não dispara outro.
-    var isRunning: Bool { get }
-    /// Sobe a cada abertura: a view põe o foco no campo.
-    var openings: Int { get }
-    var isOnline: Bool { get }
-    /// Fecha o painel.
-    var close: @MainActor () -> Void { get set }
-    func opened() async
-    func move(_ delta: Int)
-    func run(_ command: Command?) async
-}
-
 /// O painel de comando: campo com a estrela do Lume, até 8 linhas e a linha de atalhos.
 /// É a mesma view no painel ⌥Espaço e no ⌘K da janela.
-struct CommandPaletteView<Model: CommandPalette>: View {
-    @Bindable var model: Model
+struct CommandPaletteView: View {
+    @Bindable var model: CommandPaletteModel
     var dictation = Dictation.shared
     @FocusState private var isFocused: Bool
     /// O campo do microfone deste painel: o rodapé só mostra a falha dele, não a de outro campo do app.
@@ -134,7 +113,7 @@ private struct CommandRow: View {
     private var kindColor: Color {
         switch command.kind {
         case .lume: Tokens.Colors.lumeTitle
-        case .approval, .proposal: Tokens.Colors.attention
+        case .proposal: Tokens.Colors.attention
         default: Tokens.Colors.textMuted
         }
     }
@@ -177,18 +156,9 @@ private struct CommandRow: View {
 #if DEBUG
 struct CommandPaletteView_Previews: PreviewProvider {
     @MainActor
-    private static func palette(_ query: String = "", sample: DemoSystem = .design, helperProblem: String? = nil) -> some View {
-        let system = SystemModel(client: DemoRuntimeClient(sample: sample), registerHelper: { helperProblem })
-        system.start()
-        let model = CommandPaletteModel(system: system, links: TrajectoryModel(system: system))
-        model.query = query
-        return CommandPaletteView(model: model).padding(Tokens.Space.s24).background(Tokens.Colors.bg)
-    }
-
-    @MainActor
     private static func company(_ query: String = "") -> some View {
         let company = CompanyModel(client: DemoCompanyClient())
-        let model = CompanyCommandModel(company: company)
+        let model = CommandPaletteModel(company: company)
         model.query = query
         return CommandPaletteView(model: model)
             .padding(Tokens.Space.s24)
@@ -196,15 +166,18 @@ struct CommandPaletteView_Previews: PreviewProvider {
             .task { company.start() }
     }
 
+    @MainActor
+    private static var offline: some View {
+        CommandPaletteView(model: CommandPaletteModel(company: CompanyModel(client: DeadCompanyClient())))
+            .padding(Tokens.Space.s24)
+            .background(Tokens.Colors.bg)
+    }
+
     static var previews: some View {
-        company().previewDisplayName("Empresa · comandos sem texto")
-        company("io").previewDisplayName("Empresa · busca com resultados")
-        company("crie um agente que cuide das notas fiscais").previewDisplayName("Empresa · pedir ao Lume")
-        palette().previewDisplayName("Comandos · sem texto")
-        palette("kepler").previewDisplayName("Comandos · busca com resultados")
-        palette("ligar", sample: .linked).previewDisplayName("Comandos · ligar")
-        palette("resuma as mensagens da Ana toda sexta").previewDisplayName("Comandos · pedir ao Lume")
-        palette(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Comandos · Helper fora do ar")
+        company().previewDisplayName("Comandos · sem texto")
+        company("io").previewDisplayName("Comandos · busca com resultados")
+        company("crie um agente que cuide das notas fiscais").previewDisplayName("Comandos · pedir ao Lume")
+        offline.previewDisplayName("Comandos · Helper fora do ar")
     }
 }
 #endif

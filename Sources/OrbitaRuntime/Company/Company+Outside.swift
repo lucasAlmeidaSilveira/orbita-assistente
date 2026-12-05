@@ -90,7 +90,7 @@ extension Company {
         guard let whatsapp else { return }
         let listening = agents.filter { $0.skills.contains(.readWhatsApp) && !$0.listen.isEmpty }
         await whatsapp.configure(
-            listeners: listening.map { WhatsAppSource.Listener(agent: $0.id, filters: $0.listen.map { .chat($0.id) }) },
+            listeners: listening.map { WhatsAppSource.Listener(agent: $0.id, chats: Set($0.listen.map(\.id))) },
             blocked: blocked
         )
     }

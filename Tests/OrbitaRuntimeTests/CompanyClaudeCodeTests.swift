@@ -28,12 +28,12 @@ struct CompanyClaudeCodeTests {
     @Test("Ao subir, o estado do Claude Code é lido, o caminho é gravado e as telas são avisadas")
     func readsOnStart() async throws {
         let database = try OrbitaDatabase.inMemory()
-        try await database.settings.set("api_key", for: AnthropicAccessSettings.acceptedMethodKey)
+        try await database.settings.set("api_key", for: ClaudeCodeSettings.acceptedMethodKey)
         let access = FakeClaudeCodeAccess(.connectedMax)
         let company = Company(database: database, provider: FixtureProvider([]), claudeCode: access, now: { testDate })
         let updates = await company.updates()
         try await company.start()
-        try await eventually { try await database.settings.value(for: AnthropicAccessSettings.pathKey) == "/opt/homebrew/bin/claude" }
+        try await eventually { try await database.settings.value(for: ClaudeCodeSettings.pathKey) == "/opt/homebrew/bin/claude" }
         #expect(access.configured == [.init(path: nil, method: "api_key")])
         #expect(access.reads == 1)
         #expect(await company.handle(.claudeCodeStatus).claudeCode == .some(.connectedMax))
@@ -85,7 +85,7 @@ struct CompanyClaudeCodeTests {
 
         let accepted = await company.handle(.confirmClaudeCodeAuth).claudeCode
         #expect(accepted??.isOtherCredentialAccepted == true)
-        #expect(try await database.settings.value(for: AnthropicAccessSettings.acceptedMethodKey) == "api_key")
+        #expect(try await database.settings.value(for: ClaudeCodeSettings.acceptedMethodKey) == "api_key")
 
         // Sem a conexão (cópia sem o Claude Code), os pedidos dizem isso.
         let bare = Company(database: try OrbitaDatabase.inMemory(), provider: FixtureProvider([]), now: { testDate })
@@ -113,7 +113,7 @@ struct CompanyClaudeCodeTests {
         #expect(await company.handle(.planUsageConnect).plan?.isConnected == true)
         try await eventually { await company.handle(.planUsageStatus).plan?.usage != nil }
         #expect(await source.count == 1)
-        #expect(try await database.settings.value(for: RuntimeService.planConnectedKey) == "1")
+        #expect(try await database.settings.value(for: PlanUsageMonitor.connectedKey) == "1")
         // A próxima leitura fica agendada pelo intervalo escolhido.
         try await eventually { clock.parkedCount == 1 }
         let interval = PlanUsagePreferences.standard.refreshSeconds
@@ -135,7 +135,7 @@ struct CompanyClaudeCodeTests {
         let off = await company.handle(.planUsageDisconnect).plan
         #expect(off?.isConnected == false)
         #expect(off?.usage == nil)
-        #expect(try await database.settings.value(for: RuntimeService.planConnectedKey) == "0")
+        #expect(try await database.settings.value(for: PlanUsageMonitor.connectedKey) == "0")
         try await eventually { clock.parkedCount == 0 }
 
         await company.stop()
@@ -147,7 +147,7 @@ struct CompanyClaudeCodeTests {
         #expect(states.last?.isConnected == false)
 
         // A conexão e as preferências valem na subida seguinte.
-        try await database.settings.set("1", for: RuntimeService.planConnectedKey)
+        try await database.settings.set("1", for: PlanUsageMonitor.connectedKey)
         let again = Company(
             database: database, provider: FixtureProvider([]), planUsage: FakePlanSource(clock: clock), now: { clock.now },
             schedulerSleep: { try await clock.sleep($0) }

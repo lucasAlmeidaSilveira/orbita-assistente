@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// Resultados de `claude -p --output-format json` (fase 8). Os quatro primeiros são os da etapa 0
+/// Resultados de `claude -p --output-format json`. Os quatro primeiros são reais
 /// (Claude Code 2.1.336, 04/12/2026), inteiros, com os ids de sessão trocados por zeros. Os outros
 /// erros não dá para provocar sem estragar o uso do plano: `failure` monta cada um sobre o resultado
 /// real de "sem login", trocando só o tipo (`api_error`, os valores que o binário declara), o código,

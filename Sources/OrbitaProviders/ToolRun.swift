@@ -40,7 +40,7 @@ public struct ToolRunRequest: Sendable, Hashable {
     public static let defaultMaxTurns = 40
 }
 
-/// O que a execução pode fazer. É montado pelo runtime a partir do manifesto e da autonomia, e o
+/// O que a execução pode fazer. É montado pelo Helper a partir das habilidades do agente, e o
 /// Claude Code o aplica em código: ferramentas, pastas, regras de permissão e o sandbox do macOS.
 public struct ToolRunAccess: Sendable, Hashable {
     /// Pastas que ele só lê: entram em `--add-dir` e no `denyWrite` do sandbox.

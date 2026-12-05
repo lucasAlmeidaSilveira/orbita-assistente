@@ -8,7 +8,7 @@
 #
 # O conector do WhatsApp (Sidecars/whatsapp-bridge) roda no Node instalado na máquina
 # (22.18 ou mais novo) e é montado com o pnpm. Sem eles o app é montado sem o conector
-# e avisa isso na tela do Proxima.
+# e avisa isso nos Ajustes, no cartão do WhatsApp.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -67,8 +67,6 @@ cp "$ROOT/Resources/$AGENT_PLIST" "$APP/Contents/Library/LaunchAgents/$AGENT_PLI
 # Recursos em Contents/Resources (os bundles do SwiftPM na raiz do .app quebrariam a assinatura).
 cp -R "$ROOT/Sources/OrbitaDesign/Fonts" "$APP/Contents/Resources/Fonts"
 cp -R "$ROOT/Sources/OrbitaRuntime/Prompts" "$APP/Contents/Resources/Prompts"
-cp -R "$ROOT/Resources/sample-manifests" "$APP/Contents/Resources/sample-manifests"
-cp "$ROOT/Resources/sample-trajectories.json" "$APP/Contents/Resources/sample-trajectories.json"
 # Ícone do app, gerado por Scripts/make-icon.swift (rode de novo só quando a marca ou os tokens mudarem).
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 

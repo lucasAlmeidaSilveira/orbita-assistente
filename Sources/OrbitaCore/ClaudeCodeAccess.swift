@@ -1,17 +1,7 @@
 import Foundation
 
-// Acesso pelo Claude Code (fase 8): por onde as chamadas da Anthropic saem e o que o Helper sabe do
-// `claude` instalado no Mac. Nenhum destes tipos leva credencial, e-mail ou organização.
-
-/// Por onde as chamadas da Anthropic saem: a chave de API do Keychain ou o `claude -p` instalado no
-/// Mac, com o login do plano. Uma escolha só, para todos os agentes e para o Lume; os manifestos não
-/// mudam. Fica em `settings` (`anthropic.access`) com o nome do caso.
-public enum AnthropicAccess: String, Codable, Sendable, CaseIterable {
-    case apiKey, claudeCode
-
-    /// Quem já tinha chave não vê mudança.
-    public static let standard = AnthropicAccess.apiKey
-}
+// O Claude Code, por onde toda chamada ao modelo sai: o que o Helper sabe do `claude` instalado
+// no Mac. Nenhum destes tipos leva credencial, e-mail ou organização.
 
 /// O que o Helper sabe do Claude Code instalado. Sai de `claude --version`, de
 /// `claude auth status --json` e do erro de acesso da última chamada. Do `auth status` ficam só o
@@ -40,7 +30,7 @@ public struct ClaudeCodeStatus: Codable, Sendable, Hashable {
     public var plan: String?
     /// O `loginExpiresAt` do `auth status`.
     public var loginExpiresAt: Date?
-    /// Em `otherCredential`: este método de login já foi aceito em Modelos ("Usar assim mesmo").
+    /// Em `otherCredential`: este método de login já foi aceito em Ajustes ("Usar assim mesmo").
     public var isOtherCredentialAccepted: Bool
     /// O erro de acesso da última chamada pelo Claude Code (plano esgotado, modelo fora do plano),
     /// em uma frase; `nil` depois de uma chamada que deu certo.
@@ -69,7 +59,7 @@ public struct ClaudeCodeStatus: Codable, Sendable, Hashable {
         state == .connected || (state == .otherCredential && isOtherCredentialAccepted)
     }
 
-    /// O estado em texto, como Modelos mostra: "Não instalado", "Sem login", "Login vencido",
+    /// O estado em texto, como Ajustes mostra: "Não instalado", "Sem login", "Login vencido",
     /// "Conectado, plano Max", "Entrando com chave de API".
     public var text: String {
         switch state {
@@ -97,13 +87,13 @@ public struct ClaudeCodeStatus: Codable, Sendable, Hashable {
     }
 }
 
-/// Prazos do acesso pelo Claude Code (fase 8, decisão 4). A leitura do estado acontece dentro do
-/// pedido ao Helper (`refreshClaudeCode`, e `setAnthropicAccess` ao trocar para ele), então o app
-/// espera a resposta por mais que a leitura inteira.
+/// Prazos do acesso pelo Claude Code. A leitura do estado acontece dentro do
+/// pedido ao Helper (`refreshClaudeCode`), então o app espera a resposta por mais que a leitura
+/// inteira.
 public enum ClaudeCodeTimeouts {
     /// Uma chamada de modelo, da subida do processo à resposta.
     public static let call: TimeInterval = 120
-    /// Uma resposta do Lume, que escreve o manifesto inteiro.
+    /// Uma resposta do Lume, que pode escrever a ficha inteira de um agente.
     public static let lume: TimeInterval = 180
     /// Depois do SIGTERM, quanto o processo tem para sair antes do SIGKILL.
     public static let terminateGrace: TimeInterval = 3

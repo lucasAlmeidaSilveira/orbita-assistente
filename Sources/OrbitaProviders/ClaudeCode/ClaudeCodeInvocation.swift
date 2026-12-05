@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-/// Tudo o que um processo `claude` recebe (fase 8): o executável, os argumentos, o ambiente, a pasta
+/// Tudo o que um processo `claude` recebe: o executável, os argumentos, o ambiente, a pasta
 /// de trabalho e a entrada padrão. Montado num lugar só, e é aqui que os testes conferem o que nunca
 /// pode faltar nem aparecer (`CONTRACTS.md`, seção 7, "Acesso pelo Claude Code").
 struct ClaudeCodeInvocation: Sendable, Equatable {
@@ -54,7 +54,7 @@ extension ClaudeCodeInvocation {
             "--strict-mcp-config",
             "--disallowedTools", "mcp__*",
             "--disable-slash-commands",
-            // Sem o CLAUDE.md, os hooks, as skills e os plugins do usuário (etapa 0).
+            // Sem o CLAUDE.md, os hooks, as skills e os plugins do usuário.
             "--safe-mode",
             "--no-session-persistence",
             "--permission-mode", "dontAsk",
@@ -75,7 +75,7 @@ extension ClaudeCodeInvocation {
     static func environment(maxOutputTokens: Int?, user: ClaudeCodeUser) -> [String: String] {
         var environment = [
             "HOME": user.home,
-            // Sem ele o `claude` não acha o próprio login (etapa 0).
+            // Sem ele o `claude` não acha o próprio login.
             "USER": user.name,
             "PATH": path,
             "LANG": language,

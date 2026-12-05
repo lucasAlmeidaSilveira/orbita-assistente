@@ -108,36 +108,3 @@ public final class InMemorySecretStore: SecretStore, @unchecked Sendable {
     }
 }
 
-/// Chaves de API por provedor. Guarda em memória a chave já lida, para não voltar
-/// ao Keychain a cada chamada de modelo.
-public final class ProviderKeyring: @unchecked Sendable {
-    private let store: any SecretStore
-    private let lock = NSLock()
-    private var cache: [ProviderID: String] = [:]
-
-    public init(store: any SecretStore) {
-        self.store = store
-    }
-
-    private func account(_ provider: ProviderID) -> String { "provider.\(provider.rawValue)" }
-
-    public func key(for provider: ProviderID) throws -> String? {
-        if let cached = lock.withLock({ cache[provider] }) { return cached }
-        let value = try store.secret(for: account(provider))
-        if let value { lock.withLock { cache[provider] = value } }
-        return value
-    }
-
-    /// Grava a chave; `nil` ou texto vazio remove.
-    public func setKey(_ key: String?, for provider: ProviderID) throws {
-        let trimmed = key?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
-        try store.setSecret(value, for: account(provider))
-        lock.withLock { cache[provider] = value }
-    }
-
-    public func hasKey(for provider: ProviderID) -> Bool {
-        if lock.withLock({ cache[provider] != nil }) { return true }
-        return store.hasSecret(for: account(provider))
-    }
-}

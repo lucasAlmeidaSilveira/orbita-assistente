@@ -261,19 +261,3 @@ struct CompanyModelTests {
         model.stop()
     }
 }
-
-/// Um provedor que devolve sempre a mesma saída, para o caminho inteiro pelo XPC.
-private struct ScriptedProvider: LLMProvider {
-    let id = ProviderID.anthropic
-    let reply: String
-
-    init(_ reply: String) { self.reply = reply }
-
-    func complete<Output: Decodable & Sendable>(_ request: CompletionRequest, returning: Output.Type) async throws -> Completion<Output> {
-        Completion(output: try OrbitaJSON.decode(Output.self, from: reply), model: request.model, inputTokens: 10, outputTokens: 5, latencyMs: 1)
-    }
-
-    func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
-        AsyncThrowingStream { $0.finish() }
-    }
-}

@@ -23,7 +23,7 @@ enum CompanyRoute: Hashable, Sendable {
     }
 }
 
-/// A janela da empresa (`docs/EMPRESA.md`): o cabeçalho com o expediente, a barra lateral (a
+/// A janela da empresa (`docs/ARCHITECTURE.md`): o cabeçalho com o expediente, a barra lateral (a
 /// equipe, Demandas, Propostas e as conversas de equipe) e, no meio, a tela escolhida.
 struct CompanyShell: View {
     let model: CompanyModel
@@ -45,7 +45,7 @@ struct CompanyShell: View {
     @State private var didRunScript = false
     @State private var confirmsClearing = false
     /// O ⌘K: o painel de comando por cima da janela.
-    @State private var palette: CompanyCommandModel
+    @State private var palette: CommandPaletteModel
     @State private var isPaletteOpen = false
     private let showsPalette: Bool
     /// O que o painel de comando mandou dizer ao Lume e ainda não foi.
@@ -64,7 +64,7 @@ struct CompanyShell: View {
         self.model = model
         self.plan = plan
         self.showsPalette = showsPalette
-        self._palette = State(initialValue: CompanyCommandModel(company: model))
+        self._palette = State(initialValue: CommandPaletteModel(company: model))
         self.router = router
         self.script = script
         self._route = State(initialValue: route)
@@ -122,7 +122,7 @@ struct CompanyShell: View {
     }
 
     /// Da barra de menus, das notificações e do painel de comando chegam o Lume, as Propostas, uma
-    /// conversa ou outra tela da janela; os outros destinos são da casca antiga.
+    /// conversa ou outra tela da janela.
     private func follow() {
         guard let destination = router?.take() else { return }
         go(to: destination)
@@ -138,7 +138,6 @@ struct CompanyShell: View {
         case .proposals: route = .proposals
         case .conversation(let id): open(id)
         case .company(let wanted): route = wanted
-        default: break
         }
     }
 

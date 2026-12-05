@@ -1,6 +1,6 @@
 import Foundation
 
-// Limites do plano do Claude Code (fase 7). A matemática dos limites veio do Orbita antigo
+// Limites do plano do Claude Code. A matemática dos limites veio do Orbita antigo
 // (`../orbita`, commit 88f558e, licença MIT em `LICENSES/orbita-MIT.txt`): `UsageLimit`,
 // `UsageSnapshot` e `UsageError`, com o prefixo `Plan` para não confundir com o consumo de
 // tokens dos agentes (`UsageReport`, `UsageTotals`).
@@ -24,33 +24,6 @@ public struct PlanLimit: Identifiable, Hashable, Codable, Sendable {
             case .weekly, .weeklyModel: 7 * 86_400
             case .other: nil
             }
-        }
-
-        /// O nome da métrica no barramento (CONTRACTS, seção 3): `plan.session`, `plan.weekly`,
-        /// `plan.weekly.fable` e `plan.<tipo>` para um tipo desconhecido.
-        public var metricName: String {
-            switch self {
-            case .session: "plan.session"
-            case .weekly: "plan.weekly"
-            case .weeklyModel(let model): "plan.weekly.\(Self.slug(model))"
-            case .other(let name): "plan.\(Self.slug(name))"
-            }
-        }
-
-        /// Minúsculas, sem acento; o que não for letra, número ou `_` vira `-`.
-        static func slug(_ text: String) -> String {
-            let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
-            var result = ""
-            for scalar in folded.unicodeScalars {
-                let isAllowed = ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) || scalar == "_"
-                if isAllowed {
-                    result.unicodeScalars.append(scalar)
-                } else if !result.isEmpty, !result.hasSuffix("-") {
-                    result += "-"
-                }
-            }
-            while result.hasSuffix("-") { result.removeLast() }
-            return result.isEmpty ? "outro" : result
         }
     }
 

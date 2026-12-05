@@ -13,8 +13,13 @@ final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
 
     private let company: DemoCompany
 
-    init(sample: Sample = .team, claudeCode: ClaudeCodeStatus? = DemoCompany.connected, replyDelay: Duration = .milliseconds(500)) {
-        company = DemoCompany(sample: sample, claudeCode: claudeCode, replyDelay: replyDelay)
+    /// - Parameter plan: os limites do plano num estado escolhido (`--plano=`); sem ele, a equipe
+    ///   do desenho tem a leitura normal e a empresa vazia começa desconectada.
+    init(
+        sample: Sample = .team, claudeCode: ClaudeCodeStatus? = DemoCompany.connected, plan: PlanUsageState? = nil,
+        replyDelay: Duration = .milliseconds(500)
+    ) {
+        company = DemoCompany(sample: sample, claudeCode: claudeCode, plan: plan, replyDelay: replyDelay)
     }
 
     func send(_ request: CompanyRequest) async throws -> CompanyResponse {
@@ -28,8 +33,8 @@ final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
 
 /// Cliente que sempre falha: o que as telas mostram sem o Helper (prévias e testes).
 struct DeadCompanyClient: CompanyClient {
-    func send(_ request: CompanyRequest) async throws -> CompanyResponse { throw RuntimeClientError.unavailable }
-    func subscribe() async throws -> AsyncStream<CompanyUpdate> { throw RuntimeClientError.unavailable }
+    func send(_ request: CompanyRequest) async throws -> CompanyResponse { throw HelperClientError.unavailable }
+    func subscribe() async throws -> AsyncStream<CompanyUpdate> { throw HelperClientError.unavailable }
 }
 
 actor DemoCompany {
@@ -58,13 +63,105 @@ actor DemoCompany {
     ]
     /// Os limites do plano de mentira, contados da hora de verdade (é dela que a tela faz a conta).
     static func planReading(age: TimeInterval = 60, now: Date = Date()) -> PlanUsageState {
-        let week = now.addingTimeInterval(2 * 86_400 + 10 * 3600 + 34 * 60)
-        let usage = PlanUsage(limits: [
-            PlanLimit(id: "session", kind: .session, usedPercent: 42, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
-            PlanLimit(id: "weekly", kind: .weekly, usedPercent: 25, resetsAt: week),
-            PlanLimit(id: "weekly:fable", kind: .weeklyModel("Fable"), usedPercent: 46, resetsAt: week),
-        ], plan: "max", fetchedAt: now.addingTimeInterval(-age))
-        return PlanUsageState(isConnected: true, usage: usage, nextReadAt: now.addingTimeInterval(60))
+        plan(.normal, age: age, now: now)
+    }
+
+    /// Os estados do Claude Code que as prévias e as capturas mostram.
+    enum ClaudeCodeSample: String, CaseIterable, Sendable {
+        case connected, signedOut, loginExpired, notInstalled, otherCredential, accepted, planLimit
+
+        /// O nome em `--claude-code=`: "conectado", "sem-login", "vencido", "nao-instalado",
+        /// "outra-credencial", "aceita", "limite".
+        init?(option: String) {
+            let names: [String: ClaudeCodeSample] = [
+                "conectado": .connected, "sem-login": .signedOut, "vencido": .loginExpired, "nao-instalado": .notInstalled,
+                "outra-credencial": .otherCredential, "aceita": .accepted, "limite": .planLimit,
+            ]
+            guard let sample = names[option] else { return nil }
+            self = sample
+        }
+    }
+
+    /// O Claude Code com o login do plano Max válido por mais duas semanas e meia, em cada estado.
+    /// No limite do plano, a volta é daqui a 2 h 14 min, com o texto do Helper
+    /// (`ProviderError.planExhaustedText`): "até 19:07" hoje, "até amanhã às 01:07" depois da meia-noite.
+    static func claudeCode(_ sample: ClaudeCodeSample, now: Date = Date(), calendar: Calendar = .current) -> ClaudeCodeStatus {
+        let version = "2.1.337"
+        let expires = now.addingTimeInterval(17 * 86_400)
+        switch sample {
+        case .connected:
+            return ClaudeCodeStatus(state: .connected, version: version, authMethod: ClaudeCodeStatus.planAuthMethod, plan: "max", loginExpiresAt: expires)
+        case .signedOut:
+            return ClaudeCodeStatus(state: .signedOut, version: version)
+        case .loginExpired:
+            return ClaudeCodeStatus(
+                state: .loginExpired, version: version, authMethod: ClaudeCodeStatus.planAuthMethod, plan: "max",
+                loginExpiresAt: now.addingTimeInterval(-86_400)
+            )
+        case .notInstalled:
+            return ClaudeCodeStatus(state: .notInstalled)
+        case .otherCredential, .accepted:
+            return ClaudeCodeStatus(
+                state: .otherCredential, version: version, authMethod: "api_key", isOtherCredentialAccepted: sample == .accepted
+            )
+        case .planLimit:
+            var status = claudeCode(.connected, now: now, calendar: calendar)
+            let back = now.addingTimeInterval(2 * 3600 + 14 * 60)
+            let time = DayLabel.time(back, calendar: calendar)
+            let when = calendar.isDate(back, inSameDayAs: now)
+                ? time : "\(DayLabel.text(for: back, relativeTo: now, calendar: calendar)) às \(time)"
+            status.lastError = "Limite do plano do Claude Code até \(when)"
+            return status
+        }
+    }
+
+    /// Os estados dos limites do plano que as prévias e as capturas mostram.
+    enum PlanSample: String, CaseIterable, Sendable {
+        case normal, elevated, critical, errorWithNumbers, error, loading, disconnected
+
+        /// O nome em `--plano=`: "normal", "elevado", "critico", "erro-numeros", "erro",
+        /// "carregando", "desconectado".
+        init?(option: String) {
+            let names: [String: PlanSample] = [
+                "normal": .normal, "elevado": .elevated, "critico": .critical, "erro-numeros": .errorWithNumbers,
+                "erro": .error, "carregando": .loading, "desconectado": .disconnected,
+            ]
+            guard let sample = names[option] else { return nil }
+            self = sample
+        }
+    }
+
+    /// Uma leitura como a do desenho (`docs/design/limites.png`): sessão a 2 h 14 min de reiniciar,
+    /// semana a 2 d 10 h. Os números mudam com o estado.
+    static func plan(_ sample: PlanSample, age: TimeInterval = 60, now: Date = Date()) -> PlanUsageState {
+        func reading(session: Double, weekly: Double, fable: Double, age: TimeInterval = age) -> PlanUsage {
+            let week = now.addingTimeInterval(2 * 86_400 + 10 * 3600 + 34 * 60)
+            return PlanUsage(limits: [
+                PlanLimit(id: "session", kind: .session, usedPercent: session, resetsAt: now.addingTimeInterval(2 * 3600 + 14 * 60)),
+                PlanLimit(id: "weekly", kind: .weekly, usedPercent: weekly, resetsAt: week),
+                PlanLimit(id: "weekly:fable", kind: .weeklyModel("Fable"), usedPercent: fable, resetsAt: week),
+            ], plan: "max", fetchedAt: now.addingTimeInterval(-age))
+        }
+        let next = now.addingTimeInterval(60)
+        switch sample {
+        case .normal:
+            return PlanUsageState(isConnected: true, usage: reading(session: 42, weekly: 25, fable: 46), nextReadAt: next)
+        case .elevated:
+            return PlanUsageState(isConnected: true, usage: reading(session: 74, weekly: 25, fable: 46), nextReadAt: next)
+        case .critical:
+            return PlanUsageState(isConnected: true, usage: reading(session: 93, weekly: 71, fable: 46), nextReadAt: next)
+        case .errorWithNumbers:
+            return PlanUsageState(
+                isConnected: true, usage: reading(session: 42, weekly: 25, fable: 46, age: 24 * 60), error: .network,
+                nextReadAt: now.addingTimeInterval(240)
+            )
+        case .error:
+            return PlanUsageState(isConnected: true, error: .sessionExpired, nextReadAt: now.addingTimeInterval(120))
+        case .loading:
+            return PlanUsageState(isConnected: true, isRefreshing: true, nextReadAt: now)
+        case .disconnected:
+            return .disconnected
+        }
     }
 
     private let replyDelay: Duration
@@ -72,8 +169,9 @@ actor DemoCompany {
     /// A hora das mensagens de exemplo: hoje às 9h, para as capturas saírem iguais.
     private var clock = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600)
 
-    init(sample: DemoCompanyClient.Sample, claudeCode: ClaudeCodeStatus?, replyDelay: Duration) {
+    init(sample: DemoCompanyClient.Sample, claudeCode: ClaudeCodeStatus?, plan chosen: PlanUsageState? = nil, replyDelay: Duration) {
         self.claudeCode = claudeCode
+        if let chosen { plan = chosen }
         self.replyDelay = replyDelay
         // No `init` o relógio é uma variável daqui: o do actor só anda depois.
         let start = clock
@@ -86,7 +184,7 @@ actor DemoCompany {
         conversations = [lume]
         messages[lume.id] = []
         guard sample == .team else { return }
-        plan = Self.planReading()
+        plan = chosen ?? Self.planReading()
         whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: start)
         neverRead = [ListenedChat(Self.chats[3]), ListenedChat(Self.chats[4])]
 

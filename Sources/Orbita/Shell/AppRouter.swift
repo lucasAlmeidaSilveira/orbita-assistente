@@ -4,31 +4,19 @@ import SwiftUI
 import OrbitaCore
 
 /// Para onde a janela vai quando algo de fora dela pede: a barra de menus, o painel de comando
-/// e, na etapa seguinte, as notificações.
+/// e as notificações.
 enum AppDestination: Equatable, Sendable {
-    case route(Route)
-    /// O log de decisões; com um agente, já filtrado nele.
-    case log(AgentID?)
-    /// O log aberto numa decisão (a do alerta que notificou).
-    case decision(agent: AgentID?, correlation: UUID?)
-    case config(AgentID)
-    /// Lançar agente, com as mensagens que já vão ao Lume.
-    case launch([String])
     /// A conversa com o Lume (a estrela), com as mensagens que já vão a ele.
     case lume([String])
-    /// O chat de um agente, por cima da tela em que se está.
-    case chat(AgentID)
-    /// Tarefas, com esta tarefa aberta.
-    case task(TaskItem.ID)
-    /// Na empresa: a tela Propostas.
+    /// A tela Propostas.
     case proposals
-    /// Na empresa: uma conversa de equipe.
+    /// Uma conversa, pelo id dela.
     case conversation(UUID)
-    /// Na empresa: qualquer tela da janela (Ajustes, Demandas, a ficha de um agente…).
+    /// Qualquer tela da janela (Ajustes, Demandas, a ficha de um agente…).
     case company(CompanyRoute)
 }
 
-/// O app residente (fase 6, decisão 1): fechar a janela não encerra o app. Ele sai do Dock e
+/// O app residente: fechar a janela não encerra o app. Ele sai do Dock e
 /// fica na barra de menus; abrir a janela volta ao Dock. Este objeto abre a janela e leva o
 /// pedido de navegação até a casca dela.
 ///
@@ -74,7 +62,7 @@ final class AppRouter {
         if hiding.shouldHide() { hideAtLaunch(window) }
     }
 
-    /// Aberto pelo login (fase 7, decisão 8): o app fica só na barra de menus. Sai do Dock já, sem
+    /// Aberto pelo login: o app fica só na barra de menus. Sai do Dock já, sem
     /// esperar a janela: o SwiftUI nem a cria se ela estava fechada quando o app saiu. A que ele
     /// criar sozinho (agora ou depois) fecha pelo caminho de sempre.
     func startHidden() {

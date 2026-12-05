@@ -2,25 +2,14 @@ import Foundation
 import OrbitaCore
 import OrbitaDesign
 
-/// O que um comando faz. Todos são resolvidos em código, sem chamar o modelo: só "Pedir ao Lume"
-/// leva um texto para a conversa do Lançar, que é onde o Lume já trabalha.
+/// O que um comando faz. Todos são resolvidos em código, sem chamar o modelo: só
+/// "Pedir ao Lume" leva um texto à conversa com ele, que é onde o Lume já trabalha.
 enum CommandAction: Hashable, Sendable {
-    case go(Route)
-    /// O log de decisões; com um agente, já filtrado nele.
-    case log(AgentID?)
-    case launch
-    /// O Sistema com o planeta selecionado.
-    case openAgent(AgentID)
-    case setEnabled(AgentID, Bool)
-    case configure(AgentID)
-    /// O chat do agente.
-    case chat(AgentID)
-    case resolve(ApprovalRequest.ID, approve: Bool)
-    case openTask(TaskItem.ID)
-    case connect(from: EmitterID, to: AgentID)
+    case go(CompanyRoute)
+    case setShift(Bool)
+    /// A mesma resposta do cartão da proposta.
+    case answer(UUID, approve: Bool)
     case askLume(String)
-    /// Um comando da empresa (`CompanyCommandModel`).
-    case company(CompanyCommand)
 }
 
 /// Uma linha do painel de comando.
@@ -29,9 +18,6 @@ struct Command: Identifiable, Hashable, Sendable {
     enum Kind: String, Sendable {
         case navigate = "Ir para"
         case agent = "Agente"
-        case approval = "Pedido"
-        case task = "Tarefa"
-        case connect = "Ligar"
         case lume = "Lume"
         case shift = "Equipe"
         case proposal = "Proposta"
@@ -39,7 +25,7 @@ struct Command: Identifiable, Hashable, Sendable {
         case conversation = "Conversa"
     }
 
-    /// Estável entre uma busca e outra: "ir:tarefas", "agente:proxima:pausar".
+    /// Estável entre uma busca e outra: "ir:demandas", "agente:io:ficha".
     let id: String
     let kind: Kind
     let title: String
@@ -48,63 +34,87 @@ struct Command: Identifiable, Hashable, Sendable {
     var keywords: [String] = []
     let action: CommandAction
 
-    /// O que o VoiceOver lê: "Ligar WhatsApp → Hypatia, leva mensagem".
+    /// O que o VoiceOver lê: "Ir para Demandas, 5 abertas".
     var spokenLabel: String {
-        let plain: Set<Kind> = [.agent, .approval, .lume, .shift, .proposal]
+        let plain: Set<Kind> = [.agent, .lume, .shift, .proposal]
         let head = plain.contains(kind) ? title : "\(kind.rawValue) \(title)"
         return [head, detail].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
-/// Os comandos do painel ⌥Espaço e do ⌘K, e a busca neles. Função pura: recebe o estado do
-/// sistema e devolve a lista, sem pedir nada a ninguém.
+/// Os comandos do painel ⌥Espaço e do ⌘K, e a busca neles. Função pura: recebe o estado que a janela
+/// já tem e devolve a lista, sem pedir nada a ninguém.
 enum CommandCatalog {
     struct Input: Sendable {
-        var agents: [AgentManifest] = []
-        var statuses: [AgentID: AgentStatus] = [:]
-        var trajectories: [Trajectory] = []
-        var approvals: [ApprovalRequest] = []
-        /// As tarefas abertas.
-        var tasks: [TaskItem] = []
-        /// Fontes conectadas além do WhatsApp: o Claude Code, com a fonte ligada.
-        var sources: [SourceID] = []
+        var agents: [Agent] = []
+        var activity: [AgentID: AgentActivity] = [:]
+        var shiftIsOn = false
+        var held = 0
+        var proposals: [Proposal] = []
+        var demands: [Demand] = []
+        /// As conversas de equipe, da mais recente para a mais antiga.
+        var conversations: [Conversation] = []
+
+        init() {}
+
+        init(_ snapshot: CompanySnapshot) {
+            agents = snapshot.agents
+            activity = snapshot.activity
+            shiftIsOn = snapshot.shiftIsOn
+            held = snapshot.heldCount
+            proposals = snapshot.proposals
+            demands = snapshot.demands
+            conversations = snapshot.conversations.map(\.conversation).filter { conversation in
+                if case .team = conversation.kind { return true }
+                return false
+            }
+        }
     }
 
-    /// Linhas do painel, contando a do Lume.
-    static let limit = 8
-
-    // MARK: Lista
-
-    /// Todos os comandos que valem agora, na ordem em que aparecem sem busca.
+    /// Todos os comandos que valem agora, na ordem em que aparecem sem busca. Aprovar e recusar
+    /// ficam por último: no empate da busca (o nome de um agente, por exemplo), o Enter abre uma
+    /// tela, e não responde a uma proposta.
     static func commands(_ input: Input) -> [Command] {
-        navigation(input) + approvals(input) + agents(input) + tasks(input) + connections(input)
+        navigation(input) + [shift(input)] + agents(input) + demands(input) + conversations(input) + proposals(input)
     }
 
     private static func navigation(_ input: Input) -> [Command] {
-        let pending = input.approvals.count
+        let waiting = input.proposals.count
         return [
-            Command(id: "ir:sistema", kind: .navigate, title: "Sistema", detail: "Os planetas em volta do Lume", keywords: ["órbitas", "planetas", "ligações", "trajetórias", "grafo"], action: .go(.sistema)),
-            Command(id: "ir:planetas", kind: .navigate, title: "Planetas", detail: "Editar e apagar cada planeta", keywords: ["agentes", "lista", "manifesto"], action: .go(.planetas)),
-            Command(id: "ir:tarefas", kind: .navigate, title: "Tarefas", detail: plural(input.tasks.count, "aberta", "abertas"), action: .go(.tarefas)),
+            Command(id: "ir:lume", kind: .navigate, title: "Lume", detail: "Criar e ajustar agentes e o manual", keywords: ["recepção", "estrela", "novo", "agente"], action: .go(.lume)),
+            Command(id: "ir:demandas", kind: .navigate, title: "Demandas", detail: plural(input.demands.count, "aberta", "abertas"), keywords: ["quadro", "trabalho", "tarefas"], action: .go(.demands)),
             Command(
-                id: "ir:aguardando", kind: .navigate, title: "Aguardando você",
-                detail: pending == 0 ? "Nenhum pedido" : plural(pending, "pedido", "pedidos"), keywords: ["aprovações", "pedidos"],
-                action: .go(.aguardando)
+                id: "ir:propostas", kind: .navigate, title: "Propostas",
+                detail: waiting == 0 ? "Nenhuma espera você" : waiting == 1 ? "1 espera você" : "\(waiting) esperam você",
+                keywords: ["aprovar", "pedidos", "cartões"], action: .go(.proposals)
             ),
-            Command(id: "ir:fontes", kind: .navigate, title: "Fontes", detail: "Claude Code e WhatsApp", keywords: ["conexão", "plano", "uso"], action: .go(.fontes)),
-            Command(id: "ir:modelos", kind: .navigate, title: "Modelos", detail: "Chave, modelo e consumo de cada agente", keywords: ["provedores", "consumo", "custo", "tokens"], action: .go(.modelos)),
-            Command(id: "ir:log", kind: .navigate, title: "Log de decisões", detail: "O que cada agente decidiu, e por quê", keywords: ["raciocínio", "histórico"], action: .log(nil)),
-            Command(id: "ir:lancar", kind: .navigate, title: "Lançar agente", detail: "Criar um agente conversando com o Lume", keywords: ["novo", "criar"], action: .launch),
+            Command(id: "ir:nova-conversa", kind: .navigate, title: "Nova conversa", detail: "Um tema e quem você chama", keywords: ["equipe", "abrir", "tema"], action: .go(.newConversation)),
+            Command(id: "ir:ajustes", kind: .navigate, title: "Ajustes", detail: "Claude Code, limites do plano, WhatsApp e o manual", keywords: ["configurar", "conexão", "manual", "consumo"], action: .go(.settings)),
         ]
     }
 
-    private static func approvals(_ input: Input) -> [Command] {
-        input.approvals.flatMap { approval -> [Command] in
-            let planet = input.agents.first { $0.id == approval.agent }?.planet ?? approval.agent.rawValue.capitalized
-            let detail = [("\(planet) pede"), approval.notice].compactMap { $0 }.joined(separator: " · ")
+    private static func shift(_ input: Input) -> Command {
+        if input.shiftIsOn {
+            return Command(
+                id: "expediente:desligar", kind: .shift, title: "Desligar o expediente",
+                detail: "A equipe só responde a você na conversa direta; o resto fica guardado", keywords: ["pausar", "parar", "chave"],
+                action: .setShift(false)
+            )
+        }
+        return Command(
+            id: "expediente:ligar", kind: .shift, title: "Ligar o expediente",
+            detail: input.held == 0 ? "A equipe volta a trabalhar" : "A equipe volta a trabalhar · \(plural(input.held, "guardada", "guardadas"))",
+            keywords: ["retomar", "começar", "chave"], action: .setShift(true)
+        )
+    }
+
+    private static func proposals(_ input: Input) -> [Command] {
+        input.proposals.flatMap { proposal -> [Command] in
+            let author = CompanyPresentation.origin(proposal.author) { id in input.agents.first { $0.id == id }?.planet }
+            let detail = "\(author) pede"
             return [
-                Command(id: "pedido:\(approval.id):aprovar", kind: .approval, title: "Aprovar: \(approval.title)", detail: detail, action: .resolve(approval.id, approve: true)),
-                Command(id: "pedido:\(approval.id):recusar", kind: .approval, title: "Recusar: \(approval.title)", detail: detail, action: .resolve(approval.id, approve: false)),
+                Command(id: "proposta:\(proposal.id):aprovar", kind: .proposal, title: "Aprovar: \(proposal.title)", detail: detail, action: .answer(proposal.id, approve: true)),
+                Command(id: "proposta:\(proposal.id):recusar", kind: .proposal, title: "Recusar: \(proposal.title)", detail: detail, action: .answer(proposal.id, approve: false)),
             ]
         }
     }
@@ -112,75 +122,49 @@ enum CommandCatalog {
     private static func agents(_ input: Input) -> [Command] {
         input.agents.flatMap { agent -> [Command] in
             let key = "agente:\(agent.id.rawValue)"
-            let status = input.statuses[agent.id] ?? (agent.isEnabled ? .orbiting : .eclipse)
-            var list = [
-                Command(id: "\(key):abrir", kind: .agent, title: "Abrir \(agent.planet)", detail: "\(agent.role) · \(status.spokenLabel)", keywords: ["planeta", "inspetor"], action: .openAgent(agent.id)),
-                agent.isEnabled
-                    ? Command(id: "\(key):pausar", kind: .agent, title: "Pausar \(agent.planet)", detail: "Entra em eclipse e para de decidir", keywords: ["eclipse", "desligar"], action: .setEnabled(agent.id, false))
-                    : Command(id: "\(key):retomar", kind: .agent, title: "Retomar \(agent.planet)", detail: "Volta à órbita", keywords: ["ligar", "órbita"], action: .setEnabled(agent.id, true)),
+            let state = CompanyPresentation.spokenActivity(input.activity[agent.id] ?? .idle)
+            return [
+                Command(id: "\(key):conversar", kind: .agent, title: "Conversar com \(agent.planet)", detail: "\(agent.role) · \(state)", keywords: ["chat", "falar", "direta", "planeta"], action: .go(.agent(agent.id, .chat))),
+                Command(id: "\(key):ficha", kind: .agent, title: "Ficha de \(agent.planet)", detail: "Contexto, habilidades, escuta, rotina e memória", keywords: ["editar", "configurar", "contexto", "prompt"], action: .go(.agent(agent.id, .ficha))),
             ]
-            list.append(Command(id: "\(key):editar", kind: .agent, title: "Editar \(agent.planet)", detail: "Nome, função, instruções, entradas e saídas", keywords: ["configurar", "manifesto", "instruções"], action: .configure(agent.id)))
-            list.append(Command(id: "\(key):conversar", kind: .agent, title: "Conversar com \(agent.planet)", detail: "Perguntar, pedir uma ação ou mudar como ele pensa", keywords: ["chat", "falar", "pedir"], action: .chat(agent.id)))
-            list.append(Command(id: "\(key):log", kind: .agent, title: "Ver o log de \(agent.planet)", detail: "As decisões dele", keywords: ["decisões"], action: .log(agent.id)))
-            return list
         }
     }
 
-    private static func tasks(_ input: Input) -> [Command] {
-        input.tasks.filter { $0.status != .done }.map { task in
-            Command(id: "tarefa:\(task.id)", kind: .task, title: task.title, detail: task.needsCode ? "Abrir a tarefa · código" : "Abrir a tarefa", keywords: ["abrir"], action: .openTask(task.id))
+    private static func demands(_ input: Input) -> [Command] {
+        input.demands.map { demand in
+            let owner = demand.assignee.flatMap { id in input.agents.first { $0.id == id }?.planet } ?? "sem responsável"
+            return Command(
+                id: "demanda:\(demand.id)", kind: .demand, title: demand.title,
+                detail: "\(demand.ref) · \(demand.priority.label) · \(demand.state.label) · \(owner)", keywords: ["abrir", demand.ref],
+                action: .go(.conversation(demand.conversationID))
+            )
         }
     }
 
-    /// "Ligar": só os pares que `TrajectoryRules` aceita agora (tipo em comum, sem repetir uma
-    /// ligação e sem fechar ciclo). É o caminho sem mouse do arraste no Sistema, e o único por aqui
-    /// para ligar uma fonte: o WhatsApp sempre; o Claude Code conectado ou já ligado, com a
-    /// condição de 90%.
-    private static func connections(_ input: Input) -> [Command] {
-        let rules = TrajectoryRules(agents: input.agents)
-        var sources: [SourceID] = [.whatsapp]
-        let linked = input.trajectories.compactMap { trajectory -> SourceID? in
-            if case .source(let source) = trajectory.from { return source }
-            return nil
+    /// As conversas de equipe que não são de uma demanda (essas já entram pela demanda).
+    private static func conversations(_ input: Input) -> [Command] {
+        input.conversations.filter { $0.demandID == nil }.map { conversation in
+            Command(
+                id: "conversa:\(conversation.id)", kind: .conversation, title: conversation.topic ?? "Conversa",
+                detail: conversation.state == .paused ? "Pausada pela trava" : "Conversa de equipe", keywords: ["abrir", "equipe"],
+                action: .go(.conversation(conversation.id))
+            )
         }
-        for source in input.sources + linked where source != .system && !sources.contains(source) { sources.append(source) }
-        let origins: [EmitterID] = sources.map { .source($0) } + input.agents.map { .agent($0.id) }
-        var list: [Command] = []
-        for origin in origins {
-            for target in input.agents {
-                guard let candidate = rules.newTrajectory(from: origin, to: target.id),
-                      rules.refusal(for: input.trajectories + [candidate], current: input.trajectories) == nil
-                else { continue }
-                let from: String = switch origin {
-                case .agent(let id): id.rawValue
-                case .source(let source): source.rawValue
-                case .lume: "lume"
-                case .user: "voce"
-                }
-                var detail = "leva \(TrajectoryRules.list(candidate.carries))"
-                if let condition = candidate.condition?.text { detail += " · \(condition)" }
-                list.append(Command(
-                    id: "ligar:\(from)>\(target.id.rawValue)", kind: .connect,
-                    title: "\(rules.name(of: origin)) → \(target.planet)", detail: detail,
-                    keywords: ["conectar", "trajetória"], action: .connect(from: origin, to: target.id)
-                ))
-            }
-        }
-        return list
     }
 
     private static func plural(_ count: Int, _ one: String, _ many: String) -> String {
         "\(count) \(count == 1 ? one : many)"
     }
 
+    /// Linhas do painel, contando a do Lume.
+    static let limit = 8
+
     // MARK: Busca
 
     /// O que o painel mostra para o texto digitado. Sem texto, os primeiros comandos da lista.
     /// Com texto, os que casam (começo de palavra vale mais que meio) e, por último, sempre
     /// "Pedir ao Lume": se nada casar, ela é a única linha.
-    static func results(
-        for query: String, in commands: [Command], limit: Int = limit, lume: (String) -> Command = CommandCatalog.lume
-    ) -> [Command] {
+    static func results(for query: String, in commands: [Command], limit: Int = limit) -> [Command] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return Array(commands.prefix(limit)) }
         let terms = words(text)
@@ -193,7 +177,7 @@ enum CommandCatalog {
     }
 
     static func lume(_ text: String) -> Command {
-        Command(id: "lume", kind: .lume, title: "Pedir ao Lume: “\(text)”", detail: "Abre a conversa com o Lume com esta mensagem", action: .askLume(text))
+        Command(id: "lume", kind: .lume, title: "Pedir ao Lume: “\(text)”", detail: "Manda esta mensagem na conversa com o Lume", action: .askLume(text))
     }
 
     /// Palavras para comparar: sem acento, sem maiúsculas, separadas pelo que não é letra nem número.
@@ -203,7 +187,7 @@ enum CommandCatalog {
 
     /// Pontos do comando para a busca, ou `nil` se algum termo não aparece nele.
     /// Por termo: palavra inteira do título 6, começo de palavra do título 4, começo de palavra
-    /// do assunto 3 ("ligar" acha primeiro os comandos de ligar), de uma palavra-chave 2,
+    /// do assunto 3 ("proposta" acha primeiro as propostas), de uma palavra-chave 2,
     /// do detalhe 1, e meio de palavra do título 1.
     static func score(_ command: Command, terms: [String]) -> Int? {
         guard !terms.isEmpty else { return nil }

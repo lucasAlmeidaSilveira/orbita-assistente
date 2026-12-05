@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-/// A porta da interface para a empresa no Helper (`docs/EMPRESA.md`). Views e modelos de tela
+/// A porta da interface para a empresa no Helper (`docs/ARCHITECTURE.md`). Views e modelos de tela
 /// nunca falam com banco, provedor ou sidecar: pedem por aqui.
 protocol CompanyClient: Sendable {
     func send(_ request: CompanyRequest) async throws -> CompanyResponse
@@ -22,7 +22,7 @@ final class XPCCompanyClient: CompanyClient, @unchecked Sendable {
         do {
             return try OrbitaJSON.decode(CompanyResponse.self, from: reply)
         } catch {
-            throw RuntimeClientError.badReply
+            throw HelperClientError.badReply
         }
     }
 

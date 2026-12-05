@@ -5,7 +5,7 @@ import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
 
-/// A empresa no Helper (`docs/EMPRESA.md`): dona dos agentes, do manual, do expediente, das
+/// A empresa no Helper (`docs/ARCHITECTURE.md`): dona dos agentes, do manual, do expediente, das
 /// conversas e das propostas. Recebe os pedidos do app, roda os turnos e avisa as telas.
 ///
 /// Toda chamada ao modelo sai pelo provedor que recebe (o Claude Code), com o medidor na frente.
@@ -211,7 +211,7 @@ public actor Company {
             let message = last[conversation.id]
             return ConversationSummary(
                 conversation: conversation, lastAuthor: message?.author,
-                lastText: message.map { PromptAssembler.oneLine($0.text, limit: 120) }
+                lastText: message.map { PromptText.oneLine($0.text, limit: 120) }
             )
         }
         return CompanySnapshot(

@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import Observation
+import OrbitaDesign
 import ServiceManagement
 
-/// Abrir o Órbita ao iniciar sessão (fase 7, decisão 8), pelo `SMAppService.mainApp`: com ele, o
+/// Abrir o Órbita ao iniciar sessão, pelo `SMAppService.mainApp`: com ele, o
 /// anel aparece na barra depois de reiniciar o Mac sem você abrir o app. Quem manda é o sistema
 /// (dá para mudar também em Ajustes do Sistema), então o estado é relido, não guardado. Veio do
 /// `LoginItemModel` do Orbita antigo.
@@ -120,5 +121,16 @@ final class MemoryLoginItem: LoginItemService {
 
     func openSystemSettings() {
         calls.append("settings")
+    }
+}
+
+extension LoginItemModel {
+    var presentationState: LoginItemPresentation.State {
+        guard isSupported else { return .unsupported }
+        return switch status {
+        case .off: .off
+        case .on: .on
+        case .requiresApproval: .needsApproval
+        }
     }
 }

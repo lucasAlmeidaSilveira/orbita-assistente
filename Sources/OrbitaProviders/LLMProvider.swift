@@ -1,7 +1,8 @@
 import Foundation
 import OrbitaCore
 
-/// O runtime só conhece este protocolo: trocar de modelo é mudar um campo do manifesto.
+/// O runtime só conhece este protocolo: quem chama o modelo é o `ClaudeCodeProvider`, e os testes
+/// põem um de mentira no lugar.
 public protocol LLMProvider: Sendable {
     var id: ProviderID { get }
 
@@ -11,23 +12,16 @@ public protocol LLMProvider: Sendable {
         returning: Output.Type
     ) async throws -> Completion<Output>
 
-    /// Texto livre em pedaços, para conversas.
-    func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error>
-
-    /// Busca na web feita pelo provedor, restrita a domínios. Devolve o que a busca achou;
-    /// quem chama decide o que fazer com isso (`searchPlanetNames`, `CONTRACTS.md` seção 8).
-    func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult
-
     /// Uma parada em curso: até a hora dela, toda chamada daria o mesmo erro, sem chamar nada (o
-    /// plano do Claude Code esgotado, fase 8). Quem chama confere antes, para não montar pedido à
+    /// plano do Claude Code esgotado). Quem chama confere antes, para não montar pedido à
     /// toa. `nil`: pode chamar.
     var pause: ProviderPause? { get }
 
-    /// O Helper está parando: o provedor encerra o que tem em andamento (os processos do Claude Code,
-    /// fase 8) e não começa mais nada.
+    /// O Helper está parando: o provedor encerra o que tem em andamento (os processos do Claude Code)
+    /// e não começa mais nada.
     func shutdown() async
 
-    /// Uma execução de planeta com ferramentas. Só o Claude Code tem; os outros respondem `unavailable`.
+    /// Um turno com ferramentas (ler pasta, Web, código). Só o Claude Code tem; os outros respondem `unavailable`.
     func runTools<Output: Decodable & Sendable>(
         _ request: ToolRunRequest,
         returning: Output.Type
@@ -35,11 +29,6 @@ public protocol LLMProvider: Sendable {
 }
 
 extension LLMProvider {
-    /// Provedor sem busca na web: quem chama segue sem ela.
-    public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
-        throw ProviderError.unavailable(id)
-    }
-
     /// Provedor que nunca para sozinho.
     public var pause: ProviderPause? { nil }
 
@@ -65,86 +54,15 @@ public struct ProviderPause: Sendable, Equatable {
     }
 }
 
-public struct WebSearchRequest: Sendable, Hashable {
-    public var model: String
-    public var system: String
-    public var user: String
-    /// Domínios sem esquema ("wikipedia.org"); subdomínios entram junto.
-    public var allowedDomains: [String]
-    public var maxUses: Int
-    public var maxTokens: Int
-    public var effort: Effort?
-
-    public init(
-        model: String, system: String, user: String, allowedDomains: [String],
-        maxUses: Int = 2, maxTokens: Int = 4_000, effort: Effort? = nil
-    ) {
-        self.model = model
-        self.system = system
-        self.user = user
-        self.allowedDomains = allowedDomains
-        self.maxUses = maxUses
-        self.maxTokens = maxTokens
-        self.effort = effort
-    }
-}
-
-public struct WebSearchResult: Sendable, Hashable {
-    public struct Hit: Sendable, Hashable {
-        public let url: URL
-        public let title: String
-        public init(url: URL, title: String) {
-            self.url = url
-            self.title = title
-        }
-    }
-
-    public struct Citation: Sendable, Hashable {
-        public let url: URL
-        public let title: String
-        /// Até 150 caracteres da página.
-        public let text: String
-        public init(url: URL, title: String, text: String) {
-            self.url = url
-            self.title = title
-            self.text = text
-        }
-    }
-
-    /// Páginas que a busca devolveu, sem repetir.
-    public let hits: [Hit]
-    /// Trechos que o modelo citou ao comentar os resultados.
-    public let citations: [Citation]
-    /// O texto que o modelo escreveu sobre os resultados.
-    public let text: String
-    /// Código de erro da busca quando nenhuma deu certo ("unavailable", "too_many_requests"…).
-    public let failure: String?
-    /// Tokens gastos pela busca, somando as retomadas. As páginas que a busca lê contam como entrada.
-    public let inputTokens: Int
-    public let outputTokens: Int
-
-    public init(
-        hits: [Hit], citations: [Citation] = [], text: String = "", failure: String? = nil,
-        inputTokens: Int = 0, outputTokens: Int = 0
-    ) {
-        self.hits = hits
-        self.citations = citations
-        self.text = text
-        self.failure = failure
-        self.inputTokens = inputTokens
-        self.outputTokens = outputTokens
-    }
-}
-
 public struct CompletionRequest: Sendable, Hashable {
     /// Id do modelo no provedor (`ModelRef.model`).
     public var model: String
     /// A parte do SYSTEM que se repete de um pedido para o outro. É ela que pode ir para o cache.
     public var system: String
-    /// A parte do SYSTEM que muda a cada pedido (a condição da trajetória). Vai depois de `system`.
+    /// A parte do SYSTEM que muda a cada pedido (a memória do agente). Vai depois de `system`.
     public var systemSuffix: String?
     public var user: String
-    /// JSON Schema da saída. Obrigatório em `complete`, ignorado em `stream`.
+    /// JSON Schema da saída.
     public var schema: String?
     /// Teto de segurança, não ajuste fino: resposta cortada é chamada perdida.
     public var maxTokens: Int
@@ -154,7 +72,7 @@ public struct CompletionRequest: Sendable, Hashable {
     /// pedido igual vem em seguida: gravar custa mais que mandar, ler custa uma fração.
     public var cachesSystem: Bool
     /// Prazo da chamada, em segundos, para o provedor que roda um processo por chamada (o Claude
-    /// Code, fase 8). `nil` = o prazo do provedor. O `AnthropicProvider` ignora: tem os 300 s dele.
+    /// Code). `nil` = o prazo do provedor.
     public var timeout: TimeInterval?
 
     public init(
@@ -231,8 +149,6 @@ public final class BilledUsage: @unchecked Sendable {
 }
 
 public enum ProviderError: Error, Sendable, Equatable {
-    /// Não há chave no Keychain para o provedor.
-    case missingKey(ProviderID)
     /// Não há adaptador para o provedor nesta versão.
     case unavailable(ProviderID)
     case http(status: Int, type: String?, message: String)
@@ -243,14 +159,14 @@ public enum ProviderError: Error, Sendable, Equatable {
     case truncated
     /// A resposta não segue o schema pedido. Nunca é "consertada".
     case invalidOutput(String)
-    // Acesso pelo Claude Code (fase 8)
+    // Acesso pelo Claude Code
     /// O `claude` não foi achado, ou o caminho gravado sumiu.
     case claudeCodeMissing
     /// O Claude Code está instalado e sem login.
     case claudeCodeSignedOut
     /// O login do Claude Code venceu ou foi revogado.
     case claudeCodeLoginExpired
-    /// O Claude Code entra por outra credencial, não pelo plano, e isso ainda não foi aceito em Modelos.
+    /// O Claude Code entra por outra credencial, não pelo plano, e isso ainda não foi aceito em Ajustes.
     case claudeCodeOtherCredential
     /// O limite do plano acabou. `resetsAt`: quando volta, se o Claude Code disse.
     case planExhausted(resetsAt: Date?)
@@ -269,7 +185,7 @@ public enum ProviderError: Error, Sendable, Equatable {
         switch self {
         case .network: true
         case .http(let status, _, _): status == 408 || status == 409 || status == 429 || status >= 500
-        case .missingKey, .unavailable, .refused, .truncated, .invalidOutput,
+        case .unavailable, .refused, .truncated, .invalidOutput,
              .claudeCodeMissing, .claudeCodeSignedOut, .claudeCodeLoginExpired, .claudeCodeOtherCredential,
              .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout, .claudeCodeFailed:
             false
@@ -310,8 +226,6 @@ public enum ProviderError: Error, Sendable, Equatable {
 extension ProviderError: LocalizedError {
     public var errorDescription: String? {
         switch self {
-        case .missingKey(let provider):
-            "Falta a chave de API de \(provider.displayName). Cole a chave em Modelos."
         case .unavailable(let provider):
             "O provedor \(provider.displayName) ainda não está disponível nesta versão."
         case .http(let status, _, let message):
@@ -325,17 +239,17 @@ extension ProviderError: LocalizedError {
         case .invalidOutput(let detail):
             "A saída do modelo não segue o formato pedido: \(detail)"
         case .claudeCodeMissing:
-            "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Modelos."
+            "O Claude Code não está instalado neste Mac. Instale e toque em Verificar de novo, em Ajustes."
         case .claudeCodeSignedOut:
-            "O Claude Code está sem login. Entre em Modelos › Entrar no Claude Code."
+            "O Claude Code está sem login. Entre em Ajustes › Entrar no Claude Code."
         case .claudeCodeLoginExpired:
-            "O login do Claude Code venceu. Entre de novo em Modelos."
+            "O login do Claude Code venceu. Entre de novo em Ajustes."
         case .claudeCodeOtherCredential:
-            "O Claude Code está entrando por outra credencial, não pelo plano. Confirme em Modelos para usar assim mesmo."
+            "O Claude Code está entrando por outra credencial, não pelo plano. Confirme em Ajustes para usar assim mesmo."
         case .planExhausted(let resetsAt):
             Self.planExhaustedText(resetsAt: resetsAt)
         case .modelNotInPlan(let model):
-            "O \(ModelCatalog.label(of: model) ?? model) não está no seu plano do Claude Code. Troque o modelo em Modelos."
+            "O \(ModelCatalog.label(of: model) ?? model) não está no seu plano do Claude Code. Troque o modelo na ficha do agente."
         case .claudeCodeOutdated:
             "Atualize o Claude Code (claude update) e tente de novo."
         case .claudeCodeTimeout(let seconds):
@@ -357,21 +271,3 @@ extension ProviderID {
     }
 }
 
-/// Quantas vezes e com que espera repetir uma chamada que falhou por erro transitório.
-public struct RetryPolicy: Sendable, Hashable {
-    public var maxRetries: Int
-    public var baseDelay: Duration
-    public var maxDelay: Duration
-
-    public init(maxRetries: Int = 2, baseDelay: Duration = .milliseconds(500), maxDelay: Duration = .seconds(30)) {
-        self.maxRetries = maxRetries
-        self.baseDelay = baseDelay
-        self.maxDelay = maxDelay
-    }
-
-    /// Backoff exponencial: 0,5 s, 1 s, 2 s… limitado a `maxDelay`. `retryAfter` do servidor vence.
-    func delay(forAttempt attempt: Int, retryAfter: Duration?) -> Duration {
-        if let retryAfter { return min(retryAfter, maxDelay) }
-        return min(baseDelay * (1 << min(attempt, 16)), maxDelay)
-    }
-}

@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-// Textos dos limites do Claude Code (fase 7). Vieram do Orbita antigo (`../orbita`, commit 88f558e,
+// Textos dos limites do Claude Code. Vieram do Orbita antigo (`../orbita`, commit 88f558e,
 // licença MIT em `LICENSES/orbita-MIT.txt`): `LimitPresentation` e `L10n`, em pt-BR. Puros, para
 // teste: a hora e o fuso vêm de fora.
 
@@ -63,7 +63,7 @@ public enum PlanUsagePresentation {
 
     /// O que a seção mostra para um estado.
     public enum Content: Hashable, Sendable {
-        /// A fonte está desligada: uma linha que leva a Fontes.
+        /// A fonte está desligada: uma linha que leva aos Ajustes.
         case disconnected
         /// Conectada e sem leitura ainda (ou lendo de novo depois de um erro sem números).
         case loading

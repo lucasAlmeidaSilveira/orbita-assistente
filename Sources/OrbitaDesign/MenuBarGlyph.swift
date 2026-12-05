@@ -2,7 +2,7 @@ import AppKit
 
 /// O ícone do Órbita na barra de menus, como imagem de modelo: uma cor só, que o sistema pinta
 /// conforme a barra. Sem leitura do Claude Code, a estrela do Lume (o disco e a coroa fina em
-/// volta); com leitura (fase 7), o disco menor e o anel de uso no lugar da coroa, enchendo do
+/// volta); com leitura, o disco menor e o anel de uso no lugar da coroa, enchendo do
 /// topo no sentido horário. O anel só muda quando a leitura muda: nada roda entre uma e outra.
 public enum MenuBarGlyph {
     /// A estrela de sempre: desconectado, carregando ou com o Helper fora do ar.

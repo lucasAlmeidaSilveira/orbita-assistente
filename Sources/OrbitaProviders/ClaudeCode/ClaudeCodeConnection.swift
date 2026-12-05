@@ -13,7 +13,7 @@ public struct ClaudeCodeReading: Sendable, Equatable {
     }
 }
 
-/// O que o runtime usa do Claude Code do Mac (fase 8). A `ClaudeCodeConnection` é a de verdade; os
+/// O que o runtime usa do Claude Code do Mac. A `ClaudeCodeConnection` é a de verdade; os
 /// testes do runtime usam uma de mentira.
 public protocol ClaudeCodeAccessing: AnyObject, Sendable {
     /// O estado lido por último; `nil` antes da primeira leitura.
@@ -36,7 +36,7 @@ public protocol ClaudeCodeAccessing: AnyObject, Sendable {
     func removeLeftovers(now: Date)
 }
 
-/// O Claude Code deste Mac (fase 8): onde ele está, a versão e o login, e o método de login aceito.
+/// O Claude Code deste Mac: onde ele está, a versão e o login, e o método de login aceito.
 /// O estado vem só do que o `claude` responde (`--version` e `auth status`); o Órbita nunca lê a
 /// credencial dele. Fica em memória e é lido a pedido (decisão 6): o runtime chama `refresh` ao subir
 /// com o Claude Code escolhido, ao trocar para ele, em "Verificar de novo" e depois de um erro de
@@ -283,7 +283,7 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
         let quoted = "'" + executable.replacingOccurrences(of: "'", with: "'\\''") + "'"
         return """
             #!/bin/sh
-            # Gerado pelo Órbita: entra no Claude Code. Depois, toque em Verificar de novo, em Modelos.
+            # Gerado pelo Órbita: entra no Claude Code. Depois, toque em Verificar de novo, em Ajustes.
             rm -f -- "$0"
             exec \(quoted) auth login
 

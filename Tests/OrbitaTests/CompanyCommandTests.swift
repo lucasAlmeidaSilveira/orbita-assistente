@@ -11,10 +11,10 @@ struct CompanyCommandTests {
         var closings = 0
     }
 
-    private static func started() async -> (CompanyModel, CompanyCommandModel, Trace) {
+    private static func started() async -> (CompanyModel, CommandPaletteModel, Trace) {
         let company = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
         let trace = Trace()
-        let model = CompanyCommandModel(company: company) { trace.destinations.append($0) }
+        let model = CommandPaletteModel(company: company) { trace.destinations.append($0) }
         model.close = { trace.closings += 1 }
         company.start()
         await eventually { company.isConnected && !company.snapshot.demands.isEmpty }
@@ -35,7 +35,7 @@ struct CompanyCommandTests {
         let demand = try #require(company.snapshot.demands.first { $0.number == 2 })
         let line = try #require(commands.first { $0.id == "demanda:\(demand.id)" })
         #expect(line.detail == "d2 · Urgente · Nova · sem responsável")
-        #expect(line.action == .company(.go(.conversation(demand.conversationID))))
+        #expect(line.action == .go(.conversation(demand.conversationID)))
         // A conversa de uma demanda entra só pela demanda.
         #expect(commands.filter { $0.kind == .conversation }.map(\.detail) == ["Pausada pela trava"])
         // As propostas vêm por último, um par por proposta.
@@ -104,7 +104,7 @@ struct CompanyCommandTests {
     func offline() async {
         let company = CompanyModel(client: DeadCompanyClient(), retryDelay: .seconds(60))
         let trace = Trace()
-        let model = CompanyCommandModel(company: company) { trace.destinations.append($0) }
+        let model = CommandPaletteModel(company: company) { trace.destinations.append($0) }
         #expect(!model.isOnline)
         model.query = "demandas"
         await model.run(nil)
@@ -112,7 +112,7 @@ struct CompanyCommandTests {
         model.query = "ligar expediente"
         await model.run(nil)
         #expect(model.problem == "O Helper precisa estar no ar para mudar o expediente.")
-        await model.run(CompanyCommandCatalog.lume("oi"))
+        await model.run(CommandCatalog.lume("oi"))
         #expect(model.problem == "O Helper precisa estar no ar para falar com o Lume.")
         #expect(trace.destinations.count == 1)
     }

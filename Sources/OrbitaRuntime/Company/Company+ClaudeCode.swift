@@ -12,7 +12,7 @@ extension Company {
     func startClaudeCode() async {
         await plan.start { [weak self] state in await self?.broadcast(.planUsage(state)) }
         guard let claudeCode else { return }
-        let saved = await AnthropicAccessSettings.load(from: database.settings)
+        let saved = await ClaudeCodeSettings.load(from: database.settings)
         claudeCode.configure(savedPath: saved.claudeCodePath, acceptedAuthMethod: saved.acceptedAuthMethod)
         claudeCode.removeLeftovers(now: now())
         ToolRunSetup.removeLeftovers(root: ToolRunSetup.root(), now: now())
@@ -49,7 +49,7 @@ extension Company {
         case .confirmClaudeCodeAuth:
             // "Usar assim mesmo": o login por outra credencial, que não é o plano, passa a valer.
             if let method = claudeCode.acceptCurrentMethod() {
-                try await AnthropicAccessSettings.save(acceptedAuthMethod: method, to: database.settings)
+                try await ClaudeCodeSettings.save(acceptedAuthMethod: method, to: database.settings)
                 await claudeCodeReady()
             }
         case .claudeCodeLogin:
@@ -66,8 +66,8 @@ extension Company {
     /// Grava em `settings` o caminho que a conexão conhece, se mudou.
     private func saveClaudeCodePath() async {
         guard let path = claudeCode?.path else { return }
-        if (try? await database.settings.value(for: AnthropicAccessSettings.pathKey)) != path {
-            try? await AnthropicAccessSettings.save(path: path, to: database.settings)
+        if (try? await database.settings.value(for: ClaudeCodeSettings.pathKey)) != path {
+            try? await ClaudeCodeSettings.save(path: path, to: database.settings)
         }
     }
 

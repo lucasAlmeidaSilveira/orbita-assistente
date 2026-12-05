@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-// Formato da resposta do uso (fase 7). Veio do Orbita antigo (`../orbita`, commit 88f558e,
+// Formato da resposta do uso. Veio do Orbita antigo (`../orbita`, commit 88f558e,
 // licença MIT em `LICENSES/orbita-MIT.txt`): `UsageResponse`, `ISO8601Timestamp` e `LossyArray`.
 
 /// A resposta do endereço de uso. Ele não é documentado: todo campo é opcional e o que não for

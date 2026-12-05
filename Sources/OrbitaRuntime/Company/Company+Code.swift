@@ -2,7 +2,7 @@ import Foundation
 import OrbitaCore
 import OrbitaProviders
 
-/// O trabalho de código (`docs/EMPRESA.md`, "Código, passo a passo"). Quem tem a habilidade lê os
+/// O trabalho de código (`docs/ARCHITECTURE.md`, "Código, passo a passo"). Quem tem a habilidade lê os
 /// repositórios da ficha sem pedir; para alterar, propõe, e o Aprovar do usuário cria a liberação:
 /// um clone local do repositório, numa branch `orbita/<planeta>/<demanda>`. O PR é aberto aqui, fora do sandbox, e o
 /// merge é do usuário, no GitHub.

@@ -3,7 +3,7 @@ import Testing
 import OrbitaCore
 @testable import OrbitaProviders
 
-/// O schema da etapa 0.
+/// O schema das respostas reais.
 private struct Answer: Decodable, Sendable, Equatable {
     let resposta: String
     let viu_graphify: Bool
@@ -35,7 +35,7 @@ private func billed<Output: Decodable & Sendable>(
     return (outcome, collector.totals)
 }
 
-/// O resultado do `claude -p` (fase 8, etapa 2), com as respostas reais da etapa 0.
+/// O resultado do `claude -p`, com respostas reais.
 @Suite("Acesso pelo Claude Code · o resultado")
 struct ClaudeCodeResultTests {
     @Test("Sucesso: a saída estruturada passa pelo OrbitaJSON e os tokens vão para a Completion")

@@ -147,7 +147,7 @@ final class CompanyModel {
         do {
             // Assina antes de pedir o estado, para não perder mudança entre um e outro.
             let updates = try await client.subscribe()
-            guard case .snapshot(let fresh) = try await client.send(.snapshot) else { throw RuntimeClientError.badReply }
+            guard case .snapshot(let fresh) = try await client.send(.snapshot) else { throw HelperClientError.badReply }
             snapshot = fresh
             // O manual e o Claude Code chegam antes de a janela se dizer conectada: a primeira
             // tela já sai inteira.

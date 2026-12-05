@@ -28,7 +28,7 @@ struct PlanUsageRefusal: Error, Hashable {
 
 /// Os limites do Claude Code no app: o estado que o Helper lê, a hora que os textos e o
 /// ícone usam e os pedidos da barra e dos Ajustes. Leve por construção: nenhum relógio roda com o
-/// painel e Fontes fechados. A hora só anda numa leitura nova, ao abrir um dos dois, a cada 30 s
+/// painel e os Ajustes fechados. A hora só anda numa leitura nova, ao abrir um dos dois, a cada 30 s
 /// com um deles aberto e uma vez na hora em que um limite zera (para o anel esvaziar sem esperar
 /// a leitura).
 @Observable
@@ -99,13 +99,13 @@ final class PlanUsageModel {
         scheduleResetTick()
     }
 
-    // MARK: Painel e Fontes
+    // MARK: Painel e Ajustes
 
     /// O painel da barra abriu: o texto acerta a hora, a leitura velha é refeita e o relógio de
-    /// 30 s anda até ele (e Fontes) fechar.
+    /// 30 s anda até ele (e os Ajustes) fechar.
     func panelDidOpen() { open(.panel) }
     func panelDidClose() { close(.panel) }
-    /// O mesmo para a tela Fontes.
+    /// O mesmo para os Ajustes.
     func sourcesDidOpen() { open(.sources) }
     func sourcesDidClose() { close(.sources) }
 
@@ -204,55 +204,4 @@ final class PlanUsageModel {
 
     /// Para os testes: a hora em que o anel vai se refazer sozinho.
     var nextResetTick: Date? { resetTick?.target }
-}
-
-/// A casca antiga (a demonstração dela) ainda lê os limites pelo `SystemModel`.
-extension PlanUsageModel {
-    convenience init(
-        system: SystemModel,
-        clock: @escaping @MainActor () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    ) {
-        self.init(link: system, clock: clock, sleep: sleep)
-    }
-}
-
-extension SystemModel: PlanUsageLink {
-    var isHelperConnected: Bool { connection == .connected }
-
-    func planUsageUpdates() -> AsyncStream<PlanUsageState> {
-        let updates = hub.stream()
-        return AsyncStream { continuation in
-            let task = Task {
-                for await update in updates {
-                    if case .planUsage(let fresh) = update { continuation.yield(fresh) }
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in task.cancel() }
-        }
-    }
-
-    func onHelperConnect(_ handler: @escaping @MainActor () async -> Void) {
-        onConnect(handler)
-    }
-
-    func sendPlanUsage(_ request: PlanUsageRequest) async -> Result<PlanUsageState, PlanUsageRefusal> {
-        let message: RuntimeRequest = switch request {
-        case .status: .planUsageStatus
-        case .connect: .planUsageConnect
-        case .disconnect: .planUsageDisconnect
-        case .refresh(let maxAge): .planUsageRefresh(maxAge: maxAge)
-        case .setPreferences(let preferences): .setPlanUsagePreferences(preferences)
-        }
-        do {
-            switch try await client.send(message) {
-            case .planUsage(let fresh): return .success(fresh)
-            case .failure(let reason): return .failure(PlanUsageRefusal(message: reason))
-            default: return .failure(PlanUsageRefusal(message: "Resposta inesperada do Helper."))
-            }
-        } catch {
-            return .failure(PlanUsageRefusal(message: error.localizedDescription))
-        }
-    }
 }

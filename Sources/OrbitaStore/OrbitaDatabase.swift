@@ -4,22 +4,12 @@ import OrbitaCore
 
 /// O banco único do Órbita: um arquivo SQLite aberto só pelo Helper.
 ///
-/// Manifestos, trajetórias, tarefas e aprovações são editáveis. Eventos e decisões são
-/// só de inserção, e gatilhos do próprio SQLite recusam qualquer alteração neles.
+/// A equipe, as demandas, as propostas e as preferências são editáveis. As mensagens das conversas
+/// e os turnos são só de inserção, e gatilhos do próprio SQLite recusam qualquer alteração neles.
 public final class OrbitaDatabase: Sendable {
     let queue: DatabaseQueue
 
-    public let manifests: ManifestStore
-    public let trajectories: TrajectoryStore
-    public let tasks: TaskStore
-    public let approvals: ApprovalStore
-    public let events: EventStore
-    public let decisions: DecisionStore
     public let settings: SettingsStore
-    public let messages: MessageStore
-    public let projects: ProjectStore
-    public let corrections: CorrectionStore
-    public let deliveries: DeliveryStore
     public let usage: UsageStore
     // A empresa (`docs/EMPRESA.md`).
     public let agents: AgentStore
@@ -37,8 +27,45 @@ public final class OrbitaDatabase: Sendable {
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
         )
-        try self.init(queue: DatabaseQueue(path: url.path))
+        let queue = try DatabaseQueue(path: url.path)
+        try Self.keepOldModel(of: queue, beside: url)
+        try self.init(queue: queue)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// O nome da cópia que guarda o banco de antes da empresa, na mesma pasta.
+    public static let oldModelCopyName = "orbita-antes-da-empresa.sqlite"
+    /// As tabelas do sistema de planetas, que a migração `empresa-5` apaga.
+    static let oldModelTables = [
+        "manifests", "trajectories", "tasks", "approvals", "events", "decisions", "messages", "projects",
+        "corrections", "deliveries", "published", "prompt_versions",
+    ]
+    /// Dessas, as que guardavam mensagens do WhatsApp: têm prazo de retenção e não vão para a cópia.
+    static let oldMessageTables = ["messages", "deliveries"]
+
+    /// Antes de a migração `empresa-5` apagar as tabelas do sistema de planetas, o banco que as
+    /// tem é copiado para `orbita-antes-da-empresa.sqlite` (uma vez só). A cópia fica sem as
+    /// mensagens do WhatsApp, que têm prazo de retenção e saem ao desconectar.
+    static func keepOldModel(of queue: DatabaseQueue, beside url: URL) throws {
+        let copy = url.deletingLastPathComponent().appendingPathComponent(oldModelCopyName)
+        guard !FileManager.default.fileExists(atPath: copy.path) else { return }
+        let hasOldModel = try queue.read { db in try db.tableExists("manifests") }
+        guard hasOldModel else { return }
+        do {
+            try queue.writeWithoutTransaction { db in try db.execute(sql: "VACUUM INTO ?", arguments: [copy.path]) }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+            let kept = try DatabaseQueue(path: copy.path)
+            try kept.writeWithoutTransaction { db in
+                for table in oldMessageTables where try db.tableExists(table) {
+                    try db.execute(sql: "DROP TABLE \(table)")
+                }
+                try db.execute(sql: "VACUUM")
+            }
+        } catch {
+            // Cópia pela metade não fica: a próxima subida tenta de novo, e as tabelas não saem sem ela.
+            try? FileManager.default.removeItem(at: copy)
+            throw error
+        }
     }
 
     /// Banco em memória, para testes e prévias.
@@ -59,17 +86,7 @@ public final class OrbitaDatabase: Sendable {
         } else {
             try Self.migrator.migrate(queue)
         }
-        self.manifests = ManifestStore(queue: queue)
-        self.trajectories = TrajectoryStore(queue: queue)
-        self.tasks = TaskStore(queue: queue)
-        self.approvals = ApprovalStore(queue: queue)
-        self.events = EventStore(queue: queue)
-        self.decisions = DecisionStore(queue: queue)
         self.settings = SettingsStore(queue: queue)
-        self.messages = MessageStore(queue: queue)
-        self.projects = ProjectStore(queue: queue)
-        self.corrections = CorrectionStore(queue: queue)
-        self.deliveries = DeliveryStore(queue: queue)
         self.usage = UsageStore(queue: queue)
         self.agents = AgentStore(queue: queue)
         self.conversations = ConversationStore(queue: queue)
@@ -289,7 +306,7 @@ public final class OrbitaDatabase: Sendable {
                 CREATE INDEX messages_chat_received ON messages(chat, receivedAt);
                 """)
         }
-        // A empresa (`docs/EMPRESA.md`). O nome não segue o `vN` de propósito: uma branch que não
+        // A empresa. O nome não segue o `vN` de propósito: uma branch que não
         // entrou no main já usou "v10" em bancos de desenvolvimento.
         migrator.registerMigration("empresa-1") { db in
             try db.execute(sql: """
@@ -401,6 +418,12 @@ public final class OrbitaDatabase: Sendable {
                 );
                 CREATE INDEX chat_messages_chat ON chat_messages(chat, sentAt);
                 """)
+        }
+        migrator.registerMigration("empresa-5") { db in
+            // O sistema de planetas saiu do app. No banco em disco, `keepOldModel` já guardou a cópia.
+            for table in oldModelTables where try db.tableExists(table) {
+                try db.execute(sql: "DROP TABLE \(table)")
+            }
         }
         return migrator
     }

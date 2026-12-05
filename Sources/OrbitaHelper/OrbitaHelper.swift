@@ -10,7 +10,7 @@ import OrbitaStore
 /// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
 /// serviço Mach; é o único que abre o banco, roda o `claude` e toca no Keychain (só pela chave
 /// que cifra a sessão do WhatsApp). Aqui mora a empresa
-/// (`docs/EMPRESA.md`): a equipe, as conversas e os turnos.
+/// (`docs/ARCHITECTURE.md`): a equipe, as conversas e os turnos.
 @main
 enum OrbitaHelper {
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "helper")

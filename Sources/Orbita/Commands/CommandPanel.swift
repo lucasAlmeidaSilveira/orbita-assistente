@@ -70,14 +70,11 @@ private final class KeyPanel: NSPanel {
 /// Fecha com Esc, ao executar um comando e ao perder o foco (clicar fora).
 @MainActor
 final class CommandPanelController: NSObject, NSWindowDelegate {
-    let model: any CommandPalette
-    /// Monta a view do painel para o modelo, avisando a altura que ela ocupa.
-    private let makeContent: @MainActor (@escaping (CGFloat) -> Void) -> NSView
+    let model: CommandPaletteModel
     private var panel: KeyPanel?
 
-    init<Model: CommandPalette>(model: Model) {
+    init(model: CommandPaletteModel) {
         self.model = model
-        makeContent = { onHeight in NSHostingView(rootView: CommandPanelContent(model: model, onHeight: onHeight)) }
         super.init()
         model.close = { [weak self] in self?.hide() }
     }
@@ -122,7 +119,9 @@ final class CommandPanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.onCancel = { [weak self] in self?.hide() }
         panel.setAccessibilityTitle("Painel de comando do Órbita")
-        panel.contentView = makeContent { [weak self] height in self?.resize(to: height) }
+        panel.contentView = NSHostingView(rootView: CommandPanelContent(model: model) { [weak self] height in
+            self?.resize(to: height)
+        })
         return panel
     }
 
@@ -152,8 +151,8 @@ final class CommandPanelController: NSObject, NSWindowDelegate {
 }
 
 /// A view do painel dentro da janela flutuante: fica no topo e avisa a altura que ocupa.
-private struct CommandPanelContent<Model: CommandPalette>: View {
-    let model: Model
+private struct CommandPanelContent: View {
+    let model: CommandPaletteModel
     let onHeight: (CGFloat) -> Void
 
     var body: some View {

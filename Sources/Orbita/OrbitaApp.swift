@@ -6,37 +6,24 @@ import OrbitaDesign
 @main
 struct OrbitaApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    /// O que o app é nesta execução: a empresa, ou a casca antiga na demonstração dela.
-    private let root: AppRoot
+    private let company: CompanyRoot
     private let router = AppRouter.shared
     private let options = LaunchOptions.current
 
     init() {
         FontRegistry.registerBundledFonts()
         let options = LaunchOptions.current
-        root = options.usesLegacyShell ? .legacy(LegacyRoot(options: options)) : .company(CompanyRoot(options: options))
+        company = CompanyRoot(options: options)
     }
 
     var body: some Scene {
         Window(AppRouter.windowTitle, id: AppRouter.windowID) {
-            switch root {
-            case .company(let company):
-                CompanyShell(
-                    model: company.model, plan: company.plan, router: router, route: options.companyRoute,
-                    conversation: options.companyConversation, script: options.lume, showsPalette: options.showsPalette
-                )
-                    .environment(\.orbitaMotionDisabled, options.still)
-                    .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }
-            case .legacy(let legacy):
-                AppShell(
-                    model: legacy.model, links: legacy.links, providers: legacy.providers, plan: legacy.plan, router: router,
-                    defaults: legacy.defaults, legacy: legacy.legacy, loginItem: legacy.menuBar.loginItem, route: options.route,
-                    detail: options.detail, lumeScript: options.lume, showsPalette: options.showsPalette,
-                    showsLume: options.showsLume, chat: options.chat
-                )
-                .environment(\.orbitaMotionDisabled, options.still)
-                .task { await SnapshotRunner.run(options, host: legacy.snapshotHost, router: router) }
-            }
+            CompanyShell(
+                model: company.model, plan: company.plan, router: router, route: options.route,
+                conversation: options.conversation, script: options.lume, showsPalette: options.showsPalette
+            )
+            .environment(\.orbitaMotionDisabled, options.still)
+            .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: Tokens.Size.windowDefault.width, height: Tokens.Size.windowDefault.height)
@@ -47,32 +34,19 @@ struct OrbitaApp: App {
         }
 
         MenuBarExtra {
-            switch root {
-            case .company(let company):
-                CompanyMenuBarContent(
-                    model: company.model, plan: company.plan, loginItem: company.loginItem, router: router,
-                    commandPanel: company.commandPanel
-                )
-            case .legacy(let legacy):
-                MenuBarContent(model: legacy.menuBar, router: router, commandPanel: legacy.commandPanel)
-            }
+            CompanyMenuBarContent(
+                model: company.model, plan: company.plan, loginItem: company.loginItem, router: router,
+                commandPanel: company.commandPanel
+            )
         } label: {
-            switch root {
-            case .company(let company): CompanyMenuBarLabel(model: company.model, plan: company.plan)
-            case .legacy(let legacy): MenuBarLabel(model: legacy.menuBar)
-            }
+            CompanyMenuBarLabel(model: company.model, plan: company.plan)
         }
         .menuBarExtraStyle(.window)
     }
 }
 
-@MainActor
-enum AppRoot {
-    case company(CompanyRoot)
-    case legacy(LegacyRoot)
-}
-
-/// A empresa (`docs/EMPRESA.md`): um modelo só, ligado ao Helper ou à demonstração.
+/// O que vive enquanto o app viver, com ou sem janela: o modelo da empresa, ligado ao Helper ou à
+/// demonstração, os limites do plano, o painel ⌥Espaço e as notificações.
 @MainActor
 final class CompanyRoot {
     let model: CompanyModel
@@ -87,13 +61,13 @@ final class CompanyRoot {
 
     init(options: LaunchOptions) {
         let client: any CompanyClient
-        if let sample = options.companyDemo {
-            let claudeCode = options.claudeCode.map { DemoSystem.claudeCode($0) } ?? DemoCompany.connected
-            client = DemoCompanyClient(sample: sample, claudeCode: claudeCode)
+        if let sample = options.demo {
+            let claudeCode = options.claudeCode.map { DemoCompany.claudeCode($0) } ?? DemoCompany.connected
+            client = DemoCompanyClient(sample: sample, claudeCode: claudeCode, plan: options.plan.map { DemoCompany.plan($0) })
         } else {
             client = XPCCompanyClient()
         }
-        let isDemo = options.companyDemo != nil
+        let isDemo = options.demo != nil
         let repairRegistration: @MainActor () async -> Void = { await HelperRegistration.repair() }
         model = CompanyModel(
             client: client,
@@ -113,7 +87,7 @@ final class CompanyRoot {
         }) {
             notifier.start(center: center)
         }
-        let commands = CompanyCommandModel(company: model) { AppRouter.shared.open($0) }
+        let commands = CommandPaletteModel(company: model) { AppRouter.shared.open($0) }
         let panel = CommandPanelController(model: commands)
         commandPanel = panel
         let hotKey = GlobalHotKey { panel.toggle() }
@@ -139,106 +113,6 @@ final class CompanyRoot {
     }
 }
 
-/// A casca antiga, que a demonstração dela ainda abre (`--demo`, `--demo=cheio`…): os modelos de
-/// tela do sistema de planetas, o painel ⌥Espaço e o atalho dele.
-@MainActor
-final class LegacyRoot {
-    let model: SystemModel
-    /// As ligações entre planetas no Sistema: arrastar, o inspetor da trajetória e o "Ligar" do ⌘K.
-    let links: TrajectoryModel
-    let providers: ProvidersModel
-    let menuBar: MenuBarModel
-    /// Os limites do Claude Code: os mesmos na barra de menus e em Fontes.
-    let plan: PlanUsageModel
-    /// O Orbita antigo de mentira (`--antigo=`).
-    let legacy: LegacyAppModel
-    /// O painel ⌥Espaço e o atalho dele vivem enquanto o app viver, com ou sem janela.
-    let commandPanel: CommandPanelController
-    private let hotKey: GlobalHotKey
-    /// Preferências só desta sessão de demonstração (as sugestões dispensadas no editor do planeta).
-    let defaults: UserDefaults
-
-    init(options: LaunchOptions) {
-        let client: any RuntimeClient = DemoRuntimeClient(sample: options.demoSample)
-        let system = SystemModel(client: client, registerHelper: { nil }, repairHelper: nil)
-        model = system
-        let plan = PlanUsageModel(system: system)
-        plan.start()
-        self.plan = plan
-        let links = TrajectoryModel(system: system, plan: plan)
-        self.links = links
-        defaults = Self.demoDefaults()
-        providers = ProvidersModel(client: client)
-        // A demonstração não mexe nos itens de início do Mac.
-        let menuBar = MenuBarModel(system: system, plan: plan, loginItem: .inMemory())
-        self.menuBar = menuBar
-        let legacy = options.demoLegacy()
-        self.legacy = legacy
-        // Na abertura (não numa captura), enquanto o aviso do Orbita antigo não apareceu, a janela
-        // abre em Fontes.
-        if options.snapshot == nil {
-            AppDelegate.onLaunch = { atLogin in
-                if !atLogin, legacy.opensSourcesAtLaunch() { AppRouter.shared.open(.route(.fontes)) }
-            }
-        }
-
-        let panel = CommandPanelController(model: CommandPaletteModel(system: system, links: links) { AppRouter.shared.open($0) })
-        commandPanel = panel
-        let hotKey = GlobalHotKey { panel.toggle() }
-        self.hotKey = hotKey
-        // A captura de tela não toma o ⌥Espaço da máquina: quem abre o painel nela é `--screen=painel`.
-        if options.snapshot == nil || options.forcesHotKey {
-            Task { @MainActor in menuBar.shortcutUnavailable = !hotKey.register() }
-        }
-        system.start()
-    }
-
-    var snapshotHost: SnapshotRunner.Host {
-        let model = model
-        let links = links
-        return SnapshotRunner.Host(
-            isConnected: { model.connection == .connected },
-            watch: {
-                let before = model.snapshot
-                return { model.snapshot != before }
-            },
-            prepare: { options in await SnapshotRunner.prepareLegacy(options, model: model, links: links) },
-            commandPanel: commandPanel
-        )
-    }
-
-    private static func demoDefaults() -> UserDefaults {
-        let name = "orbita-assistente.demo"
-        let defaults = UserDefaults(suiteName: name) ?? .standard
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }
-}
-
-/// O painel dentro do `MenuBarExtra`: fecha o painel quando a ação leva à janela.
-private struct MenuBarContent: View {
-    let model: MenuBarModel
-    let router: AppRouter
-    let commandPanel: CommandPanelController
-    @State private var dismisser = MenuBarDismisser.Holder()
-
-    var body: some View {
-        MenuBarPanel(
-            model: model,
-            open: { destination in
-                dismisser.dismiss()
-                router.open(destination)
-            },
-            palette: {
-                dismisser.dismiss()
-                commandPanel.show()
-            }
-        )
-        .background(MenuBarDismisser(holder: dismisser))
-        .background(WindowOpenerLink(router: router))
-    }
-}
-
 /// O painel da empresa dentro do `MenuBarExtra`: fecha quando a ação leva à janela.
 private struct CompanyMenuBarContent: View {
     let model: CompanyModel
@@ -251,7 +125,7 @@ private struct CompanyMenuBarContent: View {
     var body: some View {
         CompanyMenuBarPanel(
             model: model, plan: plan, loginItem: loginItem,
-            shortcutUnavailable: (commandPanel.model as? CompanyCommandModel)?.shortcutUnavailable ?? false,
+            shortcutUnavailable: commandPanel.model.shortcutUnavailable,
             open: { destination in
                 dismisser.dismiss()
                 router.open(destination)
@@ -267,28 +141,22 @@ private struct CompanyMenuBarContent: View {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// O que o app faz quando termina de abrir, sabendo se foi pelo login. Preenchido pelo
-    /// `OrbitaApp`, que nasce antes.
-    @MainActor static var onLaunch: ((_ atLogin: Bool) -> Void)?
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Fora do pacote .app (swift run) o processo nasce sem Dock nem foco.
         if Bundle.main.bundleIdentifier == nil {
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
         }
-        // Aberto pelo login (fase 7, decisão 8): só a barra de menus, sem janela. O evento de
-        // abertura só é o atual aqui dentro.
-        let atLogin = LoginLaunch.isLoginLaunch()
-        if atLogin {
+        // Aberto pelo login: só a barra de menus, sem janela. O evento de abertura só é o atual
+        // aqui dentro.
+        if LoginLaunch.isLoginLaunch() {
             AppRouter.shared.startHidden()
         } else if !LaunchOptions.current.startsClosed {
             AppRouter.shared.showAtLaunch()
         }
-        Self.onLaunch?(atLogin)
     }
 
-    /// O app é residente (fase 6): fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e
+    /// O app é residente: fechar a janela não encerra. Ele sai do Dock (`AppRouter`) e
     /// fica na barra de menus; ⌘Q ou "Encerrar" no painel é que encerram. O Helper segue no ar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false

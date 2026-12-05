@@ -1,6 +1,6 @@
 import Foundation
 
-/// Abrir o Órbita ao iniciar sessão (fase 7, decisão 8): os textos da linha do painel da barra e da
+/// Abrir o Órbita ao iniciar sessão: os textos da linha do painel da barra e da
 /// oferta no aviso do Orbita antigo, num lugar só.
 public enum LoginItemPresentation {
     public enum State: Equatable, Sendable {

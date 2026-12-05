@@ -5,37 +5,35 @@ import OrbitaCore
 
 @Suite("Empresa: casca da janela")
 struct CompanyShellTests {
-    @Test("Sem --demo o app é a empresa; --demo=empresa abre a de mentira e a tela pedida; --demo sozinho segue na casca antiga")
+    @Test("Sem --demo o app é a empresa de verdade; --demo abre a de mentira e a tela pedida")
     func launchOptions() {
         let real = LaunchOptions(arguments: [])
-        #expect(real.usesLegacyShell == false)
-        #expect(real.companyDemo == nil)
-        #expect(real.companyRoute == .lume)
+        #expect(real.demo == nil)
+        #expect(real.route == .lume)
 
         let demo = LaunchOptions(arguments: ["--demo=empresa", "--screen=ficha:tita", "--scroll=fim", "--lume=Oi"])
-        #expect(demo.usesLegacyShell == false)
-        #expect(demo.companyDemo == .team)
-        #expect(demo.companyRoute == .agent(AgentID("tita"), .ficha))
+        #expect(demo.demo == .team)
+        #expect(demo.route == .agent(AgentID("tita"), .ficha))
         #expect(demo.scroll == "fim")
         #expect(demo.lume == ["Oi"])
+        // `--demo` sozinho, ou com um nome que não existe, é a equipe do desenho.
+        #expect(LaunchOptions(arguments: ["--demo"]).demo == .team)
+        #expect(LaunchOptions(arguments: ["--demo=cheio"]).demo == .team)
 
-        #expect(LaunchOptions(arguments: ["--demo=empresa-vazia", "--screen=ajustes"]).companyRoute == .settings)
-        #expect(LaunchOptions(arguments: ["--demo=empresa-vazia"]).companyDemo == .empty)
-        #expect(LaunchOptions(arguments: ["--demo=empresa", "--screen=agente:io"]).companyRoute == .agent(AgentID("io"), .chat))
+        #expect(LaunchOptions(arguments: ["--demo=empresa-vazia", "--screen=ajustes"]).route == .settings)
+        #expect(LaunchOptions(arguments: ["--demo=empresa-vazia"]).demo == .empty)
+        #expect(LaunchOptions(arguments: ["--demo", "--screen=agente:io"]).route == .agent(AgentID("io"), .chat))
 
-        #expect(LaunchOptions(arguments: ["--demo=empresa", "--screen=demandas"]).companyRoute == .demands)
-        #expect(LaunchOptions(arguments: ["--demo=empresa", "--screen=propostas"]).companyRoute == .proposals)
-        #expect(LaunchOptions(arguments: ["--demo=empresa", "--screen=nova-conversa"]).companyRoute == .newConversation)
+        #expect(LaunchOptions(arguments: ["--demo", "--screen=demandas"]).route == .demands)
+        #expect(LaunchOptions(arguments: ["--demo", "--screen=propostas"]).route == .proposals)
+        #expect(LaunchOptions(arguments: ["--demo", "--screen=nova-conversa"]).route == .newConversation)
         // A conversa é pedida pelo número: a tela abre quando o retrato a traz.
-        let talk = LaunchOptions(arguments: ["--demo=empresa", "--screen=conversa:3"])
-        #expect(talk.companyConversation == 3)
-        #expect(talk.companyRoute == .lume)
-        #expect(real.companyConversation == nil)
-
-        let legacy = LaunchOptions(arguments: ["--demo=cheio", "--screen=modelos"])
-        #expect(legacy.usesLegacyShell)
-        #expect(legacy.companyDemo == nil)
-        #expect(legacy.route == .modelos)
+        let talk = LaunchOptions(arguments: ["--demo", "--screen=conversa:3"])
+        #expect(talk.conversation == 3)
+        #expect(talk.route == .lume)
+        #expect(real.conversation == nil)
+        // Uma tela que não existe mais cai no Lume.
+        #expect(LaunchOptions(arguments: ["--demo", "--screen=modelos"]).route == .lume)
     }
 
     @Test("Cada conversa abre na tela dela: a do Lume, a direta na aba do agente, a de equipe")

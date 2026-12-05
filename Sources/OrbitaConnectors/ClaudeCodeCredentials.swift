@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-// Leitura do login do Claude Code (fase 7). Veio do Orbita antigo (`../orbita`, commit 88f558e,
+// Leitura do login do Claude Code. Veio do Orbita antigo (`../orbita`, commit 88f558e,
 // licença MIT em `LICENSES/orbita-MIT.txt`): `ClaudeCodeCredentialProvider` e `ClaudeCredential`.
 //
 // Só leitura: nada aqui grava no Keychain, renova o token ou escreve em disco. Renovar o token

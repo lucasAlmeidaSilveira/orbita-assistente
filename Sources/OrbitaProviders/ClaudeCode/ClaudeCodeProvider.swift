@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import OrbitaCore
 
-/// Os modelos da Anthropic pelo Claude Code instalado no Mac (fase 8): um processo `claude -p` por
+/// Os modelos da Anthropic pelo Claude Code instalado no Mac: um processo `claude -p` por
 /// chamada, e quem fala com a Anthropic é o próprio Claude Code, com o login dele. O Órbita entrega o
 /// pedido e lê o resultado; nunca lê, copia ou repassa a credencial do Claude Code.
 ///
@@ -219,16 +219,6 @@ public final class ClaudeCodeProvider: LLMProvider {
         block.current(now: now())
     }
 
-    public func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
-        AsyncThrowingStream { $0.finish(throwing: ProviderError.unavailable(.anthropic)) }
-    }
-
-    /// Pelo Claude Code não há busca na web (decisão 12): a busca de nomes do Lume cai na lista de
-    /// partida, sem chamar nada.
-    public func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
-        throw ClaudeCodeSearchUnavailable()
-    }
-
     /// O Helper está parando: ninguém mais entra na fila, e os processos que rodam são encerrados
     /// pelo PID (SIGTERM e, depois do prazo, SIGKILL). Volta quando todos saíram.
     public func shutdown() async {
@@ -316,12 +306,3 @@ private final class PlanBlock: @unchecked Sendable {
     }
 }
 
-/// A busca na web pelo Claude Code: não há (fase 8, decisão 12).
-public struct ClaudeCodeSearchUnavailable: Error, LocalizedError, Equatable, Sendable {
-    /// O motivo que a busca de nomes leva ao Lume.
-    public static let reason = "a busca de nomes não funciona pelo Claude Code"
-
-    public init() {}
-
-    public var errorDescription: String? { Self.reason }
-}

@@ -1,7 +1,7 @@
 import Foundation
 
 /// O que um agente pode fazer além de conversar. Conversar não é caso: todo agente conversa.
-/// Cada habilidade é conferida em código no Helper, nunca só no prompt (`docs/EMPRESA.md`).
+/// Cada habilidade é conferida em código no Helper, nunca só no prompt (`docs/ARCHITECTURE.md`).
 public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
     /// Priorizar, atribuir, concluir e descartar demandas.
     case coordinate

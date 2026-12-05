@@ -51,21 +51,66 @@ final class TestClock {
     init(_ now: Date) { self.now = now }
 }
 
+/// O lado do Helper visto pelos limites do plano, de mentira: guarda o estado, anota os pedidos
+/// ("status", "refresh 30", "connect"…) e responde como a empresa.
+@MainActor
+final class StagedPlanLink: PlanUsageLink {
+    var isHelperConnected = true
+    var state: PlanUsageState
+    private(set) var requests: [String] = []
+    private var sinks: [AsyncStream<PlanUsageState>.Continuation] = []
+
+    init(_ state: PlanUsageState) { self.state = state }
+
+    func planUsageUpdates() -> AsyncStream<PlanUsageState> {
+        let (stream, sink) = AsyncStream.makeStream(of: PlanUsageState.self)
+        sinks.append(sink)
+        return stream
+    }
+
+    func onHelperConnect(_ handler: @escaping @MainActor () async -> Void) {
+        if isHelperConnected { Task { await handler() } }
+    }
+
+    /// Um aviso de leitura nova, como o Helper manda.
+    func push(_ fresh: PlanUsageState) {
+        state = fresh
+        sinks.forEach { $0.yield(fresh) }
+    }
+
+    func sendPlanUsage(_ request: PlanUsageRequest) async -> Result<PlanUsageState, PlanUsageRefusal> {
+        switch request {
+        case .status:
+            requests.append("status")
+        case .connect:
+            requests.append("connect")
+            state.isConnected = true
+        case .disconnect:
+            requests.append("disconnect")
+            state = PlanUsageState(isConnected: false, preferences: state.preferences)
+        case .refresh(let maxAge):
+            requests.append("refresh \(Int(maxAge))")
+        case .setPreferences(let preferences):
+            requests.append("preferences")
+            state.preferences = preferences
+        }
+        return .success(state)
+    }
+}
+
 @MainActor
 @Suite("PlanUsageModel · os limites do Claude Code no app")
 struct PlanUsageModelTests {
     static let start = Date(timeIntervalSince1970: 1_796_000_000)
 
     struct Harness {
-        let menu: MenuBarModel
         let plan: PlanUsageModel
-        let client: StagedClient
+        let link: StagedPlanLink
         let clock: TestClock
         let sleeper: ParkedSleeper
 
         @MainActor func stop() {
             plan.panelDidClose()
-            menu.system.stop()
         }
     }
 
@@ -82,36 +127,36 @@ struct PlanUsageModelTests {
         return PlanUsage(limits: limits, plan: "max", fetchedAt: now.addingTimeInterval(-age))
     }
 
-    static func harness(_ plan: PlanUsageState, approvals: Bool = false) async -> Harness {
-        var sample = DemoSystem.design
-        if !approvals { sample.approvals = [] }
-        sample.plan = plan
-        let client = StagedClient(DemoRuntimeClient(sample: sample))
-        let system = SystemModel(client: client, retryDelay: .milliseconds(20))
+    static func harness(_ plan: PlanUsageState) async -> Harness {
+        let link = StagedPlanLink(plan)
         let clock = TestClock(start)
         let sleeper = ParkedSleeper()
-        let model = PlanUsageModel(system: system, clock: { clock.now }, sleep: { try await sleeper.sleep($0) })
+        let model = PlanUsageModel(link: link, clock: { clock.now }, sleep: { try await sleeper.sleep($0) })
         model.start()
-        system.start()
         // Com o estado desligado, o modelo já nasce igual ao esperado: espera também o pedido que a
         // conexão dispara, senão ele pode sair depois da conferência do teste.
-        await eventually { system.connection == .connected && client.planRequests.contains("status") && model.state == plan }
-        return Harness(menu: MenuBarModel(system: system, plan: model), plan: model, client: client, clock: clock, sleeper: sleeper)
+        await eventually { link.requests.contains("status") && model.state == plan }
+        return Harness(plan: model, link: link, clock: clock, sleeper: sleeper)
     }
 
     @Test("Pede o estado a cada conexão e acompanha os avisos do Helper")
     func followsTheHelper() async {
         let connected = PlanUsageState(isConnected: true, usage: Self.reading())
         let harness = await Self.harness(connected)
-        #expect(harness.client.planRequests == ["status"])
+        #expect(harness.link.requests == ["status"])
         #expect(harness.plan.state.usage?.limit(.session)?.usedPercent == 42)
+
+        // Uma leitura nova chega por aviso, sem pedido.
+        harness.link.push(PlanUsageState(isConnected: true, usage: Self.reading(session: 57)))
+        await eventually { harness.plan.ringText == "57%" }
+        #expect(harness.link.requests == ["status"])
 
         await harness.plan.disconnect()
         #expect(harness.plan.state.isConnected == false)
-        #expect(harness.menu.ringFraction == nil, "desconectada, o ícone volta a ser a estrela")
+        #expect(harness.plan.ringFraction == nil, "desconectada, o ícone volta a ser a estrela")
         await harness.plan.connect()
         #expect(harness.plan.state.isConnected)
-        #expect(harness.client.planRequests == ["status", "disconnect", "connect"])
+        #expect(harness.link.requests == ["status", "disconnect", "connect"])
         harness.stop()
     }
 
@@ -119,7 +164,7 @@ struct PlanUsageModelTests {
     func panelRefreshesWhenStale() async {
         let stale = await Self.harness(PlanUsageState(isConnected: true, usage: Self.reading(age: 31)))
         stale.plan.panelDidOpen()
-        await eventually { stale.client.planRequests.contains("refresh 30") }
+        await eventually { stale.link.requests.contains("refresh 30") }
         // O relógio do painel: uma espera de 30 s que, solta, acerta a hora.
         await eventually { stale.sleeper.pending.contains(.seconds(30)) }
         stale.clock.now = Self.start.addingTimeInterval(30)
@@ -133,13 +178,13 @@ struct PlanUsageModelTests {
         let fresh = await Self.harness(PlanUsageState(isConnected: true, usage: Self.reading(age: 10)))
         fresh.plan.panelDidOpen()
         await fresh.plan.refreshIfStale()
-        #expect(fresh.client.planRequests == ["status"])
+        #expect(fresh.link.requests == ["status"])
         fresh.stop()
 
         // Depois de um erro, lê mesmo com a leitura recente.
         let failed = await Self.harness(PlanUsageState(isConnected: true, usage: Self.reading(age: 10), error: .network))
         await failed.plan.refreshIfStale()
-        #expect(failed.client.planRequests == ["status", "refresh 30"])
+        #expect(failed.link.requests == ["status", "refresh 30"])
         failed.stop()
 
         // Desligada, nem pergunta.
@@ -147,50 +192,55 @@ struct PlanUsageModelTests {
         off.plan.panelDidOpen()
         await off.plan.refreshIfStale()
         await off.plan.refreshNow()
-        #expect(off.client.planRequests == ["status"])
+        #expect(off.link.requests == ["status"])
         off.stop()
     }
 
-    @Test("O anel segue a sessão, a semana ou o mais alto; sem o escolhido, o mais alto")
+    @Test("O anel segue a sessão, a semana ou o mais alto; sem o escolhido, o mais alto; sem Helper, nem anel nem número")
     func ringFollowsThePreference() async {
         let harness = await Self.harness(PlanUsageState(isConnected: true, usage: Self.reading()))
-        let menu = harness.menu
-        #expect(menu.ringText == "42%")
-        #expect(menu.ringFraction == 0.42)
+        let plan = harness.plan
+        #expect(plan.ringText == "42%")
+        #expect(plan.ringFraction == 0.42)
 
         func prefer(_ metric: PlanRingMetric, showsPercent: Bool = true, usage: PlanUsage = Self.reading()) {
-            harness.plan.adopt(PlanUsageState(
+            plan.adopt(PlanUsageState(
                 isConnected: true, preferences: PlanUsagePreferences(ringMetric: metric, showsPercent: showsPercent), usage: usage
             ))
         }
         prefer(.weekly)
-        #expect(menu.ringText == "25%")
+        #expect(plan.ringText == "25%")
         prefer(.highest)
-        #expect(menu.ringText == "46%")
+        #expect(plan.ringText == "46%")
         // A leitura veio sem a sessão: o anel mostra o mais alto.
         prefer(.session, usage: Self.reading(includesSession: false))
-        #expect(menu.ringText == "46%")
+        #expect(plan.ringText == "46%")
         // Sem a porcentagem ao lado, o anel continua.
         prefer(.session, showsPercent: false)
-        #expect(menu.ringText == nil)
-        #expect(menu.ringFraction == 0.42)
+        #expect(plan.ringText == nil)
+        #expect(plan.ringFraction == 0.42)
+
+        // O Helper caiu: a última leitura não vira anel.
+        prefer(.session)
+        harness.link.isHelperConnected = false
+        #expect(plan.ringFraction == nil)
+        #expect(plan.ringText == nil)
         harness.stop()
     }
 
-    @Test("Critério de aceite: o limite vencido aparece vazio no painel e no ícone até a próxima leitura, sem relógio rodando")
+    @Test("O limite vencido aparece vazio no painel e no ícone até a próxima leitura, sem relógio rodando")
     func expiredLimitEmptiesTheRing() async throws {
         let usage = Self.reading(session: 80, sessionReset: 60, age: 10)
         let harness = await Self.harness(PlanUsageState(isConnected: true, usage: usage))
-        #expect(harness.menu.ringText == "80%")
+        #expect(harness.plan.ringText == "80%")
         // Uma tarefa só, dormindo até a sessão zerar (e um segundo).
         #expect(harness.plan.nextResetTick == Self.start.addingTimeInterval(60))
         await eventually { harness.sleeper.pending == [.seconds(61)] }
 
         harness.clock.now = Self.start.addingTimeInterval(61)
         harness.sleeper.release(.seconds(61))
-        await eventually { harness.menu.ringText == "0%" }
-        #expect(harness.menu.ringFraction == 0)
-        #expect(harness.menu.spokenStatus.contains("sessão do Claude Code 0 por cento usada"))
+        await eventually { harness.plan.ringText == "0%" }
+        #expect(harness.plan.ringFraction == 0)
         let session = try #require(harness.plan.state.usage?.limit(.session))
         let row = PlanLimitPresentation(limit: session, now: harness.plan.now)
         #expect(row.percent == 0)
@@ -201,18 +251,26 @@ struct PlanUsageModelTests {
         harness.stop()
     }
 
-    @Test("O rótulo falado leva o anel e os pedidos; sem Helper, nem anel nem número")
-    func spokenStatus() async {
-        let harness = await Self.harness(PlanUsageState(isConnected: true, usage: Self.reading()), approvals: true)
-        #expect(harness.menu.badge == "◐ 1")
-        #expect(harness.menu.spokenStatus == "Órbita, sessão do Claude Code 42 por cento usada, 1 pedido aguardando você")
-        harness.stop()
+    @Test("Pela empresa: o modelo da janela leva os pedidos ao Helper e entrega o estado; sem Helper, o pedido vira aviso")
+    func throughTheCompany() async {
+        let company = CompanyModel(
+            client: DemoCompanyClient(plan: DemoCompany.plan(.normal), replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20)
+        )
+        let plan = PlanUsageModel(link: company)
+        plan.start()
+        company.start()
+        await eventually { company.isConnected && plan.state.usage != nil }
+        #expect(plan.state.isConnected)
+        #expect(plan.ringFraction != nil)
+        await plan.disconnect()
+        #expect(plan.state.isConnected == false)
+        #expect(plan.notice == nil)
+        company.stop()
 
-        let system = SystemModel(client: DeadRuntimeClient(), retryDelay: .seconds(60))
-        let menu = MenuBarModel(system: system)
-        menu.plan.adopt(PlanUsageState(isConnected: true, usage: Self.reading()))
-        #expect(menu.ringFraction == nil)
-        #expect(menu.ringText == nil)
-        #expect(menu.spokenStatus == "Órbita, conectando")
+        let dead = CompanyModel(client: DeadCompanyClient(), retryDelay: .seconds(60))
+        let offline = PlanUsageModel(link: dead)
+        await offline.connect()
+        #expect(offline.state == .disconnected)
+        #expect(offline.notice != nil)
     }
 }

@@ -7,7 +7,7 @@ import OrbitaStore
 /// Soma o consumo de cada conta (um agente ou o Lume) depois de toda chamada ao modelo. Só mede:
 /// não há limite de tokens nem de chamadas, e nada espera nem é recusado por ele.
 ///
-/// O consumo é somado no banco (`usage`), por dia do fuso do Mac, e a tela Modelos mostra o de hoje.
+/// O consumo é somado no banco (`usage`), por dia do fuso do Mac, e os Ajustes mostram o de hoje.
 public actor UsageMeter {
     private struct Key: Hashable {
         let account: AgentID
@@ -137,13 +137,9 @@ struct MeteredProvider: LLMProvider {
         await meter.record(spent, account: account, purpose: purpose, model: model)
     }
 
-    func stream(_ request: CompletionRequest) -> AsyncThrowingStream<String, any Error> {
-        base.stream(request)
-    }
-
     var pause: ProviderPause? { base.pause }
 
-    /// A execução inteira de um planeta com ferramentas conta como uma chamada, com todos os tokens
+    /// O turno inteiro com ferramentas conta como uma chamada, com todos os tokens
     /// das rodadas dela.
     func runTools<Output: Decodable & Sendable>(
         _ request: ToolRunRequest, returning: Output.Type
@@ -162,21 +158,6 @@ struct MeteredProvider: LLMProvider {
                 account: account, purpose: purpose, model: request.model
             )
             return run
-        } catch {
-            await recordFailed(billed, model: request.model)
-            throw error
-        }
-    }
-
-    func searchWeb(_ request: WebSearchRequest) async throws -> WebSearchResult {
-        let billed = BilledUsage()
-        do {
-            let result = try await BilledUsage.$current.withValue(billed) { try await base.searchWeb(request) }
-            await meter.record(
-                UsageTotals(calls: 1, inputTokens: result.inputTokens, outputTokens: result.outputTokens),
-                account: account, purpose: purpose, model: request.model
-            )
-            return result
         } catch {
             await recordFailed(billed, model: request.model)
             throw error

@@ -1,7 +1,7 @@
 import Foundation
 import OrbitaCore
 
-/// A leitura do estado do Claude Code (fase 8, decisão 6): `claude --version` e
+/// A leitura do estado do Claude Code: `claude --version` e
 /// `claude auth status --json`, com o mesmo ambiente e a mesma pasta das chamadas de modelo (sem o
 /// teto de saída, que só elas têm). Nenhuma das duas chama modelo.
 enum ClaudeCodeProbe {

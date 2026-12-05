@@ -6,9 +6,6 @@ import OrbitaStore
 /// Os limites do plano do Claude Code, para a empresa: lê no intervalo escolhido, com espera maior
 /// a cada falha, e avisa quando o estado muda. Desligada, nada é agendado nem lido. O token só
 /// existe dentro de `PlanUsageClient.fetch()`.
-///
-/// É a mesma leitura do runtime antigo (`RuntimeService+ClaudeCode.swift`), com as mesmas chaves em
-/// `settings`, sem a parte que entregava métricas a agentes por trajetória.
 actor PlanUsageMonitor {
     enum Command: Sendable {
         case status
@@ -23,10 +20,13 @@ actor PlanUsageMonitor {
     }
 
     static let job = "plan-usage"
+    /// As chaves em `settings`: a fonte ligada ("1") e as preferências, em JSON.
+    static let connectedKey = "planUsage.connected"
+    static let preferencesKey = "planUsage.preferences"
 
     private let settings: SettingsStore
     private let source: (any PlanUsageFetching)?
-    private let scheduler: Scheduler
+    private let scheduler: RepeatingWork
     private let now: @Sendable () -> Date
     private var onChange: (@Sendable (PlanUsageState) async -> Void)?
 
@@ -45,19 +45,15 @@ actor PlanUsageMonitor {
         self.settings = settings
         self.source = source
         self.now = now
-        scheduler = if let sleep {
-            Scheduler(now: now, sleep: sleep, fire: { _, _ in })
-        } else {
-            Scheduler(now: now, fire: { _, _ in })
-        }
+        scheduler = if let sleep { RepeatingWork(sleep: sleep) } else { RepeatingWork() }
     }
 
     /// Carrega a conexão e as preferências e, conectada, lê na hora e agenda.
     func start(onChange: @escaping @Sendable (PlanUsageState) async -> Void) async {
         self.onChange = onChange
-        let connected = (try? await settings.value(for: RuntimeService.planConnectedKey)) == "1"
+        let connected = (try? await settings.value(for: Self.connectedKey)) == "1"
         var preferences = PlanUsagePreferences.standard
-        if let text = try? await settings.value(for: RuntimeService.planPreferencesKey),
+        if let text = try? await settings.value(for: Self.preferencesKey),
            let stored = try? OrbitaJSON.decode(PlanUsagePreferences.self, from: text) {
             preferences = stored.normalized()
         }
@@ -71,6 +67,11 @@ actor PlanUsageMonitor {
         await scheduler.cancelAll()
     }
 
+    /// Há leitura agendada? Desligada, não pode haver.
+    func isReadScheduled() async -> Bool {
+        await scheduler.isRepeating(Self.job)
+    }
+
     func respond(to command: Command) async throws -> PlanUsageState {
         switch command {
         case .status:
@@ -79,7 +80,7 @@ actor PlanUsageMonitor {
         case .connect:
             guard source != nil else { throw Unavailable() }
             guard !state.isConnected else { break }
-            try await settings.set("1", for: RuntimeService.planConnectedKey)
+            try await settings.set("1", for: Self.connectedKey)
             reset(isConnected: true)
             // A primeira leitura sai agora, pela tarefa agendada. Conectado, sem leitura e sem erro é
             // o que o app mostra como "Lendo o uso…"; o resultado chega pelo aviso.
@@ -87,7 +88,7 @@ actor PlanUsageMonitor {
             await onChange?(state)
 
         case .disconnect:
-            try await settings.set("0", for: RuntimeService.planConnectedKey)
+            try await settings.set("0", for: Self.connectedKey)
             await scheduler.cancelWork(Self.job)
             reset(isConnected: false)
             await onChange?(state)
@@ -102,7 +103,7 @@ actor PlanUsageMonitor {
 
         case .setPreferences(let incoming):
             let preferences = incoming.normalized()
-            try await settings.set(try OrbitaJSON.encodeString(preferences), for: RuntimeService.planPreferencesKey)
+            try await settings.set(try OrbitaJSON.encodeString(preferences), for: Self.preferencesKey)
             let intervalChanged = preferences.refreshSeconds != state.preferences.refreshSeconds
             state.preferences = preferences
             // Com uma leitura em andamento, a próxima espera já sai com o intervalo novo.
