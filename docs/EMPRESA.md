@@ -315,16 +315,14 @@ O Helper confere cada item contra as habilidades e o estado de agora. Executa o 
 
 ### OrbitaStore: banco
 
-- **Arquivo:** novo, com migrações a partir de `v1`, no mesmo caminho (`~/Library/Application Support/Orbita/orbita.sqlite`).
-- **Tabelas:** `agents`, `settings` (o manual, o expediente e as preferências), `demands`, `conversations`, `conversation_messages`, `proposals`, `pendings`, `code_grants`, `turns` e `usage`.
-- **WhatsApp:** a tabela `messages` vira `whatsapp_messages`, com a mesma retenção (1 a 30 dias, padrão 7), o teto de 20.000 e o corte em 4.000 caracteres.
-- **Só inserção:** `conversation_messages` e `turns`, como o log de hoje. Gatilhos do banco recusam alteração.
-- **Primeira subida:** se o arquivo tem o esquema antigo, o Helper copia uma vez as preferências que continuam:
-  - do WhatsApp: Nunca ler, retenção e transcrição;
-  - do Claude Code: o caminho do `claude`, a conexão e as preferências dos limites e `planUsage.lastSamples`;
-  - a marca da migração do app antigo.
+Mudou ao implementar (04/12/2026): em vez de um arquivo novo com cópia das preferências, as tabelas da empresa entram no mesmo `orbita.sqlite` por migração. As preferências e a sessão ficam onde estão, sem cópia que possa falhar.
 
-  Depois disso, renomeia o arquivo para `orbita-antes-da-empresa.sqlite`, sem apagar, e cria o novo.
+- **Migração `empresa-1`:** cria `agents`, `conversations`, `conversation_messages`, `proposals`, `pendings` e `turns`. O nome não segue o `vN` porque uma branch que não entrou no `main` já usou `v10` em bancos de desenvolvimento. As etapas seguintes acrescentam `demands` e `code_grants` em migrações `empresa-N`.
+- **O manual e o expediente:** ficam em `settings`, como as outras preferências.
+- **Só inserção:** `conversation_messages` e `turns`. Gatilhos do banco recusam alteração. Apagar só acontece junto com a conversa (o agente foi apagado, ou "Nova conversa" com o Lume) e na limpeza de turnos antigos.
+- **Pela coluna:** o estado e a hora da última mensagem da conversa, o estado da proposta e o turno que consumiu a pendência valem pela coluna, e o JSON guarda o resto.
+- **Tabelas antigas:** continuam no arquivo até a etapa 5. Nela, o Helper copia o arquivo para `orbita-antes-da-empresa.sqlite` e uma migração apaga as tabelas do modelo antigo.
+- **WhatsApp:** a tabela `messages` segue como está até a etapa 4.
 - **Fora do banco:** a pasta `whatsapp-session/` (sessão e agenda) fica como está, sem QR de novo.
 
 ### OrbitaProviders

@@ -21,6 +21,12 @@ public final class OrbitaDatabase: Sendable {
     public let corrections: CorrectionStore
     public let deliveries: DeliveryStore
     public let usage: UsageStore
+    // A empresa (`docs/EMPRESA.md`).
+    public let agents: AgentStore
+    public let conversations: ConversationStore
+    public let proposals: ProposalStore
+    public let pendings: PendingStore
+    public let turns: TurnStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -62,6 +68,11 @@ public final class OrbitaDatabase: Sendable {
         self.corrections = CorrectionStore(queue: queue)
         self.deliveries = DeliveryStore(queue: queue)
         self.usage = UsageStore(queue: queue)
+        self.agents = AgentStore(queue: queue)
+        self.conversations = ConversationStore(queue: queue)
+        self.proposals = ProposalStore(queue: queue)
+        self.pendings = PendingStore(queue: queue)
+        self.turns = TurnStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -270,6 +281,74 @@ public final class OrbitaDatabase: Sendable {
                 ALTER TABLE messages ADD COLUMN receivedAt REAL NOT NULL DEFAULT 0;
                 UPDATE messages SET receivedAt = sentAt;
                 CREATE INDEX messages_chat_received ON messages(chat, receivedAt);
+                """)
+        }
+        // A empresa (`docs/EMPRESA.md`). O nome não segue o `vN` de propósito: uma branch que não
+        // entrou no main já usou "v10" em bancos de desenvolvimento.
+        migrator.registerMigration("empresa-1") { db in
+            try db.execute(sql: """
+                CREATE TABLE agents (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+
+                -- `state` e `updatedAt` valem pela coluna: o JSON guarda o resto.
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    number INTEGER NOT NULL UNIQUE,
+                    kind TEXT NOT NULL,
+                    agent TEXT,
+                    state TEXT NOT NULL,
+                    updatedAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                -- Uma conversa com o Lume e uma direta por agente.
+                CREATE UNIQUE INDEX conversations_single ON conversations(kind, IFNULL(agent, ''))
+                    WHERE kind IN ('lume', 'direct');
+
+                -- A ordem é a de inserção (rowid). Nada altera uma mensagem; apagar só junto com a conversa.
+                CREATE TABLE conversation_messages (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    conversation TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX conversation_messages_conversation ON conversation_messages(conversation);
+                CREATE TRIGGER conversation_messages_no_update BEFORE UPDATE ON conversation_messages
+                BEGIN SELECT RAISE(ABORT, 'conversation_messages é só de inserção'); END;
+
+                -- `state`, `note` e `resolvedAt` valem pela coluna.
+                CREATE TABLE proposals (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    conversation TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    note TEXT,
+                    createdAt REAL NOT NULL,
+                    resolvedAt REAL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX proposals_state ON proposals(state, createdAt);
+
+                -- `turn` vale pela coluna: NULL enquanto a pendência espera.
+                CREATE TABLE pendings (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    agent TEXT NOT NULL,
+                    turn TEXT,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX pendings_agent ON pendings(agent, turn);
+
+                CREATE TABLE turns (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    agent TEXT NOT NULL,
+                    startedAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX turns_agent ON turns(agent, startedAt);
+                CREATE TRIGGER turns_no_update BEFORE UPDATE ON turns
+                BEGIN SELECT RAISE(ABORT, 'turns é só de inserção'); END;
                 """)
         }
         return migrator

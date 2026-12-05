@@ -1,0 +1,315 @@
+import Foundation
+import GRDB
+import OrbitaCore
+
+/// Os agentes da empresa.
+public struct AgentStore: Sendable {
+    let queue: DatabaseQueue
+
+    public func all() async throws -> [Agent] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT json FROM agents ORDER BY createdAt, id").map { try $0.decoded(Agent.self) }
+        }
+    }
+
+    public func upsert(_ agent: Agent) async throws {
+        let json = try OrbitaJSON.encodeString(agent)
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO agents (id, createdAt, json) VALUES (?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET json = excluded.json
+                    """,
+                arguments: [agent.id.rawValue, agent.createdAt.timeIntervalSince1970, json]
+            )
+        }
+    }
+
+    /// Apaga o agente com o que é só dele: a conversa direta (e as mensagens e propostas dela) e
+    /// as pendências. Os turnos ficam, como registro.
+    @discardableResult
+    public func delete(_ id: AgentID) async throws -> Bool {
+        try await queue.write { db in
+            let conversations = try String.fetchAll(
+                db, sql: "SELECT id FROM conversations WHERE kind = 'direct' AND agent = ?", arguments: [id.rawValue]
+            )
+            for conversation in conversations {
+                try db.execute(sql: "DELETE FROM conversation_messages WHERE conversation = ?", arguments: [conversation])
+                try db.execute(sql: "DELETE FROM proposals WHERE conversation = ?", arguments: [conversation])
+                try db.execute(sql: "DELETE FROM conversations WHERE id = ?", arguments: [conversation])
+            }
+            try db.execute(sql: "DELETE FROM pendings WHERE agent = ?", arguments: [id.rawValue])
+            try db.execute(sql: "DELETE FROM agents WHERE id = ?", arguments: [id.rawValue])
+            return db.changesCount > 0
+        }
+    }
+}
+
+/// As conversas e as mensagens delas.
+public struct ConversationStore: Sendable {
+    let queue: DatabaseQueue
+
+    private static let columns = "json, state, updatedAt"
+
+    private static func conversation(_ row: Row) throws -> Conversation {
+        var conversation = try row.decoded(Conversation.self)
+        // O estado e a hora da última mensagem valem pela coluna.
+        let state: String = row["state"]
+        conversation.state = Conversation.State(rawValue: state) ?? .open
+        conversation.updatedAt = Date(timeIntervalSince1970: row["updatedAt"])
+        return conversation
+    }
+
+    /// Todas, da mais recente para a mais antiga.
+    public func all() async throws -> [Conversation] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM conversations ORDER BY updatedAt DESC, number DESC")
+                .map(Self.conversation)
+        }
+    }
+
+    public func get(_ id: UUID) async throws -> Conversation? {
+        try await queue.read { db in
+            try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM conversations WHERE id = ?", arguments: [id.uuidString])
+                .map(Self.conversation)
+        }
+    }
+
+    /// A conversa desse tipo, criada na primeira vez: a do Lume é uma só, e a direta, uma por agente.
+    /// O número é o seguinte ao maior, na mesma transação.
+    public func open(_ kind: Conversation.Kind, now: Date) async throws -> Conversation {
+        let (name, agent) = Self.key(kind)
+        return try await queue.write { db in
+            if let row = try Row.fetchOne(
+                db, sql: "SELECT \(Self.columns) FROM conversations WHERE kind = ? AND IFNULL(agent, '') = ?",
+                arguments: [name, agent ?? ""]
+            ) {
+                return try Self.conversation(row)
+            }
+            let number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM conversations") ?? 0) + 1
+            let conversation = Conversation(number: number, kind: kind, createdAt: now)
+            try db.execute(
+                sql: "INSERT INTO conversations (id, number, kind, agent, state, updatedAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    conversation.id.uuidString, number, name, agent, conversation.state.rawValue,
+                    now.timeIntervalSince1970, try OrbitaJSON.encodeString(conversation),
+                ]
+            )
+            return conversation
+        }
+    }
+
+    private static func key(_ kind: Conversation.Kind) -> (String, String?) {
+        switch kind {
+        case .lume: ("lume", nil)
+        case .direct(let agent): ("direct", agent.rawValue)
+        }
+    }
+
+    public func setState(_ state: Conversation.State, of id: UUID) async throws {
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE conversations SET state = ? WHERE id = ?", arguments: [state.rawValue, id.uuidString])
+        }
+    }
+
+    /// Grava a mensagem e leva a conversa para o alto da lista, na mesma transação.
+    public func append(_ message: ConversationMessage) async throws {
+        let json = try OrbitaJSON.encodeString(message)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO conversation_messages (id, conversation, createdAt, json) VALUES (?, ?, ?, ?)",
+                arguments: [message.id.uuidString, message.conversationID.uuidString, message.createdAt.timeIntervalSince1970, json]
+            )
+            try db.execute(
+                sql: "UPDATE conversations SET updatedAt = MAX(updatedAt, ?) WHERE id = ?",
+                arguments: [message.createdAt.timeIntervalSince1970, message.conversationID.uuidString]
+            )
+        }
+    }
+
+    /// As últimas `limit` mensagens, da mais antiga para a mais nova.
+    public func messages(of conversation: UUID, limit: Int) async throws -> [ConversationMessage] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT json FROM conversation_messages WHERE conversation = ? ORDER BY rowid DESC LIMIT ?",
+                arguments: [conversation.uuidString, limit]
+            ).map { try $0.decoded(ConversationMessage.self) }.reversed()
+        }
+    }
+
+    /// A última mensagem de cada conversa, para a lista.
+    public func lastMessages() async throws -> [UUID: ConversationMessage] {
+        try await queue.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT json FROM conversation_messages
+                WHERE rowid IN (SELECT MAX(rowid) FROM conversation_messages GROUP BY conversation)
+                """)
+            var last: [UUID: ConversationMessage] = [:]
+            for row in rows {
+                let message = try row.decoded(ConversationMessage.self)
+                last[message.conversationID] = message
+            }
+            return last
+        }
+    }
+
+    /// Apaga as mensagens e as propostas de uma conversa, que continua existindo ("Nova conversa").
+    public func clear(_ id: UUID) async throws {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM conversation_messages WHERE conversation = ?", arguments: [id.uuidString])
+            try db.execute(sql: "DELETE FROM proposals WHERE conversation = ?", arguments: [id.uuidString])
+        }
+    }
+}
+
+/// As propostas: o que espera o clique do usuário e o que já foi respondido.
+public struct ProposalStore: Sendable {
+    let queue: DatabaseQueue
+
+    private static let columns = "json, state, note, resolvedAt"
+
+    private static func proposal(_ row: Row) throws -> Proposal {
+        var proposal = try row.decoded(Proposal.self)
+        // O estado, o motivo e a hora da resposta valem pela coluna.
+        let state: String = row["state"]
+        proposal.state = Proposal.State(rawValue: state) ?? .expired
+        proposal.note = row["note"]
+        let resolvedAt: Double? = row["resolvedAt"]
+        proposal.resolvedAt = resolvedAt.map(Date.init(timeIntervalSince1970:))
+        return proposal
+    }
+
+    public func insert(_ proposal: Proposal) async throws {
+        let json = try OrbitaJSON.encodeString(proposal)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO proposals (id, conversation, state, note, createdAt, resolvedAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    proposal.id.uuidString, proposal.conversationID.uuidString, proposal.state.rawValue, proposal.note,
+                    proposal.createdAt.timeIntervalSince1970, proposal.resolvedAt?.timeIntervalSince1970, json,
+                ]
+            )
+        }
+    }
+
+    public func get(_ id: UUID) async throws -> Proposal? {
+        try await queue.read { db in
+            try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM proposals WHERE id = ?", arguments: [id.uuidString])
+                .map(Self.proposal)
+        }
+    }
+
+    /// As que esperam resposta, da mais antiga para a mais nova.
+    public func pending() async throws -> [Proposal] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM proposals WHERE state = 'pending' ORDER BY createdAt, rowid")
+                .map(Self.proposal)
+        }
+    }
+
+    public func all(of conversation: UUID) async throws -> [Proposal] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT \(Self.columns) FROM proposals WHERE conversation = ? ORDER BY createdAt, rowid",
+                arguments: [conversation.uuidString]
+            ).map(Self.proposal)
+        }
+    }
+
+    /// Fecha uma proposta pendente. Devolve como ela ficou; `nil` se não existe ou já estava fechada.
+    @discardableResult
+    public func resolve(_ id: UUID, as state: Proposal.State, note: String? = nil, at date: Date) async throws -> Proposal? {
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE proposals SET state = ?, note = ?, resolvedAt = ? WHERE id = ? AND state = 'pending'",
+                arguments: [state.rawValue, note, date.timeIntervalSince1970, id.uuidString]
+            )
+            guard db.changesCount > 0 else { return nil }
+            return try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM proposals WHERE id = ?", arguments: [id.uuidString])
+                .map(Self.proposal)
+        }
+    }
+}
+
+/// As pendências dos agentes: o que espera cada um.
+public struct PendingStore: Sendable {
+    let queue: DatabaseQueue
+
+    public func insert(_ pending: Pending) async throws {
+        let json = try OrbitaJSON.encodeString(pending)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO pendings (id, agent, turn, createdAt, json) VALUES (?, ?, ?, ?, ?)",
+                arguments: [
+                    pending.id.uuidString, pending.agent.rawValue, pending.turnID?.uuidString,
+                    pending.createdAt.timeIntervalSince1970, json,
+                ]
+            )
+        }
+    }
+
+    /// As que ainda esperam, da mais antiga para a mais nova. Com `agent`, só as dele.
+    public func waiting(for agent: AgentID? = nil) async throws -> [Pending] {
+        try await queue.read { db in
+            let rows = if let agent {
+                try Row.fetchAll(
+                    db, sql: "SELECT json FROM pendings WHERE turn IS NULL AND agent = ? ORDER BY createdAt, rowid",
+                    arguments: [agent.rawValue]
+                )
+            } else {
+                try Row.fetchAll(db, sql: "SELECT json FROM pendings WHERE turn IS NULL ORDER BY createdAt, rowid")
+            }
+            return try rows.map { try $0.decoded(Pending.self) }
+        }
+    }
+
+    /// Marca as pendências como consumidas pelo turno.
+    public func consume(_ ids: [UUID], by turn: UUID) async throws {
+        guard !ids.isEmpty else { return }
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE pendings SET turn = ? WHERE turn IS NULL AND id IN (\(placeholders(ids.count)))",
+                arguments: StatementArguments([turn.uuidString] + ids.map(\.uuidString))
+            )
+        }
+    }
+
+    /// Apaga as consumidas há mais tempo que `date`: já serviram, e o turno guarda o que elas eram.
+    public func prune(before date: Date) async throws {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM pendings WHERE turn IS NOT NULL AND createdAt < ?", arguments: [date.timeIntervalSince1970])
+        }
+    }
+}
+
+/// Os turnos dos agentes, como registro do que rodou.
+public struct TurnStore: Sendable {
+    let queue: DatabaseQueue
+
+    public func insert(_ turn: AgentTurn) async throws {
+        let json = try OrbitaJSON.encodeString(turn)
+        try await queue.write { db in
+            try db.execute(
+                sql: "INSERT INTO turns (id, agent, startedAt, json) VALUES (?, ?, ?, ?)",
+                arguments: [turn.id.uuidString, turn.agent.rawValue, turn.startedAt.timeIntervalSince1970, json]
+            )
+        }
+    }
+
+    /// Os últimos turnos de um agente, do mais novo para o mais antigo.
+    public func recent(of agent: AgentID, limit: Int) async throws -> [AgentTurn] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT json FROM turns WHERE agent = ? ORDER BY startedAt DESC, rowid DESC LIMIT ?",
+                arguments: [agent.rawValue, limit]
+            ).map { try $0.decoded(AgentTurn.self) }
+        }
+    }
+
+    /// Apaga os turnos de antes de `date`.
+    public func prune(before date: Date) async throws {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM turns WHERE startedAt < ?", arguments: [date.timeIntervalSince1970])
+        }
+    }
+}
