@@ -48,7 +48,7 @@ extension AgentStatus {
         case .orbiting: "●"
         case .waitingForYou: "◐"
         case .eclipse: "○"
-        case .failing, .budgetExceeded: "✕"
+        case .failing: "✕"
         }
     }
 
@@ -59,7 +59,6 @@ extension AgentStatus {
         case .waitingForYou: "PEDE VOCÊ"
         case .eclipse: "ECLIPSE"
         case .failing: "FALHANDO"
-        case .budgetExceeded: "ORÇAMENTO ESGOTADO"
         }
     }
 
@@ -70,7 +69,6 @@ extension AgentStatus {
         case .waitingForYou: "aguardando você"
         case .eclipse: "em eclipse, pausado"
         case .failing(let reason): "falhando: \(reason)"
-        case .budgetExceeded: "orçamento esgotado, volta à meia-noite"
         }
     }
 
@@ -79,7 +77,7 @@ extension AgentStatus {
         case .orbiting: orbit.color
         case .waitingForYou: Tokens.Colors.attention
         case .eclipse: Tokens.Colors.textMuted
-        case .failing, .budgetExceeded: Tokens.Colors.danger
+        case .failing: Tokens.Colors.danger
         }
     }
 }
@@ -204,8 +202,8 @@ extension AgentManifest {
         return "\(status.symbol) \(role.uppercased()) · \(detail)"
     }
 
-    /// Rótulo completo do VoiceOver: "Proxima, escuta WhatsApp, em órbita". Com os estados da
-    /// fase 6: "…, orçamento esgotado, volta à meia-noite" e "…, em órbita, novo".
+    /// Rótulo completo do VoiceOver: "Proxima, escuta WhatsApp, em órbita"; recém-lançado,
+    /// "…, em órbita, novo".
     public func spokenLabel(_ status: AgentStatus, isSelected: Bool = false, isNew: Bool = false) -> String {
         let role = role.prefix(1).lowercased() + role.dropFirst()
         return "\(planet), \(role), \(status.spokenLabel)" + (isNew ? ", novo" : "") + (isSelected ? ", selecionado" : "")

@@ -96,7 +96,7 @@ struct TrajectoryRulesTests {
     func cycles() {
         let current = [link("kepler", "vesta", [.task])]
         #expect(rules.refusal(for: current + [link("vesta", "kepler", [.task])], current: current)
-            == "Isso fecharia o ciclo Vesta → Kepler → Vesta. Ciclos ficam de fora até existir o orçamento por agente.")
+            == "Isso fecharia o ciclo Vesta → Kepler → Vesta. Ciclos ficam de fora: um chamaria o outro sem parar.")
 
         let chain = [link("proxima", "kepler", [.task]), link("kepler", "vesta", [.task]), link("vesta", "galileo", [.task])]
         let closing = link("galileo", "kepler", [.task])

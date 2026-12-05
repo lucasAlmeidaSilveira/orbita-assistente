@@ -503,7 +503,6 @@ private struct ControlsPreview: View {
                 StateLabel(status: .waitingForYou, orbit: .projetos)
                 StateLabel(status: .eclipse, orbit: .comunicacao)
                 StateLabel(status: .failing("Sem chave"), orbit: .maquina)
-                StateLabel(status: .budgetExceeded, orbit: .maquina)
             }
             HStack {
                 Button("Lançar agente") {}.buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))

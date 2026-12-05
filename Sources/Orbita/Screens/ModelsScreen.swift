@@ -4,7 +4,7 @@ import OrbitaDesign
 
 /// Modelos: os provedores de LLM e a chave de cada um, o acesso da Anthropic pela chave ou pelo
 /// Claude Code (fase 8), o modelo e o esforço de cada agente (fase 5, decisão 16) e o consumo de
-/// hoje com os limites (fase 6, etapa 2). Só a Anthropic tem adaptador.
+/// hoje de cada conta, sem limite. Só a Anthropic tem adaptador.
 struct ModelsScreen: View {
     @Bindable var model: ProvidersModel
     let system: SystemModel
@@ -261,10 +261,9 @@ private struct AgentModelSection: View {
     }
 }
 
-/// O Lume: modelo fixo (o mais capaz) e orçamento próprio, que paga a conversa, a busca de nomes
-/// e o teste de um rascunho.
-/// O Lume: o modelo da conversa no painel dele (escolhido aqui) e o limite do dia, que vale para a
-/// conversa e para o Lançar. O Lançar fica sempre no modelo mais capaz.
+/// O Lume: o modelo da conversa no painel dele (escolhido aqui) e o consumo de hoje, que soma a
+/// conversa, o Lançar, a busca de nomes e o teste de um rascunho. O Lançar fica sempre no modelo
+/// mais capaz.
 private struct LumeModelRow: View {
     let model: ProvidersModel
     let system: SystemModel
@@ -300,13 +299,7 @@ private struct LumeModelRow: View {
             if let problem {
                 Text(problem).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.danger)
             }
-            UsageLine(
-                owner: "Lume", line: line, budget: line?.budget ?? .lume,
-                // O Lume não é um planeta: quando o dia acaba, quem diz a hora da volta é o relatório.
-                pause: line?.isExhausted == true ? BudgetPause(resumesAt: model.usage.resetsAt, missed: 0) : nil,
-                isDisabled: line == nil,
-                save: { await model.setLumeBudget($0) }
-            )
+            UsageLine(owner: "Lume", line: line)
         }
         .padding(.vertical, Tokens.Space.s12)
     }
@@ -372,17 +365,7 @@ private struct AgentModelRow: View {
                 modelMenu
                 effortMenu
             }
-            UsageLine(
-                owner: agent.planet, line: model.usage.line(for: agent.id), budget: agent.budget,
-                pause: system.budgetPause(of: agent.id), isDisabled: isLocked,
-                save: { budget in
-                    guard await system.setBudget(agent.id, budget) else {
-                        return system.notice ?? "Não foi possível gravar os limites."
-                    }
-                    await model.loadUsage()
-                    return nil
-                }
-            )
+            UsageLine(owner: agent.planet, line: model.usage.line(for: agent.id))
         }
         .padding(.vertical, Tokens.Space.s12)
     }
@@ -422,130 +405,32 @@ private struct AgentModelRow: View {
     }
 }
 
-/// O consumo de hoje de uma conta: barra, números, o botão dos limites e, com o dia esgotado, quando volta.
+/// O consumo de hoje de uma conta: tokens, custo estimado e chamadas. Só mostra: não há limite.
 private struct UsageLine: View {
-    /// De quem é a conta, para o VoiceOver e o título do editor: "Proxima", "Lume".
+    /// De quem é a conta, para o VoiceOver: "Proxima", "Lume".
     let owner: String
     let line: UsageReport.Line?
-    /// O limite que vale agora. O do agente vem do manifesto, que chega antes do relatório.
-    let budget: Budget
-    let pause: BudgetPause?
-    let isDisabled: Bool
-    let save: (Budget) async -> String?
-    @State private var isEditing = false
 
-    private var shown: UsageReport.Line {
-        UsageReport.Line(
-            account: line?.account ?? .lume, tokens: line?.tokens ?? 0, calls: line?.calls ?? 0,
-            costUSD: line.map(\.costUSD) ?? 0, budget: budget, isExhausted: pause != nil
-        )
+    private var summary: String {
+        UsagePresentation.summary(line ?? UsageReport.Line(account: .lume, tokens: 0, calls: 0, costUSD: 0))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s6) {
-            HStack(spacing: Tokens.Space.s10) {
-                UsageBar(fraction: UsagePresentation.fraction(shown), isExhausted: shown.isExhausted)
-                    .frame(width: Tokens.Size.usageBar)
-                Text(UsagePresentation.summary(shown))
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.textTertiary)
-                    .lineLimit(1)
-                    .help(UsagePresentation.summary(shown))
-                    .accessibilityLabel("Consumo de \(owner)")
-                    .accessibilityValue(UsagePresentation.summary(shown))
-                Spacer(minLength: Tokens.Space.s8)
-                Button("Limites") { isEditing = true }
-                    .buttonStyle(.orbita(.secondary, height: Tokens.Size.chip))
-                    .disabled(isDisabled)
-                    .accessibilityLabel("Limites de \(owner)")
-                    .accessibilityHint("Tokens por dia e chamadas por minuto")
-                    .popover(isPresented: $isEditing, arrowEdge: .bottom) {
-                        BudgetEditor(owner: owner, budget: budget, save: save) { isEditing = false }
-                    }
-            }
-            if let pause {
-                Text("✕ Esgotado · \(UsagePresentation.pause(pause)). Para voltar antes, suba o limite.")
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("\(UsagePresentation.spokenPause(pause)). Para voltar antes, suba o limite.")
-            }
-        }
-    }
-}
-
-/// Os dois limites de uma conta: tokens por dia e chamadas por minuto.
-private struct BudgetEditor: View {
-    let owner: String
-    let budget: Budget
-    let save: (Budget) async -> String?
-    let close: () -> Void
-    @State private var tokens: String
-    @State private var calls: String
-    @State private var failure: String?
-    @State private var isSaving = false
-
-    init(owner: String, budget: Budget, save: @escaping (Budget) async -> String?, close: @escaping () -> Void) {
-        self.owner = owner
-        self.budget = budget
-        self.save = save
-        self.close = close
-        self._tokens = State(initialValue: UsagePresentation.number(budget.maxTokensPerDay))
-        self._calls = State(initialValue: UsagePresentation.number(budget.maxCallsPerMinute))
-    }
-
-    private var draft: Budget? {
-        guard let tokens = UsagePresentation.parseNumber(tokens), let calls = UsagePresentation.parseNumber(calls) else { return nil }
-        return Budget(maxTokensPerDay: tokens, maxCallsPerMinute: calls)
-    }
-
-    /// O que impede de salvar, em palavras.
-    private var problem: String? {
-        guard let draft else { return "Use só números nos dois campos." }
-        return draft.problem ?? failure
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s12) {
-            HUDLabel("Limites · \(owner)").accessibilityAddTraits(.isHeader)
-            LabeledField(label: "Tokens por dia", text: $tokens, prompt: UsagePresentation.number(Budget().maxTokensPerDay))
-            LabeledField(label: "Chamadas por minuto", text: $calls, prompt: UsagePresentation.number(Budget().maxCallsPerMinute))
-            Text(problem ?? "Gastou os tokens do dia, para até a meia-noite. No limite por minuto, a chamada espera a vez e nada se perde.")
-                .font(Tokens.Fonts.caption)
-                .foregroundStyle(problem == nil ? Tokens.Colors.textMuted : Tokens.Colors.danger)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: Tokens.Space.s8) {
-                Spacer()
-                Button("Cancelar", action: close).buttonStyle(.orbita(.secondary, height: Tokens.Size.buttonBar))
-                Button("Salvar") { submit() }
-                    .buttonStyle(.orbita(.primary, height: Tokens.Size.buttonBar))
-                    .disabled(draft == nil || draft?.problem != nil || draft == budget || isSaving)
-            }
-        }
-        .padding(Tokens.Space.s16)
-        .frame(width: Tokens.Size.popover)
-        .onChange(of: tokens) { failure = nil }
-        .onChange(of: calls) { failure = nil }
-    }
-
-    private func submit() {
-        guard let draft, draft.problem == nil, !isSaving else { return }
-        isSaving = true
-        Task {
-            failure = await save(draft)
-            isSaving = false
-            if failure == nil { close() }
-        }
+        Text(summary)
+            .font(Tokens.Fonts.caption)
+            .foregroundStyle(Tokens.Colors.textTertiary)
+            .lineLimit(1)
+            .help(summary)
+            .accessibilityLabel("Consumo de \(owner)")
+            .accessibilityValue(summary)
     }
 }
 
 #if DEBUG
 struct ModelsScreen_Previews: PreviewProvider {
     @MainActor
-    private static func screen(
-        keys: Set<ProviderID>, exhausted: Bool = false, claudeCode: DemoSystem.ClaudeCodeSample? = nil
-    ) -> some View {
-        var sample = exhausted ? DemoSystem.budgetExhausted : DemoSystem.design
+    private static func screen(keys: Set<ProviderID>, claudeCode: DemoSystem.ClaudeCodeSample? = nil) -> some View {
+        var sample = DemoSystem.design
         sample.keys = keys
         if let claudeCode {
             sample.anthropicAccess = .claudeCode
@@ -561,14 +446,10 @@ struct ModelsScreen_Previews: PreviewProvider {
     static var previews: some View {
         screen(keys: []).previewDisplayName("Modelos · sem chave")
         screen(keys: [.anthropic]).previewDisplayName("Modelos · chave salva")
-        screen(keys: [.anthropic], exhausted: true).previewDisplayName("Modelos · orçamento esgotado")
         // O acesso pelo Claude Code (fase 8), um estado por prévia.
         ForEach(DemoSystem.ClaudeCodeSample.allCases, id: \.self) { state in
             screen(keys: [.anthropic], claudeCode: state).previewDisplayName("Modelos · Claude Code · \(state.rawValue)")
         }
-        BudgetEditor(owner: "Proxima", budget: Budget(), save: { _ in "O Helper não respondeu." }, close: {})
-            .background(Tokens.Colors.surface)
-            .previewDisplayName("Modelos · editor de limites")
     }
 }
 #endif

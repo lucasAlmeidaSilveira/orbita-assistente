@@ -216,7 +216,6 @@ struct PlanetsScreen_Previews: PreviewProvider {
     static var previews: some View {
         screen().previewDisplayName("Planetas · quatro planetas")
         screen(.crowded).previewDisplayName("Planetas · órbitas cheias")
-        screen(.budgetExhausted).previewDisplayName("Planetas · Proxima sem orçamento")
         screen(empty).previewDisplayName("Planetas · nenhum planeta")
         screen(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Planetas · Helper fora do ar")
         if let kepler = DemoSystem.design.agents.first(where: { $0.id == AgentID("kepler") }) {

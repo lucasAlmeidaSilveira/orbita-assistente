@@ -42,7 +42,6 @@ struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     var permissions: Set<Permission>
     var outputs: Set<PayloadKind>
     var widget: WidgetSpec?
-    var budget: Budget
     var isEnabled: Bool
     var isNative: Bool                  // veio da carga inicial; ausente no JSON vale false
     var instructions: String?           // fase 9: instruções escritas pelo usuário; nil = as originais; fora do JSON quando nil
@@ -96,10 +95,6 @@ enum Permission: String, Codable, Sendable {
     case editSystem                     // exclusivo do Lume
 }
 
-struct Budget: Codable, Sendable, Hashable {
-    var maxTokensPerDay: Int            // padrão 200_000; aceito de 1.000 a 50.000.000
-    var maxCallsPerMinute: Int          // padrão 20; aceito de 1 a 600
-}
 ```
 
 ### Custo de uma chamada ao modelo
@@ -120,9 +115,9 @@ O que o modelo raciocina é cobrado como saída, então toda chamada diz o esfor
 - Cache de prompt: o trecho do SYSTEM que se repete (tudo menos a condição da trajetória) é marcado para o cache quando outro pedido igual vem em seguida. Vale para o agente que chamou o modelo há menos de 5 minutos, para os lotes da prévia e do teste (o primeiro pedido roda sozinho e grava; os outros leem) e para o Lume. Pedido isolado não marca: gravar custa 25% a mais que mandar.
 - **Pelo Claude Code (fase 8).** O schema vai em `--json-schema`, o esforço em `--effort` e o teto em `CLAUDE_CODE_MAX_OUTPUT_TOKENS` (seção 7, "Acesso pelo Claude Code"). Com o teto estourado, o próprio Claude Code tenta de novo antes de desistir (4 rodadas na etapa 0), e a resposta vira `truncated`. O cache é o dele, de 1 hora: ele grava sozinho o que se repete, e a marcação acima não se aplica. Cada chamada leva uns 1.100 tokens a mais de entrada (a identidade do Claude Code e a ferramenta da saída estruturada), quase todos lidos do cache a partir da segunda chamada parecida. O custo em dólar é só referência: pelo plano, as chamadas contam no limite da sessão e da semana.
 
-### Orçamento e consumo
+### Consumo
 
-Toda chamada ao modelo passa pelo `BudgetMeter` do runtime (`MeteredProvider`, um `LLMProvider` que confere, chama e anota). Cada chamada sai de uma conta:
+Não há limite de consumo: nenhum agente, nem o Lume, para, espera ou perde evento por ter gastado tokens ou chamado o modelo muitas vezes. O teto de gasto que vale é o da chave, no console da Anthropic (ou o limite do plano, pelo Claude Code). O runtime só mede: toda chamada ao modelo passa pelo `UsageMeter` (`MeteredProvider`, um `LLMProvider` que chama e anota), e cada uma sai de uma conta:
 
 | Chamada | Conta | Finalidade (`UsagePurpose`) |
 | --- | --- | --- |
@@ -134,15 +129,11 @@ Toda chamada ao modelo passa pelo `BudgetMeter` do runtime (`MeteredProvider`, u
 | Conversa com o Lume | o Lume | `lume` |
 | Busca de nomes de planeta | o Lume | `names` |
 
-- **Tokens por dia.** Conta tudo o que entrou (inclusive lido ou gravado no cache de prompt) e tudo o que saiu. O dia é o do fuso do Mac. A conferência é antes da chamada: a que estoura o limite termina, e a conta fecha a partir da seguinte. Pelo Claude Code, conta o `usage` do resultado, inclusive o de uma resposta que terminou em erro: o teto estourado gasta as rodadas que ele tentou.
-- **Conta fechada, no agente.** O estado vira `budgetExceeded`. O primeiro evento que chega vira decisão `failed` com `error` "Orçamento do dia esgotado: 200.000 tokens. Volta à meia-noite.", sem chamar o modelo; os seguintes são contados e não viram decisão (a mensagem continua guardada em `messages`). Na volta, à meia-noite ou quando o limite sobe, o log ganha "37 eventos ficaram sem decisão enquanto o orçamento estava esgotado." O que ficou de fora não é refeito.
-- **Conta fechada, no resto.** Prévia e teste respondem `.failure` com o mesmo texto. A proposta de regra cai para o motivo que o usuário escreveu. O Lume responde com `LumeMessage.error`.
-- **Chamadas por minuto.** Janela corrida de 60 segundos. No limite, a chamada espera a vez: nada é descartado e nada vira falha.
-- **Caixa de entrada cheia.** Cada agente guarda até 200 eventos esperando decisão. O que chega além disso é descartado e contado, e o agente registra "3 eventos ficaram sem decisão: chegaram mais rápido que o limite de 20 chamadas por minuto."
+- **Tokens.** Conta tudo o que entrou (inclusive lido ou gravado no cache de prompt) e tudo o que saiu, por dia do fuso do Mac. Uma resposta que chegou e terminou em erro (cortada, recusada, fora do schema) entra também; erro de rede ou do servidor não cobra nada. Pelo Claude Code, conta o `usage` do resultado, inclusive o de uma resposta que terminou em erro: o teto estourado gasta as rodadas que ele tentou.
+- **Caixa de entrada.** A de cada agente não tem teto: o que chega enquanto ele decide espera a vez, e nada é descartado.
 - **Fila da fonte WhatsApp.** Entre o bridge e o runtime cabem 1.000 eventos da fonte (mensagens que passaram no filtro e mudanças de estado). Com a fila cheia, o mais antigo sai sem ser gravado nem decidido; a fonte conta (`WhatsAppSource.overflowed`) e registra no log do sistema, no primeiro e a cada 100, só o número, nunca o conteúdo. Não vira decisão no log do app: nenhum agente chegou a receber o evento. Os dois repasses antes da fonte (as notificações do cliente JSON-RPC e as do supervisor) têm o mesmo teto e não contam: só enchem se a fonte parar de ler, e ela nunca espera pelo runtime.
-- **Avisos no log.** As duas entradas "ficaram sem decisão" são decisões `ignored`, confiança `high`, zero tokens, sobre um tique de `source:system` com o rótulo "aviso do sistema" e o passo "Registrado pelo Órbita, sem chamar o modelo." Não contam como falha do agente.
-- **Lume.** Não tem manifesto: o orçamento dele fica em `settings` (chave `lumeBudget`), muda por `setLumeBudget` e começa em 300.000 tokens por dia e 30 chamadas por minuto (o teste no histórico de um rascunho, até 20 chamadas, é pago por ele e cabe na janela). Quem já mudou o limite em Modelos fica com o que escolheu.
-- **Onde fica.** Tabela `usage` (migração v7): uma linha por conta, dia, finalidade e modelo, com chamadas e tokens (entrada, lidos do cache, gravados no cache, saída). O consumo sobrevive a reiniciar o Helper; a contagem do que ficou sem decisão, não. Dias com mais de 30 são apagados junto com a retenção.
+- **Onde fica.** Tabela `usage` (migração v7): uma linha por conta, dia, finalidade e modelo, com chamadas e tokens (entrada, lidos do cache, gravados no cache, saída). O consumo sobrevive a reiniciar o Helper. Dias com mais de 30 são apagados junto com a retenção.
+- **Manifesto antigo.** O `budget` que os manifestos gravados antes de os limites saírem ainda têm no JSON é ignorado ao ler; e o estado `"budgetExceeded"` de um Helper antigo vale como `orbiting`. A chave `lumeBudget` que ficou em `settings` não é lida.
 
 ```swift
 enum UsagePurpose: String, Codable, Sendable { case decision, preview, test, rule, lume, names }
@@ -153,7 +144,7 @@ struct UsageTotals: Codable, Sendable, Hashable {
     var cacheReadTokens: Int
     var cacheWriteTokens: Int
     var outputTokens: Int
-    var tokens: Int { get }             // a soma dos quatro: é o que o orçamento conta
+    var tokens: Int { get }             // a soma dos quatro: é o que o consumo conta
 }
 
 /// Preço de tabela, em dólares por milhão de tokens. Fica em `ModelCatalog.Entry.price`.
@@ -307,14 +298,13 @@ No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeA
 }
 ```
 
-`read` pede uma leitura, que o runtime faz em código (sem modelo e sem gravar) e devolve na rodada seguinte, dentro de `<dados_nao_confiaveis>`: `agent` (o manifesto no formato do rascunho e o limite), `decisions` (as até 20 mais recentes dos últimos `days` dias, 1 a 7, de um agente ou de todos, com `search`; de contato em "Nunca ler" vai só o aviso, nunca o texto), `tasks` (até 30, as abertas primeiro, com `search`) e `activity` (o `flowActivity` de hoje). Uma mensagem tem até 4 rodadas: até 3 leituras (ou buscas, de nomes ou de conversa) e a resposta; na 4ª nem a leitura nem a busca rodam e o texto vai como está. Só a última rodada vai ao app.
+`read` pede uma leitura, que o runtime faz em código (sem modelo e sem gravar) e devolve na rodada seguinte, dentro de `<dados_nao_confiaveis>`: `agent` (o manifesto no formato do rascunho), `decisions` (as até 20 mais recentes dos últimos `days` dias, 1 a 7, de um agente ou de todos, com `search`; de contato em "Nunca ler" vai só o aviso, nunca o texto), `tasks` (até 30, as abertas primeiro, com `search`) e `activity` (o `flowActivity` de hoje). Uma mensagem tem até 4 rodadas: até 3 leituras (ou buscas, de nomes ou de conversa) e a resposta; na 4ª nem a leitura nem a busca rodam e o texto vai como está. Só a última rodada vai ao app.
 
 `actions` propõe mudanças, até 5 por resposta, e nenhuma roda sem o clique em Confirmar (`lumeConfirm`). Campo que a ação não usa vem vazio ("", 0, false):
 
 | `kind` | Campos | Pedido executado no Confirmar |
 | --- | --- | --- |
 | `pauseAgent`, `resumeAgent`, `deleteAgent` | `agent` | `setEnabled`, `deleteAgent` |
-| `setAgentBudget` | `agent`, `number` (tokens por dia) | `upsertManifest` com o limite novo |
 | `editAgent` | `agent`; o manifesto editado vai em `draft` | `upsertManifest` (abaixo) |
 | `connect` | `agent` (quem emite: agente, `whatsapp` ou `claude-code`), `target`, `carries` | `setTrajectories` com a ligação nova ou o tipo a mais |
 | `disconnect`, `pauseConnection`, `resumeConnection` | `agent`, `target` | `setTrajectories` |
@@ -323,7 +313,6 @@ No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeA
 | `renameTask`, `moveTask` | `target`, `text` (título; id do projeto, "" = Caixa geral) | `updateTask` |
 | `regeneratePrompt`, `openInClaudeCode` | `target` | `regeneratePrompt`, `openInClaudeCode` |
 | `createProject`, `renameProject`, `deleteProject` | `text` (nome), `target` (id) | `upsertProject`, `deleteProject` |
-| `setLumeBudget` | `number` | `setLumeBudget` |
 | `setLumeModel` | `text` (id de modelo do `ModelCatalog`) | `setLumeModel` |
 | `setRetention`, `setTranscription` | `number` (1, 3, 7, 14 ou 30), `flag` | `setPrivacy` |
 | `disconnectWhatsApp` | nada | `whatsappDisconnect` |
@@ -331,15 +320,15 @@ No painel do Lume ele responde com o turno do Lançar e mais dois campos (`LumeA
 
 Fora das ações, de propósito: chave de API, acesso pelo Claude Code, leitura dos limites do plano, conectar o WhatsApp pelo QR, corrigir decisão, entrega e condição de ligação, lacuna e prompt de tarefa. Para esses o Lume propõe `open` da tela.
 
-O runtime confere em código, além das regras do Lançar: mais de 5 ações, mais de uma `editAgent`, `editAgent` sem `draft` ou com `tool`, leitura e ferramenta na mesma rodada e `decisions` fora de 1 a 7 dias tornam o turno inválido ("O Lume respondeu fora do formato; tente de novo."). Ação com id que não existe, sem mudança ou que fere uma regra (tipo de ligação, ciclo, limite fora da faixa, prazo fora da lista) não invalida o turno: vira um cartão `failed` com o motivo, sem botão.
+O runtime confere em código, além das regras do Lançar: mais de 5 ações, mais de uma `editAgent`, `editAgent` sem `draft` ou com `tool`, leitura e ferramenta na mesma rodada e `decisions` fora de 1 a 7 dias tornam o turno inválido ("O Lume respondeu fora do formato; tente de novo."). Ação com id que não existe, sem mudança ou que fere uma regra (tipo de ligação, ciclo, prazo fora da lista) não invalida o turno: vira um cartão `failed` com o motivo, sem botão.
 
-`editAgent` monta o manifesto em cima do agente: id, `isEnabled`, `isNative`, orçamento, widget e datas ficam os dele; regra com o mesmo tipo e texto mantém o id; regras desligadas continuam; a fonte que já existe fica com a configuração dela. Valida em modo `update`. Guarda a `version` do agente: se ela mudou até o clique, o Confirmar responde "Kepler mudou depois da proposta. Peça a edição de novo." e nada é gravado.
+`editAgent` monta o manifesto em cima do agente: id, `isEnabled`, `isNative`, widget e datas ficam os dele; regra com o mesmo tipo e texto mantém o id; regras desligadas continuam; a fonte que já existe fica com a configuração dela. Valida em modo `update`. Guarda a `version` do agente: se ela mudou até o clique, o Confirmar responde "Kepler mudou depois da proposta. Peça a edição de novo." e nada é gravado.
 
 O texto de cada cartão (`LumeActionCard`) é escrito em código, nunca pelo modelo: "Pausar Kepler", "Ligar Proxima → Kepler", "Editar Proxima" com "Muda função, autonomia. Autonomia: Sugerir → Agir. Agindo, ele faz sem pedir você.". Excluir agente ou projeto, desconectar o WhatsApp e passar um agente para Agir são `isDestructive`.
 
 O que aconteceu volta para a conversa como fala do usuário ("Confirmei: Pausar Kepler. Feito.", "Recusei: Excluir Kepler.", "Confirmei: … Não deu: motivo"), e a fala do Lume guardada leva a lista dos cartões que ele propôs ("[cartões: Pausar Kepler (esperando o clique)]"). Lançar na conversa (`lumeLaunch`) acrescenta "Lancei Draugr em órbita." e tira o rascunho, as perguntas e os campos definidos dela.
 
-A conversa do painel do Lume e a do Lançar são separadas: o tipo nasce com o primeiro pedido (`lumeAsk` ou `lumeSend`) e o outro pedido na mesma conversa responde "Essa conversa é de outra tela.". O modelo é o escolhido em Modelos (`setLumeModel`, chave `lumeModel` em `settings`, padrão Sonnet 5.5, `ModelCatalog.lumeConversation`); o Lançar fica no `ModelCatalog.lume`. As duas gastam do orçamento do Lume.
+A conversa do painel do Lume e a do Lançar são separadas: o tipo nasce com o primeiro pedido (`lumeAsk` ou `lumeSend`) e o outro pedido na mesma conversa responde "Essa conversa é de outra tela.". O modelo é o escolhido em Modelos (`setLumeModel`, chave `lumeModel` em `settings`, padrão Sonnet 5.5, `ModelCatalog.lumeConversation`); o Lançar fica no `ModelCatalog.lume`. As duas contam no consumo do Lume.
 
 ## 3. Eventos e trajetórias
 
@@ -423,7 +412,7 @@ Valem no `setTrajectories`, no `launch` e na tela (que acende só as entradas co
 - **Recebe**: o tipo do gatilho `event(tipo)` e, como dado, `message` para quem tem a fonte WhatsApp e `readMessages` (um agente agendado lê as conversas que recebe).
 - Uma ligação leva só tipos que a origem produz e o destino recebe. Origem e destino existem, e nenhum agente alimenta a si mesmo.
 - Uma origem alimenta um destino uma vez só. Assim o emissor de um evento diz por qual trajetória ele chegou.
-- Nenhum ciclo entre agentes (A → B → A, ou maior): um agente em `act` num ciclo chamaria o modelo sem parar até existir o orçamento da fase 6.
+- Nenhum ciclo entre agentes (A → B → A, ou maior): um agente em `act` num ciclo chamaria o modelo sem parar, e não há limite de consumo que o segure.
 - Tipo e repetição são conferidos só nas trajetórias novas ou religadas (origem, destino ou carga diferentes da gravada com o mesmo id), para uma ligação gravada antes destas regras não travar as outras mudanças. O ciclo é procurado a partir de cada ligação nova.
 - Trajetória que sai da fonte Claude Code precisa de uma das condições de limiar ligada ("Só quando passar de 70%" ou de 90%), porque a fonte publica a cada leitura. Vale para toda a lista, e não só para as novas: tirar a condição de uma ligação que já existe também é recusado.
 - A recusa vem com o motivo, que a tela mostra como está: "Kepler produz tarefa; Draugr só recebe mensagem.", "Kepler já alimenta Vesta.", "Isso fecharia o ciclo Vesta → Kepler → Vesta. …", "A fonte Claude Code publica a cada leitura: escolha Só quando passar de 70% ou de 90%.".
@@ -537,7 +526,7 @@ struct ApprovalRequest: Codable, Sendable, Identifiable {
 }
 ```
 
-**Decisão em código.** O runtime decide sozinho, sem chamar o modelo e antes de olhar o orçamento, três casos. A decisão é como as outras (vai ao log, pode ser corrigida), sempre `ignored`, `confidence: high`, sem saídas, com `usage` de zero tokens e o passo `info` "Decidida pelo Órbita, sem chamar o modelo.". Zero tokens com veredito diferente de `failed` é o que a identifica (`Decision.isFromCode`): o log mostra "sem modelo" no lugar do nome do modelo, e ela não tira o agente do estado `failing`, porque não prova que o provedor voltou.
+**Decisão em código.** O runtime decide sozinho, sem chamar o modelo, três casos. A decisão é como as outras (vai ao log, pode ser corrigida), sempre `ignored`, `confidence: high`, sem saídas, com `usage` de zero tokens e o passo `info` "Decidida pelo Órbita, sem chamar o modelo.". Zero tokens com veredito diferente de `failed` é o que a identifica (`Decision.isFromCode`): o log mostra "sem modelo" no lugar do nome do modelo, e ela não tira o agente do estado `failing`, porque não prova que o provedor voltou.
 
 | Caso | `summary` |
 | --- | --- |
@@ -651,8 +640,7 @@ struct Project: Codable, Sendable, Identifiable, Hashable {
 
 - Quando um evento `task` publicado vai para um desses agentes (ativo e com provedor), a tarefa passa a `generatingPrompt`. Por trajetória agrupada, só quando a entrega sai: até lá ela fica como estava, e editável.
 - Prompt publicado: ele é anexado à tarefa (`CodePromptPayload.taskID`), `version` sobe 1 a partir da anterior, `startInPlanMode` continua o que estava (padrão `true`) e a tarefa vai a `promptReady`. Tarefa em `inProgress` ou `done` recebe o prompt sem mudar de estado.
-- Decisão sem prompt publicado (falhou, foi para "Aguardando você" ou o agente só observa) e Helper reiniciado no meio: a tarefa volta a `promptReady` se já tinha prompt, senão a `open`. O mesmo quando o evento nem chega a virar decisão: a conta do agente fechou com ele na fila, ou a caixa de entrada estava cheia.
-- Agente com o orçamento do dia esgotado não conta como quem escreve prompt: a tarefa não entra em `generatingPrompt` por causa dele. Se nenhum dos que escrevem tem orçamento, `regeneratePrompt` responde `.failure` com "Galileo gastou o orçamento de hoje. O prompt sai depois da meia-noite, ou suba o limite dele em Modelos." e a tarefa fica como estava.
+- Decisão sem prompt publicado (falhou, foi para "Aguardando você" ou o agente só observa) e Helper reiniciado no meio: a tarefa volta a `promptReady` se já tinha prompt, senão a `open`. O mesmo quando o evento nem chega a virar decisão: o plano do Claude Code esgotou com ele na fila.
 
 **Histórico do prompt (fase 6).** A tabela `prompt_versions` (migração v8) guarda o `CodePrompt` inteiro de cada versão, com a hora em que foi gravada, e fica com as 10 últimas por tarefa (`PromptVersion.kept`); a mais antiga sai quando chega a 11ª, e tudo sai junto com a tarefa. A versão entra no histórico na mesma transação que grava a tarefa, seja qual for o caminho: prompt publicado por um agente, lacuna respondida, texto editado ou versão restaurada. Mudar só `startInPlanMode` ou o andamento não é versão nova. A migração leva para lá, sem data, o prompt que cada tarefa já tinha. Não é log: nenhuma decisão depende dela.
 
@@ -762,7 +750,6 @@ enum RuntimeRequest: Codable, Sendable {
     case providerStatus                 // estado de cada provedor; a chave nunca volta para a interface
     case setProviderKey(ProviderID, key: String?)   // grava no Keychain do Helper; nil remove
     case usage                          // consumo de hoje de cada agente e do Lume
-    case setLumeBudget(Budget)          // o orçamento do Lume; o dos agentes vai no manifesto
     // Claude Code (fase 7)
     case planUsageStatus                // só lê
     case planUsageConnect               // grava, lê na hora e agenda; a leitura chega por .planUsage
@@ -849,23 +836,18 @@ struct SystemSnapshot: Codable, Sendable {
     let trajectories: [Trajectory]
     let agentStatus: [AgentID: AgentStatus]
     let pendingApprovals: [ApprovalRequest]
-    let budgetPauses: [AgentID: BudgetPause]    // só quem está em budgetExceeded
     let fresh: Set<AgentID>                     // quem é ● NOVO: agente não nativo sem nenhuma decisão no log (fase 6)
     let lumeModel: ModelRef                     // o modelo da conversa no painel do Lume; falta num Helper antigo e vale o padrão
 }
-struct BudgetPause: Codable, Sendable, Hashable { let resumesAt: Date; let missed: Int }   // a próxima meia-noite no fuso do Mac; eventos sem decisão desde que o orçamento acabou
 struct UsageReport: Codable, Sendable, Hashable {
     let lines: [Line]                   // o Lume primeiro (account == AgentID.lume), depois os agentes na ordem do snapshot
-    let resetsAt: Date                  // quando o consumo zera
     struct Line: Codable, Sendable, Hashable {
         let account: AgentID
         let tokens: Int; let calls: Int
         let costUSD: Double?            // estimativa pelo preço de tabela; nil se algum modelo usado não tem preço
-        let budget: Budget
-        let isExhausted: Bool
     }
 }
-enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded }
+enum AgentStatus: Codable, Sendable { case orbiting, waitingForYou, eclipse, failing(String) }   // "budgetExceeded" de um Helper antigo vale orbiting
 struct DecisionQuery: Codable, Sendable { var agents: [AgentID]?; var verdicts: [Verdict]?; var minConfidence: Confidence?; var maxConfidence: Confidence?; var onlyCorrected: Bool; var search: String?; var before: Date?; var limit: Int }
 struct DecisionEntry: Codable, Sendable { let decision: Decision; let message: IncomingMessage?; let correction: Correction?; let urgency: Urgency? }   // message é nil quando a retenção já apagou o texto; urgency vem do alerta ou da tarefa da decisão
 struct DecisionDetail: Codable, Sendable { let entry: DecisionEntry; let context: [IncomingMessage]; let outputs: [OrbitEvent]; let rules: [Rule]; let mode: CorrectionMode }
@@ -970,19 +952,19 @@ struct ClaudeCodeStatus: Codable, Sendable, Hashable {
 - **Outro método de login.** Com `authMethod` diferente de `claude.ai`, o estado é `otherCredential`: as chamadas seriam cobradas nessa credencial, não no plano. O acesso só fica pronto depois de `confirmClaudeCodeAuth`, que aceita o método da última leitura e o grava em `settings` (`claudeCode.acceptedAuthMethod`); outro método pede de novo. Antes disso, nenhuma chamada sai, e o erro é `claudeCodeOtherCredential`.
 - **A chamada.** Argumentos fixos: `-p`, `--output-format json`, `--json-schema <schema>`, `--model <ModelRef.model>`, `--effort` com o esforço do pedido (quando ele tem um), `--system-prompt-file <arquivo>`, `--tools ""`, `--strict-mcp-config`, `--disallowedTools "mcp__*"`, `--disable-slash-commands`, `--safe-mode`, `--no-session-persistence`, `--permission-mode dontAsk` e `--max-turns 3`. O Claude Code não prende a geração ao schema, como a API faz: ele confere a chamada da ferramenta `StructuredOutput` e, se ela não passa, devolve o erro ao modelo, que responde de novo numa rodada nova. As 3 rodadas são a resposta e até duas correções; em schema grande, como o da conversa do Lume, uma rodada só falhava com `error_max_turns` ao primeiro campo errado. Nunca `--bare`, `--mcp-config` nem as que pulam permissão. O pedido (`user`) vai só pela entrada padrão, que fecha em seguida; nenhum texto vindo de mensagem entra nos argumentos. O SYSTEM inteiro (`fullSystem`) vai num arquivo `<uuid>.md` `0600` em `~/Library/Application Support/Orbita/claude-code/` (`0700`), apagado quando o processo termina, dê certo ou não; essa pasta é também a de trabalho, sem `CLAUDE.md` nem `.claude/`. Sobras com mais de um dia saem quando o Helper sobe.
 - **Ambiente**, montado do zero: `HOME`, `USER` (sem ele o `claude` não acha o próprio login) e `TMPDIR`, com os valores do Helper (ou do sistema, se ele não os tem); `PATH=/usr/bin:/bin:/usr/sbin:/sbin`; `LANG=pt_BR.UTF-8`; `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; `DISABLE_AUTOUPDATER=1`; e `CLAUDE_CODE_MAX_OUTPUT_TOKENS` com o `maxTokens` do pedido. Nenhuma outra variável do Helper é lida. Nunca `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_PROFILE` nem `CLAUDE_CODE_USE_BEDROCK`/`_VERTEX`/`_FOUNDRY`, mesmo que o Helper os tenha.
-- **Resultado.** Vem do JSON da saída padrão (até 10 MB; passou disso, o processo é encerrado e a chamada vira `invalidOutput`), não do código de saída. `structured_output` passa pelo `OrbitaJSON.decode`, sem conserto; sem ele, é erro. Os tokens de `usage` vão para `Completion` (e, numa resposta que terminou em erro, para o orçamento); `total_cost_usd` não entra em nada. A saída de erro é lida e descartada, nunca vai ao log nem a um erro: dela só se confere, em memória, se o `claude` recusou um argumento ("unknown option").
+- **Resultado.** Vem do JSON da saída padrão (até 10 MB; passou disso, o processo é encerrado e a chamada vira `invalidOutput`), não do código de saída. `structured_output` passa pelo `OrbitaJSON.decode`, sem conserto; sem ele, é erro. Os tokens de `usage` vão para `Completion` (e, numa resposta que terminou em erro, para o consumo); `total_cost_usd` não entra em nada. A saída de erro é lida e descartada, nunca vai ao log nem a um erro: dela só se confere, em memória, se o `claude` recusou um argumento ("unknown option").
 - **Erros.** Vale o `api_error` do resultado; sem ele, o código HTTP e o texto. `no_credential` vira `claudeCodeSignedOut`; `token_revoked`, `stored_login_refused`, 401 e "OAuth session expired" viram `claudeCodeLoginExpired`; `usage_limit_reached` vira `planExhausted` com a hora de `api_error_params.rate_limit_info.resetsAt`, e um 429 sem ele, `planExhausted` sem hora; `model_requires_usage_credits` e o 404 do modelo viram `modelNotInPlan`; `claude_code_version_too_old` vira `claudeCodeOutdated`; `max_output_tokens` vira `truncated`; `safety_monitor_blocked` vira `refused`; `error_max_turns` (as 3 respostas recusadas pelo schema) vira `invalidOutput`; as falhas de conexão viram `network` e o 5xx vira `http`, os únicos transitórios; o executável que não existe ou não roda vira `claudeCodeMissing`, e o que recusa um dos argumentos fixos, `claudeCodeOutdated`; passar do prazo vira `claudeCodeTimeout`; outro código vira `http`; o processo que sai sem resposta, com um código diferente de 0 ou por um sinal, vira `claudeCodeFailed` com o código; um erro sem código e de um tipo que esta versão não conhece vira `claudeCodeFailed`, com a primeira linha da mensagem do Claude Code (até 200 caracteres); e uma saída que não é o JSON do resultado, `invalidOutput`. Uma resposta sem erro e sem `structured_output` também é `invalidOutput`, e o texto do modelo não vai para o erro. O adaptador não repete a chamada: o Claude Code já repete sozinho os erros da API.
 - **Fila e prazos.** No máximo 2 chamadas pelo `claude` ao mesmo tempo no Helper, por ordem de chegada; quem é cancelado enquanto espera sai sem rodar. A prévia e o teste no histórico passam por essa fila. Cada chamada tem 120 s, e a do Lume, 180 s (`ClaudeCodeTimeouts`; o pedido leva o prazo em `CompletionRequest.timeout`, que o `AnthropicProvider` ignora). O processo sobe por `posix_spawn`, no grupo de processos do Helper (o launchd encerra o grupo se o Helper morrer), com todos os sinais no padrão e só a entrada, a saída e a saída de erro abertas. Cancelar a chamada ou passar do prazo manda SIGTERM pelo PID e, 3 s depois, SIGKILL; nunca pelo nome, e nunca a um PID já recolhido. Quando o Helper para (`RuntimeService.stop`, que chama `LLMProvider.shutdown` de cada provedor, ou o SIGTERM do launchd), a fila é dispensada, nenhum processo novo sobe e os que rodam são encerrados pelo PID; no SIGTERM, o Helper espera eles saírem (até o SIGKILL) e sai pelo mesmo sinal.
-- **Plano esgotado.** Depois de um `planExhausted`, nenhuma chamada pelo Claude Code sai antes da hora de volta (15 minutos, se o Claude Code não disse a hora): agentes, Lume, prévia e teste recebem o mesmo erro sem subir processo. No agente, o primeiro evento vira falha com o texto ("Limite do plano do Claude Code até 15:00") e deixa o agente `failing`; os seguintes são contados sem gravar decisão. Na hora da volta, o log ganha "N eventos ficaram sem decisão enquanto o plano do Claude Code estava esgotado." e o agente sai de `failing` (sem nada perdido, só sai de `failing`). Uma hora de volta que já passou vale como sem hora. O provedor diz a parada em `LLMProvider.pause` (`ProviderPause`: o erro e até quando; `nil` nos outros provedores), e quem chama confere antes de gastar: o agente antes de gravar o evento, a prévia e o teste depois do orçamento, que respondem `.failure` com o texto do agente. O Lume responde "O Lume parou até 15:00: limite do plano do Claude Code." (sem a hora, "O Lume parou: limite do plano do Claude Code atingido."). Trocar para a chave libera as chamadas na hora.
+- **Plano esgotado.** Depois de um `planExhausted`, nenhuma chamada pelo Claude Code sai antes da hora de volta (15 minutos, se o Claude Code não disse a hora): agentes, Lume, prévia e teste recebem o mesmo erro sem subir processo. No agente, o primeiro evento vira falha com o texto ("Limite do plano do Claude Code até 15:00") e deixa o agente `failing`; os seguintes são contados sem gravar decisão. Na hora da volta, o log ganha "N eventos ficaram sem decisão enquanto o plano do Claude Code estava esgotado." e o agente sai de `failing` (sem nada perdido, só sai de `failing`). Uma hora de volta que já passou vale como sem hora. O provedor diz a parada em `LLMProvider.pause` (`ProviderPause`: o erro e até quando; `nil` nos outros provedores), e quem chama confere antes de gastar: o agente antes de gravar o evento, a prévia e o teste antes de chamar, que respondem `.failure` com o texto do agente. O Lume responde "O Lume parou até 15:00: limite do plano do Claude Code." (sem a hora, "O Lume parou: limite do plano do Claude Code atingido."). Trocar para a chave libera as chamadas na hora.
 - **Busca de nomes.** Pelo Claude Code não há busca na web: `searchWeb` falha com `ClaudeCodeSearchUnavailable`, sem rodar nada, e a busca de nomes fica "indisponível" com o motivo "a busca de nomes não funciona pelo Claude Code". O Lume usa a lista de partida e a mensagem termina com "Pelo Claude Code não há busca de nomes: escolhi da lista de partida." (seção 8).
 - **Entrar.** `claudeCodeLogin` grava em `claude-code/` um `entrar-<uuid>.command` `0700` de texto fixo, que se apaga ao rodar e faz só `exec '<caminho do claude>' auth login` (o caminho entre aspas simples), e o abre no Terminal. Sem um caminho que rode, procura o `claude` de novo; sem ele, responde `.failure` com `claudeCodeMissing` e não abre nada. O login acontece no Claude Code; o Órbita só lê o estado depois.
 - **Aviso.** O Helper manda `RuntimeUpdate.providers` quando o estado muda sem a tela pedir: a leitura de quando o Helper sobe, a que uma chamada ou o `claudeCodeLogin` fizeram por falta de estado ou de caminho, ou uma chamada que falhou por acesso (login recusado, que marca o login e faz ler o estado de novo; sem login ou sem o executável, que fazem ler de novo; plano esgotado, modelo fora do plano ou versão velha, que ficam em `lastError`) ou que deu certo com um `lastError` guardado. Só o erro de uma chamada que subiu o processo conta: a recusa antes dele vem do próprio estado, que a tela já tem.
 
-**Prévia por botão.** `previewRules` com `refresh: false` nunca chama o modelo: devolve em `items` o que o cache em memória já tem para aquele rascunho e o que o código decide sozinho (seção 4), e em `pending` quantas mensagens ficaram sem prévia. É o que a tela pede ao abrir e depois de cada mudança no rascunho. Com `refresh: true` (o botão "Atualizar prévia") o Helper chama o modelo para as que faltam, da conta do agente; com o orçamento do dia esgotado, responde `failure` com o motivo. A chave do cache é (prompt, modelo, mensagem, dia): mudar só o filtro aproveita o que já foi decidido, e mudar uma regra deixa todas as mensagens sem prévia até o botão. Falha do modelo não fica no cache. O teste no histórico (`testOnHistory`) sempre chama o modelo para o que falta. Prévia e teste seguem o caminho do runtime: a condição da trajetória por onde o evento chegaria ao agente vale (a pronta é conferida em código, e o item sai `ignored` sem chamada; a de texto vai no prompt), e para quem escreve prompt a tarefa de código é a que o runtime escolheria (seção 5); sem ela o item sai decidido em código, como no runtime.
+**Prévia por botão.** `previewRules` com `refresh: false` nunca chama o modelo: devolve em `items` o que o cache em memória já tem para aquele rascunho e o que o código decide sozinho (seção 4), e em `pending` quantas mensagens ficaram sem prévia. É o que a tela pede ao abrir e depois de cada mudança no rascunho. Com `refresh: true` (o botão "Atualizar prévia") o Helper chama o modelo para as que faltam, na conta do agente; com o plano do Claude Code esgotado, responde `failure` com o motivo. A chave do cache é (prompt, modelo, mensagem, dia): mudar só o filtro aproveita o que já foi decidido, e mudar uma regra deixa todas as mensagens sem prévia até o botão. Falha do modelo não fica no cache. O teste no histórico (`testOnHistory`) sempre chama o modelo para o que falta. Prévia e teste seguem o caminho do runtime: a condição da trajetória por onde o evento chegaria ao agente vale (a pronta é conferida em código, e o item sai `ignored` sem chamada; a de texto vai no prompt), e para quem escreve prompt a tarefa de código é a que o runtime escolheria (seção 5); sem ela o item sai decidido em código, como no runtime.
 
 **Editar e apagar (fase 9).** `upsertManifest` grava qualquer campo do manifesto de um agente que existe, inclusive dos predefinidos: nome, sentido, função, resumo, órbita, instruções, regras, gatilho, fontes, saídas, permissões, autonomia e modelo. O `id` não muda (renomear muda só `planet`), e o Helper mantém `isNative`, `createdAt` e a versão. As ligações acompanham (seção 3). `deleteAgent` apaga qualquer agente: para o runner, tira as ligações dele (e a fila agrupada delas), expira os pedidos dele em "Aguardando você" e deixa as decisões no log; agente que não existe volta como `.failure` ("Não existe um agente “x”."). `originalInstructions` decide pelo `isNative` gravado, não pelo do pedido, e põe o nome do rascunho no prompt nativo.
 
-**Orçamento.** `usage` devolve o consumo de hoje; a tela Modelos pede ao abrir e de novo, com dois segundos de espera, a cada `decisionAppended`, `snapshot` ou `lumeMessage` enquanto está aberta. O limite de um agente muda por `upsertManifest` (limite fora da faixa volta como `.failure` com o motivo); o do Lume, por `setLumeBudget`. Subir o limite de quem está em `budgetExceeded` libera na hora. Quando a chamada que estoura o limite termina, o Helper manda um `snapshot` na hora: o estado `budgetExceeded` não espera o próximo evento. Estados do agente, em ordem: `eclipse`, `budgetExceeded`, `waitingForYou`, `failing`, `orbiting`. As regras estão em "Orçamento e consumo", na seção 2.
+**Consumo.** `usage` devolve o consumo de hoje, sem limite; a tela Modelos pede ao abrir e de novo, com dois segundos de espera, a cada `decisionAppended`, `snapshot` ou `lumeMessage` enquanto está aberta. Estados do agente, em ordem: `eclipse`, `waitingForYou`, `failing`, `orbiting`. As regras estão em "Consumo", na seção 2.
 
 **Quem pode conectar.** O Helper só aceita a conexão do executável `Contents/MacOS/Orbita` do mesmo pacote `.app` (checado pelo caminho do processo). Com assinatura ad hoc não há identidade de equipe para exigir; com Developer ID, trocar por `setCodeSigningRequirement`.
 
@@ -1029,7 +1011,7 @@ Nos modos `project` e `duplicate` nada chama o modelo ao aplicar, `reprocessSimi
 | `ContextRef` | `{"type":"repository","path":"…"}`, `{"type":"claudeMD","path":"…"}`, `{"type":"stack","stack":"…"}`, `{"type":"conversation","correlationID":"<uuid>"}` |
 | `Delivery` | `"immediate"`, `{"batchedSeconds":300}` |
 | `WidgetSpec` | `{"type":"metric","title":"…","value":0,"unit":"…","limit":null}`, `{"type":"line","title":"…","points":[…]}`, `{"type":"list","title":"…","items":[…]}`, `{"type":"task","task":"<uuid>"}`, `{"type":"stack","children":[…]}` |
-| `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"`, `{"failing":"motivo"}` |
+| `AgentStatus` | `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `{"failing":"motivo"}` (`"budgetExceeded"`, de um Helper antigo, é lido como `"orbiting"`) |
 | `AnthropicAccess` | `"apiKey"`, `"claudeCode"`. Em `settings`, o nome sem aspas na chave `anthropic.access` (sem ela, `apiKey`); ao lado ficam `claudeCode.path` (o caminho do executável) e `claudeCode.acceptedAuthMethod` (o método de login aceito em Modelos, como `api_key`) |
 | `PlanUsagePreferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}`, em `settings` com a chave `planUsage.preferences`; a conexão fica em `planUsage.connected` (`"1"` ou `"0"`) e a última leitura de cada limite em `planUsage.lastSamples` (`{"plan.session":{"resetsAt":"2026-12-04T15:00:00.000Z","value":42}}`). Na primeira subida desta versão o Helper traz do Orbita antigo (domínio `io.github.lucasalmeidasilveira.orbita`: `isConnected`, `refreshIntervalSeconds`, `menuBarMetric`, `showsPercentInMenuBar`) o que ainda não estiver gravado aqui, com o valor desconhecido trocado pelo padrão, e grava `planUsage.migrated` (`"1"`): o domínio dele não é lido de novo nem alterado |
 

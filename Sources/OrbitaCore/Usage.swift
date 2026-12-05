@@ -33,7 +33,7 @@ public struct UsageTotals: Codable, Sendable, Hashable {
         self.outputTokens = outputTokens
     }
 
-    /// O que o orçamento conta: tudo o que entrou e tudo o que saiu.
+    /// O consumo: tudo o que entrou (inclusive lido ou gravado no cache) e tudo o que saiu.
     public var tokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens + outputTokens }
 
     public static func + (left: UsageTotals, right: UsageTotals) -> UsageTotals {
@@ -80,67 +80,26 @@ public struct UsageReport: Codable, Sendable, Hashable {
         public let calls: Int
         /// Estimativa pelo preço de tabela de cada modelo usado. `nil` se algum modelo não tem preço conhecido.
         public let costUSD: Double?
-        public let budget: Budget
-        public let isExhausted: Bool
 
         public var id: AgentID { account }
 
-        public init(account: AgentID, tokens: Int, calls: Int, costUSD: Double?, budget: Budget, isExhausted: Bool) {
+        public init(account: AgentID, tokens: Int, calls: Int, costUSD: Double?) {
             self.account = account
             self.tokens = tokens
             self.calls = calls
             self.costUSD = costUSD
-            self.budget = budget
-            self.isExhausted = isExhausted
         }
     }
 
     public let lines: [Line]
-    /// Quando o consumo do dia zera: a próxima meia-noite no fuso do Mac.
-    public let resetsAt: Date
 
-    public init(lines: [Line], resetsAt: Date) {
+    public init(lines: [Line]) {
         self.lines = lines
-        self.resetsAt = resetsAt
     }
 
-    public static let empty = UsageReport(lines: [], resetsAt: .distantFuture)
+    public static let empty = UsageReport(lines: [])
 
     public func line(for account: AgentID) -> Line? {
         lines.first { $0.account == account }
-    }
-}
-
-/// Um agente parado porque gastou os tokens do dia.
-public struct BudgetPause: Codable, Sendable, Hashable {
-    /// Quando ele volta sozinho: a próxima meia-noite no fuso do Mac.
-    public let resumesAt: Date
-    /// Eventos que chegaram e ficaram sem decisão desde que o orçamento acabou.
-    public let missed: Int
-
-    public init(resumesAt: Date, missed: Int) {
-        self.resumesAt = resumesAt
-        self.missed = missed
-    }
-}
-
-extension Budget {
-    /// O orçamento do Lume, que não tem manifesto (`settings`, chave `lumeBudget`).
-    /// 30 chamadas por minuto: o teste no histórico de um rascunho é pago por esta conta e faz até
-    /// 20 chamadas, mais as rodadas do próprio Lume em volta. Com 10, o teste esperava a janela.
-    public static let lume = Budget(maxTokensPerDay: 300_000, maxCallsPerMinute: 30)
-
-    public static let tokensRange = 1_000...50_000_000
-    public static let callsRange = 1...600
-
-    /// `nil` quando os dois limites estão dentro do aceito.
-    public var problem: String? {
-        if !Self.tokensRange.contains(maxTokensPerDay) {
-            return "O limite de tokens por dia vai de 1.000 a 50.000.000."
-        }
-        if !Self.callsRange.contains(maxCallsPerMinute) {
-            return "O limite de chamadas por minuto vai de 1 a 600."
-        }
-        return nil
     }
 }

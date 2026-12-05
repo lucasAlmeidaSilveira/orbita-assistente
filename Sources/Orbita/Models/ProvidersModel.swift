@@ -140,7 +140,7 @@ final class ProvidersModel {
     }
 
     /// Acompanha os avisos do Helper enquanto a tela está aberta: cada decisão gasta tokens, e o
-    /// snapshot traz quem parou ou voltou pelo orçamento.
+    /// snapshot traz os agentes novos e os que saíram.
     func follow(_ updates: AsyncStream<RuntimeUpdate>) async {
         for await update in updates {
             switch update {
@@ -160,7 +160,6 @@ final class ProvidersModel {
         }
     }
 
-    /// Grava o orçamento do Lume. Devolve o motivo quando o Helper recusa.
     /// O modelo da conversa no painel do Lume. O Helper avisa o novo pelo snapshot; devolve o motivo
     /// se ele recusou.
     func setLumeModel(_ ref: ModelRef) async -> String? {
@@ -169,22 +168,6 @@ final class ProvidersModel {
             case .ok: return nil
             case .failure(let text): return text
             default: return RuntimeClientError.badReply.errorDescription
-            }
-        } catch {
-            return error.localizedDescription
-        }
-    }
-
-    func setLumeBudget(_ budget: Budget) async -> String? {
-        do {
-            switch try await client.send(.setLumeBudget(budget)) {
-            case .ok:
-                await loadUsage()
-                return nil
-            case .failure(let text):
-                return text
-            default:
-                return RuntimeClientError.badReply.errorDescription
             }
         } catch {
             return error.localizedDescription

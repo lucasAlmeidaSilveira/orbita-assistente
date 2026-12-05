@@ -574,7 +574,7 @@ private struct CorrectionForm: View {
         if model.canProposeAgain {
             Button("Propor regra com o motivo") { model.proposeAgain() }
                 .buttonStyle(.orbita(.secondary))
-                .help("Pede a regra de novo, agora com o motivo que você escreveu. Gasta do orçamento do \(planet).")
+                .help("Pede a regra de novo, agora com o motivo que você escreveu. Conta no consumo do \(planet).")
         }
     }
 

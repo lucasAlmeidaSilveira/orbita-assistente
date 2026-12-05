@@ -51,7 +51,7 @@ extension RuntimeService {
 
     func check(_ action: LumeAction, draft: AgentManifestDraft?) async -> LumeActionCheck {
         switch action.kind {
-        case .pauseAgent, .resumeAgent, .deleteAgent, .setAgentBudget, .editAgent:
+        case .pauseAgent, .resumeAgent, .deleteAgent, .editAgent:
             return checkAgent(action, draft: draft)
         case .connect, .disconnect, .pauseConnection, .resumeConnection:
             return checkConnection(action)
@@ -61,7 +61,7 @@ extension RuntimeService {
             return await checkTask(action)
         case .createProject, .renameProject, .deleteProject:
             return await checkProject(action)
-        case .setLumeBudget, .setLumeModel, .setRetention, .setTranscription, .disconnectWhatsApp:
+        case .setLumeModel, .setRetention, .setTranscription, .disconnectWhatsApp:
             return await checkSetting(action)
         case .open:
             return checkOpen(action)
@@ -86,12 +86,6 @@ extension RuntimeService {
                 detail: "Sai do sistema com as ligações dele. O log de decisões fica. Não dá para desfazer.",
                 isDestructive: true
             )
-        case .setAgentBudget:
-            let title = "Limite de \(name): \(Self.number(action.number)) tokens por dia"
-            let budget = Budget(maxTokensPerDay: action.number, maxCallsPerMinute: agent.budget.maxCallsPerMinute)
-            if let problem = budget.problem { return .invalid(title: title, reason: problem) }
-            guard budget != agent.budget else { return .invalid(title: title, reason: "Esse já é o limite de \(name).") }
-            return .valid(title: title, detail: "Hoje o limite é \(Self.number(agent.budget.maxTokensPerDay)).")
         case .editAgent:
             guard let draft else { return .invalid(title: "Editar \(name)", reason: "O Lume não mandou o manifesto editado.") }
             let edited = Self.edited(agent, with: draft, now: now())
@@ -118,7 +112,7 @@ extension RuntimeService {
         }
     }
 
-    /// O manifesto do agente com o que o Lume mudou: id, estado, orçamento, widget e datas ficam
+    /// O manifesto do agente com o que o Lume mudou: id, estado, widget e datas ficam
     /// os do agente; regra igual mantém o id, e as regras desligadas continuam como estão.
     static func edited(_ agent: AgentManifest, with draft: AgentManifestDraft, now: Date) -> AgentManifest {
         let rebuilt = draft.manifest(now: now, previous: agent)
@@ -268,12 +262,6 @@ extension RuntimeService {
 
     private func checkSetting(_ action: LumeAction) async -> LumeActionCheck {
         switch action.kind {
-        case .setLumeBudget:
-            let title = "Limite do Lume: \(Self.number(action.number)) tokens por dia"
-            let budget = Budget(maxTokensPerDay: action.number, maxCallsPerMinute: lumeBudget.maxCallsPerMinute)
-            if let problem = budget.problem { return .invalid(title: title, reason: problem) }
-            guard budget != lumeBudget else { return .invalid(title: title, reason: "Esse já é o limite do Lume.") }
-            return .valid(title: title, detail: "Hoje o limite é \(Self.number(lumeBudget.maxTokensPerDay)). Vale para esta conversa, o Lançar, nomes e testes.")
         case .setLumeModel:
             guard let entry = ModelCatalog.entries.first(where: { $0.model.model == action.text }) else {
                 return .invalid(title: "Trocar o modelo da conversa", reason: "Esse modelo não está na lista do Órbita.")
@@ -391,10 +379,6 @@ extension RuntimeService {
         case .deleteAgent:
             guard let agent else { return .failure(message: "Esse agente não existe mais.") }
             return await handle(.deleteAgent(agent.id))
-        case .setAgentBudget:
-            guard var agent else { return .failure(message: "Esse agente não existe mais.") }
-            agent.budget.maxTokensPerDay = action.number
-            return await handle(.upsertManifest(agent))
         case .editAgent:
             guard let agent, let edited = proposal.edited else { return .failure(message: "Esse agente não existe mais.") }
             guard agent.version == proposal.baseVersion else {
@@ -402,7 +386,6 @@ extension RuntimeService {
             }
             var manifest = edited
             manifest.isEnabled = agent.isEnabled
-            manifest.budget = agent.budget
             return await handle(.upsertManifest(manifest))
         case .connect, .disconnect, .pauseConnection, .resumeConnection:
             guard let from = emitter(action.agent), let to = agents.first(where: { $0.id.rawValue == action.target })?.id else {
@@ -450,8 +433,6 @@ extension RuntimeService {
             }
             project.name = action.text
             return await handle(.upsertProject(project))
-        case .setLumeBudget:
-            return await handle(.setLumeBudget(Budget(maxTokensPerDay: action.number, maxCallsPerMinute: lumeBudget.maxCallsPerMinute)))
         case .setLumeModel:
             guard let entry = ModelCatalog.entries.first(where: { $0.model.model == action.text }) else {
                 return .failure(message: "Esse modelo não está na lista do Órbita.")
@@ -503,7 +484,6 @@ extension RuntimeService {
         case .resumeAgent: "Retomar um agente"
         case .editAgent: "Editar um agente"
         case .deleteAgent: "Excluir um agente"
-        case .setAgentBudget: "Mudar o limite de um agente"
         case .connect: "Ligar dois agentes"
         case .disconnect: "Desligar uma ligação"
         case .pauseConnection: "Pausar uma ligação"
@@ -519,7 +499,6 @@ extension RuntimeService {
         case .createProject: "Criar um projeto"
         case .renameProject: "Renomear um projeto"
         case .deleteProject: "Excluir um projeto"
-        case .setLumeBudget: "Mudar o limite do Lume"
         case .setLumeModel: "Trocar o modelo da conversa"
         case .setRetention: "Mudar o prazo das mensagens"
         case .setTranscription: "Mudar a transcrição de áudio"
@@ -546,10 +525,6 @@ extension RuntimeService {
         case .codePrompt: "prompts de código"
         case .tick: "tiques"
         }
-    }
-
-    static func number(_ value: Int) -> String {
-        value.formatted(.number.locale(Locale(identifier: "pt_BR")))
     }
 
     static func clip(_ text: String, _ limit: Int) -> String {

@@ -3,7 +3,7 @@ import OrbitaCore
 import OrbitaProviders
 
 /// O plano do Claude Code esgotado (fase 8, decisão 2): nenhuma chamada sai antes da hora de volta,
-/// e quem estava parado volta sozinho nela, como no orçamento do dia.
+/// e quem estava parado volta sozinho nela.
 extension RuntimeService {
     /// Acorda na hora de volta. Um bloqueio que termina mais tarde empurra o despertador; um que
     /// termina antes não o adianta, porque quem está parado só volta quando todos voltaram.

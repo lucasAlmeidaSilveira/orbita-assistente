@@ -7,7 +7,6 @@ import OrbitaDesign
 ///
 ///     Orbita --demo                      sistema fictício do design, sem Helper
 ///     Orbita --demo=cheio                o mesmo, com 10 planetas em Projetos
-///     Orbita --demo=orcamento            o mesmo, com o Proxima parado por ter gasto os tokens do dia
 ///     Orbita --demo=previa               o mesmo, sem prévia calculada: a configuração do agente abre
 ///                                        com "5 de 5 mensagens sem prévia" e o botão "Atualizar prévia"
 ///     Orbita --demo=organiza             o mesmo, com duas decisões do Kepler sem correção no topo do log
@@ -62,8 +61,6 @@ struct LaunchOptions: Sendable {
     var demo = false
     /// `--demo=cheio`: 10 planetas em Projetos, para ver os nomes numa órbita cheia.
     var crowded = false
-    /// `--demo=orcamento`: o Proxima com o orçamento do dia esgotado.
-    var exhausted = false
     /// `--demo=previa`: nenhuma mensagem com prévia, como depois de mudar uma regra.
     var stalePreview = false
     /// `--demo=organiza`: decisões do Kepler ainda sem correção no log.
@@ -134,9 +131,6 @@ struct LaunchOptions: Sendable {
             case ("--demo", "cheio"?):
                 demo = true
                 crowded = true
-            case ("--demo", "orcamento"?):
-                demo = true
-                exhausted = true
             case ("--demo", "previa"?):
                 demo = true
                 stalePreview = true
@@ -197,9 +191,9 @@ struct LaunchOptions: Sendable {
 extension LaunchOptions {
     /// A carga fictícia que o `--demo` pediu.
     var demoSample: DemoSystem {
-        var sample: DemoSystem = exhausted ? .budgetExhausted : linked ? .linked
+        var sample: DemoSystem = linked ? .linked
             : crowded ? .crowded : organizing ? .organizing : .design
-        if !exhausted { sample.previewCached = !stalePreview }
+        sample.previewCached = !stalePreview
         if let plan { sample.plan = DemoSystem.plan(plan) }
         if let claudeCode {
             sample.anthropicAccess = .claudeCode

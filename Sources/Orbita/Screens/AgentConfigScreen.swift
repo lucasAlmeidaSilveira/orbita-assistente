@@ -1573,7 +1573,7 @@ struct PreviewRefreshRow: View {
             Button(isLoading ? "Atualizando…" : "Atualizar prévia", action: refresh)
                 .buttonStyle(.orbita(.secondary))
                 .disabled(isLoading)
-                .help("Chama o modelo para as mensagens sem prévia. Gasta do orçamento do agente.")
+                .help("Chama o modelo para as mensagens sem prévia. Conta no consumo do agente.")
         }
         .accessibilityElement(children: .contain)
     }

@@ -59,7 +59,7 @@ struct NotifierTests {
         let approval = ApprovalRequest(agent: agent, decision: UUID(), title: title, proposed: [], notice: notice)
         system.apply(.snapshot(SystemSnapshot(
             agents: current.agents, trajectories: current.trajectories, agentStatus: current.agentStatus,
-            pendingApprovals: current.pendingApprovals + [approval], budgetPauses: current.budgetPauses
+            pendingApprovals: current.pendingApprovals + [approval]
         )))
         return approval
     }
@@ -145,7 +145,7 @@ struct NotifierTests {
         let current = test.system.snapshot
         test.system.apply(.snapshot(SystemSnapshot(
             agents: current.agents, trajectories: current.trajectories, agentStatus: current.agentStatus,
-            pendingApprovals: current.pendingApprovals.filter { $0.id != approval.id }, budgetPauses: current.budgetPauses
+            pendingApprovals: current.pendingApprovals.filter { $0.id != approval.id }
         )))
         await eventually { test.center.removed == ["pedido:\(approval.id.uuidString)"] }
         #expect(test.center.showing.isEmpty)
@@ -223,7 +223,7 @@ struct NotifierTests {
         let current = test.system.snapshot
         test.system.apply(.snapshot(SystemSnapshot(
             agents: current.agents, trajectories: current.trajectories, agentStatus: current.agentStatus,
-            pendingApprovals: [existing], budgetPauses: current.budgetPauses
+            pendingApprovals: [existing]
         )))
         await test.notifier.respond(to: OrbitaNotification.id(of: existing.id), action: .approve)
         #expect(test.system.notice == "Esse pedido não existe ou já foi resolvido.")

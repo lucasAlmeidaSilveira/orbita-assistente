@@ -42,7 +42,7 @@ private func failure(_ response: RuntimeResponse) -> String? {
 
 @Suite("Lume · conversa no painel do Lume")
 struct LumeAssistantTests {
-    @Test("Pergunta: uma rodada no modelo da conversa, no orçamento do Lume, com o estado no prompt")
+    @Test("Pergunta: uma rodada no modelo da conversa, na conta do Lume, com o estado no prompt")
     func question() async throws {
         let harness = try await LumeHarness([assistantTurn("O Kepler está em órbita e organiza as tarefas por projeto.")])
         let message = try await harness.ask("Como está o Kepler?")
@@ -213,7 +213,7 @@ struct LumeAssistantTests {
         #expect(message.actions.isEmpty)
     }
 
-    @Test("Editar: id, estado e orçamento ficam; o agente que mudou antes do clique recusa a edição")
+    @Test("Editar: id e estado ficam; o agente que mudou antes do clique recusa a edição")
     func edit() async throws {
         let harness = try await LumeHarness([])
         let proxima = try #require(await harness.agent("proxima"))
@@ -237,7 +237,6 @@ struct LumeAssistantTests {
         let edited = try #require(await harness.agent("proxima"))
         #expect(edited.role == "Escuta o WhatsApp e cria tarefas")
         #expect(edited.autonomy == .act)
-        #expect(edited.budget == proxima.budget)
         #expect(edited.isEnabled == proxima.isEnabled)
         #expect(edited.filters == proxima.filters)
         #expect(edited.version == proxima.version + 1)

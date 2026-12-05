@@ -90,10 +90,8 @@ public enum RuntimeRequest: Codable, Sendable {
     case providerStatus
     /// Grava a chave no Keychain do Helper; `nil` remove.
     case setProviderKey(ProviderID, key: String?)
-    /// O consumo de hoje de cada agente e do Lume, com o limite e o custo estimado.
+    /// O consumo de hoje de cada agente e do Lume, com o custo estimado.
     case usage
-    /// O orçamento do Lume, que não tem manifesto. O dos agentes vai no manifesto.
-    case setLumeBudget(Budget)
     // Claude Code (fase 7)
     /// O estado da fonte Claude Code. Só lê.
     case planUsageStatus
@@ -195,8 +193,6 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public let trajectories: [Trajectory]
     public let agentStatus: [AgentID: AgentStatus]
     public let pendingApprovals: [ApprovalRequest]
-    /// Quem está em `budgetExceeded`: quando volta e quantos eventos ficaram sem decisão.
-    public let budgetPauses: [AgentID: BudgetPause]
     /// Quem é `● NOVO`: agente lançado (não nativo) que ainda não tem nenhuma decisão no log.
     public let fresh: Set<AgentID>
     /// O modelo da conversa no painel do Lume.
@@ -205,20 +201,19 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public init(
         agents: [AgentManifest], trajectories: [Trajectory],
         agentStatus: [AgentID: AgentStatus], pendingApprovals: [ApprovalRequest],
-        budgetPauses: [AgentID: BudgetPause] = [:], fresh: Set<AgentID> = [],
+        fresh: Set<AgentID> = [],
         lumeModel: ModelRef = ModelCatalog.lumeConversation
     ) {
         self.agents = agents
         self.trajectories = trajectories
         self.agentStatus = agentStatus
         self.pendingApprovals = pendingApprovals
-        self.budgetPauses = budgetPauses
         self.fresh = fresh
         self.lumeModel = lumeModel
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agents, trajectories, agentStatus, pendingApprovals, budgetPauses, fresh, lumeModel
+        case agents, trajectories, agentStatus, pendingApprovals, fresh, lumeModel
     }
 
     /// `lumeModel` pode faltar: um Helper de antes do painel do Lume ainda responde até ser trocado.
@@ -228,7 +223,6 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
         trajectories = try container.decode([Trajectory].self, forKey: .trajectories)
         agentStatus = try container.decode([AgentID: AgentStatus].self, forKey: .agentStatus)
         pendingApprovals = try container.decode([ApprovalRequest].self, forKey: .pendingApprovals)
-        budgetPauses = try container.decode([AgentID: BudgetPause].self, forKey: .budgetPauses)
         fresh = try container.decode(Set<AgentID>.self, forKey: .fresh)
         lumeModel = try container.decodeIfPresent(ModelRef.self, forKey: .lumeModel) ?? ModelCatalog.lumeConversation
     }
@@ -236,9 +230,9 @@ public struct SystemSnapshot: Codable, Sendable, Hashable {
     public static let empty = SystemSnapshot(agents: [], trajectories: [], agentStatus: [:], pendingApprovals: [])
 }
 
-/// Em JSON: `"orbiting"`, `"waitingForYou"`, `"eclipse"`, `"budgetExceeded"` ou `{"failing":"motivo"}`.
+/// Em JSON: `"orbiting"`, `"waitingForYou"`, `"eclipse"` ou `{"failing":"motivo"}`.
 public enum AgentStatus: Sendable, Hashable {
-    case orbiting, waitingForYou, eclipse, failing(String), budgetExceeded
+    case orbiting, waitingForYou, eclipse, failing(String)
 }
 
 extension AgentStatus: Codable {
@@ -250,7 +244,8 @@ extension AgentStatus: Codable {
             case "orbiting": self = .orbiting
             case "waitingForYou": self = .waitingForYou
             case "eclipse": self = .eclipse
-            case "budgetExceeded": self = .budgetExceeded
+            // Um Helper de antes de os limites saírem ainda responde até ser trocado.
+            case "budgetExceeded": self = .orbiting
             default:
                 throw DecodingError.dataCorrupted(.init(
                     codingPath: decoder.codingPath,
@@ -268,7 +263,7 @@ extension AgentStatus: Codable {
         case .failing(let reason):
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode(reason, forKey: .failing)
-        case .orbiting, .waitingForYou, .eclipse, .budgetExceeded:
+        case .orbiting, .waitingForYou, .eclipse:
             var container = encoder.singleValueContainer()
             try container.encode(wireName)
         }
@@ -279,7 +274,6 @@ extension AgentStatus: Codable {
         case .orbiting: "orbiting"
         case .waitingForYou: "waitingForYou"
         case .eclipse: "eclipse"
-        case .budgetExceeded: "budgetExceeded"
         case .failing: "failing"
         }
     }

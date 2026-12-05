@@ -24,7 +24,6 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
     public var permissions: Set<Permission>
     public var outputs: Set<PayloadKind>
     public var widget: WidgetSpec?
-    public var budget: Budget
     public var isEnabled: Bool
     /// Veio da carga inicial: só então o agente usa o prompt nativo (`Prompts/<id>.md`).
     /// O Lume e a interface não mudam este campo. Ausente no JSON vale `false`.
@@ -55,7 +54,6 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         permissions: Set<Permission> = [],
         outputs: Set<PayloadKind> = [],
         widget: WidgetSpec? = nil,
-        budget: Budget = Budget(),
         isEnabled: Bool = false,
         isNative: Bool = false,
         instructions: String? = nil,
@@ -80,7 +78,6 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
         self.permissions = permissions
         self.outputs = outputs
         self.widget = widget
-        self.budget = budget
         self.isEnabled = isEnabled
         self.isNative = isNative
         self.instructions = instructions
@@ -92,6 +89,7 @@ public struct AgentManifest: Codable, Sendable, Identifiable, Hashable {
 
 extension AgentManifest {
     /// Lido à mão só para aceitar o JSON gravado antes de `isNative` e `instructions` existirem.
+    /// O `budget` do JSON gravado antes de os limites saírem é ignorado.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
@@ -111,7 +109,6 @@ extension AgentManifest {
         permissions = try container.decode(Set<Permission>.self, forKey: .permissions)
         outputs = try container.decode(Set<PayloadKind>.self, forKey: .outputs)
         widget = try container.decodeIfPresent(WidgetSpec.self, forKey: .widget)
-        budget = try container.decode(Budget.self, forKey: .budget)
         isEnabled = try container.decode(Bool.self, forKey: .isEnabled)
         isNative = try container.decodeIfPresent(Bool.self, forKey: .isNative) ?? false
         instructions = try container.decodeIfPresent(String.self, forKey: .instructions)
@@ -359,16 +356,6 @@ public enum Permission: String, Codable, Sendable, CaseIterable {
     case createTasks, createNotes, notify, createCodePrompt
     /// Exclusivo do Lume.
     case editSystem
-}
-
-public struct Budget: Codable, Sendable, Hashable {
-    public var maxTokensPerDay: Int
-    public var maxCallsPerMinute: Int
-
-    public init(maxTokensPerDay: Int = 200_000, maxCallsPerMinute: Int = 20) {
-        self.maxTokensPerDay = maxTokensPerDay
-        self.maxCallsPerMinute = maxCallsPerMinute
-    }
 }
 
 extension PayloadKind {

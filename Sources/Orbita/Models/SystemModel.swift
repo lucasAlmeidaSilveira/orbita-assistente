@@ -134,8 +134,7 @@ final class SystemModel {
         providers.accessWarning(for: provider)
     }
 
-    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE"; com alguém parado
-    /// pelo orçamento do dia, "… · 1 SEM ORÇAMENTO".
+    /// Linha de estado do cabeçalho: "LUME ONLINE · 3 EM ÓRBITA · 1 EM ECLIPSE".
     var statusLine: String {
         switch connection {
         case .connecting:
@@ -146,17 +145,14 @@ final class SystemModel {
             let counts = orbitCounts
             var parts = ["LUME ONLINE", "\(counts.active) EM ÓRBITA"]
             if counts.paused > 0 { parts.append("\(counts.paused) EM ECLIPSE") }
-            if counts.stopped > 0 { parts.append("\(counts.stopped) SEM ORÇAMENTO") }
             return parts.joined(separator: " · ")
         }
     }
 
-    /// Quantos agentes estão em órbita, em eclipse e parados pelo orçamento do dia.
-    var orbitCounts: (active: Int, paused: Int, stopped: Int) {
+    /// Quantos agentes estão em órbita e em eclipse.
+    var orbitCounts: (active: Int, paused: Int) {
         let paused = snapshot.agents.filter { !$0.isEnabled }.count
-        // Quem gastou os tokens do dia está ligado, mas parado até a meia-noite.
-        let stopped = snapshot.agentStatus.values.filter { $0 == .budgetExceeded }.count
-        return (snapshot.agents.count - paused - stopped, paused, stopped)
+        return (snapshot.agents.count - paused, paused)
     }
 
     // MARK: Conexão
@@ -349,20 +345,6 @@ final class SystemModel {
         await perform(on: id, .upsertManifest(manifest))
     }
 
-    /// Os limites do agente: tokens por dia e chamadas por minuto. Devolve se o Helper aceitou.
-    @discardableResult
-    func setBudget(_ id: AgentID, _ budget: Budget) async -> Bool {
-        guard var manifest = snapshot.agents.first(where: { $0.id == id }) else { return false }
-        guard manifest.budget != budget else { return true }
-        manifest.budget = budget
-        await perform(on: id, .upsertManifest(manifest))
-        return snapshot.agents.first { $0.id == id }?.budget == budget
-    }
-
-    /// Quando volta e quantos eventos ficaram sem decisão, para quem parou pelo orçamento.
-    func budgetPause(of id: AgentID) -> BudgetPause? {
-        snapshot.budgetPauses[id]
-    }
 
     func resolve(_ approval: ApprovalRequest, approve: Bool) async {
         await perform(on: approval.agent, .resolveApproval(approval.id, approve: approve))

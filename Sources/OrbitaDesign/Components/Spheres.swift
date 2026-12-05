@@ -39,7 +39,7 @@ public struct PlanetSphere: View {
                     center: UnitPoint(x: 0.7, y: 0.7), startRadius: 0, endRadius: size * 0.99
                 ))
                 .overlay(Circle().strokeBorder(Tokens.Colors.eclipseBorder, lineWidth: Tokens.Stroke.hairline))
-        case .failing, .budgetExceeded:
+        case .failing:
             lit.overlay(Circle().strokeBorder(Tokens.Colors.danger, lineWidth: Tokens.Stroke.beam))
         case .orbiting, .waitingForYou:
             lit

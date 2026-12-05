@@ -134,8 +134,8 @@ struct XPCRoundTripTests {
         await helper.shutDown()
     }
 
-    @Test("Consumo, limites e esforço passam pelo Helper: gravados no banco dele e de volta na tela")
-    func usageAndBudgets() async throws {
+    @Test("Consumo e esforço passam pelo Helper: gravados no banco dele e de volta na tela")
+    func usageAndEffort() async throws {
         let helper = try await Helper()
         let model = SystemModel(client: helper.client(), retryDelay: .milliseconds(20))
         model.start()
@@ -143,34 +143,15 @@ struct XPCRoundTripTests {
         let providers = ProvidersModel(client: helper.client())
         await providers.load()
 
-        // Ninguém gastou nada ainda: o Lume primeiro, depois os quatro planetas, todos com o limite deles.
+        // Ninguém gastou nada ainda: o Lume primeiro, depois os quatro planetas.
         #expect(providers.usage.lines.count == 5)
         #expect(providers.usage.lines.first?.account == .lume)
-        #expect(providers.usage.lines.allSatisfy { $0.tokens == 0 && $0.calls == 0 && !$0.isExhausted })
-        #expect(providers.usage.line(for: .lume)?.budget == .lume)
-        #expect(providers.usage.resetsAt > Date())
-        #expect(model.snapshot.budgetPauses.isEmpty)
+        #expect(providers.usage.lines.allSatisfy { $0.tokens == 0 && $0.calls == 0 })
 
-        // O orçamento do Lume fica no banco do Helper.
-        let lume = Budget(maxTokensPerDay: 80_000, maxCallsPerMinute: 4)
-        #expect(await providers.setLumeBudget(lume) == nil)
-        #expect(providers.usage.line(for: .lume)?.budget == lume)
-        #expect(await providers.setLumeBudget(Budget(maxTokensPerDay: 10, maxCallsPerMinute: 4)) == "O limite de tokens por dia vai de 1.000 a 50.000.000.")
-
-        // Limite e esforço do agente vão no manifesto.
-        let raised = Budget(maxTokensPerDay: 500_000, maxCallsPerMinute: 30)
-        #expect(await model.setBudget(proxima, raised))
+        // O esforço do agente vai no manifesto.
         await model.setEffort(proxima, .high)
         let stored = try #require(try await helper.database.manifests.get(proxima))
-        #expect(stored.budget == raised)
         #expect(stored.model.effort == .high)
-        await providers.loadUsage()
-        #expect(providers.usage.line(for: proxima)?.budget == raised)
-
-        // Limite fora da faixa: o Helper recusa e diz por quê.
-        #expect(await model.setBudget(proxima, Budget(maxTokensPerDay: 500_000, maxCallsPerMinute: 0)) == false)
-        #expect(model.notice == "O limite de chamadas por minuto vai de 1 a 600.")
-        #expect(try await helper.database.manifests.get(proxima)?.budget == raised)
         model.stop()
         await helper.shutDown()
     }

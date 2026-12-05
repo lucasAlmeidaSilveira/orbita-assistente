@@ -303,7 +303,6 @@ struct AgentPresentationTests {
         (.eclipse, "○ ESCUTA WHATSAPP · ECLIPSE"),
         (.waitingForYou, "◐ ESCUTA WHATSAPP · PEDE VOCÊ"),
         (.failing("sem chave"), "✕ ESCUTA WHATSAPP · FALHANDO"),
-        (.budgetExceeded, "✕ ESCUTA WHATSAPP · ORÇAMENTO ESGOTADO"),
     ])
     func stateLine(status: AgentStatus, expected: String) {
         #expect(manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao).stateLine(status) == expected)
@@ -314,7 +313,6 @@ struct AgentPresentationTests {
         (.eclipse, "○ ECLIPSE"),
         (.waitingForYou, "◐ PEDE VOCÊ"),
         (.failing("sem chave"), "✕ FALHANDO"),
-        (.budgetExceeded, "✕ ORÇAMENTO ESGOTADO"),
     ] as [(AgentStatus, String?)])
     func orbitsStateLine(status: AgentStatus, expected: String?) {
         #expect(StateLabel.orbitsText(status) == expected)
@@ -332,17 +330,16 @@ struct AgentPresentationTests {
         #expect(proxima.spokenLabel(.waitingForYou) == "Proxima, escuta WhatsApp, aguardando você")
     }
 
-    @Test("Rótulo falado dos estados da fase 6: orçamento esgotado, falhando e novo")
+    @Test("Rótulo falado dos estados da fase 6: falhando e novo")
     func spokenLabelOfNewStates() {
         let proxima = manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao)
-        #expect(proxima.spokenLabel(.budgetExceeded) == "Proxima, escuta WhatsApp, orçamento esgotado, volta à meia-noite")
         #expect(proxima.spokenLabel(.failing("sem chave")) == "Proxima, escuta WhatsApp, falhando: sem chave")
         #expect(proxima.spokenLabel(.orbiting, isNew: true) == "Proxima, escuta WhatsApp, em órbita, novo")
         #expect(proxima.spokenLabel(.orbiting, isSelected: true, isNew: true) == "Proxima, escuta WhatsApp, em órbita, novo, selecionado")
     }
 
     @Test("Nenhum rótulo falado leva os símbolos da tela", arguments: [
-        AgentStatus.orbiting, .waitingForYou, .eclipse, .failing("sem chave"), .budgetExceeded,
+        AgentStatus.orbiting, .waitingForYou, .eclipse, .failing("sem chave"),
     ])
     func spokenLabelHasNoSymbols(status: AgentStatus) {
         let spoken = manifest("Proxima", role: "Escuta WhatsApp", orbit: .comunicacao).spokenLabel(status, isNew: true)
@@ -372,7 +369,7 @@ struct AgentPresentationTests {
     func names() {
         #expect(Orbit.allCases.map(\.displayName) == ["Comunicação", "Projetos", "Máquina"])
         #expect(Autonomy.allCases.map(\.displayName) == ["Observar", "Sugerir", "Agir"])
-        for status in [AgentStatus.orbiting, .waitingForYou, .eclipse, .failing("x"), .budgetExceeded] {
+        for status in [AgentStatus.orbiting, .waitingForYou, .eclipse, .failing("x")] {
             #expect(!status.label.isEmpty)
             #expect(!status.symbol.isEmpty)
         }

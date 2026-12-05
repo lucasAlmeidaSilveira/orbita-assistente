@@ -73,7 +73,6 @@ final class MenuBarModel {
             let counts = system.orbitCounts
             var parts = ["\(counts.active) em órbita"]
             if counts.paused > 0 { parts.append("\(counts.paused) em eclipse") }
-            if counts.stopped > 0 { parts.append("\(counts.stopped) sem orçamento") }
             return parts.joined(separator: " · ")
         }
     }
@@ -88,7 +87,7 @@ final class MenuBarModel {
 
     // MARK: Agentes
 
-    /// Quem precisa de você primeiro: pede você, falhando, sem orçamento; depois os em órbita e
+    /// Quem precisa de você primeiro: pede você, falhando; depois os em órbita e
     /// os em eclipse. Dentro de cada grupo, a ordem do sistema.
     private var sortedAgents: [AgentRow] {
         let rows = system.agents.map { AgentRow(manifest: $0, status: system.status(of: $0.id)) }
@@ -105,9 +104,8 @@ final class MenuBarModel {
         switch status {
         case .waitingForYou: 0
         case .failing: 1
-        case .budgetExceeded: 2
-        case .orbiting: 3
-        case .eclipse: 4
+        case .orbiting: 2
+        case .eclipse: 3
         }
     }
 

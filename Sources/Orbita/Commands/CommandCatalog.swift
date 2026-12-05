@@ -83,7 +83,7 @@ enum CommandCatalog {
                 action: .go(.aguardando)
             ),
             Command(id: "ir:fontes", kind: .navigate, title: "Fontes", detail: "Claude Code e WhatsApp", keywords: ["conexão", "plano", "uso"], action: .go(.fontes)),
-            Command(id: "ir:modelos", kind: .navigate, title: "Modelos", detail: "Chave, modelo e orçamento de cada agente", keywords: ["provedores", "consumo", "limites", "tokens"], action: .go(.modelos)),
+            Command(id: "ir:modelos", kind: .navigate, title: "Modelos", detail: "Chave, modelo e consumo de cada agente", keywords: ["provedores", "consumo", "custo", "tokens"], action: .go(.modelos)),
             Command(id: "ir:log", kind: .navigate, title: "Log de decisões", detail: "O que cada agente decidiu, e por quê", keywords: ["raciocínio", "histórico"], action: .log(nil)),
             Command(id: "ir:lancar", kind: .navigate, title: "Lançar agente", detail: "Criar um agente conversando com o Lume", keywords: ["novo", "criar"], action: .launch),
         ]

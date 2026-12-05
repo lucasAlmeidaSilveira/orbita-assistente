@@ -101,7 +101,7 @@ public struct TrajectoryRules: Sendable {
         }
         for trajectory in fresh {
             if let path = cycle(through: trajectory, in: list) {
-                return "Isso fecharia o ciclo \(path.map { name(of: $0) }.joined(separator: " → ")). Ciclos ficam de fora até existir o orçamento por agente."
+                return "Isso fecharia o ciclo \(path.map { name(of: $0) }.joined(separator: " → ")). Ciclos ficam de fora: um chamaria o outro sem parar."
             }
         }
         return nil

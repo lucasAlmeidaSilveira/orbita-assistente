@@ -64,7 +64,7 @@ public struct AnthropicProvider: LLMProvider {
                 throw ProviderError.invalidOutput(ProviderError.decodingDetail(error))
             }
         } catch {
-            // A resposta chegou e foi cobrada, mesmo sem servir: quem mede o orçamento fica sabendo.
+            // A resposta chegou e foi cobrada, mesmo sem servir: quem mede o consumo fica sabendo.
             BilledUsage.current?.add(UsageTotals(
                 calls: 1, inputTokens: message.usage.inputTokens,
                 cacheReadTokens: message.usage.cacheReadTokens ?? 0,

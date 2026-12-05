@@ -138,8 +138,8 @@ extension RuntimeService {
             guard let base = providers[ModelCatalog.lume.provider] else {
                 return finishLume(id, error: ProviderError.unavailable(ModelCatalog.lume.provider).localizedDescription)
             }
-            // A conversa e a busca de nomes gastam do orçamento do próprio Lume.
-            let provider = metered(base, account: .lume, budget: lumeBudget, purpose: .lume)
+            // A conversa e a busca de nomes contam no consumo do próprio Lume.
+            let provider = metered(base, account: .lume, purpose: .lume)
             let input = await lumeInput(conversation, toolResult: toolResult, round: round)
             let prompt = assembler.lume(input, now: now())
             let turn: LumeTurn
@@ -152,8 +152,6 @@ extension RuntimeService {
                 ), returning: LumeTurn.self).output
             } catch ProviderError.invalidOutput {
                 return finishLume(id, error: Self.lumeOutOfFormat)
-            } catch let error as BudgetError {
-                return finishLume(id, error: "O Lume parou por hoje. \(error.localizedDescription)")
             } catch ProviderError.planExhausted(let resetsAt) {
                 return finishLume(id, error: lumePlanText(resetsAt))
             } catch {
@@ -178,7 +176,7 @@ extension RuntimeService {
                 // O resultado da busca só serve se houver outra rodada para o Lume escolher.
                 guard round < LumeLimits.rounds else { break }
                 let query = PlanetNameQuery(idea: turn.idea ?? "", avoid: agents.map(\.planet))
-                let searcher = metered(base, account: .lume, budget: lumeBudget, purpose: .names)
+                let searcher = metered(base, account: .lume, purpose: .names)
                 switch await PlanetNameSearch(provider: searcher, model: ModelCatalog.planetNames.model).run(query) {
                 case .found(let found):
                     toolResult = .names(found)

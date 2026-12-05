@@ -318,7 +318,6 @@ struct MenuBarPanel_Previews: PreviewProvider {
 
     static var previews: some View {
         panel().previewDisplayName("Barra de menus · um pedido esperando")
-        panel(.budgetExhausted).previewDisplayName("Barra de menus · agente sem orçamento")
         panel(.crowded).previewDisplayName("Barra de menus · muitos agentes")
         panel(helperProblem: "O Helper do Órbita não respondeu.").previewDisplayName("Barra de menus · Helper fora do ar")
         panel(plan: .elevated).previewDisplayName("Barra de menus · Claude Code elevado")

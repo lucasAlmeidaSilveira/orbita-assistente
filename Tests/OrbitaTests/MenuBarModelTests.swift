@@ -129,19 +129,13 @@ struct MenuBarModelTests {
         menu.system.stop()
     }
 
-    @Test("Agentes: quem pede você e quem parou vêm antes; eclipse por último; além de 10, só a contagem")
+    @Test("Agentes: quem pede você vem antes; eclipse por último; além de 10, só a contagem")
     func agents() async {
         let (menu, _) = await connected()
         #expect(menu.agents.map(\.manifest.planet) == ["Kepler", "Proxima", "Galileo", "Hypatia"])
         #expect(menu.agents.map(\.status) == [.waitingForYou, .orbiting, .orbiting, .eclipse])
         #expect(menu.hiddenAgents == 0)
         menu.system.stop()
-
-        let (stopped, _) = await connected(.budgetExhausted)
-        #expect(stopped.agents.first { $0.status == .budgetExceeded }?.manifest.planet == "Proxima")
-        #expect(stopped.agents.map(\.manifest.planet).prefix(2) == ["Kepler", "Proxima"])
-        #expect(stopped.lumeDetail == "2 em órbita · 1 em eclipse · 1 sem orçamento")
-        stopped.system.stop()
 
         let (crowded, _) = await connected(.crowded)
         #expect(crowded.agents.count == MenuBarModel.agentLimit)

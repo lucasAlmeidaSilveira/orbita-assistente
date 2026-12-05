@@ -10,7 +10,6 @@ struct LumeAssistantInput: Sendable {
     var trajectories: [Trajectory]
     var approvals: [ApprovalRequest]
     var usage: UsageReport?
-    var lumeBudget: Budget
     var lumeModel: ModelRef
     var privacy: PrivacySettings
     var whatsapp: WhatsAppStatus.State?
@@ -82,7 +81,7 @@ extension PromptAssembler {
                 + " · autonomia \(agent.autonomy.rawValue) · modelo \(agent.model.model)"
                 + " · gatilho \(Self.triggerText(agent.trigger)) · saídas \(outputs.isEmpty ? "nenhuma" : outputs)"
             if let today = usage[agent.id] {
-                line += " · hoje \(today.tokens) de \(agent.budget.maxTokensPerDay) tokens, \(today.calls) chamadas"
+                line += " · hoje \(today.tokens) tokens, \(today.calls) chamadas"
             }
             lines.append(line)
         }
@@ -106,7 +105,7 @@ extension PromptAssembler {
 
         let lumeToday = usage[.lume]
         lines.append(
-            "lume: conversa no \(input.lumeModel.model) · limite \(input.lumeBudget.maxTokensPerDay) tokens por dia"
+            "lume: conversa no \(input.lumeModel.model)"
                 + (lumeToday.map { " · hoje \($0.tokens) tokens, \($0.calls) chamadas" } ?? "")
         )
         if let usage = input.usage {
@@ -144,7 +143,6 @@ extension PromptAssembler {
         case .waitingForYou: return "pede você"
         case .eclipse: return "em eclipse (pausado)"
         case .failing(let reason): return "falhando (\(escape(oneLine(reason, limit: 120))))"
-        case .budgetExceeded: return "parado pelo limite do dia"
         case .orbiting, nil: return "em órbita"
         }
     }

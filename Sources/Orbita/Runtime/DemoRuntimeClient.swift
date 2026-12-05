@@ -26,9 +26,8 @@ actor DemoRuntimeClient: RuntimeClient {
     private let received: [UUID: TaskDraft]
     private let proposal: String?
     private let flow: DemoSystem.FlowActivitySample
-    /// Consumo de hoje por conta, e quem parou pelo orçamento.
+    /// Consumo de hoje por conta.
     private let usage: [AgentID: DemoSystem.UsageSample]
-    private var lumeBudget = Budget.lume
     /// A fonte Claude Code de mentira (fase 7): os números não mudam sozinhos.
     private var plan: PlanUsageState
     /// Por onde as chamadas da Anthropic sairiam (fase 8) e o Claude Code do Mac de mentira.
@@ -116,14 +115,13 @@ actor DemoRuntimeClient: RuntimeClient {
             return .ok
 
         case .upsertManifest(var manifest):
-            // Como o Helper: o Lume fica de fora, o orçamento é conferido e as ligações acompanham
+            // Como o Helper: o Lume fica de fora e as ligações acompanham
             // o que o agente recebe e produz, recusadas antes de gravar (fase 9).
             guard manifest.id != .lume else {
                 return .failure(message: "O manifesto do Lume não é editável pela interface.")
             }
             let issues = ManifestValidator().validate(manifest, existing: agents)
             guard issues.isEmpty else { return .invalid(issues) }
-            if let problem = manifest.budget.problem { return .failure(message: problem) }
             guard let index = agents.firstIndex(where: { $0.id == manifest.id }) else {
                 manifest.isNative = false
                 agents.append(manifest)
@@ -633,15 +631,7 @@ actor DemoRuntimeClient: RuntimeClient {
             return .trajectoryActivity(flow.passages[DemoSystem.FlowActivitySample.key(trajectory)] ?? [])
 
         case .usage:
-            return .usage(UsageReport(
-                lines: [usageLine(.lume, budget: lumeBudget)] + agents.map { usageLine($0.id, budget: $0.budget) },
-                resetsAt: DemoSystem.midnight
-            ))
-
-        case .setLumeBudget(let budget):
-            if let problem = budget.problem { return .failure(message: problem) }
-            lumeBudget = budget
-            return .ok
+            return .usage(UsageReport(lines: [usageLine(.lume)] + agents.map { usageLine($0.id) }))
 
         case .planUsageStatus:
             return .planUsage(plan)
@@ -711,12 +701,9 @@ actor DemoRuntimeClient: RuntimeClient {
         subscribers.values.forEach { $0.yield(update) }
     }
 
-    private func usageLine(_ account: AgentID, budget: Budget) -> UsageReport.Line {
+    private func usageLine(_ account: AgentID) -> UsageReport.Line {
         let sample = usage[account] ?? DemoSystem.UsageSample()
-        return UsageReport.Line(
-            account: account, tokens: sample.tokens, calls: sample.calls, costUSD: sample.cost, budget: budget,
-            isExhausted: sample.tokens >= budget.maxTokensPerDay
-        )
+        return UsageReport.Line(account: account, tokens: sample.tokens, calls: sample.calls, costUSD: sample.cost)
     }
 
     /// O mesmo critério do `ListenFilter` do runtime, em miniatura: nunca > conversa > pessoas do grupo.
@@ -815,13 +802,9 @@ actor DemoRuntimeClient: RuntimeClient {
 
     private var snapshot: SystemSnapshot {
         var status: [AgentID: AgentStatus] = [:]
-        var pauses: [AgentID: BudgetPause] = [:]
         for agent in agents {
             if !agent.isEnabled {
                 status[agent.id] = .eclipse
-            } else if let spent = usage[agent.id], spent.tokens >= agent.budget.maxTokensPerDay {
-                status[agent.id] = .budgetExceeded
-                pauses[agent.id] = BudgetPause(resumesAt: DemoSystem.midnight, missed: spent.missed)
             } else if approvals.contains(where: { $0.agent == agent.id }) {
                 status[agent.id] = .waitingForYou
             } else {
@@ -830,7 +813,7 @@ actor DemoRuntimeClient: RuntimeClient {
         }
         return SystemSnapshot(
             agents: agents, trajectories: trajectories, agentStatus: status, pendingApprovals: approvals,
-            budgetPauses: pauses, fresh: launched, lumeModel: lumeModel
+            fresh: launched, lumeModel: lumeModel
         )
     }
 
@@ -1040,16 +1023,7 @@ struct DemoSystem: Sendable {
         var tokens = 0
         var calls = 0
         var cost: Double? = 0
-        /// Eventos sem decisão, para quem passou do limite.
-        var missed = 0
     }
-
-    /// A meia-noite da demonstração: quando o consumo zera.
-    static let midnight: Date = {
-        let calendar = Calendar.current
-        let start = calendar.startOfDay(for: Date())
-        return calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
-    }()
 
     struct FlowActivitySample: Sendable {
         /// Chave "source:whatsapp>proxima": a trajetória muda de id a cada carga, origem e destino não.
@@ -1416,15 +1390,6 @@ struct DemoSystem: Sendable {
                 galileo.id: UsageSample(tokens: 21_000, calls: 3, cost: 0.16),
             ]
         )
-    }()
-
-    /// O sistema do design num dia em que o Proxima gastou os tokens todos: ele para até a
-    /// meia-noite e 37 mensagens ficam sem decisão. O Galileo está perto do limite.
-    static let budgetExhausted: DemoSystem = {
-        var sample = DemoSystem.design
-        sample.usage[AgentID("proxima")] = UsageSample(tokens: 200_400, calls: 212, cost: 0.52, missed: 37)
-        sample.usage[AgentID("galileo")] = UsageSample(tokens: 171_000, calls: 14, cost: 1.36)
-        return sample
     }()
 
     /// O sistema do design com duas decisões do Kepler ainda sem correção no topo do log: uma

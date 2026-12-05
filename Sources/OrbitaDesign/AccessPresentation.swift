@@ -96,7 +96,7 @@ public enum AccessTexts {
     public static let claudeCode = "Claude Code"
     public static let claudeCodeNotReady = "O Claude Code não está pronto"
     /// O aviso de sempre no painel do Claude Code: a cota é a mesma do seu uso.
-    public static let sharedLimit = "As chamadas dos agentes e do Lume contam no mesmo limite do seu uso do Claude Code (sessão de 5 h e semanal). O orçamento de cada agente continua valendo."
+    public static let sharedLimit = "As chamadas dos agentes e do Lume contam no mesmo limite do seu uso do Claude Code (sessão de 5 h e semanal)."
     /// A nota dos preços com o Claude Code escolhido (decisão 13).
     public static let claudeCodePricing = "Pelo Claude Code, as chamadas não custam por token: contam no limite do plano (sessão de 5 h e semanal). O custo mostrado é o que elas custariam pela chave."
     /// A nota dos preços com a chave.

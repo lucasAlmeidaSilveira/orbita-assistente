@@ -52,8 +52,8 @@ extension RuntimeService {
             guard let base = providers[model.provider] else {
                 return finishLume(id, error: ProviderError.unavailable(model.provider).localizedDescription)
             }
-            // A conversa gasta do orçamento do Lume, como o Lançar.
-            let provider = metered(base, account: .lume, budget: lumeBudget, purpose: .lume)
+            // A conversa conta no consumo do Lume, como o Lançar.
+            let provider = metered(base, account: .lume, purpose: .lume)
             let input = await assistantInput(conversation, toolResult: toolResult, reading: reading, round: round)
             let prompt = assembler.lumeAssistant(input, now: now())
             let turn: LumeAssistantTurn
@@ -65,8 +65,6 @@ extension RuntimeService {
                 ), returning: LumeAssistantTurn.self).output
             } catch ProviderError.invalidOutput {
                 return finishLume(id, error: Self.lumeOutOfFormat)
-            } catch let error as BudgetError {
-                return finishLume(id, error: "O Lume parou por hoje. \(error.localizedDescription)")
             } catch ProviderError.planExhausted(let resetsAt) {
                 return finishLume(id, error: lumePlanText(resetsAt))
             } catch {
@@ -96,7 +94,7 @@ extension RuntimeService {
             case .searchPlanetNames:
                 guard !isLast else { break }
                 let query = PlanetNameQuery(idea: turn.idea ?? "", avoid: agents.map(\.planet))
-                let searcher = metered(base, account: .lume, budget: lumeBudget, purpose: .names)
+                let searcher = metered(base, account: .lume, purpose: .names)
                 switch await PlanetNameSearch(provider: searcher, model: ModelCatalog.planetNames.model).run(query) {
                 case .found(let found):
                     toolResult = .names(found)
@@ -183,7 +181,6 @@ extension RuntimeService {
             trajectories: trajectories,
             approvals: snapshot.pendingApprovals,
             usage: await usageReport(),
-            lumeBudget: lumeBudget,
             lumeModel: lumeModel,
             privacy: await privacy(),
             whatsapp: whatsappState,
@@ -213,7 +210,6 @@ extension RuntimeService {
             return [
                 "agente \(agent.id.rawValue), manifesto no formato do rascunho:",
                 E(json),
-                "limite: \(agent.budget.maxTokensPerDay) tokens por dia, \(agent.budget.maxCallsPerMinute) chamadas por minuto",
                 disabled > 0 ? "regras desligadas (ficam como estão): \(disabled)" : "",
             ].filter { !$0.isEmpty }.joined(separator: "\n")
 

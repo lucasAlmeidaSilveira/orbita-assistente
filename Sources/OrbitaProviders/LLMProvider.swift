@@ -192,12 +192,12 @@ public struct Completion<Output: Sendable>: Sendable {
         self.cacheWriteTokens = cacheWriteTokens
     }
 
-    /// O tamanho do prompt inteiro: o que o orçamento conta como entrada.
+    /// O tamanho do prompt inteiro: o que o consumo conta como entrada.
     public var promptTokens: Int { inputTokens + cacheReadTokens + cacheWriteTokens }
 }
 
 /// Onde o provedor anota o que custou uma resposta que chegou mas terminou em erro (cortada,
-/// recusada, fora do schema). O erro não carrega o consumo, e o orçamento precisa dele: uma
+/// recusada, fora do schema). O erro não carrega o consumo, e o medidor precisa dele: uma
 /// resposta cortada é a mais cara de todas. Quem mede liga o coletor em volta da chamada
 /// (`BilledUsage.$current.withValue`); a resposta que dá certo traz o consumo nela mesma e não passa por aqui.
 public final class BilledUsage: @unchecked Sendable {

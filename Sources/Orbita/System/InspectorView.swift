@@ -217,11 +217,6 @@ struct InspectorView: View {
                     HUDLabel("\(status.symbol) Novo", color: Tokens.Colors.accent, tracking: Tokens.Tracking.planet)
                 } else {
                     StateLabel(status: status, orbit: agent.orbit)
-                    // "VOLTA 00:00 · 37 SEM DECISÃO": o orçamento esgotado diz quando acaba e o que ficou de fora.
-                    if status == .budgetExceeded, let pause = model.budgetPause(of: agent.id) {
-                        HUDLabel(UsagePresentation.pause(pause), color: Tokens.Colors.danger, tracking: Tokens.Tracking.planet)
-                            .accessibilityLabel(UsagePresentation.spokenPause(pause))
-                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,15 +232,11 @@ struct InspectorView: View {
         }
     }
 
-    /// O que impede o agente de trabalhar, em palavras: falha, orçamento, provedor sem adaptador
+    /// O que impede o agente de trabalhar, em palavras: falha, provedor sem adaptador
     /// ou erro da última ação.
     private var problem: String? {
         if let notice = model.notice { return notice }
         if case .failing(let reason) = status { return reason }
-        if status == .budgetExceeded {
-            return "Gastou os \(UsagePresentation.number(agent.budget.maxTokensPerDay)) tokens de hoje e parou de decidir. "
-                + "Volta sozinho à meia-noite; para voltar antes, suba o limite em Modelos."
-        }
         if !model.isProviderAvailable(agent.model.provider) {
             return "O provedor \(agent.model.provider.screenName) ainda não está disponível nesta versão: este agente não decide nada por enquanto."
         }
@@ -318,7 +309,6 @@ struct InspectorView_Previews: PreviewProvider {
         screen(select: "proxima").previewDisplayName("Inspetor · em órbita")
         screen(select: "kepler").previewDisplayName("Inspetor · pede você")
         screen(select: "hypatia").previewDisplayName("Inspetor · eclipse")
-        screen(select: "proxima", sample: .budgetExhausted).previewDisplayName("Inspetor · orçamento esgotado")
         screen(select: "hypatia", sample: {
             // Um provedor sem adaptador nesta versão: o inspetor avisa em vez de deixar ligar.
             var sample = DemoSystem.design

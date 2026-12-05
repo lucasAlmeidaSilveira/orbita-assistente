@@ -396,8 +396,6 @@ public enum Tokens {
         /// Widgets (CONTRACTS 6): altura do gráfico de linha e da barra da métrica com limite.
         public static let widgetChart: CGFloat = 88
         public static let widgetBar: CGFloat = 6
-        /// Largura da barra de consumo do dia em Modelos.
-        public static let usageBar: CGFloat = 120
         /// Esferas do cabeçalho do inspetor da trajetória.
         public static let trajectoryHeaderSphere: CGFloat = 24
         public static let trajectoryArrow = CGSize(width: 40, height: 10)

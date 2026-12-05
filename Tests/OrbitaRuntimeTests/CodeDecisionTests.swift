@@ -224,7 +224,7 @@ struct CodeDecisionRuntimeTests {
         #expect(decided.allSatisfy { $0.verdict == .ignored && $0.isFromCode && $0.outputs.isEmpty })
         #expect(decided.allSatisfy { $0.steps.map(\.text) == ["Decidida pelo Órbita, sem chamar o modelo."] })
         #expect(harness.provider.requests.isEmpty)
-        // Zero tokens também na conta do orçamento.
+        // Zero tokens também no consumo.
         #expect(try await harness.database.usage.rows(day: "2026-12-02").isEmpty)
         // A decisão em código é uma decisão como as outras: aparece no log com a mensagem de origem.
         guard case .decisionLog(let entries) = await harness.service.handle(.decisionLog(DecisionQuery())) else {

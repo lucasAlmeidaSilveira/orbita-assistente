@@ -94,7 +94,7 @@ Uma mensagem do usuário tem até 2 rodadas: se o Lume pede uma busca, o runtime
 
 A busca de conversa (`searchChats`) existe porque `conversas_conhecidas` traz só as 50 mais recentes: um contato com quem você não fala há dias ficaria de fora, e o Lume diria que não achou. Com o nome (ou o número) em `idea`, o runtime procura no bridge, sem modelo, pelo nome salvo no telefone, pelo do perfil, pelo assunto do grupo ou pelos dígitos (`listChats` com `query`, até 10); sem o bridge, ou sem nada achado nele, entre as conversas com mensagem guardada cujo nome tem todas as palavras. As de "Nunca ler" não voltam. O resultado vem em `busca_de_conversas` (ou "nenhuma conversa com esse nome", e o Lume pede o nome como está salvo ou o número), e as achadas ficam em `conversas_conhecidas` pelo resto da conversa (até 20) e vão ao app em `LumeMessage.chats`, para o rascunho mostrar o nome. Pelo Claude Code (fase 8) não há busca na web: a busca responde "indisponível" sem chamar nada, e o aviso é "Pelo Claude Code não há busca de nomes: escolhi da lista de partida.".
 
-O teste no histórico não volta ao Lume. Quando ele devolve `testOnHistory`, em qualquer rodada, o runtime roda o teste e acrescenta à fala o resumo, escrito em código (`LumeTestSummary`): "Testei nos últimos 7 dias: 2 avisos, 1 tarefa, 9 ignoradas. Se estiver bom, é só confirmar para lançar." Contar vereditos não precisa do modelo, e mandar o resultado de volta custava uma rodada inteira do modelo mais caro só para escrever essa frase. As outras formas do resumo: "nenhuma mensagem para testar" (ou "nenhuma tarefa", ou "Este gatilho não tem histórico para testar."), "Testei nos últimos 7 dias e as 3 decisões falharam: <motivo>. Teste de novo antes de lançar." e "Não testei no histórico: <motivo>." (rascunho com problemas ou perguntas abertas, orçamento esgotado, provedor fora). A fala guardada na conversa leva o resumo, para o Lume saber na mensagem seguinte que o teste já rodou.
+O teste no histórico não volta ao Lume. Quando ele devolve `testOnHistory`, em qualquer rodada, o runtime roda o teste e acrescenta à fala o resumo, escrito em código (`LumeTestSummary`): "Testei nos últimos 7 dias: 2 avisos, 1 tarefa, 9 ignoradas. Se estiver bom, é só confirmar para lançar." Contar vereditos não precisa do modelo, e mandar o resultado de volta custava uma rodada inteira do modelo mais caro só para escrever essa frase. As outras formas do resumo: "nenhuma mensagem para testar" (ou "nenhuma tarefa", ou "Este gatilho não tem histórico para testar."), "Testei nos últimos 7 dias e as 3 decisões falharam: <motivo>. Teste de novo antes de lançar." e "Não testei no histórico: <motivo>." (rascunho com problemas ou perguntas abertas, provedor fora, plano do Claude Code esgotado). A fala guardada na conversa leva o resumo, para o Lume saber na mensagem seguinte que o teste já rodou.
 
 ```
 Você é o Lume, a estrela no centro do Órbita, um assistente pessoal que roda no Mac do usuário.
@@ -126,7 +126,7 @@ Quando o turno só conversa ou só pede uma ferramenta, devolva draft null. Os c
 
 ### Lume na conversa (painel do Lume)
 
-Clicar na estrela abre a conversa geral com o Lume: ele responde sobre o sistema, cria agentes como no Lançar e propõe mudanças em cartões. Modelo: o escolhido em Modelos, Sonnet 5.5 por padrão (`ModelCatalog.lumeConversation`); gasta do orçamento do Lume. A saída é o `LumeAssistantTurn` (`CONTRACTS.md`, seção 2), com as ações e as leituras.
+Clicar na estrela abre a conversa geral com o Lume: ele responde sobre o sistema, cria agentes como no Lançar e propõe mudanças em cartões. Modelo: o escolhido em Modelos, Sonnet 5.5 por padrão (`ModelCatalog.lumeConversation`); conta no consumo do Lume. A saída é o `LumeAssistantTurn` (`CONTRACTS.md`, seção 2), com as ações e as leituras.
 
 Montagem (`PromptAssembler.lumeAssistant`):
 
@@ -174,14 +174,13 @@ Ao receber uma pergunta:
 Ao receber um pedido de mudança:
 2. Proponha em "actions" (até 5) e diga em "text", em uma frase, o que propõe. Campo que a ação não usa vai vazio: "" no texto, 0 no número, false no flag.
    - pauseAgent, resumeAgent, deleteAgent: agent = id do agente.
-   - setAgentBudget: agent, number = tokens por dia.
    - editAgent: agent; o manifesto editado vai em "draft" (regra 3).
    - connect: agent = quem emite (id de agente, ou "whatsapp" / "claude-code"), target = id do agente que recebe, carries = o tipo. A origem precisa publicar o tipo e o destino precisa ter gatilho {"event": tipo}.
    - disconnect, pauseConnection, resumeConnection: agent = quem emite, target = quem recebe.
    - approve, decline: target = id do pedido em "pedidos_aguardando".
    - completeTask, reopenTask, regeneratePrompt, openInClaudeCode: target = id da tarefa. renameTask: target, text = título novo. moveTask: target, text = id do projeto ("" = Caixa geral).
    - createProject: text = nome. renameProject: target = id do projeto, text = nome novo. deleteProject: target.
-   - setLumeBudget: number = tokens por dia. setLumeModel: text = id de um modelo de <modelos>.
+   - setLumeModel: text = id de um modelo de <modelos>.
    - setRetention: number = dias (1, 3, 7, 14 ou 30). setTranscription: flag. disconnectWhatsApp: nada.
    - open: target = sistema, tarefas, aguardando, fontes, modelos, log ou config; agent = id do agente em log e config ("" no log = todos); text = id da tarefa em tarefas ("" = a lista).
    Ids de tarefa você só conhece por uma leitura tasks: leia antes de propor.

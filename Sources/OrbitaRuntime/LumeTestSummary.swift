@@ -4,7 +4,7 @@ import OrbitaCore
 /// O que o teste no histórico pedido pelo Lume deu.
 enum LumeTestOutcome: Sendable, Hashable {
     case tested([PreviewItem], trigger: Trigger, days: Int)
-    /// O rascunho não podia ser testado, ou o teste não rodou (orçamento, provedor).
+    /// O rascunho não podia ser testado, ou o teste não rodou (provedor, plano esgotado).
     case unavailable(String)
 }
 

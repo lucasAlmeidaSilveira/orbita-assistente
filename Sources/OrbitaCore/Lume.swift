@@ -148,7 +148,7 @@ public struct AgentManifestDraft: Codable, Sendable, Hashable {
             sources: sources.map { SourceRef(source: $0) }, filters: filters, rules: rules,
             sensitivity: sensitivity, model: model, autonomy: autonomy,
             permissions: Set(permissions), outputs: Set(outputs),
-            budget: previous?.budget ?? Budget(), isEnabled: false,
+            isEnabled: false,
             createdAt: previous?.createdAt ?? now, updatedAt: now
         )
     }

@@ -99,7 +99,7 @@ extension RuntimeService {
             if let manifest, case .event(.task) = manifest.trigger { return .confirmOnly }
             return .verdict
         }
-        // Aviso do próprio Órbita (orçamento, fila cheia): não é decisão do agente sobre nada.
+        // Aviso do próprio Órbita (plano do Claude Code esgotado): não é decisão do agente sobre nada.
         guard !decision.isSystemNotice else { return .confirmOnly }
         guard input.kind == .task else { return .verdict }
         guard decision.verdict != .failed, let manifest, Self.organizes(manifest) else { return .confirmOnly }
@@ -206,14 +206,14 @@ extension RuntimeService {
     }
 
     /// Pede ao modelo do agente corrigido uma regra que generalize a correção.
-    /// `nil` quando não há provedor, o orçamento do agente acabou ou a resposta não serve: quem
+    /// `nil` quando não há provedor ou a resposta não serve: quem
     /// chama usa o motivo do usuário, sem modelo.
     private func draftRule(
         correction: Correction, decision: Decision, manifest: AgentManifest, origin: IncomingMessage?,
         mode: CorrectionMode = .verdict
     ) async -> (kind: Rule.Kind, text: String)? {
         guard let base = providers[manifest.model.provider] else { return nil }
-        let provider = metered(base, account: manifest.id, budget: manifest.budget, purpose: .rule)
+        let provider = metered(base, account: manifest.id, purpose: .rule)
 
         let rules = manifest.rules.filter(\.isEnabled).enumerated()
             .map { "\($0 + 1). kind=\($1.kind.rawValue) texto: \($1.text)" }.joined(separator: "\n")

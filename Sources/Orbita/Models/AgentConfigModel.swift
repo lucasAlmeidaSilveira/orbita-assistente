@@ -1108,14 +1108,13 @@ final class AgentConfigModel {
         return merged
     }
 
-    /// O que pesa numa decisão: o manifesto sem a versão, as datas, o ligado e o orçamento.
+    /// O que pesa numa decisão: o manifesto sem a versão, as datas e o ligado.
     private static func decisionInputs(_ manifest: AgentManifest) -> AgentManifest {
         var inputs = manifest
         inputs.isEnabled = false
         inputs.version = 0
         inputs.createdAt = .distantPast
         inputs.updatedAt = .distantPast
-        inputs.budget = Budget()
         return inputs
     }
 
@@ -1148,7 +1147,7 @@ final class AgentConfigModel {
         return "\(previewPending) de \(previewTotal) mensagens sem prévia"
     }
 
-    /// O botão "Atualizar prévia": a única coisa nesta tela que chama o modelo. Gasta do orçamento
+    /// O botão "Atualizar prévia": a única coisa nesta tela que chama o modelo. Conta no consumo
     /// do agente, uma chamada por mensagem sem prévia.
     func refreshPreview() async {
         previewTask?.cancel()

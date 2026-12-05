@@ -11,7 +11,7 @@ import Foundation
 public struct LumeAction: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, Sendable, CaseIterable, Hashable {
         // Agentes
-        case pauseAgent, resumeAgent, editAgent, deleteAgent, setAgentBudget
+        case pauseAgent, resumeAgent, editAgent, deleteAgent
         // Ligações
         case connect, disconnect, pauseConnection, resumeConnection
         // Pedidos em "Aguardando você"
@@ -21,7 +21,7 @@ public struct LumeAction: Codable, Sendable, Hashable {
         // Projetos
         case createProject, renameProject, deleteProject
         // Ajustes
-        case setLumeBudget, setLumeModel, setRetention, setTranscription, disconnectWhatsApp
+        case setLumeModel, setRetention, setTranscription, disconnectWhatsApp
         /// Abre uma tela do app. Não muda nada: é o caminho para o que o Lume não faz.
         case open
     }
@@ -35,7 +35,7 @@ public struct LumeAction: Codable, Sendable, Hashable {
     public var carries: String
     /// Título, nome, id de projeto ou de modelo.
     public var text: String
-    /// Tokens por dia ou dias de retenção.
+    /// Dias de retenção.
     public var number: Int
     /// Ligar ou desligar (`setTranscription`).
     public var flag: Bool

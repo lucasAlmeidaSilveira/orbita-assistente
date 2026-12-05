@@ -14,10 +14,10 @@ public actor AgentRunner {
     /// fila enquanto o filtro mudava ou a mensagem era apagada; `false` descarta sem gravar nem chamar modelo.
     public typealias Admission = @Sendable (AgentManifest, OrbitEvent) async -> Bool
     /// Chamado depois de cada registro que o próprio Órbita põe no log do agente, sem modelo:
-    /// orçamento esgotado, a volta dele e eventos que a caixa de entrada descartou.
+    /// quantos eventos ficaram de fora enquanto o plano do Claude Code estava esgotado.
     public typealias NoticeHandler = @Sendable (Decision) async -> Void
-    /// Chamado para cada evento que saiu sem decisão nenhuma: chegou com o orçamento já esgotado,
-    /// ou a caixa de entrada cheia o descartou (neste caso, só os de tarefa).
+    /// Chamado para cada evento que saiu sem decisão nenhuma: chegou com o plano do Claude Code
+    /// esgotado, depois do que foi ao log.
     public typealias SkipHandler = @Sendable (OrbitEvent) async -> Void
 
     public private(set) var manifest: AgentManifest
@@ -38,8 +38,8 @@ public actor AgentRunner {
     private let onSkip: SkipHandler
     private let context: ContextProvider
     private let admits: Admission
-    /// `nil` só em teste que não olha orçamento: no runtime toda chamada passa pelo medidor.
-    private let meter: BudgetMeter?
+    /// `nil` só em teste que não olha consumo: no runtime toda chamada passa pelo medidor.
+    private let meter: UsageMeter?
     /// Parado pelo plano do Claude Code esgotado (fase 8): quantos eventos ficaram sem decisão
     /// depois do que foi ao log. `nil`: não está parado.
     private var planMissed: Int?
@@ -54,7 +54,7 @@ public actor AgentRunner {
         decisions: DecisionStore,
         gate: AutonomyGate,
         assembler: PromptAssembler,
-        meter: BudgetMeter? = nil,
+        meter: UsageMeter? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         context: @escaping ContextProvider = { _, _ in .empty },
         admits: @escaping Admission = { _, _ in true },
@@ -89,36 +89,14 @@ public actor AgentRunner {
         for await event in inbox {
             guard !isStopped, !Task.isCancelled else { return }
             await handle(event)
-            await reportDropped()
         }
-    }
-
-    /// A caixa de entrada segura 200 eventos. Numa rajada maior os mais antigos saem sem decisão:
-    /// o log diz quantos, em vez de eles sumirem calados.
-    private func reportDropped() async {
-        let dropped = await bus.takeDropped(manifest.id)
-        for event in await bus.takeDroppedTasks(manifest.id) { await onSkip(event) }
-        guard dropped > 0 else { return }
-        let limit = manifest.budget.maxCallsPerMinute
-        await recordNotice(
-            "\(Self.missedText(dropped)): chegaram mais rápido que o limite de \(limit) chamadas por minuto.",
-            manifest: manifest
-        )
-    }
-
-    /// O dia virou ou o limite subiu. Se o agente estava parado pelo orçamento e voltou, o log
-    /// ganha quantos eventos ficaram de fora.
-    public func refreshBudget() async {
-        let manifest = self.manifest
-        guard let meter, let missed = await meter.reopen(manifest.id, budget: manifest.budget), missed > 0 else { return }
-        await recordNotice("\(Self.missedText(missed)) enquanto o orçamento estava esgotado.", manifest: manifest)
     }
 
     /// Quantos eventos ficaram de fora parado pelo plano; `nil` se não está parado.
     var planMissedCount: Int? { planMissed }
 
     static func missedText(_ count: Int) -> String {
-        count == 1 ? "1 evento ficou sem decisão" : "\(BudgetMeter.grouped(count)) eventos ficaram sem decisão"
+        count == 1 ? "1 evento ficou sem decisão" : "\(UsageMeter.grouped(count)) eventos ficaram sem decisão"
     }
 
     /// O plano do Claude Code voltou (passou a hora, ou o acesso mudou para a chave): se o agente
@@ -167,32 +145,13 @@ public actor AgentRunner {
         let provider = self.provider
         guard await admits(manifest, event) else { return nil }
         var context = await context(manifest, event)
-        // O que o código decide sozinho não chama o modelo nem gasta do orçamento.
+        // O que o código decide sozinho não chama o modelo nem gasta tokens.
         if let quick = CodeDecision.make(for: event, context: context) {
             return await record(quick, event: event, manifest: manifest)
         }
         context = CodeDecision.settled(context, for: event)
         do {
-            if let meter {
-                switch await meter.gate(manifest.id, budget: manifest.budget) {
-                case .closed(let isFirst):
-                    // Só o evento que bateu no limite vai ao log, com o motivo. Os seguintes são
-                    // contados e saem sem gravar nem chamar o modelo, até o orçamento voltar.
-                    guard isFirst else {
-                        await onSkip(event)
-                        return nil
-                    }
-                    try await events.append([event])
-                    return await recordFailure(
-                        BudgetError(limit: manifest.budget.maxTokensPerDay), event: event, manifest: manifest, isNotice: true
-                    )
-                case .open(let missed):
-                    if missed > 0 {
-                        await recordNotice("\(Self.missedText(missed)) enquanto o orçamento estava esgotado.", manifest: manifest)
-                    }
-                }
-            }
-            // O plano do Claude Code esgotado, como o orçamento: só o primeiro evento vai ao log, com
+            // O plano do Claude Code esgotado: só o primeiro evento vai ao log, com
             // o motivo, e deixa o agente "falhando"; os seguintes são contados e saem sem gravar nem
             // chamar o modelo, até a hora de volta.
             if let pause = provider?.pause {
@@ -218,10 +177,6 @@ public actor AgentRunner {
             return decision
         } catch is CancellationError {
             return nil
-        } catch let error as BudgetError {
-            // O orçamento acabou entre a conferência e a chamada (a prévia gasta da mesma conta).
-            _ = await meter?.gate(manifest.id, budget: manifest.budget)
-            return await recordFailure(error, event: event, manifest: manifest, isNotice: true)
         } catch {
             // Foi esta chamada que achou o plano esgotado: ela é a do log, e as próximas são contadas.
             if case .planExhausted? = error as? ProviderError, planMissed == nil { planMissed = 0 }
@@ -259,9 +214,9 @@ public actor AgentRunner {
         on event: OrbitEvent, manifest: AgentManifest, provider: (any LLMProvider)?, context: PromptContext
     ) async throws -> (Decision, [OrbitEvent]) {
         guard let base = provider else { throw ProviderError.unavailable(manifest.model.provider) }
-        // Toda decisão passa pelo medidor: ele confere o orçamento, espera a vez no minuto e soma o gasto.
+        // Toda decisão passa pelo medidor, que soma o gasto.
         let provider: any LLMProvider = meter.map {
-            MeteredProvider(base: base, meter: $0, account: manifest.id, purpose: .decision, budget: manifest.budget)
+            MeteredProvider(base: base, meter: $0, account: manifest.id, purpose: .decision)
         } ?? base
 
         let prompt = assembler.assemble(manifest: manifest, event: event, context: context, now: now())
@@ -330,21 +285,13 @@ public actor AgentRunner {
         }
     }
 
-    /// - Parameter isNotice: a falha é do orçamento, não do agente: ela vai ao log, mas não deixa
-    ///   o agente no estado "falhando".
-    private func recordFailure(
-        _ error: any Error, event: OrbitEvent, manifest: AgentManifest, isNotice: Bool = false
-    ) async -> Decision? {
+    private func recordFailure(_ error: any Error, event: OrbitEvent, manifest: AgentManifest) async -> Decision? {
         let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         do {
             let decision = try await decisions.recordFailure(
                 message, event: event, agent: manifest.id, model: manifest.model, at: now()
             )
-            if isNotice {
-                await onNotice(decision)
-            } else {
-                await onDecision(decision, nil)
-            }
+            await onDecision(decision, nil)
             return decision
         } catch {
             // Nunca registre o conteúdo do evento: só o agente e o tipo do erro.
@@ -382,7 +329,7 @@ public actor AgentRunner {
 }
 
 extension Decision {
-    /// Um registro que o próprio Órbita pôs no log do agente (orçamento que voltou, fila cheia):
+    /// Um registro que o próprio Órbita pôs no log do agente (eventos de fora com o plano esgotado):
     /// não é decisão dele sobre mensagem nem tarefa.
     var isSystemNotice: Bool {
         steps.map(\.text) == [AgentRunner.noticeStep]

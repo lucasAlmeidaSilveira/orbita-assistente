@@ -140,7 +140,7 @@ actor AgentRunner {
 **Gatilhos e limites.**
 
 - **Scheduler:** gatilhos `schedule` e `continuous` viram `Task`s com `ContinuousClock` e publicam um evento sintético, como "sexta 18:00".
-- **Orçamento por agente:** tokens por dia e chamadas por minuto, conferidos em código antes de toda chamada ao modelo (`BudgetMeter`). Gastos os tokens do dia, o agente para (`budgetExceeded`), o log diz o motivo e ele volta sozinho à meia-noite ou quando o limite sobe; no limite por minuto, a chamada espera a vez. O Lume tem orçamento próprio. Regras em `CONTRACTS.md`, seção 2.
+- **Consumo, sem limite:** toda chamada ao modelo é medida em código (`UsageMeter`), na conta do agente ou do Lume, e a tela Modelos mostra os tokens, as chamadas e o custo estimado de hoje. Nada para, espera ou é descartado por consumo: nem os agentes, nem o Lume, nem a caixa de entrada de cada agente. O teto de gasto é o da chave no console da Anthropic. Regras em `CONTRACTS.md`, seção 2.
 - **Retentativa:** backoff exponencial só em erros transitórios (rede, 429, 5xx).
 - **Permissões checadas em código:** o runtime recusa saídas fora de `permissions` mesmo que o modelo as peça. O prompt nunca é a única barreira.
 
@@ -252,7 +252,7 @@ As chamadas da Anthropic podem sair pelo Claude Code instalado no Mac, com o log
 
 **Roteador.** O provedor `.anthropic` do Helper é o `AnthropicAccessProvider`, sobre o `AnthropicProvider` (chave) e o `ClaudeCodeProvider`.
 - **Escolha:** uma só para o app, em `settings` (`anthropic.access`; sem ela, a chave). Ela vale na próxima chamada, e a que está em andamento termina no acesso em que começou.
-- **O resto do runtime:** só vê `.anthropic`. Agentes, Lume, prévia, teste no histórico, orçamento e log não sabem qual dos dois respondeu.
+- **O resto do runtime:** só vê `.anthropic`. Agentes, Lume, prévia, teste no histórico, consumo e log não sabem qual dos dois respondeu.
 - **Pronto?** Tudo o que perguntava "há chave?" pergunta "o acesso escolhido está pronto?" (`ProviderStatus.isReady`): os modelos oferecidos ao Lume, o `providerStatus` e a limpeza da falha guardada dos agentes.
 
 **Adaptador.** Um processo `claude -p` por chamada, com argumentos fixos montados num lugar só (`ClaudeCodeInvocation`).
@@ -260,12 +260,12 @@ As chamadas da Anthropic podem sair pelo Claude Code instalado no Mac, com o log
 - **Pedido:** vai só pela entrada padrão; o SYSTEM, num arquivo `0600` numa pasta `0700`, apagado no fim.
 - **Ambiente:** montado do zero, sem nenhuma variável de chave.
 - **Processos:** sobem por `posix_spawn` no grupo do Helper, no máximo 2 ao mesmo tempo, por ordem de chegada, com 120 s cada (180 s no Lume). Cancelar, passar do prazo e parar o Helper encerram pelo PID, nunca pelo nome. O SIGTERM do launchd espera os processos saírem.
-- **Resultado:** a saída estruturada passa pelo mesmo `OrbitaJSON.decode` da chave. Os tokens vão para o orçamento como pela chave.
+- **Resultado:** a saída estruturada passa pelo mesmo `OrbitaJSON.decode` da chave. Os tokens vão para o consumo como pela chave.
 
 **Estado e erros.**
 - **Leitura:** o `ClaudeCodeConnection` acha o `claude` (o caminho gravado, quatro pastas de sempre, o shell de login) e lê `--version` e `auth status --json`: quando o Helper sobe com o Claude Code escolhido, quando Modelos abre e depois de um erro de login. Não há leitura periódica, e e-mail e organização nem são decodificados.
 - **Outro método de login:** com `authMethod` que não é `claude.ai`, as chamadas seriam cobradas nessa credencial, e o acesso só fica pronto depois de você confirmar em Modelos.
-- **Plano esgotado:** nada sai pelo Claude Code até a hora de volta, como o orçamento do dia (`LLMProvider.pause`).
+- **Plano esgotado:** nada sai pelo Claude Code até a hora de volta (`LLMProvider.pause`).
 - **Erros:** cada um vira um `ProviderError` com texto em pt-BR, que aparece no agente (`failing`) e em Modelos. O resultado de cada chamada volta ao estado e chega ao app pelo aviso `providers`.
 
 **Busca de nomes.** Pelo Claude Code não há busca na web: o Lume escolhe da lista de partida e avisa (`AGENTS.md`).
@@ -349,7 +349,7 @@ Detalhes e critérios de aceite em `phases/`.
 3. **Kepler e Galileo.** Projetos com repositório, classificação, prompt com lacunas, "Copiar" e "Abrir no Claude Code".
 4. **Lume.** Lançar agente conversando, geração e validação de manifesto, testar no histórico.
 5. **Sistema completo.** Modo Fluxo editável, widgets declarativos e a troca do modelo de cada agente. (Depois da fase 9, o Fluxo saiu: ligar e editar as ligações passou para as Órbitas.)
-6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente, acessibilidade revisada.
+6. **Acabamento.** Painel ⌥Espaço, menu bar, notificações, orçamento por agente (que saiu em 04/12/2026: hoje o consumo só é medido), acessibilidade revisada.
 7. **Um Órbita só.** Incorporar o Orbita atual (`../orbita`, limites do Claude Code na barra de menus): fonte `claude-code` no Helper (a primeira de métricas), anel e painel de limites no menu bar, migração das preferências e aposentadoria do app antigo.
 8. **Acesso pelo Claude Code.** Escolher em Modelos entre a chave de API e o Claude Code logado (plano Pro/Max), pelo `claude -p`, sem tocar na credencial dele.
 9. **Planetas editáveis.** A tela Planetas com Editar e Apagar para todos, os predefinidos também; o editor do manifesto inteiro, com as instruções no lugar do prompt do agente e as ligações que acompanham o manifesto; o modelo e o esforço direto no inspetor do Sistema.
