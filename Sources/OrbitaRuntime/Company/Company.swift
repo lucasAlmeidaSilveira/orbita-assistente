@@ -1,0 +1,431 @@
+import Foundation
+import os
+import OrbitaCore
+import OrbitaProviders
+import OrbitaStore
+
+/// A empresa no Helper (`docs/EMPRESA.md`): dona dos agentes, do manual, do expediente, das
+/// conversas e das propostas. Recebe os pedidos do app, roda os turnos e avisa as telas.
+///
+/// Toda chamada ao modelo sai pelo provedor que recebe (o Claude Code), com o medidor na frente.
+/// O modelo só escreve mensagens e propõe: o que muda a empresa é executado aqui, em código.
+public actor Company {
+    static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "empresa")
+
+    static let manualKey = "company.manual"
+    static let shiftKey = "company.shift"
+
+    /// Quantas mensagens de cada conversa entram num turno.
+    static let historyLimit = 30
+    /// Quantas mensagens da conversa com o Lume entram numa rodada dele.
+    static let lumeHistoryLimit = 40
+    /// Rodadas do Lume por resposta: a última não lê mais nada.
+    static let lumeRounds = 3
+    /// Ações que uma resposta do Lume pode propor.
+    static let lumeActions = 3
+    /// Prazo de um turno de agente.
+    static let turnTimeout: TimeInterval = 300
+    /// Dias de turnos e de pendências já consumidas que ficam no banco.
+    static let retentionDays = 30
+
+    let database: OrbitaDatabase
+    let provider: any LLMProvider
+    let meter: UsageMeter
+    let assembler: TurnAssembler
+    let validator = AgentValidator()
+    let now: @Sendable () -> Date
+
+    var agents: [Agent] = []
+    var manual = CompanyManual.empty
+    var shiftIsOn = false
+
+    /// Quem está num turno. O `id` deixa o turno que terminou saber se ainda é o dono da vez.
+    var workers: [AgentID: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// Quem recebeu pendência enquanto trabalhava: olha de novo antes de parar.
+    var rewake: Set<AgentID> = []
+    /// O motivo da falha do último turno de cada agente; sai no próximo turno que der certo.
+    var failures: [AgentID: String] = [:]
+    /// A resposta do Lume em andamento.
+    var lumeWork: (id: UUID, task: Task<Void, Never>)?
+
+    private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
+    private var isChanging = false
+    private var waitingToChange: [CheckedContinuation<Void, Never>] = []
+
+    public init(
+        database: OrbitaDatabase, provider: any LLMProvider, calendar: Calendar = .current,
+        prompts: CompanyPrompts = .bundled, now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.database = database
+        self.provider = provider
+        self.now = now
+        meter = UsageMeter(store: database.usage, calendar: calendar, now: now)
+        assembler = TurnAssembler(prompts: prompts, calendar: calendar)
+    }
+
+    // MARK: Subida
+
+    /// Lê a empresa do banco e acorda quem ficou com pendência de antes (o Helper reiniciou no
+    /// meio de um turno, ou o expediente estava ligado).
+    public func start() async throws {
+        await beginChange()
+        defer { endChange() }
+        agents = try await database.agents.all()
+        if let text = try await database.settings.value(for: Self.manualKey) {
+            manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
+        }
+        shiftIsOn = try await database.settings.value(for: Self.shiftKey) == "1"
+        let limit = now().addingTimeInterval(-Double(Self.retentionDays) * 86_400)
+        try? await database.pendings.prune(before: limit)
+        try? await database.turns.prune(before: limit)
+        await wakeWaiting()
+    }
+
+    /// Encerra o que está em andamento. As pendências ficam no banco para a próxima subida.
+    public func stop() {
+        workers.values.forEach { $0.task.cancel() }
+        workers.removeAll()
+        lumeWork?.task.cancel()
+        lumeWork = nil
+        subscribers.values.forEach { $0.finish() }
+        subscribers.removeAll()
+    }
+
+    // MARK: Uma mudança por vez
+
+    /// O actor solta a vez a cada `await`: sem esta fila, dois pedidos (ou um pedido e o fim de um
+    /// turno) se cruzariam no meio de uma gravação.
+    func beginChange() async {
+        guard isChanging else {
+            isChanging = true
+            return
+        }
+        await withCheckedContinuation { waitingToChange.append($0) }
+    }
+
+    func endChange() {
+        if waitingToChange.isEmpty {
+            isChanging = false
+        } else {
+            waitingToChange.removeFirst().resume()
+        }
+    }
+
+    // MARK: Telas
+
+    public func updates() -> AsyncStream<CompanyUpdate> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream.makeStream(of: CompanyUpdate.self, bufferingPolicy: .bufferingNewest(100))
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeSubscriber(id) }
+        }
+        return stream
+    }
+
+    private func removeSubscriber(_ id: UUID) {
+        subscribers.removeValue(forKey: id)
+    }
+
+    func broadcast(_ update: CompanyUpdate) {
+        for continuation in subscribers.values { continuation.yield(update) }
+    }
+
+    func broadcastSnapshot() async {
+        guard !subscribers.isEmpty else { return }
+        broadcast(.snapshot(await snapshot()))
+    }
+
+    func broadcastConversation(_ id: UUID) async {
+        guard !subscribers.isEmpty, let detail = try? await detail(of: id) else { return }
+        broadcast(.conversation(detail))
+    }
+
+    public func snapshot() async -> CompanySnapshot {
+        var held: [AgentID: Int] = [:]
+        for pending in (try? await database.pendings.waiting()) ?? [] where !isEligible(pending) {
+            held[pending.agent, default: 0] += 1
+        }
+        var activity: [AgentID: AgentActivity] = [:]
+        for agent in agents {
+            if workers[agent.id] != nil {
+                activity[agent.id] = .working
+            } else if let reason = failures[agent.id] {
+                activity[agent.id] = .failing(reason)
+            } else if let count = held[agent.id] {
+                activity[agent.id] = .holding(count)
+            } else {
+                activity[agent.id] = .idle
+            }
+        }
+        let last = (try? await database.conversations.lastMessages()) ?? [:]
+        let conversations = ((try? await database.conversations.all()) ?? []).map { conversation in
+            let message = last[conversation.id]
+            return ConversationSummary(
+                conversation: conversation, lastAuthor: message?.author,
+                lastText: message.map { PromptAssembler.oneLine($0.text, limit: 120) }
+            )
+        }
+        return CompanySnapshot(
+            agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: conversations,
+            proposals: (try? await database.proposals.pending()) ?? [], lumeIsThinking: lumeWork != nil
+        )
+    }
+
+    func detail(of id: UUID) async throws -> ConversationDetail? {
+        guard let conversation = try await database.conversations.get(id) else { return nil }
+        return try await detail(of: conversation)
+    }
+
+    func detail(of conversation: Conversation) async throws -> ConversationDetail {
+        let messages = try await database.conversations.messages(of: conversation.id, limit: ConversationDetail.messageLimit)
+        let proposals = try await database.proposals.all(of: conversation.id)
+        let isThinking = switch conversation.kind {
+        case .lume: lumeWork != nil
+        case .direct(let agent): workers[agent] != nil
+        }
+        return ConversationDetail(conversation: conversation, messages: messages, proposals: proposals, isThinking: isThinking)
+    }
+
+    // MARK: Pedidos
+
+    public func handle(_ request: CompanyRequest) async -> CompanyResponse {
+        let changes = Self.changesCompany(request)
+        if changes { await beginChange() }
+        defer { if changes { endChange() } }
+        do {
+            return try await respond(to: request)
+        } catch {
+            Self.log.error("Pedido falhou: \(String(describing: type(of: error)), privacy: .public)")
+            return .failure(message: Self.text(of: error))
+        }
+    }
+
+    private static func changesCompany(_ request: CompanyRequest) -> Bool {
+        switch request {
+        case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual:
+            true
+        default:
+            false
+        }
+    }
+
+    private func respond(to request: CompanyRequest) async throws -> CompanyResponse {
+        switch request {
+        case .snapshot:
+            return .snapshot(await snapshot())
+        case .setShift(let isOn):
+            return try await setShift(isOn)
+        case .lumeConversation:
+            return .conversation(try await detail(of: try await database.conversations.open(.lume, now: now())))
+        case .directConversation(let agent):
+            guard agents.contains(where: { $0.id == agent }) else { return .failure(message: Self.unknownAgent) }
+            let existed = try await database.conversations.all().contains { $0.agent == agent }
+            let conversation = try await database.conversations.open(.direct(agent), now: now())
+            if !existed { await broadcastSnapshot() }
+            return .conversation(try await detail(of: conversation))
+        case .conversation(let id):
+            guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
+            return .conversation(detail)
+        case .send(let conversation, let text):
+            return try await send(text, to: conversation)
+        case .clearLumeConversation:
+            return try await clearLumeConversation()
+        case .answerProposal(let id, let answer):
+            return try await answerProposal(id, with: answer)
+        case .updateAgent(let agent):
+            return try await updateAgent(agent)
+        case .deleteAgent(let id):
+            return try await deleteAgent(id)
+        case .manual:
+            return .manual(manual)
+        case .updateManual(let text):
+            return try await updateManual(text)
+        case .usage:
+            return .usage(await usageReport())
+        case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin,
+             .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
+            return .failure(message: "Ainda não disponível nesta versão.")
+        }
+    }
+
+    static let unknownAgent = "Esse agente não existe mais."
+    static let unknownConversation = "Essa conversa não existe mais."
+
+    static func text(of error: any Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    // MARK: Expediente e manual
+
+    /// Desligado, os agentes só recebem e guardam; a conversa direta e o Lume respondem do mesmo
+    /// jeito. Ao ligar, quem tem pendência guardada começa a trabalhar.
+    private func setShift(_ isOn: Bool) async throws -> CompanyResponse {
+        if isOn != shiftIsOn {
+            try await database.settings.set(isOn ? "1" : "0", for: Self.shiftKey)
+            shiftIsOn = isOn
+            if isOn { await wakeWaiting() }
+        }
+        let snapshot = await snapshot()
+        broadcast(.snapshot(snapshot))
+        return .snapshot(snapshot)
+    }
+
+    func isEligible(_ pending: Pending) -> Bool {
+        shiftIsOn || pending.isDirect
+    }
+
+    private func updateManual(_ text: String) async throws -> CompanyResponse {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= CompanyManual.maxText else {
+            return .failure(message: "O manual passa de \(UsageMeter.grouped(CompanyManual.maxText)) caracteres.")
+        }
+        try await setManual(trimmed)
+        return .manual(manual)
+    }
+
+    /// Grava o manual e fecha as propostas de mudá-lo que ainda esperavam: elas partiam do texto antigo.
+    func setManual(_ text: String, keeping proposal: UUID? = nil) async throws {
+        guard text != manual.text else { return }
+        let updated = CompanyManual(text: text, updatedAt: now())
+        try await database.settings.set(try OrbitaJSON.encodeString(updated), for: Self.manualKey)
+        manual = updated
+        await expireProposals(note: "O manual mudou depois desta proposta.", keeping: proposal) { kind in
+            if case .editManual = kind { return true }
+            return false
+        }
+    }
+
+    // MARK: Agentes
+
+    func agent(named name: String) -> Agent? {
+        let handle = AgentID(planet: name.trimmingCharacters(in: CharacterSet(charactersIn: "@ \n\t"))).rawValue
+        return agents.first { $0.handle == handle } ?? agents.first { $0.id.rawValue == handle }
+    }
+
+    /// A ficha editada na tela. Criar é só pelo Lume, com proposta aprovada.
+    private func updateAgent(_ incoming: Agent) async throws -> CompanyResponse {
+        guard let current = agents.first(where: { $0.id == incoming.id }) else { return .failure(message: Self.unknownAgent) }
+        guard incoming.version == current.version else {
+            return .failure(message: "A ficha de \(current.planet) mudou enquanto você editava. Abra de novo.")
+        }
+        var edited = incoming
+        edited.planet = incoming.planet.trimmingCharacters(in: .whitespacesAndNewlines)
+        edited.role = incoming.role.trimmingCharacters(in: .whitespacesAndNewlines)
+        edited.context = incoming.context.trimmingCharacters(in: .whitespacesAndNewlines)
+        edited.memory = incoming.memory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let routine = edited.routine?.trimmingCharacters(in: .whitespaces) {
+            edited.routine = routine.isEmpty ? nil : routine
+        }
+        // Uma habilidade que sai leva junto o que só ela usa.
+        if !edited.skills.contains(.readWhatsApp) { edited.listen = [] }
+        if !edited.skills.contains(.code) { edited.repositories = [] }
+        edited.createdAt = current.createdAt
+        guard edited != current else { return .snapshot(await snapshot()) }
+
+        let issues = validator.validate(edited, existing: agents, mode: .update)
+        guard issues.isEmpty else { return .invalid(issues) }
+        try await store(edited, replacing: current)
+        let snapshot = await snapshot()
+        broadcast(.snapshot(snapshot))
+        return .snapshot(snapshot)
+    }
+
+    /// Grava uma ficha mudada pelo usuário (na tela ou aprovando uma proposta): a versão sobe, e as
+    /// propostas de mudar esse agente que ainda esperavam expiram, porque partiam da ficha antiga.
+    func store(_ agent: Agent, replacing current: Agent, keeping proposal: UUID? = nil) async throws {
+        var edited = agent
+        edited.version = current.version + 1
+        edited.updatedAt = now()
+        try await database.agents.upsert(edited)
+        if let index = agents.firstIndex(where: { $0.id == edited.id }) { agents[index] = edited }
+        await expireProposals(note: "A ficha mudou depois desta proposta.", keeping: proposal) { kind in
+            if case .editAgent(let id, _) = kind { return id == edited.id }
+            return false
+        }
+    }
+
+    private func deleteAgent(_ id: AgentID) async throws -> CompanyResponse {
+        guard let agent = agents.first(where: { $0.id == id }) else { return .failure(message: Self.unknownAgent) }
+        workers.removeValue(forKey: id)?.task.cancel()
+        rewake.remove(id)
+        failures[id] = nil
+        try await database.agents.delete(id)
+        agents.removeAll { $0.id == id }
+        await expireProposals(note: "\(agent.planet) saiu da equipe.") { kind in
+            if case .editAgent(let target, _) = kind { return target == id }
+            return false
+        }
+        let snapshot = await snapshot()
+        broadcast(.snapshot(snapshot))
+        return .snapshot(snapshot)
+    }
+
+    // MARK: Conversas
+
+    private func send(_ text: String, to id: UUID) async throws -> CompanyResponse {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failure(message: "Escreva a mensagem.") }
+        guard trimmed.count <= ConversationMessage.maxText else {
+            return .failure(message: "A mensagem passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres.")
+        }
+        guard let conversation = try await database.conversations.get(id) else { return .failure(message: Self.unknownConversation) }
+        if case .direct(let agent) = conversation.kind, !agents.contains(where: { $0.id == agent }) {
+            return .failure(message: Self.unknownAgent)
+        }
+        let message = ConversationMessage(conversationID: id, author: .user, text: trimmed, createdAt: now())
+        try await database.conversations.append(message)
+        switch conversation.kind {
+        case .lume:
+            startLume(in: conversation)
+        case .direct(let agent):
+            try await database.pendings.insert(
+                Pending(agent: agent, reason: .directMessage(conversation: id, message: message.id), createdAt: message.createdAt)
+            )
+            wake(agent)
+        }
+        await broadcastSnapshot()
+        guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
+        broadcast(.conversation(detail))
+        return .conversation(detail)
+    }
+
+    /// "Nova conversa" com o Lume: apaga as mensagens e as propostas dela e cancela a resposta em andamento.
+    private func clearLumeConversation() async throws -> CompanyResponse {
+        lumeWork?.task.cancel()
+        lumeWork = nil
+        let conversation = try await database.conversations.open(.lume, now: now())
+        try await database.conversations.clear(conversation.id)
+        let detail = try await detail(of: conversation)
+        broadcast(.conversation(detail))
+        await broadcastSnapshot()
+        return .conversation(detail)
+    }
+
+    /// Uma mensagem escrita pelo próprio Órbita na conversa (um aviso ou uma falha).
+    func notice(_ text: String, in conversation: UUID, isError: Bool = false, turn: UUID? = nil) async {
+        let message = ConversationMessage(
+            conversationID: conversation, author: .system, text: text, turnID: turn, isError: isError, createdAt: now()
+        )
+        do {
+            try await database.conversations.append(message)
+        } catch {
+            Self.log.error("Aviso não pôde ser gravado: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
+    // MARK: Consumo
+
+    func metered(account: AgentID, purpose: UsagePurpose) -> any LLMProvider {
+        MeteredProvider(base: provider, meter: meter, account: account, purpose: purpose)
+    }
+
+    /// O consumo de hoje: o Lume primeiro, depois os agentes na ordem da equipe.
+    private func usageReport() async -> UsageReport {
+        var lines = [await meter.line(for: .lume)]
+        for agent in agents {
+            lines.append(await meter.line(for: agent.id))
+        }
+        return UsageReport(lines: lines)
+    }
+}

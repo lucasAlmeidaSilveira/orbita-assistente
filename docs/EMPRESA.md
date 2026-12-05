@@ -58,7 +58,7 @@ Continua valendo, de antes:
 | Cargo | Uma linha: "Tech lead", "Engenharia de prompt" |
 | Contexto | Texto livre: responsabilidade, como trabalha, com quem fala, o que decide sozinho. É o que define o agente |
 | Habilidades | Lista curta do catálogo abaixo, conferida em código |
-| Modelo | `opus`, `sonnet` ou `haiku`, passado ao `claude --model`, e o esforço |
+| Modelo | Um do catálogo do Claude Code (`ModelCatalog`: Haiku 5.5, Sonnet 5.5 ou Fable 5.2; novo agente sai com o Sonnet), e o esforço |
 | Memória | Texto que o próprio agente reescreve ao fim de um turno (o que aprendeu, combinados). O Lucas lê e edita na ficha |
 | Escuta | Só com Ler WhatsApp: as conversas que ele recebe |
 | Repositórios | Só com Código: as pastas que ele pode ler |
@@ -444,15 +444,30 @@ Mudou ao implementar (04/12/2026): em vez de um arquivo novo com cópia das pref
 - **App:** os modelos com o cliente de mentira (`DemoRuntimeClient`).
 - **Comandos:** `swift build` e `Scripts/test.sh`. O `Scripts/check-schemas.sh` gastava da chave de API e precisa ser refeito para o Claude Code. Até lá, não rodar.
 
+## O que mudou ao implementar
+
+O desenho acima é o alvo. Estas são as diferenças decididas na implementação (04/12/2026), que valem sobre o texto acima:
+
+- **Ordem de construção:** o miolo novo nasce ao lado do antigo, com build e testes verdes a cada commit. O modelo antigo só sai na etapa 5.
+- **Banco:** migração `empresa-1` no mesmo arquivo, e não um arquivo novo (ver "OrbitaStore: banco").
+- **Modelo do agente:** `ModelRef` do `ModelCatalog` (Haiku 5.5, Sonnet 5.5, Fable 5.2), e não `opus`/`sonnet`/`haiku`. O Lume escolhe pelo apelido (`haiku`, `sonnet`, `fable`) e `""` deixa o padrão.
+- **Cartões do Lume:** são `Proposal` de autoria do Lume (`createAgent`, `editAgent`, `editManual`), com Aprovar e Recusar, e não um cartão de Confirmar à parte. Uma proposta que não pode valer (nome repetido, ficha inválida, nada muda) nasce como "não deu", com o motivo, e fica na conversa para o Lume corrigir. Uma proposta nova com o mesmo alvo expira a que esperava, e mudar a ficha ou o manual por outro caminho também.
+- **Turno do Lume:** o tipo se chama `ReceptionTurn` enquanto o `LumeTurn` antigo existir. Até 3 rodadas por resposta; numa rodada ele pede a ficha de um agente (`read`), que volta na seguinte sem usar o modelo.
+- **Trabalhador por agente:** não há actor `AgentWorker`. O `Company` guarda uma tarefa por agente em turno, e a aplicação da saída (`TurnApplier` no desenho) é o `finishTurn` dele. `TurnExecutor` entra com as ferramentas, na etapa das habilidades Web e Código: até lá o turno usa `complete`, sem ferramentas, e o prompt diz isso ao agente.
+- **Falha de turno:** as pendências do turno são consumidas mesmo quando ele falha. O motivo aparece na conversa e no estado do agente, e nada tenta de novo sozinho. A espera pela volta do plano entra na etapa 2, com o trabalho autônomo.
+- **Memória:** quando o agente grava a memória, a versão da ficha não sobe. A versão é do que o usuário decide (tela ou proposta aprovada), e é ela que expira as propostas antigas.
+- **Prompts:** ficam em `Prompts/empresa/agente.md` e `Prompts/empresa/lume.md`, ao lado dos antigos até a etapa 5.
+- **Contrato XPC:** `CompanyRequest`, `CompanyResponse` e `CompanyUpdate` (`Sources/OrbitaCore/Company/CompanyMessages.swift`), separados do `RuntimeRequest` antigo.
+
 ## Etapas
 
 Cada etapa sai usável, em commits pequenos, conferida com `swift build`, `Scripts/test.sh` e captura do app de debug.
 
 1. **Base nova.**
    - Tipos `Agent`, `CompanyManual`, `Conversation` (só direta), `ConversationMessage`, `Pending` e `AgentTurn`.
-   - O banco novo com a cópia das preferências e o arquivo antigo renomeado.
+   - As tabelas da empresa no banco, pela migração `empresa-1`.
    - Providers só com o Claude Code.
-   - `Company`, `AgentWorker`, `TurnAssembler`, `TurnExecutor` e `TurnApplier` só com mensagens e memória.
+   - `Company` e `TurnAssembler`, com turnos só de mensagens e memória.
    - O expediente, o Lume novo criando e editando agentes, e o manual.
    - A janela nova: barra lateral, conversa direta, ficha e Ajustes.
    - A demonstração `--demo=empresa`.
