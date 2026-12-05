@@ -512,3 +512,50 @@ public struct CodeGrantStore: Sendable {
         }
     }
 }
+
+/// As skills do skills.sh instaladas (`SkillPack`), com o texto que entra no prompt.
+public struct SkillPackStore: Sendable {
+    let queue: DatabaseQueue
+
+    /// Em ordem de nome.
+    public func all() async throws -> [SkillPack] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT json FROM skill_packs ORDER BY name").map { try $0.decoded(SkillPack.self) }
+        }
+    }
+
+    /// O texto de cada skill pedida, pelo nome. A que não está instalada fica de fora.
+    public func bodies(of names: [String]) async throws -> [String: String] {
+        guard !names.isEmpty else { return [:] }
+        return try await queue.read { db in
+            var bodies: [String: String] = [:]
+            for name in names {
+                if let body = try String.fetchOne(db, sql: "SELECT body FROM skill_packs WHERE name = ?", arguments: [name]) {
+                    bodies[name] = body
+                }
+            }
+            return bodies
+        }
+    }
+
+    public func upsert(_ pack: SkillPack, body: String) async throws {
+        let json = try OrbitaJSON.encodeString(pack)
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO skill_packs (name, json, body) VALUES (?, ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET json = excluded.json, body = excluded.body
+                    """,
+                arguments: [pack.name, json, body]
+            )
+        }
+    }
+
+    @discardableResult
+    public func delete(_ name: String) async throws -> Bool {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM skill_packs WHERE name = ?", arguments: [name])
+            return db.changesCount > 0
+        }
+    }
+}

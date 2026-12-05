@@ -53,9 +53,15 @@ public actor Company {
     let pullRequests: PullRequestService
     /// O WhatsApp (somente leitura); `nil` quando o pacote foi montado sem o bridge.
     let whatsapp: WhatsAppSource?
+    /// O CLI do skills.sh, por onde o usuário procura, instala e remove skills.
+    let skillsCLI: SkillsCLI
     let calendar: Calendar
 
     var agents: [Agent] = []
+    /// As skills do skills.sh instaladas, em ordem de nome. O texto de cada uma fica no banco.
+    var packs: [SkillPack] = []
+    /// O CLI está instalando ou removendo: um pedido por vez na pasta dele.
+    var skillsBusy = false
     var manual = CompanyManual.empty
     var shiftIsOn = false
 
@@ -94,7 +100,7 @@ public actor Company {
         database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
         terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
-        whatsapp: WhatsAppSource? = nil,
+        whatsapp: WhatsAppSource? = nil, skills: SkillsCLI? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -104,6 +110,11 @@ public actor Company {
         self.terminal = terminal
         self.now = now
         self.whatsapp = whatsapp
+        // Sem o CLI (testes e prévias), nada busca nem instala: o que já está no banco segue valendo.
+        skillsCLI = skills ?? SkillsCLI(
+            runner: codeTools.runner, npx: nil,
+            folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbita-skills-\(UUID().uuidString)", isDirectory: true)
+        )
         self.calendar = calendar
         workspaces = CodeWorkspace(tools: codeTools)
         pullRequests = PullRequestService(tools: codeTools)
@@ -121,6 +132,7 @@ public actor Company {
         await beginChange()
         defer { endChange() }
         agents = try await database.agents.all()
+        packs = try await database.skillPacks.all()
         if let text = try await database.settings.value(for: Self.manualKey) {
             manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
         }
@@ -376,6 +388,8 @@ public actor Company {
         case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .neverRead, .setNeverRead,
              .privacy, .setPrivacy, .transcription:
             return try await respondToWhatsApp(request)
+        case .skills, .searchSkills, .installSkill, .updateSkill, .removeSkill, .skillText:
+            return try await respondToSkills(request)
         }
     }
 
@@ -431,6 +445,11 @@ public actor Company {
 
     // MARK: Agentes
 
+    /// As regras da ficha, com as skills instaladas de agora.
+    func issues(in agent: Agent, mode: AgentValidator.Mode) -> [AgentIssue] {
+        validator.validate(agent, existing: agents, mode: mode, installed: Set(packs.map(\.name)))
+    }
+
     func agent(named name: String) -> Agent? {
         let handle = AgentID(planet: name.trimmingCharacters(in: CharacterSet(charactersIn: "@ \n\t"))).rawValue
         return agents.first { $0.handle == handle } ?? agents.first { $0.id.rawValue == handle }
@@ -450,13 +469,14 @@ public actor Company {
         if let routine = edited.routine?.trimmingCharacters(in: .whitespaces) {
             edited.routine = routine.isEmpty ? nil : routine
         }
+        edited.packs = AgentDraft.normalized(incoming.packs)
         // Uma habilidade que sai leva junto o que só ela usa.
         if !edited.skills.contains(.readWhatsApp) { edited.listen = [] }
         if !edited.skills.contains(.code) { edited.repositories = [] }
         edited.createdAt = current.createdAt
         guard edited != current else { return .snapshot(await snapshot()) }
 
-        let issues = validator.validate(edited, existing: agents, mode: .update)
+        let issues = issues(in: edited, mode: .update)
         guard issues.isEmpty else { return .invalid(issues) }
         if let issue = await repositoryProblem(in: edited, from: current) { return .invalid([issue]) }
         try await store(edited, replacing: current)

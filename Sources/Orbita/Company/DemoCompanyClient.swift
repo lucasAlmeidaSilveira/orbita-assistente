@@ -57,7 +57,26 @@ actor DemoCompany {
     private var whatsapp = WhatsAppStatus(state: .disconnected)
     private var neverRead: [ListenedChat] = []
     private var privacy = PrivacySettings()
+    private var packs: [SkillPack] = []
     /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
+    /// O que a busca de skills devolve na demonstração.
+    static let listings = [
+        SkillListing(source: "orbita-demo/skills", name: "revisao-de-texto", installs: "12.4K", url: "https://skills.sh/orbita-demo/skills/revisao-de-texto"),
+        SkillListing(source: "orbita-demo/skills", name: "relatorio-semanal", installs: "3.1K", url: "https://skills.sh/orbita-demo/skills/relatorio-semanal"),
+        SkillListing(source: "orbita-demo/skills", name: "revisao-de-codigo", installs: "920", url: "https://skills.sh/orbita-demo/skills/revisao-de-codigo"),
+    ]
+
+    static let packText = """
+        # Revisão de texto
+
+        Use este guia quando alguém pedir para revisar um texto.
+
+        1. Leia o texto inteiro antes de apontar qualquer coisa.
+        2. Aponte primeiro o que muda o sentido; estilo vem depois.
+        3. Mostre o trecho como está e como ficaria.
+        4. No fim, diga em uma linha se o texto está pronto para sair.
+        """
+
     static let chats = [
         ChatSummary(id: "120363000000000001@g.us", name: "Grupo da obra", isGroup: true, participantCount: 7),
         ChatSummary(id: "120363000000000002@g.us", name: "Clientes · Gráfica", isGroup: true, participantCount: 4),
@@ -196,6 +215,18 @@ actor DemoCompany {
             text: "Somos uma equipe pequena que cuida do Órbita. Respostas curtas e diretas. Quem não sabe diz que não sabe. Mudança de código só com proposta aprovada pelo Lucas.",
             updatedAt: start
         )
+        packs = [
+            SkillPack(
+                name: "relatorio-semanal", summary: "Monta o relatório da semana a partir das demandas concluídas, em tópicos curtos.",
+                source: "orbita-demo/skills", commit: "5e4d3c2b1a09", characters: 2_140, files: ["modelo.md"], installedAt: start
+            ),
+            SkillPack(
+                name: "revisao-de-texto", summary: "Revisa um texto: aponta o que muda o sentido antes do estilo e mostra o antes e o depois.",
+                source: "orbita-demo/skills", commit: "0a1b2c3d4e5f",
+                audit: SkillAudit(isFlagged: false, summary: "Gen: safe · Socket: 0 alerts · Snyk: low", details: "https://skills.sh/orbita-demo/skills"),
+                characters: Self.packText.count, installedAt: start
+            ),
+        ]
         agents = [
             Agent(
                 id: AgentID("ceres"), planet: "Ceres", role: "Tech lead",
@@ -205,7 +236,8 @@ actor DemoCompany {
             Agent(
                 id: AgentID("tita"), planet: "Titã", role: "Engenharia de prompt",
                 context: "Você é a Titã, engenheira de prompt. Lê o contexto dos colegas, aponta o que está vago ou contraditório e propõe o texto novo, sempre com o antes e o depois.",
-                skills: [.prompts, .web], memory: "O Lucas prefere exemplos concretos a regras gerais.", routine: "0 17 * * 5", color: .violet,
+                skills: [.prompts, .web], memory: "O Lucas prefere exemplos concretos a regras gerais.", routine: "0 17 * * 5",
+                packs: ["revisao-de-texto"], color: .violet,
                 createdAt: start.addingTimeInterval(60)
             ),
             Agent(
@@ -624,9 +656,41 @@ actor DemoCompany {
             if proposals[index].state == .pending { resolve(index, with: answer) }
             publish(proposals[index].conversationID)
             return conversations.first { $0.id == proposals[index].conversationID }.map { .conversation(detail($0)) } ?? .ok
+        case .skills:
+            return .skills(SkillsState(packs: packs))
+        case .searchSkills(let query):
+            let text = query.lowercased()
+            return .skillListings(Self.listings.filter { $0.name.contains(text) || $0.source.lowercased().contains(text) })
+        case .installSkill(let source, let name):
+            guard SkillPack.isSource(source), SkillPack.isTitle(name) else { return .failure(message: "“\(source)@\(name)” não é uma skill.") }
+            let folder = name.lowercased().replacingOccurrences(of: " ", with: "-")
+            packs.removeAll { $0.name == folder }
+            packs.append(SkillPack(
+                name: folder, title: name, summary: "Skill de demonstração, instalada de \(source).", source: source,
+                commit: "0a1b2c3d4e5f", characters: Self.packText.count, installedAt: tick()
+            ))
+            packs.sort { $0.name < $1.name }
+            broadcast(.skills(SkillsState(packs: packs)))
+            return .skills(SkillsState(packs: packs))
+        case .updateSkill(let name):
+            guard packs.contains(where: { $0.name == name }) else { return .failure(message: "Essa skill não está instalada.") }
+            return .skills(SkillsState(packs: packs))
+        case .removeSkill(let name):
+            packs.removeAll { $0.name == name }
+            for index in agents.indices where agents[index].packs.contains(name) {
+                agents[index].packs.removeAll { $0 == name }
+                agents[index].version += 1
+            }
+            broadcast(.skills(SkillsState(packs: packs)))
+            broadcast(.snapshot(snapshot()))
+            return .skills(SkillsState(packs: packs))
+        case .skillText(let name):
+            guard let pack = packs.first(where: { $0.name == name }) else { return .failure(message: "Essa skill não está instalada.") }
+            // Só a de revisão tem texto escrito; as outras mostram a descrição como guia.
+            return .skillText(pack.name == "revisao-de-texto" ? Self.packText : "# \(pack.title)\n\n\(pack.summary)")
         case .updateAgent(let incoming):
             guard let index = agents.firstIndex(where: { $0.id == incoming.id }) else { return .failure(message: "Esse agente não existe mais.") }
-            let issues = AgentValidator().validate(incoming, existing: agents, mode: .update)
+            let issues = AgentValidator().validate(incoming, existing: agents, mode: .update, installed: Set(packs.map(\.name)))
             guard issues.isEmpty else { return .invalid(issues) }
             var edited = incoming
             edited.version = agents[index].version + 1

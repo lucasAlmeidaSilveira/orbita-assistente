@@ -37,7 +37,7 @@ enum OrbitaHelper {
         let provider = ClaudeCodeProvider(connection: claudeCode)
         let company = Company(
             database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage(),
-            whatsapp: whatsapp(secrets: KeychainStore())
+            whatsapp: whatsapp(secrets: KeychainStore()), skills: .system
         )
         try await company.start()
 

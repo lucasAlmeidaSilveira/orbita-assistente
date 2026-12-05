@@ -186,6 +186,19 @@ public enum CompanyRequest: Codable, Sendable {
     case privacy
     case setPrivacy(PrivacySettings)
     case transcription
+
+    // Skills do skills.sh: instaladas pelo usuário, pelo CLI `npx skills`, numa pasta do Órbita.
+    case skills
+    /// Procura no skills.sh. Roda o CLI: não chama o modelo.
+    case searchSkills(query: String)
+    /// Instala (ou instala de novo, no commit mais novo) a skill `name` do repositório `dono/repo`.
+    case installSkill(source: String, name: String)
+    /// Traz o commit mais novo de uma skill instalada, pelo nome dela.
+    case updateSkill(String)
+    /// Remove a skill e a tira das fichas que a levavam.
+    case removeSkill(String)
+    /// O texto de uma skill instalada, como entra no prompt.
+    case skillText(String)
 }
 
 public enum CompanyResponse: Codable, Sendable {
@@ -207,6 +220,9 @@ public enum CompanyResponse: Codable, Sendable {
     case neverRead([ListenedChat])
     case privacy(PrivacySettings)
     case transcription(TranscriptionStatus)
+    case skills(SkillsState)
+    case skillListings([SkillListing])
+    case skillText(String)
 }
 
 /// Helper → App: o que mudou sem o app pedir.
@@ -220,4 +236,6 @@ public enum CompanyUpdate: Codable, Sendable {
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
+    /// As skills instaladas mudaram.
+    case skills(SkillsState)
 }

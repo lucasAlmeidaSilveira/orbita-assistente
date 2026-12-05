@@ -3,7 +3,7 @@ import OrbitaCore
 import OrbitaDesign
 
 /// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), os limites do plano, o WhatsApp (conexão, Nunca
-/// ler, retenção e transcrição), o manual que todo agente lê e o consumo de hoje.
+/// ler, retenção e transcrição), as skills do skills.sh, o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
     let model: CompanyModel
     /// Os limites do plano; `nil` numa prévia que não os mostra.
@@ -16,6 +16,7 @@ struct CompanySettingsView: View {
     @State private var isSavingManual = false
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.s16) {
                 Text("Ajustes").font(Tokens.Fonts.configName).accessibilityAddTraits(.isHeader)
@@ -28,12 +29,22 @@ struct CompanySettingsView: View {
                 claudeCode
                 if let plan { PlanLimitsCard(plan: plan).disabled(!model.isConnected) }
                 WhatsAppCard(model: model)
+                SkillsCard(model: model).id(Self.skillsID)
                 manual
                 usage
+                Color.clear.frame(height: 0).id(Self.endID)
             }
             .frame(maxWidth: Tokens.Size.fichaColumn, alignment: .leading)
             .padding(Tokens.Space.s24)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .task {
+            // `--scroll=skills` e `--scroll=fim`: as capturas do que fica abaixo da dobra.
+            guard let target = LaunchOptions.current.scroll else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if target == "skills" { proxy.scrollTo(Self.skillsID, anchor: .top) }
+            if target == "fim" { proxy.scrollTo(Self.endID, anchor: .bottom) }
+        }
         }
         // Ler o consumo é ler o banco do Helper: nada chama o modelo por abrir a tela.
         .task(id: model.isConnected) { if model.isConnected { await model.loadUsage() } }
@@ -43,6 +54,9 @@ struct CompanySettingsView: View {
         })
         .onDisappear { plan?.sourcesDidClose() }
     }
+
+    private static let skillsID = "skills"
+    private static let endID = "fim"
 
     // MARK: Claude Code
 

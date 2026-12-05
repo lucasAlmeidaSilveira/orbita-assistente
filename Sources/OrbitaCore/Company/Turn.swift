@@ -221,6 +221,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             case editContext(agent: String, context: String)
             /// Criar um agente (pede a habilidade Prompts).
             case createAgent(AgentDraft)
+            /// Trocar as skills do skills.sh de um colega, pelo nome (pede a habilidade Prompts).
+            /// `packs` é a lista inteira que fica.
+            case editPacks(agent: String, packs: [String])
             /// Uma pergunta de sim ou não ao usuário.
             case decision(String)
             /// Alterar um repositório (pede a habilidade Código). `demand` é a referência da demanda
@@ -239,7 +242,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case conversation, kind, agent, planet, role, context, skills, model, text
+            case conversation, kind, agent, planet, role, context, skills, model, text, packs
             case demand, repository, summary, plan, testing, sites
         }
 
@@ -262,8 +265,11 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 }
                 kind = .createAgent(AgentDraft(
                     planet: try text(.planet), role: try text(.role), context: try text(.context),
-                    skills: Set(try container.decodeIfPresent([Skill].self, forKey: .skills) ?? []), model: model
+                    skills: Set(try container.decodeIfPresent([Skill].self, forKey: .skills) ?? []), model: model,
+                    packs: try container.decodeIfPresent([String].self, forKey: .packs)
                 ))
+            case "editPacks":
+                kind = .editPacks(agent: try text(.agent), packs: try container.decodeIfPresent([String].self, forKey: .packs) ?? [])
             case "decision":
                 kind = .decision(try text(.text))
             case "code":
@@ -395,10 +401,10 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             ]),
             "newDemands": list(["title": text, "details": text, "priority": ["enum": priorities], "assignee": text, "quote": text]),
             "proposals": list([
-                "kind": ["enum": ["editContext", "createAgent", "decision", "code"]], "conversation": text, "agent": text,
+                "kind": ["enum": ["editContext", "createAgent", "editPacks", "decision", "code"]], "conversation": text, "agent": text,
                 "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
-                "model": ["enum": [""] + aliases], "text": text,
+                "model": ["enum": [""] + aliases], "text": text, "packs": names,
                 "demand": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names,
             ]),
             "pullRequest": object(["demand": text, "title": text, "body": text]),
@@ -462,6 +468,9 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let model: String
         let manual: String
         let routine: String?
+        /// As skills do skills.sh que ficam na ficha: a lista inteira. O schema pede sempre; sem o
+        /// campo, as de agora ficam.
+        let packs: [String]?
         let demand: String?
         let title: String?
         let details: String?
@@ -500,7 +509,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
             let routine = flat.routine?.trimmingCharacters(in: .whitespacesAndNewlines)
             let draft = AgentDraft(
                 planet: flat.planet, role: flat.role, context: flat.context, skills: Set(flat.skills), model: model,
-                routine: (routine ?? "").isEmpty ? nil : routine
+                routine: (routine ?? "").isEmpty ? nil : routine, packs: flat.packs
             )
             switch flat.kind {
             case "createAgent": return .createAgent(draft)
@@ -543,6 +552,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 "agent": text, "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
                 "model": ["enum": [""] + aliases], "manual": text, "routine": text,
+                "packs": ["type": "array", "items": text],
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
                 "request": text,

@@ -39,7 +39,7 @@ extension Company {
                 createdAt: now(), resolvedAt: problem == nil ? nil : now()
             )
         }
-        let needsPrompts = "Só quem tem a habilidade Prompts propõe mudar um contexto ou criar agente."
+        let needsPrompts = "Só quem tem a habilidade Prompts propõe mudar um contexto, trocar skills ou criar agente."
         switch request {
         case .editContext(let name, let text):
             let context = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,7 +57,7 @@ extension Company {
             } else {
                 var edited = current
                 edited.context = context
-                problem = Self.problem(validator.validate(edited, existing: agents, mode: .update))
+                problem = Self.problem(issues(in: edited, mode: .update))
             }
             return make(
                 .editContext(current.id, before: current.context, after: context), "Mudar o contexto de \(current.planet)",
@@ -66,10 +66,35 @@ extension Company {
             )
         case .createAgent(let draft):
             let agent = draft.agent(existing: agents, now: now())
-            let issues = validator.validate(agent, existing: agents, mode: .create)
+            let issues = issues(in: agent, mode: .create)
             return make(
                 .createAgent(draft), agent.planet.isEmpty ? "Criar agente" : "Criar \(agent.planet)", Self.summary(of: agent),
                 problem: author.skills.contains(.prompts) ? Self.problem(issues) : needsPrompts
+            )
+        case .editPacks(let name, let packs):
+            guard let current = agent(named: name) else {
+                return make(
+                    .editAgent(AgentID(planet: name), AgentDraft(planet: name, role: "", context: "", packs: packs)),
+                    "Mudar as skills de \(name)", "", problem: "Não existe agente chamado “\(name)”."
+                )
+            }
+            // A ficha de agora com as skills trocadas: o resto não muda.
+            let draft = AgentDraft(
+                planet: current.planet, role: current.role, context: current.context, skills: current.skills, packs: packs
+            )
+            let edited = draft.applied(to: current)
+            let changes = Self.changes(from: current, to: edited)
+            var problem: String?
+            if !author.skills.contains(.prompts) {
+                problem = needsPrompts
+            } else if changes.isEmpty {
+                problem = "As skills de \(current.planet) já são essas."
+            } else {
+                problem = Self.problem(issues(in: edited, mode: .update))
+            }
+            return make(
+                .editAgent(current.id, draft), "Mudar as skills de \(current.planet)", changes.joined(separator: "\n"),
+                problem: problem, base: current.version
             )
         case .decision(let text):
             let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -100,7 +125,7 @@ extension Company {
         switch action {
         case .createAgent(let draft):
             let agent = draft.agent(existing: agents, now: now())
-            let issues = validator.validate(agent, existing: agents, mode: .create)
+            let issues = issues(in: agent, mode: .create)
             return make(
                 .createAgent(draft), agent.planet.isEmpty ? "Criar agente" : "Criar \(agent.planet)", Self.summary(of: agent),
                 problem: Self.problem(issues)
@@ -114,7 +139,7 @@ extension Company {
             }
             let edited = draft.applied(to: current)
             let changes = Self.changes(from: current, to: edited)
-            let problem = changes.isEmpty ? "Nada muda na ficha." : Self.problem(validator.validate(edited, existing: agents, mode: .update))
+            let problem = changes.isEmpty ? "Nada muda na ficha." : Self.problem(issues(in: edited, mode: .update))
             return make(
                 .editAgent(current.id, draft), "Mudar \(current.planet)", changes.joined(separator: "\n"),
                 problem: problem, base: current.version
@@ -147,6 +172,7 @@ extension Company {
         return [
             agent.role, ModelCatalog.label(of: agent.model.model) ?? agent.model.model,
             skills.isEmpty ? "Só conversa" : skills,
+            agent.packs.isEmpty ? "" : "skills: \(agent.packs.joined(separator: ", "))",
             agent.routine.map { "rotina: \(Routine.describe($0).lowercased())" } ?? "",
         ].filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -163,6 +189,11 @@ extension Company {
             let added = edited.skills.subtracting(current.skills).sorted().map { "+ \($0.label)" }
             let removed = current.skills.subtracting(edited.skills).sorted().map { "− \($0.label)" }
             lines.append("Habilidades: " + (added + removed).joined(separator: ", "))
+        }
+        if edited.packs != current.packs {
+            let added = edited.packs.filter { !current.packs.contains($0) }.map { "+ \($0)" }
+            let removed = current.packs.filter { !edited.packs.contains($0) }.map { "− \($0)" }
+            lines.append("Skills: " + (added.isEmpty && removed.isEmpty ? "ordem nova" : (added + removed).joined(separator: ", ")))
         }
         if edited.model != current.model {
             let name = { (ref: ModelRef) in ModelCatalog.label(of: ref.model) ?? ref.model }
@@ -262,7 +293,7 @@ extension Company {
         switch proposal.kind {
         case .createAgent(let draft):
             let agent = draft.agent(existing: agents, now: now())
-            if let problem = Self.problem(validator.validate(agent, existing: agents, mode: .create)) {
+            if let problem = Self.problem(issues(in: agent, mode: .create)) {
                 return (.failed, problem)
             }
             try await database.agents.upsert(agent)
@@ -277,7 +308,7 @@ extension Company {
                 return (.expired, "A ficha mudou depois desta proposta.")
             }
             let edited = draft.applied(to: current)
-            if let problem = Self.problem(validator.validate(edited, existing: agents, mode: .update)) {
+            if let problem = Self.problem(issues(in: edited, mode: .update)) {
                 return (.failed, problem)
             }
             try await store(edited, replacing: current, keeping: proposal.id)
@@ -297,7 +328,7 @@ extension Company {
             }
             var edited = current
             edited.context = context
-            if let problem = Self.problem(validator.validate(edited, existing: agents, mode: .update)) {
+            if let problem = Self.problem(issues(in: edited, mode: .update)) {
                 return (.failed, problem)
             }
             try await store(edited, replacing: current, keeping: proposal.id)

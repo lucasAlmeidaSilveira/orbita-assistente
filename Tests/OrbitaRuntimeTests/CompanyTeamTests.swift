@@ -577,7 +577,7 @@ struct CompanyTeamTests {
         try await Self.quiet(company)
         var detail = try await Self.detail(company, opened.conversation.id)
         #expect(detail.proposals.first?.state == .failed)
-        #expect(detail.proposals.first?.note == "Só quem tem a habilidade Prompts propõe mudar um contexto ou criar agente.")
+        #expect(detail.proposals.first?.note == "Só quem tem a habilidade Prompts propõe mudar um contexto, trocar skills ou criar agente.")
         #expect(!provider.requests[0].user.contains("<fichas_da_equipe>"))
         #expect(!provider.requests[0].user.contains("Contexto de Ceres"))
 

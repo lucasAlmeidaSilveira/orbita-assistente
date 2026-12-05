@@ -32,6 +32,9 @@ final class XPCCompanyClient: CompanyClient, @unchecked Sendable {
         switch request {
         case .planUsageRefresh: .seconds(PlanUsageTimeouts.read + 10)
         case .refreshClaudeCode, .claudeCodeLogin: .seconds(ClaudeCodeTimeouts.read + 10)
+        // O CLI do skills.sh roda dentro do pedido: baixa o pacote e fala com a rede.
+        case .searchSkills, .removeSkill: .seconds(SkillsTimeouts.search + 10)
+        case .installSkill, .updateSkill: .seconds(SkillsTimeouts.install + 10)
         default: nil
         }
     }

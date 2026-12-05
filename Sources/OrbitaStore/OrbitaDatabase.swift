@@ -20,6 +20,7 @@ public final class OrbitaDatabase: Sendable {
     public let demands: DemandStore
     public let grants: CodeGrantStore
     public let chatMessages: ChatMessageStore
+    public let skillPacks: SkillPackStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -102,6 +103,7 @@ public final class OrbitaDatabase: Sendable {
         self.demands = DemandStore(queue: queue)
         self.grants = CodeGrantStore(queue: queue)
         chatMessages = ChatMessageStore(queue: queue)
+        skillPacks = SkillPackStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -433,6 +435,17 @@ public final class OrbitaDatabase: Sendable {
             for key in oldModelSettings {
                 try db.execute(sql: "DELETE FROM settings WHERE key = ?", arguments: [key])
             }
+        }
+        migrator.registerMigration("empresa-6") { db in
+            try db.execute(sql: """
+                -- As skills do skills.sh instaladas. `body` é o texto que entra no prompt, como o
+                -- usuário o instalou: o turno lê daqui, nunca do disco.
+                CREATE TABLE skill_packs (
+                    name TEXT PRIMARY KEY NOT NULL,
+                    json TEXT NOT NULL,
+                    body TEXT NOT NULL
+                );
+                """)
         }
         return migrator
     }

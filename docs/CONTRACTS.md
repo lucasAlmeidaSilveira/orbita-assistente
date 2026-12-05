@@ -56,6 +56,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var role: String                    // até 80
     var context: String                 // até 8.000
     var skills: Set<Skill>
+    var packs: [String]                 // os nomes das skills do skills.sh que ele leva, até 4 (Agent.maxPacks)
     var model: ModelRef                 // um do ModelCatalog
     var memory: String                  // até 4.000; o agente reescreve
     var listen: [ListenedChat]          // só com readWhatsApp
@@ -67,7 +68,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var version: Int                    // sobe quando o usuário decide (tela ou proposta aprovada)
 }
 
-/// O que uma proposta de agente leva. `nil` em modelo, cor e rotina: o padrão (ou o de agora).
+/// O que uma proposta de agente leva. `nil` em modelo, cor, rotina e skills: o padrão (ou o de agora).
 struct AgentDraft: Codable, Sendable, Hashable {
     var planet: String
     var role: String
@@ -76,6 +77,7 @@ struct AgentDraft: Codable, Sendable, Hashable {
     var model: ModelRef?
     var color: PlanetColor?
     var routine: String?
+    var packs: [String]?                // nil: as de agora (nenhuma, no agente novo); [] tira todas
 }
 
 struct CompanyManual: Codable, Sendable, Hashable {
@@ -83,6 +85,53 @@ struct CompanyManual: Codable, Sendable, Hashable {
     var updatedAt: Date?
 }
 ```
+
+`packs` não existe nas fichas gravadas antes das skills: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
+
+### Skills do skills.sh
+
+```swift
+/// Uma skill instalada. Não é uma habilidade (`Skill`): é texto, e não dá ferramenta nem permissão.
+struct SkillPack: Codable, Sendable, Hashable, Identifiable {
+    var name: String                    // o nome da pasta: é o id, e o que vai em `packs`
+    var title: String                   // o nome que o CLI conhece (pode ter espaço e maiúscula)
+    var summary: String                 // a `description` do cabeçalho do SKILL.md, até 600
+    var source: String                  // dono/repo do GitHub
+    var commit: String?                 // o commit instalado, do skills-lock.json
+    var audit: SkillAudit?              // nil: o skills.sh não auditou
+    var characters: Int                 // quanto do texto entra no prompt
+    var isCut: Bool                     // o SKILL.md passa de 16.000 (maxText): entra o começo
+    var files: [String]                 // os arquivos de apoio, pelo caminho na pasta (até 40)
+    var installedAt: Date
+    static let maxInstalled = 30
+}
+
+struct SkillAudit: Codable, Sendable, Hashable {
+    var isFlagged: Bool                 // o skills.sh marcou como arriscada
+    var summary: String                 // "Gen: safe · Socket: 0 alerts · Snyk: low"
+    var details: String?                // a página no skills.sh
+}
+
+/// Uma skill achada na busca.
+struct SkillListing: Codable, Sendable, Hashable, Identifiable {
+    var source: String                  // dono/repo
+    var name: String
+    var installs: String                // "244.8K", como o skills.sh conta
+    var url: String?
+}
+
+struct SkillsState: Codable, Sendable, Hashable {
+    var packs: [SkillPack]              // em ordem de nome
+    var unavailable: String?            // por que não dá para buscar nem instalar (sem o Node); nil quando dá
+}
+```
+
+| Regra | Onde |
+| --- | --- |
+| Origem: só `dono/repo` do GitHub (`SkillPack.isSource`) | `SkillsCLI.install`, antes de rodar o CLI |
+| Nome pedido ao CLI: letras, dígitos, espaço, `.`, `_` e `-`, sem começar por traço (`isTitle`) | `SkillsCLI.install` e a leitura da busca |
+| Nome guardado: o da pasta, em minúsculas, sem espaço nem barra (`isName`) | `SkillsCLI.install`, depois do CLI |
+| O texto guardado é o `SKILL.md` sem o cabeçalho YAML, cortado em 16.000 caracteres (`SkillDocument`) | `SkillsCLI.read` |
 
 ### Modelos
 
@@ -112,6 +161,7 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `listen` | Só com `readWhatsApp`; até 30; sem conversa repetida |
 | `repositories` | Só com `code`; nome obrigatório e único; caminho absoluto. Ao gravar, o Helper confere que cada pasta nova é a raiz de um repositório git |
 | `routine` | Um cron válido (`CronExpression.isValid`) |
+| `packs` | Até 4; sem repetir; no Helper, cada uma precisa estar instalada. Os nomes são gravados sem espaço nas pontas e em minúsculas |
 
 ## 3. Conversas, demandas e propostas
 
@@ -327,8 +377,8 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "newDemands": [{ "title": "…", "details": "…", "priority": "normal", "assignee": "", "quote": "m2" }],
   "proposals": [{
     "kind": "code", "conversation": "", "agent": "", "planet": "", "role": "", "context": "", "skills": [],
-    "model": "", "text": "", "demand": "d12", "repository": "orbita-assistente", "summary": "…", "plan": "…",
-    "testing": "…", "sites": []
+    "model": "", "text": "", "packs": [], "demand": "d12", "repository": "orbita-assistente", "summary": "…",
+    "plan": "…", "testing": "…", "sites": []
   }],
   "pullRequest": { "demand": "", "title": "", "body": "" },
   "memory": { "update": false, "text": "" }
@@ -341,7 +391,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `newConversations` | `topic` até 80; `with` tem pelo menos um colega. Não leva demanda: para falar de uma demanda, escreve-se na conversa dela |
 | `demandUpdates` | `priority` e `state`: `""` mantém. `assignee`: `""` mantém, `"-"` tira, ou o nome. Prioridade, responsável e estado de demanda alheia pedem Coordenar; o responsável muda o estado da própria. `comment` vira fala do agente na conversa da demanda |
 | `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno; a que não é do turno deixa a demanda sem citação, com aviso |
-| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`; pede Prompts) ou `code` (`demand`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda |
+| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda |
 | `pullRequest` | `demand` vazia: não há pedido. Só vale com liberação ativa do agente nessa demanda. `title` até 120, `body` até 8.000 |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
@@ -355,8 +405,8 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
   "read": { "kind": "none", "agent": "", "demand": "" },
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
-    "model": "", "manual": "", "routine": "", "demand": "", "title": "", "details": "", "priority": "", "state": "",
-    "request": ""
+    "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
+    "state": "", "request": ""
   }]
 }
 ```
@@ -364,6 +414,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 - `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória) ou `demand` (a demanda com as últimas mensagens da conversa dela). O resultado volta na rodada seguinte, em `<leituras>`. Até 3 rodadas por resposta; a última não lê.
 - `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres).
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
+- `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
@@ -447,10 +498,18 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `neverRead` / `setNeverRead([ListenedChat])` | `neverRead` | "Nunca ler". O que já tinha sido lido dessas conversas é apagado |
 | `privacy` / `setPrivacy(PrivacySettings)` | `privacy` | O prazo de retenção e a transcrição de áudios |
 | `transcription` | `transcription` | Se a transcrição local está pronta |
+| `skills` | `skills` | As skills do skills.sh instaladas e se dá para buscar e instalar |
+| `searchSkills(query:)` | `skillListings` | Procura no skills.sh pelo CLI (até 20). Não chama modelo |
+| `installSkill(source:name:)` | `skills` | Instala a skill `name` do repositório `source` (`dono/repo`) e guarda o texto no banco |
+| `updateSkill(String)` | `skills` | Instala de novo, do mesmo repositório, no commit mais novo |
+| `removeSkill(String)` | `skills` | Tira do banco, das fichas que a levavam (a versão sobe) e do disco |
+| `skillText(String)` | `skillText` | O texto como entra no prompt ("Ver o texto") |
 
 Qualquer pedido pode responder `failure(message:)`, com texto em pt-BR para a tela.
 
-O app espera pouco por cada resposta. Só três pedidos esperam a rede ou o `claude` dentro do próprio pedido, com prazo maior (`XPCCompanyClient.patience`): `planUsageRefresh`, `refreshClaudeCode` e `claudeCodeLogin`.
+O app espera pouco por cada resposta. Só alguns pedidos esperam a rede ou o `claude` dentro do próprio pedido, com prazo maior (`XPCCompanyClient.patience`): `planUsageRefresh`, `refreshClaudeCode`, `claudeCodeLogin` e os do CLI das skills (`searchSkills` e `removeSkill`, 70 s; `installSkill` e `updateSkill`, 190 s: os prazos do CLI em `SkillsTimeouts`, mais 10 s).
+
+Um pedido de skill por vez: o segundo, enquanto o CLI roda, responde `failure`.
 
 ### Respostas e avisos
 
@@ -472,6 +531,9 @@ enum CompanyResponse: Codable, Sendable {
     case neverRead([ListenedChat])
     case privacy(PrivacySettings)
     case transcription(TranscriptionStatus)
+    case skills(SkillsState)
+    case skillListings([SkillListing])
+    case skillText(String)
 }
 
 /// Helper → app: o que mudou sem o app pedir.
@@ -483,8 +545,11 @@ enum CompanyUpdate: Codable, Sendable {
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
+    case skills(SkillsState)                 // instalou, atualizou ou removeu
 }
 ```
+
+As skills não vêm no retrato (`CompanySnapshot`): o app pede `skills` ao conectar e segue pelo aviso.
 
 ```swift
 enum AgentActivity: Codable, Sendable, Hashable {
@@ -606,6 +671,7 @@ Chaves em `settings`:
 | `empresa-3` | `code_grants` |
 | `empresa-4` | `chat_messages` (as mensagens do WhatsApp das conversas escutadas) |
 | `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` e, onde existir, `exchanges` (de uma branch que não entrou no `main`). Apaga também as preferências que só ele lia (`anthropic.access`, `lumeBudget`, `planUsage.lastSamples`, `planUsage.migrated`, `seedRevision`, `seeded`) |
+| `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que entra no prompt) |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado e a hora da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, ou "Nova conversa" com o Lume) e na limpeza de turnos antigos (30 dias).

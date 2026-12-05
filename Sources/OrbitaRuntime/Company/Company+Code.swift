@@ -88,7 +88,8 @@ extension Company {
     /// Roda o turno com ferramentas (as de arquivo, a web ou as duas). A pasta da execução é a pasta
     /// de trabalho, no trabalho de código; sem liberação, uma pasta vazia que sai no fim.
     func runToolTurn(
-        of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none
+        of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none,
+        reading folders: [String] = []
     ) async throws -> ToolRun<TurnOutput> {
         var folder: URL
         var scratch: URL?
@@ -103,10 +104,13 @@ extension Company {
         }
         defer { if let scratch { ToolRunSetup.remove(scratch) } }
         let writes = code?.working != nil
+        var access = Self.toolAccess(for: code, web: web, home: NSHomeDirectory())
+        // As pastas das skills da ficha: só leitura, como os repositórios.
+        access.readFolders += folders.filter { !access.readFolders.contains($0) }
         let request = ToolRunRequest(
             model: agent.model.model, effort: agent.model.effort, system: prompt.system + "\n\n" + prompt.suffix,
             user: prompt.user, schema: TurnOutput.jsonSchema, workingDirectory: folder,
-            access: Self.toolAccess(for: code, web: web, home: NSHomeDirectory()),
+            access: access,
             timeout: writes ? Self.codeTimeout : Self.turnTimeout,
             maxTurns: writes ? Self.codeMaxTurns : ToolRunRequest.defaultMaxTurns
         )
