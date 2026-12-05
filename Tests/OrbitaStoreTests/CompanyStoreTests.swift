@@ -164,4 +164,69 @@ struct CompanyStoreTests {
         #expect(try await database.conversations.get(kept.id) != nil)
         #expect(try await database.agents.delete(tita.id) == false)
     }
+
+    @Test("A demanda nasce com a conversa dela e o número seguinte; o quadro traz só as abertas, por prioridade")
+    func demands() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        _ = try await database.conversations.open(.lume, now: Self.date)
+        func create(_ title: String, _ priority: Demand.Priority, at offset: TimeInterval) async throws -> (Demand, Conversation) {
+            let id = UUID()
+            let conversation = Conversation(kind: .team(topic: title), demandID: id, createdAt: Self.date.addingTimeInterval(offset))
+            return try await database.demands.create(
+                Demand(id: id, title: title, origin: .user, priority: priority, conversationID: conversation.id, createdAt: conversation.createdAt),
+                conversation: conversation
+            )
+        }
+        let (low, lowTalk) = try await create("Baixa", .low, at: 0)
+        let (urgent, _) = try await create("Urgente", .urgent, at: 10)
+        var (done, _) = try await create("Feita", .high, at: 20)
+        let numbers: [Int] = [low.number, urgent.number, done.number]
+        #expect(numbers == [1, 2, 3])
+        // A conversa segue a numeração das conversas, não a das demandas.
+        #expect(lowTalk.number == 2)
+        #expect(try await database.conversations.get(lowTalk.id)?.demandID == low.id)
+        #expect(try await database.demands.get(number: 2) == urgent)
+
+        #expect(done.apply(DemandChange(assignee: .agent(AgentID("io")), state: .done), at: Self.date.addingTimeInterval(30)) == nil)
+        try await database.demands.update(done)
+        #expect(try await database.demands.get(done.id) == done)
+        #expect(try await database.demands.open().map(\.title) == ["Urgente", "Baixa"])
+        #expect(try await database.demands.recent(limit: 10).map(\.number) == [3, 2, 1])
+        #expect(try await database.demands.recent(limit: 1).map(\.number) == [3])
+    }
+
+    @Test("A conversa de equipe guarda os participantes, a contagem da trava e a pausa")
+    func teamConversations() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let first = try await database.conversations.create(Conversation(kind: .team(topic: "Uma"), createdAt: Self.date))
+        let second = try await database.conversations.create(Conversation(kind: .team(topic: "Outra"), createdAt: Self.date))
+        // De equipe há muitas: o índice de "uma só" é do Lume e das diretas.
+        let numbers: [Int] = [first.number, second.number]
+        #expect(numbers == [1, 2])
+        try await database.conversations.append(ConversationMessage(
+            conversationID: first.id, author: .user, text: "Oi.", createdAt: Self.date.addingTimeInterval(90)
+        ))
+        var edited = first
+        edited.participants = [AgentID("tita")]
+        edited.agentStreak = 20
+        edited.state = .paused
+        try await database.conversations.update(edited)
+        let back = try #require(try await database.conversations.get(first.id))
+        #expect(back.participants == [AgentID("tita")])
+        #expect(back.agentStreak == 20)
+        #expect(back.state == .paused)
+        // A hora da última mensagem continua valendo pela coluna.
+        #expect(back.updatedAt == Self.date.addingTimeInterval(90))
+        #expect(try await database.conversations.paused() == [first.id])
+
+        let pending = Proposal(conversationID: first.id, author: .agent(AgentID("tita")), kind: .decision("Posso?"), title: "Decisão", detail: "Posso?", createdAt: Self.date)
+        let old = Proposal(conversationID: second.id, author: .lume, kind: .editManual("Texto."), title: "Mudar o manual", detail: "", createdAt: Self.date.addingTimeInterval(-60))
+        try await database.proposals.insert(old)
+        try await database.proposals.insert(pending)
+        try await database.proposals.resolve(pending.id, as: .commented, note: "Só os antigos.", at: Self.date.addingTimeInterval(5))
+        let recent = try await database.proposals.recent(limit: 5)
+        #expect(recent.map(\.title) == ["Decisão", "Mudar o manual"])
+        #expect(recent.first?.state == .commented)
+        #expect(recent.first?.note == "Só os antigos.")
+    }
 }

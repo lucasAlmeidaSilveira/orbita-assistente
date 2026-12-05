@@ -1,0 +1,219 @@
+import Foundation
+import OrbitaCore
+
+/// A saída de um turno, item por item: cada um é conferido contra as habilidades do agente e o
+/// estado de agora. O que vale é executado aqui, em código; o que não vale fica recusado, com o motivo.
+extension Company {
+    /// O que um turno pediu e não valeu.
+    struct Rejection {
+        var text: String
+        /// Um pedido recusado, que vale avisar na conversa. Um ajuste (texto cortado) só fica no registro.
+        var isRefusal = true
+    }
+
+    /// O que a aplicação de uma saída deixou.
+    struct Applied {
+        var rejections: [Rejection] = []
+        /// As conversas em que o agente falou.
+        var answered: Set<UUID> = []
+        /// As conversas que mudaram, para avisar as telas.
+        var touched: Set<UUID> = []
+
+        mutating func refuse(_ text: String) { rejections.append(Rejection(text: text)) }
+    }
+
+    /// Quantos itens de cada tipo um turno pode pedir. Não é limite de consumo: é o que segura
+    /// uma saída que saiu do trilho.
+    static let turnMessages = 12
+    static let turnConversations = 3
+    static let turnDemands = 10
+    static let turnDemandUpdates = 20
+    static let turnProposals = 3
+
+    private func capped<Item>(_ items: [Item], _ limit: Int, _ what: String, _ applied: inout Applied) -> [Item] {
+        if items.count > limit { applied.refuse("Só \(limit) \(what) por turno: o resto ficou de fora.") }
+        return Array(items.prefix(limit))
+    }
+
+    private func clipped(_ text: String, for what: String, _ applied: inout Applied) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > ConversationMessage.maxText else { return trimmed }
+        applied.rejections.append(Rejection(
+            text: "Mensagem para \(what) cortada em \(ConversationMessage.maxText) caracteres.", isRefusal: false
+        ))
+        return String(trimmed.prefix(ConversationMessage.maxText - 1)) + "…"
+    }
+
+    /// Os colegas que os nomes apontam. Quem não existe, ou é o próprio agente, é recusado.
+    private func colleagues(_ names: [String], of agent: AgentID, _ applied: inout Applied) -> [AgentID] {
+        var found: [AgentID] = []
+        for name in names {
+            if let colleague = self.agent(named: name), colleague.id != agent {
+                if !found.contains(colleague.id) { found.append(colleague.id) }
+            } else {
+                applied.refuse("Menção a “\(name)”: não é um colega.")
+            }
+        }
+        return found
+    }
+
+    func apply(
+        _ output: TurnOutput, of agent: Agent, prompt: TurnAssembler.AgentPrompt, turn: UUID, into applied: inout Applied
+    ) async {
+        func conversation(_ ref: String) async -> Conversation? {
+            guard let id = prompt.conversations[ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] else { return nil }
+            return try? await database.conversations.get(id)
+        }
+        func demand(_ ref: String) async -> Demand? {
+            guard let id = prompt.demands[ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] else { return nil }
+            return try? await database.demands.get(id)
+        }
+
+        // Mensagens
+        for item in capped(output.messages, Self.turnMessages, "mensagens", &applied) {
+            guard let target = await conversation(item.conversation) else {
+                applied.refuse("Mensagem para “\(item.conversation)”: essa conversa não veio neste turno.")
+                continue
+            }
+            let text = clipped(item.text, for: target.ref, &applied)
+            guard !text.isEmpty else {
+                applied.refuse("Mensagem vazia para \(target.ref).")
+                continue
+            }
+            guard target.state == .open else {
+                applied.refuse("Mensagem para \(target.ref): a conversa está pausada, esperando o usuário.")
+                continue
+            }
+            var called = colleagues(item.mentions, of: agent.id, &applied)
+            if !target.isTeam, !called.isEmpty {
+                applied.refuse("Menção em \(target.ref): a conversa direta é só com o usuário. Para chamar colegas, abra uma conversa de equipe.")
+                called = []
+            }
+            do {
+                try await post(text, by: .agent(agent.id), in: target, mentions: called, turn: turn)
+                applied.answered.insert(target.id)
+                applied.touched.insert(target.id)
+            } catch {
+                applied.refuse("Mensagem para \(target.ref) não pôde ser gravada.")
+            }
+        }
+
+        // Conversas novas
+        for item in capped(output.newConversations, Self.turnConversations, "conversas novas", &applied) {
+            let topic = item.topic.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = clipped(item.text, for: "a conversa nova", &applied)
+            let called = colleagues(item.with, of: agent.id, &applied)
+            guard !topic.isEmpty, topic.count <= Conversation.maxTopic, !text.isEmpty else {
+                applied.refuse("Conversa nova “\(topic.prefix(40))”: precisa de tema (até \(Conversation.maxTopic) caracteres) e de mensagem.")
+                continue
+            }
+            guard !called.isEmpty else {
+                applied.refuse("Conversa nova “\(topic)”: ninguém da equipe foi chamado.")
+                continue
+            }
+            do {
+                let created = try await database.conversations.create(
+                    Conversation(kind: .team(topic: topic), openedBy: .agent(agent.id), createdAt: now())
+                )
+                try await post(text, by: .agent(agent.id), in: created, mentions: called, turn: turn)
+                applied.touched.insert(created.id)
+            } catch {
+                applied.refuse("Conversa nova “\(topic)” não pôde ser gravada.")
+            }
+        }
+
+        // Demandas novas
+        for item in capped(output.newDemands, Self.turnDemands, "demandas novas", &applied) {
+            var assignee: AgentID?
+            let name = item.assignee.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, name != TurnOutput.nobody {
+                if !agent.skills.contains(.coordinate) {
+                    applied.refuse("Demanda “\(item.title.prefix(60))”: atribuir pede a habilidade Coordenar. Ela foi criada sem responsável.")
+                } else if let found = self.agent(named: name) {
+                    assignee = found.id
+                } else {
+                    applied.refuse("Demanda “\(item.title.prefix(60))”: não existe agente chamado “\(name)”. Ela foi criada sem responsável.")
+                }
+            }
+            do {
+                let (_, created) = try await createDemand(
+                    title: item.title, details: item.details, priority: item.priority, assignee: assignee,
+                    by: .agent(agent.id), turn: turn
+                )
+                applied.touched.insert(created.id)
+            } catch {
+                applied.refuse("Demanda “\(item.title.prefix(60))”: \(Self.text(of: error))")
+            }
+        }
+
+        // Mudanças de demanda
+        for item in capped(output.demandUpdates, Self.turnDemandUpdates, "mudanças de demanda", &applied) {
+            guard let target = await demand(item.demand) else {
+                applied.refuse("Mudança em “\(item.demand)”: essa demanda não veio neste turno.")
+                continue
+            }
+            var change = DemandChange(priority: item.priority, state: item.state)
+            switch item.assignee {
+            case .keep:
+                break
+            case .none:
+                change.assignee = .none
+            case .named(let name):
+                guard let found = self.agent(named: name) else {
+                    applied.refuse("Mudança em \(target.ref): não existe agente chamado “\(name)”.")
+                    continue
+                }
+                change.assignee = .agent(found.id)
+            }
+            do {
+                try await changeDemand(target, change, by: .agent(agent.id), turn: turn)
+                applied.touched.insert(target.conversationID)
+            } catch {
+                applied.refuse("Mudança em \(target.ref): \(Self.text(of: error))")
+            }
+            // Comentar é livre, mesmo quando a mudança não valeu.
+            let comment = clipped(item.comment, for: target.ref, &applied)
+            if !comment.isEmpty, let place = try? await database.conversations.get(target.conversationID) {
+                if place.state == .open, (try? await post(comment, by: .agent(agent.id), in: place, turn: turn)) != nil {
+                    applied.touched.insert(place.id)
+                } else {
+                    applied.refuse("Comentário em \(target.ref): a conversa está pausada, esperando o usuário.")
+                }
+            }
+        }
+
+        // Propostas
+        for item in capped(output.proposals, Self.turnProposals, "propostas", &applied) {
+            guard let target = await conversation(item.conversation) else {
+                applied.refuse("Proposta em “\(item.conversation)”: essa conversa não veio neste turno.")
+                continue
+            }
+            let proposal = proposal(for: item.kind, in: target, by: agent)
+            do {
+                try await add(proposal, turn: turn)
+                applied.touched.insert(target.id)
+                if proposal.state == .failed {
+                    applied.rejections.append(Rejection(text: "Proposta “\(proposal.title)”: \(proposal.note ?? "não vale").", isRefusal: false))
+                }
+            } catch {
+                applied.refuse("Proposta “\(proposal.title)” não pôde ser gravada.")
+            }
+        }
+
+        // Memória
+        if let memory = output.memory?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            if memory.count > Agent.maxMemory {
+                applied.refuse("Memória com mais de \(Agent.maxMemory) caracteres: ficou a anterior.")
+            } else if var current = agents.first(where: { $0.id == agent.id }), current.memory != memory {
+                // A memória é do agente: gravá-la não sobe a versão da ficha, que é do usuário.
+                current.memory = memory
+                do {
+                    try await database.agents.upsert(current)
+                    if let index = agents.firstIndex(where: { $0.id == agent.id }) { agents[index] = current }
+                } catch {
+                    applied.refuse("A memória não pôde ser gravada.")
+                }
+            }
+        }
+    }
+}

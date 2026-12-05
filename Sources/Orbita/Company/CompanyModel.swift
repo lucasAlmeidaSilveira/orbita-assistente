@@ -21,6 +21,10 @@ final class CompanyModel {
     /// A conversa com o Lume e a direta de cada agente, depois de abertas.
     private(set) var lumeConversation: UUID?
     private(set) var directConversations: [AgentID: UUID] = [:]
+    /// Todas as demandas, abertas e fechadas, da mais nova para a mais antiga: a tela Demandas pede.
+    private(set) var allDemands: [Demand] = []
+    /// As últimas propostas, respondidas ou não: a tela Propostas pede.
+    private(set) var recentProposals: [Proposal] = []
     private(set) var manual = CompanyManual.empty
     private(set) var usage = UsageReport.empty
     /// `nil` antes de o Helper dizer; `.some(nil)` enquanto ele não leu o estado do Claude Code.
@@ -39,8 +43,9 @@ final class CompanyModel {
     @ObservationIgnored private var didRepair = false
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var loop: Task<Void, Never>?
-    /// Chamado a cada proposta nova (as notificações, na etapa das propostas da equipe).
+    /// Chamado a cada proposta nova e a cada conversa que a trava pausa, para as notificações.
     @ObservationIgnored var onProposal: (@MainActor (Proposal) -> Void)?
+    @ObservationIgnored var onPaused: (@MainActor (Conversation) -> Void)?
 
     init(
         client: any CompanyClient,
@@ -63,6 +68,16 @@ final class CompanyModel {
 
     func activity(of id: AgentID) -> AgentActivity { snapshot.activity[id] ?? .idle }
 
+    /// Quantas coisas esperam o usuário: as propostas e as demandas em "pede você" que não têm
+    /// uma proposta esperando (essas já contam pela proposta).
+    var askingCount: Int {
+        let proposed = Set(snapshot.proposals.compactMap(\.demandID))
+        return snapshot.proposals.count + snapshot.demands.filter { $0.state == .needsYou && !proposed.contains($0.id) }.count
+    }
+
+    /// As demandas fechadas (concluídas e descartadas), da mais nova para a mais antiga.
+    var closedDemands: [Demand] { allDemands.filter { !$0.state.isOpen } }
+
     /// Linha de estado do cabeçalho: "4 NA EQUIPE · 2 TRABALHANDO · 1 PEDE VOCÊ".
     var statusLine: String {
         switch connection {
@@ -75,11 +90,23 @@ final class CompanyModel {
             var parts = ["\(agents.count) NA EQUIPE"]
             let working = snapshot.activity.values.filter { $0 == .working }.count
             if working > 0 { parts.append("\(working) TRABALHANDO") }
-            let asking = snapshot.proposals.count
+            let asking = askingCount
             if asking > 0 { parts.append(asking == 1 ? "1 PEDE VOCÊ" : "\(asking) PEDEM VOCÊ") }
-            if !snapshot.shiftIsOn, parts.count == 1 { parts.append("SÓ O LUME E AS CONVERSAS DIRETAS RESPONDEM") }
+            if let until = snapshot.planPausedUntil {
+                parts.append("PLANO ESGOTADO · VOLTA \(Self.clock(until))")
+            } else if !snapshot.shiftIsOn, parts.count == 1 {
+                parts.append("SÓ O LUME E AS CONVERSAS DIRETAS RESPONDEM")
+            }
             return parts.joined(separator: " · ")
         }
+    }
+
+    /// "14:30" hoje, "06/12 09:00" em outro dia.
+    private static func clock(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "HH:mm" : "dd/MM HH:mm"
+        return formatter.string(from: date)
     }
 
     // MARK: Conexão
@@ -153,6 +180,8 @@ final class CompanyModel {
             adopt(detail)
         case .proposalAdded(let proposal):
             onProposal?(proposal)
+        case .conversationPaused(let conversation):
+            onPaused?(conversation)
         case .claudeCode(let status):
             claudeCode = .some(status)
         case .planUsage(let state):
@@ -166,6 +195,7 @@ final class CompanyModel {
         switch detail.conversation.kind {
         case .lume: lumeConversation = id
         case .direct(let agent): directConversations[agent] = id
+        case .team: break
         }
         // Uma resposta de pedido pode chegar depois do aviso mais novo: a mais curta não pisa na mais longa.
         if let known = conversations[id], known.messages.count > detail.messages.count,
@@ -196,6 +226,8 @@ final class CompanyModel {
                 snapshot = fresh
                 drop(missingFrom: fresh)
             case .conversation(let detail): adopt(detail)
+            case .demands(let list): allDemands = list
+            case .proposals(let list): recentProposals = list
             case .manual(let fresh): manual = fresh
             case .usage(let fresh): usage = fresh
             case .claudeCode(let status): claudeCode = .some(status)
@@ -242,6 +274,43 @@ final class CompanyModel {
         defer { sending.remove(conversation) }
         notice = nil
         if case .conversation? = await request(.send(conversation: conversation, text: message)) { return true }
+        return false
+    }
+
+    /// Abre uma conversa de equipe com a primeira mensagem, que chama com `@`. Devolve o id dela.
+    @discardableResult
+    func openConversation(topic: String, text: String) async -> UUID? {
+        notice = nil
+        if case .conversation(let detail)? = await request(.openConversation(topic: topic, text: text)) { return detail.conversation.id }
+        return nil
+    }
+
+    /// "Continuar" numa conversa pausada pela trava.
+    func resume(_ conversation: UUID) async {
+        notice = nil
+        await request(.resumeConversation(conversation))
+    }
+
+    func loadDemands() async {
+        await request(.demands)
+    }
+
+    func loadProposals() async {
+        await request(.proposals)
+    }
+
+    /// Cria a demanda. Devolve o id da conversa dela.
+    @discardableResult
+    func createDemand(_ draft: DemandDraft) async -> UUID? {
+        notice = nil
+        if case .conversation(let detail)? = await request(.createDemand(draft)) { return detail.conversation.id }
+        return nil
+    }
+
+    @discardableResult
+    func updateDemand(_ demand: UUID, _ change: DemandChange) async -> Bool {
+        notice = nil
+        if case .snapshot? = await request(.updateDemand(demand, change)) { return true }
         return false
     }
 

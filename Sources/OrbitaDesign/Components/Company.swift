@@ -150,7 +150,7 @@ public struct ProposalCardView: View {
 
     public var body: some View {
         let state = CompanyPresentation.proposalState(proposal.state)
-        let full = CompanyPresentation.proposalText(proposal.kind)
+        let full = CompanyPresentation.proposalText(proposal.kind) ?? (label: "", text: "")
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
             HStack(spacing: Tokens.Space.s8) {
                 HUDLabel(CompanyPresentation.proposalKind(proposal.kind), color: isPending ? Tokens.Colors.attention : Tokens.Colors.textMuted, tracking: Tokens.Tracking.legend)

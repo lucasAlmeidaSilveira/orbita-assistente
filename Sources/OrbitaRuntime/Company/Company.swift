@@ -52,6 +52,11 @@ public actor Company {
     var failures: [AgentID: String] = [:]
     /// A resposta do Lume em andamento.
     var lumeWork: (id: UUID, task: Task<Void, Never>)?
+    /// As conversas pausadas pela trava: as pendências delas esperam o usuário destravar.
+    var paused: Set<UUID> = []
+    /// O plano do Claude Code esgotou: os turnos esperam até a hora da volta, e a tarefa acorda todos.
+    var planWait: (until: Date, task: Task<Void, Never>)?
+    let sleep: @Sendable (Duration) async throws -> Void
 
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
     private var isChanging = false
@@ -69,6 +74,7 @@ public actor Company {
         self.claudeCode = claudeCode
         self.terminal = terminal
         self.now = now
+        sleep = schedulerSleep ?? { try await Task.sleep(for: $0) }
         plan = PlanUsageMonitor(settings: database.settings, source: planUsage, now: now, sleep: schedulerSleep)
         meter = UsageMeter(store: database.usage, calendar: calendar, now: now)
         assembler = TurnAssembler(prompts: prompts, calendar: calendar)
@@ -86,6 +92,7 @@ public actor Company {
             manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
         }
         shiftIsOn = try await database.settings.value(for: Self.shiftKey) == "1"
+        paused = Set(try await database.conversations.paused())
         let limit = now().addingTimeInterval(-Double(Self.retentionDays) * 86_400)
         try? await database.pendings.prune(before: limit)
         try? await database.turns.prune(before: limit)
@@ -100,6 +107,8 @@ public actor Company {
         workers.removeAll()
         lumeWork?.task.cancel()
         lumeWork = nil
+        planWait?.task.cancel()
+        planWait = nil
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
     }
@@ -181,8 +190,16 @@ public actor Company {
         }
         return CompanySnapshot(
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: conversations,
-            proposals: (try? await database.proposals.pending()) ?? [], lumeIsThinking: lumeWork != nil
+            proposals: (try? await database.proposals.pending()) ?? [], demands: (try? await database.demands.open()) ?? [],
+            lumeIsThinking: lumeWork != nil, planPausedUntil: planWait.flatMap { $0.until > now() ? $0.until : nil }
         )
+    }
+
+    /// Quem está num turno por causa desta conversa: tem trabalhador e uma pendência dela que
+    /// ainda espera. A pendência só é consumida depois de o turno gravar tudo.
+    func workingAgents(in conversation: UUID) async -> [AgentID] {
+        let waiting = ((try? await database.pendings.waiting()) ?? []).filter { $0.conversationID == conversation && isEligible($0) }
+        return agents.map(\.id).filter { id in workers[id] != nil && waiting.contains { $0.agent == id } }
     }
 
     func detail(of id: UUID) async throws -> ConversationDetail? {
@@ -193,13 +210,23 @@ public actor Company {
     func detail(of conversation: Conversation) async throws -> ConversationDetail {
         // Antes de ler o banco: quem responde só deixa de "responder" depois de gravar tudo, então
         // um "não está respondendo" lido aqui garante que as mensagens lidas depois estão inteiras.
-        let isThinking = switch conversation.kind {
-        case .lume: lumeWork != nil
-        case .direct(let agent): workers[agent] != nil
+        var working: [AgentID] = []
+        var isThinking = false
+        switch conversation.kind {
+        case .lume:
+            isThinking = lumeWork != nil
+        case .direct, .team:
+            working = await workingAgents(in: conversation.id)
+            isThinking = !working.isEmpty
         }
         let messages = try await database.conversations.messages(of: conversation.id, limit: ConversationDetail.messageLimit)
         let proposals = try await database.proposals.all(of: conversation.id)
-        return ConversationDetail(conversation: conversation, messages: messages, proposals: proposals, isThinking: isThinking)
+        var demand: Demand?
+        if let id = conversation.demandID { demand = try await database.demands.get(id) }
+        return ConversationDetail(
+            conversation: conversation, messages: messages, proposals: proposals, isThinking: isThinking,
+            working: working, demand: demand
+        )
     }
 
     // MARK: Pedidos
@@ -218,7 +245,8 @@ public actor Company {
 
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
-        case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual:
+        case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
+             .openConversation, .resumeConversation, .createDemand, .updateDemand:
             true
         default:
             false
@@ -244,6 +272,18 @@ public actor Company {
             return .conversation(detail)
         case .send(let conversation, let text):
             return try await send(text, to: conversation)
+        case .openConversation(let topic, let text):
+            return try await openConversation(topic: topic, text: text)
+        case .resumeConversation(let id):
+            return try await resumeConversation(id)
+        case .demands:
+            return .demands(try await database.demands.recent(limit: Self.demandListLimit))
+        case .createDemand(let draft):
+            return try await createDemand(draft)
+        case .updateDemand(let id, let change):
+            return try await updateDemand(id, change)
+        case .proposals:
+            return .proposals(try await database.proposals.recent(limit: Self.proposalListLimit))
         case .clearLumeConversation:
             return try await clearLumeConversation()
         case .answerProposal(let id, let answer):
@@ -263,6 +303,9 @@ public actor Company {
             return try await respondToClaudeCode(request)
         }
     }
+
+    /// Quantas propostas, respondidas ou não, a tela Propostas recebe.
+    static let proposalListLimit = 100
 
     static let unknownAgent = "Esse agente não existe mais."
     static let unknownConversation = "Essa conversa não existe mais."
@@ -287,7 +330,7 @@ public actor Company {
     }
 
     func isEligible(_ pending: Pending) -> Bool {
-        shiftIsOn || pending.isDirect
+        (shiftIsOn || pending.isDirect) && !paused.contains(pending.conversationID)
     }
 
     private func updateManual(_ text: String) async throws -> CompanyResponse {
@@ -305,8 +348,8 @@ public actor Company {
         let updated = CompanyManual(text: text, updatedAt: now())
         try await database.settings.set(try OrbitaJSON.encodeString(updated), for: Self.manualKey)
         manual = updated
-        await expireProposals(note: "O manual mudou depois desta proposta.", keeping: proposal) { kind in
-            if case .editManual = kind { return true }
+        await expireProposals(note: "O manual mudou depois desta proposta.", keeping: proposal) { proposal in
+            if case .editManual = proposal.kind { return true }
             return false
         }
     }
@@ -354,9 +397,8 @@ public actor Company {
         edited.updatedAt = now()
         try await database.agents.upsert(edited)
         if let index = agents.firstIndex(where: { $0.id == edited.id }) { agents[index] = edited }
-        await expireProposals(note: "A ficha mudou depois desta proposta.", keeping: proposal) { kind in
-            if case .editAgent(let id, _) = kind { return id == edited.id }
-            return false
+        await expireProposals(note: "A ficha mudou depois desta proposta.", keeping: proposal) {
+            Self.changesAgent($0.kind) == edited.id
         }
     }
 
@@ -367,10 +409,10 @@ public actor Company {
         failures[id] = nil
         try await database.agents.delete(id)
         agents.removeAll { $0.id == id }
-        await expireProposals(note: "\(agent.planet) saiu da equipe.") { kind in
-            if case .editAgent(let target, _) = kind { return target == id }
-            return false
+        await expireProposals(note: "\(agent.planet) saiu da equipe.") { proposal in
+            proposal.author == .agent(id) || Self.changesAgent(proposal.kind) == id
         }
+        await releaseDemands(of: agent)
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))
         return .snapshot(snapshot)
@@ -388,16 +430,18 @@ public actor Company {
         if case .direct(let agent) = conversation.kind, !agents.contains(where: { $0.id == agent }) {
             return .failure(message: Self.unknownAgent)
         }
-        let message = ConversationMessage(conversationID: id, author: .user, text: trimmed, createdAt: now())
-        try await database.conversations.append(message)
         switch conversation.kind {
         case .lume:
+            try await post(trimmed, by: .user, in: conversation)
             startLume(in: conversation)
         case .direct(let agent):
+            let message = try await post(trimmed, by: .user, in: conversation)
             try await database.pendings.insert(
                 Pending(agent: agent, reason: .directMessage(conversation: id, message: message.id), createdAt: message.createdAt)
             )
             wake(agent)
+        case .team:
+            try await userSpoke(trimmed, in: conversation)
         }
         await broadcastSnapshot()
         guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }

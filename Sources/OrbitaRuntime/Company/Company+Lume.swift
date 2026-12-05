@@ -32,7 +32,7 @@ extension Company {
             guard isCurrentLume(id) else { return }
             let prompt = assembler.reception(
                 team: agents, activity: snapshot.activity, manual: manual, shiftIsOn: shiftIsOn,
-                pending: snapshot.proposals,
+                pending: snapshot.proposals, demands: snapshot.demands,
                 conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
                 readings: readings, now: now()
             )
@@ -45,11 +45,20 @@ extension Company {
                 guard isCurrentLume(id) else { return }
                 // A leitura não usa o modelo: a ficha sai do estado de agora. Repetida ou na última
                 // rodada, vale a resposta que veio.
-                if case .agent(let name) = turn.read, round < Self.lumeRounds {
-                    let key = AgentID(planet: name).rawValue
-                    if read.insert(key).inserted {
-                        readings.append(agent(named: name).map(assembler.reading(of:)) ?? assembler.missingReading(name))
-                        continue
+                if round < Self.lumeRounds {
+                    switch turn.read {
+                    case .none:
+                        break
+                    case .agent(let name):
+                        if read.insert("agente:" + AgentID(planet: name).rawValue).inserted {
+                            readings.append(agent(named: name).map(assembler.reading(of:)) ?? assembler.missingReading(name))
+                            continue
+                        }
+                    case .demand(let ref):
+                        if read.insert("demanda:" + ref.lowercased()).inserted {
+                            readings.append(await reading(ofDemand: ref))
+                            continue
+                        }
                     }
                 }
                 result = .success(turn)
@@ -64,6 +73,70 @@ extension Company {
         // "Nova conversa" ou outra mensagem chegou enquanto ele respondia.
         guard isCurrentLume(id) else { return }
         await finishLume(in: conversation.id, result: result)
+    }
+
+    /// A demanda com as últimas mensagens da conversa dela. Não usa o modelo.
+    private func reading(ofDemand ref: String) async -> String {
+        guard let demand = await demand(ref: ref),
+              let conversation = try? await database.conversations.get(demand.conversationID) else {
+            return assembler.missingDemand(ref)
+        }
+        let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.historyLimit)) ?? []
+        let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
+        return assembler.reading(
+            of: demand, conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
+            team: agents
+        )
+    }
+
+    /// As ações de demanda do Lume valem na hora: é o usuário que está pedindo, e ele pode sempre.
+    /// O que foi feito (ou por que não deu) fica como aviso na conversa com o Lume.
+    private func perform(_ action: ReceptionTurn.Action, in conversation: UUID, turn: UUID) async {
+        do {
+            switch action {
+            case .createDemand(let title, let details, let priority, let who):
+                var assignee: AgentID?
+                let who = who.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !who.isEmpty, who != TurnOutput.nobody {
+                    guard let found = agent(named: who) else {
+                        throw DemandProblem(text: "não existe agente chamado “\(who)”.")
+                    }
+                    assignee = found.id
+                }
+                let (demand, created) = try await createDemand(
+                    title: title, details: details, priority: priority, assignee: assignee, by: .lume, turn: turn
+                )
+                let owner = assignee.map { "responsável \(name(of: .agent($0)))" } ?? "sem responsável"
+                await notice(
+                    "Demanda \(demand.ref) criada: “\(demand.title)” · prioridade \(priority.label.lowercased()) · \(owner).",
+                    in: conversation, turn: turn
+                )
+                await broadcastConversation(created.id)
+            case .updateDemand(let update):
+                guard let demand = await demand(ref: update.demand) else {
+                    throw DemandProblem(text: "não existe demanda “\(update.demand)”.")
+                }
+                var change = DemandChange(priority: update.priority, state: update.state)
+                switch update.assignee {
+                case .keep: break
+                case .none: change.assignee = .none
+                case .named(let name):
+                    guard let found = agent(named: name) else { throw DemandProblem(text: "não existe agente chamado “\(name)”.") }
+                    change.assignee = .agent(found.id)
+                }
+                let edited = try await changeDemand(demand, change, by: .lume, turn: turn)
+                let parts = Self.changes(from: demand, to: edited) { self.name(of: .agent($0)) }
+                await notice(
+                    parts.isEmpty ? "Demanda \(demand.ref): nada mudou." : "Demanda \(demand.ref) · \(parts.joined(separator: " · ")).",
+                    in: conversation, turn: turn
+                )
+                await broadcastConversation(demand.conversationID)
+            case .createAgent, .editAgent, .editManual:
+                break
+            }
+        } catch {
+            await notice("A demanda não foi gravada: \(Self.text(of: error))", in: conversation, isError: true, turn: turn)
+        }
     }
 
     private func finishLume(in conversation: UUID, result: Result<ReceptionTurn, any Error>) async {
@@ -83,7 +156,11 @@ extension Company {
                     ))
                 }
                 for action in actions {
-                    try await add(proposal(for: action, in: conversation, author: .lume), turn: turnID)
+                    if let proposal = proposal(for: action, in: conversation, author: .lume) {
+                        try await add(proposal, turn: turnID)
+                    } else {
+                        await perform(action, in: conversation, turn: turnID)
+                    }
                 }
             } catch {
                 Self.log.error("Resposta do Lume não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")

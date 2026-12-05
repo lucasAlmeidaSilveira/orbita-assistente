@@ -5,7 +5,7 @@ import OrbitaCore
 /// para conferir as telas e para as prévias; as respostas são frases prontas.
 final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
     enum Sample: String, Sendable {
-        /// A equipe do desenho: Ceres, Titã, Io e Europa, com conversas e uma proposta esperando.
+        /// A equipe do desenho: Ceres, Titã, Io e Europa, com demandas, conversas e propostas esperando.
         case team = "empresa"
         /// O primeiro dia: só o Lume.
         case empty = "empresa-vazia"
@@ -39,6 +39,7 @@ actor DemoCompany {
     private var conversations: [Conversation] = []
     private var messages: [UUID: [ConversationMessage]] = [:]
     private var proposals: [Proposal] = []
+    private var demands: [Demand] = []
     private var thinking: Set<UUID> = []
     private var manual = CompanyManual.empty
     private var shiftIsOn = false
@@ -121,6 +122,94 @@ actor DemoCompany {
             ),
             ConversationMessage(conversationID: lume.id, author: .lume, text: proposal.title, proposalID: proposal.id, createdAt: time),
         ]
+
+        // O quadro: uma demanda em andamento com a conversa da equipe, uma nova sem responsável,
+        // uma que pede o usuário, uma na fila e uma concluída.
+        shiftIsOn = true
+        let ceres = AgentID("ceres"), titan = AgentID("tita"), io = AgentID("io"), europa = AgentID("europa")
+        let planets = [ceres: "Ceres", titan: "Titã", io: "Io", europa: "Europa"]
+        var opening: [UUID: [ConversationMessage]] = [:]
+        func demand(
+            _ number: Int, _ title: String, _ details: String, by origin: Author, _ priority: Demand.Priority,
+            _ assignee: AgentID?, _ state: Demand.State, with participants: [AgentID]
+        ) -> (Demand, Conversation) {
+            let created = step()
+            let id = UUID()
+            let conversation = Conversation(
+                number: number + 2, kind: .team(topic: title), participants: participants, demandID: id, openedBy: origin, createdAt: created
+            )
+            let demand = Demand(
+                id: id, number: number, title: title, details: details, origin: origin, priority: priority, assignee: assignee,
+                state: state, conversationID: conversation.id, createdAt: created
+            )
+            let owner = assignee.flatMap { planets[$0] }.map { "responsável \($0)" } ?? "sem responsável"
+            opening[conversation.id] = [ConversationMessage(
+                conversationID: conversation.id, author: .system,
+                text: "Demanda d\(number) aberta · prioridade \(priority.label.lowercased()) · \(owner).", createdAt: created
+            )]
+            return (demand, conversation)
+        }
+        let (vague, vagueTalk) = demand(
+            1, "Lume cria agentes vagos", "Os agentes que o Lume propõe saem com contexto de três linhas, sem exemplo de trabalho bem feito.",
+            by: .user, .high, io, .inProgress, with: [ceres, titan, io]
+        )
+        let decision = Proposal(
+            conversationID: vagueTalk.id, demandID: vague.id, author: .agent(io),
+            kind: .decision("Posso exigir os três pontos da entrevista na validação da ficha? Fichas antigas passariam a mostrar um aviso, sem bloquear."),
+            title: "Decisão",
+            detail: "Posso exigir os três pontos da entrevista na validação da ficha? Fichas antigas passariam a mostrar um aviso, sem bloquear.",
+            createdAt: start
+        )
+        opening[vagueTalk.id]? += [
+            ConversationMessage(
+                conversationID: vagueTalk.id, author: .agent(ceres), text: "@Titã, olha o prompt do Lume: os agentes que ele cria saem com contexto de três linhas.",
+                mentions: [titan], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: vagueTalk.id, author: .agent(titan),
+                text: "Três problemas: ele não pede um exemplo de trabalho bem feito, não pergunta o que o agente decide sozinho e aceita cargo sem responsabilidade. @Io, a entrevista está no prompt ou no código?",
+                mentions: [io], createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: vagueTalk.id, author: .agent(io),
+                text: "No prompt. A ficha só confere o tamanho dos textos. Para exigir os três pontos eu preciso mexer na validação:",
+                createdAt: step()
+            ),
+            ConversationMessage(conversationID: vagueTalk.id, author: .agent(io), text: decision.title, proposalID: decision.id, createdAt: time),
+        ]
+        let (budget, budgetTalk) = demand(
+            2, "Responder o orçamento da gráfica", "A gráfica pediu a confirmação das medidas até sexta.",
+            by: .agent(europa), .urgent, nil, .new, with: [europa]
+        )
+        let (review, reviewTalk) = demand(
+            3, "Revisar o contexto do Io", "", by: .agent(ceres), .normal, titan, .needsYou, with: [ceres, titan]
+        )
+        let before = agents[2].context
+        let after = before + " Teste que falha duas vezes vira pergunta para o Lucas, com a saída do teste."
+        let context = Proposal(
+            conversationID: reviewTalk.id, demandID: review.id, author: .agent(titan), kind: .editContext(io, before: before, after: after),
+            title: "Mudar o contexto de Io", detail: "Contexto: \(before.count) → \(after.count) caracteres", baseVersion: 1, createdAt: start
+        )
+        opening[reviewTalk.id]? += [
+            ConversationMessage(
+                conversationID: reviewTalk.id, author: .agent(titan),
+                text: "O contexto do Io não diz o que fazer quando o teste falha. Proponho uma linha a mais:", createdAt: step()
+            ),
+            ConversationMessage(conversationID: reviewTalk.id, author: .agent(titan), text: context.title, proposalID: context.id, createdAt: time),
+        ]
+        let (repositories, repositoriesTalk) = demand(
+            4, "Pôr os repositórios no manual", "", by: .lume, .low, ceres, .queued, with: [ceres]
+        )
+        let (tone, toneTalk) = demand(
+            5, "Definir o tom das respostas", "", by: .user, .normal, titan, .done, with: [titan]
+        )
+        demands = [vague, budget, review, repositories, tone]
+        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk]
+        messages.merge(opening) { _, new in new }
+        for index in conversations.indices {
+            if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
+        }
+        proposals += [decision, context]
         clock = time
     }
 
@@ -158,16 +247,38 @@ actor DemoCompany {
         return CompanySnapshot(
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: summaries,
             proposals: proposals.filter { $0.state == .pending },
+            demands: demands.filter(\.state.isOpen).sorted(by: Demand.boardOrder),
             lumeIsThinking: conversations.first.map { thinking.contains($0.id) } ?? false
         )
     }
 
+    /// Quem responde numa conversa de equipe de mentira: quem o texto chama, o responsável da
+    /// demanda, ou o primeiro participante.
+    private func responder(in conversation: Conversation, to text: String) -> AgentID? {
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        if let called = agents.first(where: { folded.contains("@" + $0.handle) }) { return called.id }
+        if let assignee = demands.first(where: { $0.id == conversation.demandID })?.assignee { return assignee }
+        return conversation.participants.first
+    }
+
     private func detail(_ conversation: Conversation) -> ConversationDetail {
-        ConversationDetail(
+        let isThinking = thinking.contains(conversation.id)
+        var working: [AgentID] = []
+        if isThinking {
+            switch conversation.kind {
+            case .lume: break
+            case .direct(let agent): working = [agent]
+            case .team: working = responder(in: conversation, to: messages[conversation.id]?.last?.text ?? "").map { [$0] } ?? []
+            }
+        }
+        return ConversationDetail(
             conversation: conversation, messages: messages[conversation.id] ?? [],
-            proposals: proposals.filter { $0.conversationID == conversation.id }, isThinking: thinking.contains(conversation.id)
+            proposals: proposals.filter { $0.conversationID == conversation.id }, isThinking: isThinking,
+            working: working, demand: demands.first { $0.id == conversation.demandID }
         )
     }
+
+    private func nextConversationNumber() -> Int { (conversations.map(\.number).max() ?? 0) + 1 }
 
     private func append(_ message: ConversationMessage) {
         messages[message.conversationID, default: []].append(message)
@@ -196,7 +307,7 @@ actor DemoCompany {
         case .directConversation(let agent):
             guard agents.contains(where: { $0.id == agent }) else { return .failure(message: "Esse agente não existe mais.") }
             if let existing = conversations.first(where: { $0.agent == agent }) { return .conversation(detail(existing)) }
-            let conversation = Conversation(number: (conversations.map(\.number).max() ?? 0) + 1, kind: .direct(agent), createdAt: tick())
+            let conversation = Conversation(number: nextConversationNumber(), kind: .direct(agent), createdAt: tick())
             conversations.append(conversation)
             broadcast(.snapshot(snapshot()))
             return .conversation(detail(conversation))
@@ -206,10 +317,56 @@ actor DemoCompany {
         case .send(let id, let text):
             guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
             append(ConversationMessage(conversationID: id, author: .user, text: text, createdAt: tick()))
+            if let index = conversations.firstIndex(where: { $0.id == id }) { conversations[index].state = .open }
             thinking.insert(id)
             publish(id)
             Task { await self.reply(in: conversation, to: text) }
             return .conversation(detail(conversation))
+        case .openConversation(let topic, let text):
+            guard responder(in: Conversation(kind: .team(topic: topic)), to: text) != nil else {
+                return .failure(message: "Chame alguém com @nome para abrir a conversa.")
+            }
+            let conversation = Conversation(number: nextConversationNumber(), kind: .team(topic: topic), openedBy: .user, createdAt: tick())
+            conversations.append(conversation)
+            append(ConversationMessage(conversationID: conversation.id, author: .user, text: text, createdAt: clock))
+            thinking.insert(conversation.id)
+            publish(conversation.id)
+            Task { await self.reply(in: conversation, to: text) }
+            return .conversation(detail(conversation))
+        case .resumeConversation(let id):
+            guard let index = conversations.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            conversations[index].state = .open
+            publish(id)
+            return .conversation(detail(conversations[index]))
+        case .demands:
+            return .demands(demands.sorted { $0.number > $1.number })
+        case .proposals:
+            return .proposals(proposals.reversed())
+        case .createDemand(let draft):
+            let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return .failure(message: "A demanda precisa de um título.") }
+            let id = UUID()
+            let conversation = Conversation(
+                number: nextConversationNumber(), kind: .team(topic: title), participants: draft.assignee.map { [$0] } ?? [],
+                demandID: id, openedBy: .user, createdAt: tick()
+            )
+            let demand = Demand(
+                id: id, number: (demands.map(\.number).max() ?? 0) + 1, title: title, details: draft.details, origin: .user,
+                priority: draft.priority, assignee: draft.assignee, conversationID: conversation.id, createdAt: clock
+            )
+            demands.append(demand)
+            conversations.append(conversation)
+            append(ConversationMessage(
+                conversationID: conversation.id, author: .system,
+                text: "Demanda \(demand.ref) aberta por o usuário · prioridade \(demand.priority.label.lowercased()).", createdAt: clock
+            ))
+            publish(conversation.id)
+            return .conversation(detail(conversation))
+        case .updateDemand(let id, let change):
+            guard let index = demands.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa demanda não existe mais.") }
+            if let problem = demands[index].apply(change, at: tick()) { return .failure(message: problem) }
+            publish(demands[index].conversationID)
+            return .snapshot(snapshot())
         case .clearLumeConversation:
             let lume = conversations[0]
             messages[lume.id] = []
@@ -257,8 +414,16 @@ actor DemoCompany {
 
     private func resolve(_ index: Int, with answer: ProposalAnswer) {
         proposals[index].resolvedAt = tick()
-        guard answer == .approve else {
+        switch answer {
+        case .approve:
+            break
+        case .reject:
             proposals[index].state = .rejected
+            return
+        case .comment(let text):
+            proposals[index].state = .commented
+            proposals[index].note = text
+            append(ConversationMessage(conversationID: proposals[index].conversationID, author: .user, text: text, createdAt: clock))
             return
         }
         proposals[index].state = .approved
@@ -279,6 +444,13 @@ actor DemoCompany {
             }
         case .editManual(let text):
             manual = CompanyManual(text: text, updatedAt: clock)
+        case .editContext(let id, _, let context):
+            if let position = agents.firstIndex(where: { $0.id == id }) {
+                agents[position].context = context
+                agents[position].version += 1
+            }
+        case .decision:
+            break
         }
     }
 
@@ -323,6 +495,18 @@ actor DemoCompany {
                 text: "Sou \(planet), na demonstração. Com o Helper no ar, eu respondo de verdade pelo Claude Code.",
                 createdAt: tick()
             ))
+        case .team:
+            if let agent = responder(in: conversation, to: text) {
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .agent(agent),
+                    text: "Recebi. Na demonstração eu só mostro como a conversa de equipe fica.", createdAt: tick()
+                ))
+            } else {
+                append(ConversationMessage(
+                    conversationID: conversation.id, author: .system,
+                    text: "Ninguém foi chamado. Use @nome para chamar alguém da equipe.", createdAt: tick()
+                ))
+            }
         }
         publish(conversation.id)
     }

@@ -42,8 +42,10 @@ struct TurnAssembler: Sendable {
         /// A memória, que muda: vai depois.
         var suffix: String
         var user: String
-        /// A referência curta de cada conversa do turno (`c3`) e o id dela.
+        /// A referência curta de cada conversa em que o agente pode falar neste turno (`c3`) e o id dela.
         var conversations: [String: UUID]
+        /// A referência curta de cada demanda que o turno mostra (`d12`) e o id dela.
+        var demands: [String: UUID] = [:]
     }
 
     struct ReceptionPrompt: Sendable {
@@ -57,20 +59,36 @@ struct TurnAssembler: Sendable {
     /// As mensagens mais antigas que as últimas `fullMessages` entram cortadas neste tamanho.
     static let oldMessageLimit = 1_500
     static let fullMessages = 6
+    /// Quanto da descrição de uma demanda entra na linha dela.
+    static let demandDetails = 400
 
     // MARK: Agente
 
+    /// `conversations` são as das pendências, com as mensagens; `linked`, as das demandas que o
+    /// agente vê, que entram só pela referência.
     func agentTurn(
-        agent: Agent, team: [Agent], manual: CompanyManual, pendings: [Pending],
-        conversations: [ConversationContext], now: Date
+        agent: Agent, team: [Agent], manual: CompanyManual, shiftIsOn: Bool = true, pendings: [Pending],
+        conversations: [ConversationContext], demands: [Demand] = [], linked: [Conversation] = [], now: Date
     ) -> AgentPrompt {
         let skills = agent.sortedSkills.map(\.label).joined(separator: ", ")
+        var can = [
+            "escrever mensagens, chamar colegas com @, abrir conversa de equipe, criar e comentar demandas, mudar o estado "
+                + "das suas demandas, pedir uma decisão ao usuário e atualizar a sua memória",
+        ]
+        if agent.skills.contains(.coordinate) { can.append("priorizar, atribuir, concluir e descartar qualquer demanda (Coordenar)") }
+        if agent.skills.contains(.prompts) {
+            can.append("ler o contexto e a memória dos colegas em <fichas_da_equipe> e propor contexto novo ou agente novo (Prompts)")
+        }
+        let later = agent.sortedSkills.filter { [.readWhatsApp, .web, .code].contains($0) }.map(\.label)
         let identity = [
             "Nome: \(Self.escape(agent.planet))",
             "Cargo: \(Self.escape(agent.role))",
             "Habilidades na ficha: \(skills.isEmpty ? "nenhuma além de conversar" : skills)",
+            "O que você pode fazer neste turno: \(can.joined(separator: "; ")).",
             // As ferramentas de cada habilidade entram aqui quando forem ligadas.
-            "O que você pode fazer neste turno: escrever mensagens e atualizar a sua memória. Você não tem ferramentas agora.",
+            later.isEmpty
+                ? "Você não tem ferramentas: não lê arquivos, sites nem mensagens de fora."
+                : "Ainda sem ferramenta (\(later.joined(separator: ", "))): você não lê arquivos, sites nem mensagens de fora agora.",
         ].joined(separator: "\n")
 
         let colleagues = team.filter { $0.id != agent.id }
@@ -90,33 +108,99 @@ struct TurnAssembler: Sendable {
 
         var refs: [String: UUID] = [:]
         for context in conversations { refs[context.conversation.ref] = context.conversation.id }
-        let byID = Dictionary(uniqueKeysWithValues: conversations.map { ($0.conversation.id, $0.conversation) })
+        for conversation in linked { refs[conversation.ref] = conversation.id }
+        var conversationsByID = Dictionary(uniqueKeysWithValues: conversations.map { ($0.conversation.id, $0.conversation) })
+        for conversation in linked { conversationsByID[conversation.id] = conversation }
+        var demandRefs: [String: UUID] = [:]
+        for demand in demands { demandRefs[demand.ref] = demand.id }
+        let demandsByID = Dictionary(uniqueKeysWithValues: demands.map { ($0.id, $0) })
+        let proposals = Dictionary(
+            conversations.flatMap(\.proposals).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }
+        )
 
         var seen: Set<String> = []
         var pendingLines: [String] = []
         for pending in pendings {
-            guard let conversation = byID[pending.conversationID] else { continue }
+            guard let conversation = conversationsByID[pending.conversationID] else { continue }
+            let demand = pending.demandID.flatMap { demandsByID[$0] }?.ref ?? "uma demanda"
             let line: String
             switch pending.reason {
             case .directMessage:
                 line = "- O usuário escreveu para você na conversa direta \(conversation.ref)."
+            case .mention:
+                line = "- Você foi chamado com @ na conversa \(conversation.ref)."
+            case .userMessage:
+                line = "- O usuário escreveu na conversa \(conversation.ref), que é com você."
+            case .demandAssigned:
+                line = "- A demanda \(demand) agora é sua (conversa \(conversation.ref))."
+            case .demandChanged:
+                line = "- Mudaram a demanda \(demand) (conversa \(conversation.ref)): veja como ela está em <demandas>."
+            case .newDemand:
+                line = "- Demanda nova sem responsável: \(demand) (conversa \(conversation.ref)). Você tem Coordenar: priorize e atribua."
+            case .proposalAnswered(let id, _, _):
+                let about = proposals[id].map { "“\(Self.escape($0.title))”: \(Self.stateText($0))" } ?? "foi respondida"
+                line = "- O usuário respondeu a sua proposta \(about) (conversa \(conversation.ref))."
             }
             if seen.insert(line).inserted { pendingLines.append(line) }
         }
 
-        var user = ["Agora: \(longDate(now)).", tag("pendencias", pendingLines.joined(separator: "\n"))]
+        var user = [
+            "Agora: \(longDate(now)).",
+            shiftIsOn
+                ? "Expediente: ligado."
+                : "Expediente: desligado. Este turno é só da conversa direta com o usuário; o resto da equipe não está trabalhando.",
+            tag("pendencias", pendingLines.joined(separator: "\n")),
+        ]
+        if !demands.isEmpty {
+            let board = agent.skills.contains(.coordinate)
+            let lines = demands.map { demand in
+                demandLine(demand, team: team, viewer: agent.id, conversation: conversationsByID[demand.conversationID], withDetails: !board || demand.assignee == agent.id)
+            }
+            let title = board ? "O quadro inteiro, na ordem de prioridade:" : "As suas demandas, na ordem de prioridade:"
+            user.append(tag("demandas", ([title] + lines).joined(separator: "\n")))
+        }
+        if agent.skills.contains(.prompts), !colleagues.isEmpty {
+            user.append(tag("fichas_da_equipe", colleagues.map(reading(of:)).joined(separator: "\n")))
+        }
         for context in conversations {
             let body = history(context, team: team, viewer: agent.id)
-            user.append("<conversa ref=\"\(context.conversation.ref)\" tipo=\"\(Self.kindText(context.conversation))\">\n\(body)\n</conversa>")
+            user.append("<conversa \(attributes(of: context.conversation, demands: demandsByID))>\n\(body)\n</conversa>")
         }
-        return AgentPrompt(system: system, suffix: suffix, user: user.joined(separator: "\n\n"), conversations: refs)
+        return AgentPrompt(system: system, suffix: suffix, user: user.joined(separator: "\n\n"), conversations: refs, demands: demandRefs)
+    }
+
+    /// `ref="c7" tipo="de equipe" tema="…" demanda="d4" estado="pausada"`
+    private func attributes(of conversation: Conversation, demands: [UUID: Demand]) -> String {
+        var parts = ["ref=\"\(conversation.ref)\"", "tipo=\"\(Self.kindText(conversation))\""]
+        if let topic = conversation.topic { parts.append("tema=\"\(Self.attribute(topic))\"") }
+        if let demand = conversation.demandID.flatMap({ demands[$0] }) { parts.append("demanda=\"\(demand.ref)\"") }
+        if conversation.state == .paused { parts.append("estado=\"pausada\"") }
+        return parts.joined(separator: " ")
+    }
+
+    /// "- d4 · Alta · Em andamento · responsável Io · conversa c7 · “Lume cria agentes vagos”"
+    func demandLine(
+        _ demand: Demand, team: [Agent], viewer: AgentID?, conversation: Conversation? = nil, withDetails: Bool = false
+    ) -> String {
+        var owner = "sem responsável"
+        if let assignee = demand.assignee {
+            owner = assignee == viewer ? "sua" : "responsável \(Self.escape(team.first { $0.id == assignee }?.planet ?? assignee.rawValue))"
+        }
+        var parts = [demand.ref, demand.priority.label, demand.state.label, owner]
+        if let conversation { parts.append("conversa \(conversation.ref)") }
+        parts.append("“\(Self.escape(demand.title))”")
+        var line = "- " + parts.joined(separator: " · ")
+        if withDetails, !demand.details.isEmpty {
+            line += "\n  " + Self.escape(PromptAssembler.oneLine(demand.details, limit: Self.demandDetails))
+        }
+        return line
     }
 
     // MARK: Lume
 
     func reception(
         team: [Agent], activity: [AgentID: AgentActivity], manual: CompanyManual, shiftIsOn: Bool,
-        pending: [Proposal], conversation: ConversationContext, readings: [String], now: Date
+        pending: [Proposal], demands: [Demand] = [], conversation: ConversationContext, readings: [String], now: Date
     ) -> ReceptionPrompt {
         let skills = Skill.allCases.map { "- \($0.rawValue) (\($0.label)): \($0.note)" }.joined(separator: "\n")
         let models = ModelCatalog.entries.compactMap { entry -> String? in
@@ -131,7 +215,7 @@ struct TurnAssembler: Sendable {
         var company = [
             shiftIsOn
                 ? "Expediente: ligado."
-                : "Expediente: desligado (os agentes só respondem ao usuário na conversa direta).",
+                : "Expediente: desligado (os agentes só respondem ao usuário na conversa direta; o resto fica guardado).",
         ]
         if team.isEmpty {
             company.append("Equipe: ainda não há agentes.")
@@ -144,6 +228,12 @@ struct TurnAssembler: Sendable {
         if !pending.isEmpty {
             company.append("Propostas esperando o usuário: " + pending.map { "“\(Self.escape($0.title))”" }.joined(separator: "; ") + ".")
         }
+        if demands.isEmpty {
+            company.append("Demandas abertas: nenhuma.")
+        } else {
+            company.append("Demandas abertas (\(demands.count)), na ordem de prioridade:")
+            company += demands.map { demandLine($0, team: team, viewer: nil) }
+        }
 
         var user = [
             "Agora: \(longDate(now)).",
@@ -151,7 +241,7 @@ struct TurnAssembler: Sendable {
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
         ]
         if !readings.isEmpty {
-            user.append(tag("fichas_lidas", readings.joined(separator: "\n")))
+            user.append(tag("leituras", readings.joined(separator: "\n")))
         }
         user.append(tag("conversa", history(conversation, team: team, viewer: nil)))
         user.append("Responda à última fala do Usuário.")
@@ -168,11 +258,25 @@ struct TurnAssembler: Sendable {
             "Contexto:\n\(Self.escape(agent.context))",
             "Memória:\n\(agent.memory.isEmpty ? "(vazia)" : Self.escape(agent.memory))",
         ]
-        return "<ficha agente=\"\(Self.escape(agent.planet))\">\n\(lines.joined(separator: "\n"))\n</ficha>"
+        return "<ficha agente=\"\(Self.attribute(agent.planet))\">\n\(lines.joined(separator: "\n"))\n</ficha>"
     }
 
     func missingReading(_ name: String) -> String {
-        "<ficha agente=\"\(Self.escape(name))\">\nNão existe agente com esse nome.\n</ficha>"
+        "<ficha agente=\"\(Self.attribute(name))\">\nNão existe agente com esse nome.\n</ficha>"
+    }
+
+    /// Uma demanda inteira, para o Lume: a descrição e as últimas mensagens da conversa dela.
+    func reading(of demand: Demand, conversation: ConversationContext, team: [Agent]) -> String {
+        let lines = [
+            demandLine(demand, team: team, viewer: nil),
+            "Descrição:\n\(demand.details.isEmpty ? "(sem descrição)" : Self.escape(demand.details))",
+            "Conversa:\n\(history(conversation, team: team, viewer: nil))",
+        ]
+        return "<demanda ref=\"\(demand.ref)\">\n\(lines.joined(separator: "\n"))\n</demanda>"
+    }
+
+    func missingDemand(_ ref: String) -> String {
+        "<demanda ref=\"\(Self.attribute(ref))\">\nNão existe demanda com essa referência.\n</demanda>"
     }
 
     // MARK: Partes
@@ -216,6 +320,7 @@ struct TurnAssembler: Sendable {
         switch conversation.kind {
         case .lume: "com o Lume"
         case .direct: "direta com o usuário"
+        case .team: "de equipe"
         }
     }
 
@@ -227,6 +332,7 @@ struct TurnAssembler: Sendable {
         case .rejected: "recusada"
         case .expired: "expirou\(note)"
         case .failed: "não deu\(note)"
+        case .commented: "o usuário comentou em vez de aprovar\(note)"
         }
     }
 
@@ -242,6 +348,11 @@ struct TurnAssembler: Sendable {
     /// O texto de quem escreve (usuário, agente, manual) não fecha nem abre as marcações do prompt.
     static func escape(_ text: String) -> String {
         PromptAssembler.escape(text)
+    }
+
+    /// Texto de fora dentro de um atributo: além do resto, não fecha as aspas.
+    static func attribute(_ text: String) -> String {
+        escape(PromptAssembler.oneLine(text, limit: 200)).replacingOccurrences(of: "\"", with: "'")
     }
 
     private func tag(_ name: String, _ content: String) -> String {

@@ -1,21 +1,91 @@
 import Foundation
 import OrbitaCore
 
-/// As propostas: o que o Lume (e, depois, os agentes) pede e só vale com o Aprovar do usuário.
+/// As propostas: o que o Lume e os agentes pedem e só vale com o Aprovar do usuário.
 /// O cartão é escrito em código, e a execução também: o modelo nunca muda a empresa sozinho.
 extension Company {
     /// O que uma proposta mudaria. Uma nova com o mesmo alvo toma o lugar da que esperava.
-    private static func target(of kind: Proposal.Kind) -> String {
+    /// Uma decisão não tem alvo: cada pergunta é uma.
+    private static func target(of kind: Proposal.Kind) -> String? {
         switch kind {
         case .createAgent(let draft): "create:\(AgentID(planet: draft.planet).rawValue)"
-        case .editAgent(let id, _): "edit:\(id.rawValue)"
+        case .editAgent(let id, _), .editContext(let id, _, _): "edit:\(id.rawValue)"
         case .editManual: "manual"
+        case .decision: nil
+        }
+    }
+
+    /// O agente cuja ficha a proposta muda.
+    static func changesAgent(_ kind: Proposal.Kind) -> AgentID? {
+        switch kind {
+        case .editAgent(let id, _), .editContext(let id, _, _): id
+        case .createAgent, .editManual, .decision: nil
+        }
+    }
+
+    /// O maior texto de uma pergunta de decisão.
+    static let maxDecision = 1_000
+
+    /// A proposta que um agente pede na saída do turno, já conferida como as do Lume. Mudar o
+    /// contexto de alguém e criar agente pedem a habilidade Prompts; a decisão é de todos.
+    func proposal(
+        for request: TurnOutput.ProposalRequest.Kind, in conversation: Conversation, by author: Agent
+    ) -> Proposal {
+        func make(_ kind: Proposal.Kind, _ title: String, _ detail: String, problem: String? = nil, base: Int? = nil) -> Proposal {
+            Proposal(
+                conversationID: conversation.id, demandID: conversation.demandID, author: .agent(author.id), kind: kind,
+                title: title, detail: detail, state: problem == nil ? .pending : .failed, note: problem, baseVersion: base,
+                createdAt: now(), resolvedAt: problem == nil ? nil : now()
+            )
+        }
+        let needsPrompts = "Só quem tem a habilidade Prompts propõe mudar um contexto ou criar agente."
+        switch request {
+        case .editContext(let name, let text):
+            let context = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let current = agent(named: name) else {
+                return make(
+                    .editContext(AgentID(planet: name), before: "", after: context), "Mudar o contexto de \(name)", "",
+                    problem: "Não existe agente chamado “\(name)”."
+                )
+            }
+            var problem: String?
+            if !author.skills.contains(.prompts) {
+                problem = needsPrompts
+            } else if context == current.context {
+                problem = "O contexto já é esse."
+            } else {
+                var edited = current
+                edited.context = context
+                problem = Self.problem(validator.validate(edited, existing: agents, mode: .update))
+            }
+            return make(
+                .editContext(current.id, before: current.context, after: context), "Mudar o contexto de \(current.planet)",
+                "Contexto: \(UsageMeter.grouped(current.context.count)) → \(UsageMeter.grouped(context.count)) caracteres",
+                problem: problem, base: current.version
+            )
+        case .createAgent(let draft):
+            let agent = draft.agent(existing: agents, now: now())
+            let issues = validator.validate(agent, existing: agents, mode: .create)
+            return make(
+                .createAgent(draft), agent.planet.isEmpty ? "Criar agente" : "Criar \(agent.planet)", Self.summary(of: agent),
+                problem: author.skills.contains(.prompts) ? Self.problem(issues) : needsPrompts
+            )
+        case .decision(let text):
+            let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            var problem: String?
+            if question.isEmpty {
+                problem = "A decisão veio sem a pergunta."
+            } else if question.count > Self.maxDecision {
+                problem = "A pergunta passa de \(UsageMeter.grouped(Self.maxDecision)) caracteres."
+            }
+            return make(.decision(question), "Decisão", question, problem: problem)
         }
     }
 
     /// A proposta de uma ação, já conferida: a que não pode valer nasce como "não deu", com o
     /// motivo, e fica na conversa para quem propôs corrigir.
-    func proposal(for action: ReceptionTurn.Action, in conversation: UUID, author: Author) -> Proposal {
+    /// `nil` para o que não é proposta (as ações de demanda, que valem na hora).
+    func proposal(for action: ReceptionTurn.Action, in conversation: UUID, author: Author) -> Proposal? {
         func make(_ kind: Proposal.Kind, _ title: String, _ detail: String, problem: String? = nil, base: Int? = nil) -> Proposal {
             Proposal(
                 conversationID: conversation, author: author, kind: kind, title: title, detail: detail,
@@ -58,6 +128,8 @@ extension Company {
                 trimmed.isEmpty ? "O manual fica vazio." : "Texto novo com \(UsageMeter.grouped(trimmed.count)) caracteres.",
                 problem: problem
             )
+        case .createDemand, .updateDemand:
+            return nil
         }
     }
 
@@ -98,23 +170,26 @@ extension Company {
     /// Grava a proposta com a mensagem que a carrega. Uma que nasce valendo toma o lugar das que
     /// esperavam com o mesmo alvo.
     func add(_ proposal: Proposal, turn: UUID? = nil) async throws {
-        if proposal.state == .pending {
-            let target = Self.target(of: proposal.kind)
-            await expireProposals(note: "Uma proposta mais nova tomou o lugar.") { Self.target(of: $0) == target }
+        if proposal.state == .pending, let target = Self.target(of: proposal.kind) {
+            await expireProposals(note: "Uma proposta mais nova tomou o lugar.") { Self.target(of: $0.kind) == target }
         }
         try await database.proposals.insert(proposal)
         try await database.conversations.append(ConversationMessage(
             conversationID: proposal.conversationID, author: proposal.author, text: proposal.title,
             proposalID: proposal.id, turnID: turn, createdAt: proposal.createdAt
         ))
-        if proposal.state == .pending { broadcast(.proposalAdded(proposal)) }
+        if proposal.state == .pending {
+            // Uma proposta é progresso: a contagem da trava recomeça.
+            await progress(in: proposal.conversationID)
+            broadcast(.proposalAdded(proposal))
+        }
     }
 
     /// Fecha como expiradas as propostas pendentes que `matches` aponta, menos `keeping`.
-    func expireProposals(note: String, keeping: UUID? = nil, where matches: (Proposal.Kind) -> Bool) async {
+    func expireProposals(note: String, keeping: UUID? = nil, where matches: (Proposal) -> Bool) async {
         let pending = (try? await database.proposals.pending()) ?? []
         var conversations: Set<UUID> = []
-        for proposal in pending where proposal.id != keeping && matches(proposal.kind) {
+        for proposal in pending where proposal.id != keeping && matches(proposal) {
             if (try? await database.proposals.resolve(proposal.id, as: .expired, note: note, at: now())) != nil {
                 conversations.insert(proposal.conversationID)
             }
@@ -124,18 +199,47 @@ extension Company {
 
     // MARK: Resposta do usuário
 
+    /// Aprovar executa, Recusar fecha, e Comentar fecha com o comentário, que vai para a conversa.
+    /// Quem propôs fica sabendo: o agente ganha uma pendência, e o Lume responde ao comentário.
     func answerProposal(_ id: UUID, with answer: ProposalAnswer) async throws -> CompanyResponse {
         guard let proposal = try await database.proposals.get(id) else {
             return .failure(message: "Essa proposta não existe mais.")
         }
+        guard let conversation = try await database.conversations.get(proposal.conversationID) else {
+            return .failure(message: Self.unknownConversation)
+        }
         if proposal.state == .pending {
+            var comment: String?
             switch answer {
             case .reject:
                 try await database.proposals.resolve(id, as: .rejected, at: now())
             case .approve:
                 let (state, note) = try await execute(proposal)
                 try await database.proposals.resolve(id, as: state, note: note, at: now())
+            case .comment(let text):
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return .failure(message: "Escreva o comentário.") }
+                guard trimmed.count <= ConversationMessage.maxText else {
+                    return .failure(message: "O comentário passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres.")
+                }
+                try await database.proposals.resolve(id, as: .commented, note: trimmed, at: now())
+                try await post(trimmed, by: .user, in: conversation)
+                comment = trimmed
             }
+            switch proposal.author {
+            case .agent(let author):
+                try await tell(
+                    author,
+                    .proposalAnswered(proposal: id, conversation: conversation.id, inDirect: conversation.agent != nil),
+                    unless: .user
+                )
+            case .lume:
+                if comment != nil { startLume(in: conversation) }
+            case .user, .system:
+                break
+            }
+            // A resposta do usuário destrava a conversa, como uma fala dele.
+            await unlock(conversation.id)
         }
         await broadcastSnapshot()
         guard let detail = try await detail(of: proposal.conversationID) else { return .failure(message: Self.unknownConversation) }
@@ -173,6 +277,23 @@ extension Company {
                 return (.failed, "O manual passa de \(UsageMeter.grouped(CompanyManual.maxText)) caracteres.")
             }
             try await setManual(text, keeping: proposal.id)
+            return (.approved, nil)
+        case .editContext(let id, _, let context):
+            guard let current = agents.first(where: { $0.id == id }) else {
+                return (.expired, "Esse agente não existe mais.")
+            }
+            guard current.version == proposal.baseVersion else {
+                return (.expired, "A ficha mudou depois desta proposta.")
+            }
+            var edited = current
+            edited.context = context
+            if let problem = Self.problem(validator.validate(edited, existing: agents, mode: .update)) {
+                return (.failed, problem)
+            }
+            try await store(edited, replacing: current, keeping: proposal.id)
+            return (.approved, nil)
+        case .decision:
+            // Só registra a resposta: quem perguntou lê e segue.
             return (.approved, nil)
         }
     }

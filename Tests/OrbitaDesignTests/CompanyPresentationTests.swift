@@ -30,8 +30,8 @@ struct CompanyPresentationTests {
         let draft = AgentDraft(planet: "Calisto", role: "Revisão", context: "Você é a Calisto.", skills: [.code])
         #expect(CompanyPresentation.proposalKind(.createAgent(draft)) == "PROPOSTA · NOVO AGENTE")
         #expect(CompanyPresentation.proposalKind(.editManual("Somos diretos.")) == "PROPOSTA · MANUAL DA EMPRESA")
-        #expect(CompanyPresentation.proposalText(.editAgent(AgentID("calisto"), draft)).text == "Você é a Calisto.")
-        #expect(CompanyPresentation.proposalText(.editManual("Somos diretos.")).label == "Manual")
+        #expect(CompanyPresentation.proposalText(.editAgent(AgentID("calisto"), draft))?.text == "Você é a Calisto.")
+        #expect(CompanyPresentation.proposalText(.editManual("Somos diretos."))?.label == "Manual")
         let texts = [Proposal.State.pending, .approved, .rejected, .expired, .failed].map { CompanyPresentation.proposalState($0).text }
         #expect(texts == ["◐ ESPERA VOCÊ", "● APROVADA", "○ RECUSADA", "○ NÃO VALE MAIS", "✕ NÃO DEU"])
     }

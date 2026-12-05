@@ -26,7 +26,7 @@ public struct AgentStore: Sendable {
     }
 
     /// Apaga o agente com o que é só dele: a conversa direta (e as mensagens e propostas dela) e
-    /// as pendências. Os turnos ficam, como registro.
+    /// as pendências. Os turnos e as conversas de equipe ficam, como registro.
     @discardableResult
     public func delete(_ id: AgentID) async throws -> Bool {
         try await queue.write { db in
@@ -99,10 +99,50 @@ public struct ConversationStore: Sendable {
         }
     }
 
-    private static func key(_ kind: Conversation.Kind) -> (String, String?) {
+    static func key(_ kind: Conversation.Kind) -> (String, String?) {
         switch kind {
         case .lume: ("lume", nil)
         case .direct(let agent): ("direct", agent.rawValue)
+        case .team: ("team", nil)
+        }
+    }
+
+    /// Grava uma conversa nova com o número seguinte ao maior. Serve às de equipe, que são muitas;
+    /// a do Lume e as diretas nascem em `open`.
+    static func insert(_ conversation: Conversation, in db: Database) throws -> Conversation {
+        var created = conversation
+        created.number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM conversations") ?? 0) + 1
+        let (name, agent) = key(created.kind)
+        try db.execute(
+            sql: "INSERT INTO conversations (id, number, kind, agent, state, updatedAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arguments: [
+                created.id.uuidString, created.number, name, agent, created.state.rawValue,
+                created.updatedAt.timeIntervalSince1970, try OrbitaJSON.encodeString(created),
+            ]
+        )
+        return created
+    }
+
+    public func create(_ conversation: Conversation) async throws -> Conversation {
+        try await queue.write { db in try Self.insert(conversation, in: db) }
+    }
+
+    /// Regrava o que muda numa conversa de equipe: os participantes, a contagem da trava e o estado.
+    /// A hora da última mensagem continua valendo pela coluna.
+    public func update(_ conversation: Conversation) async throws {
+        let json = try OrbitaJSON.encodeString(conversation)
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE conversations SET state = ?, json = ? WHERE id = ?",
+                arguments: [conversation.state.rawValue, json, conversation.id.uuidString]
+            )
+        }
+    }
+
+    /// As conversas pausadas pela trava.
+    public func paused() async throws -> [UUID] {
+        try await queue.read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM conversations WHERE state = 'paused'").compactMap(UUID.init(uuidString:))
         }
     }
 
@@ -195,6 +235,14 @@ public struct ProposalStore: Sendable {
     public func get(_ id: UUID) async throws -> Proposal? {
         try await queue.read { db in
             try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM proposals WHERE id = ?", arguments: [id.uuidString])
+                .map(Self.proposal)
+        }
+    }
+
+    /// As últimas `limit`, respondidas ou não, da mais nova para a mais antiga.
+    public func recent(limit: Int) async throws -> [Proposal] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM proposals ORDER BY createdAt DESC, rowid DESC LIMIT ?", arguments: [limit])
                 .map(Self.proposal)
         }
     }
@@ -310,6 +358,73 @@ public struct TurnStore: Sendable {
     public func prune(before date: Date) async throws {
         try await queue.write { db in
             try db.execute(sql: "DELETE FROM turns WHERE startedAt < ?", arguments: [date.timeIntervalSince1970])
+        }
+    }
+}
+
+/// As demandas: o quadro de trabalho da empresa.
+public struct DemandStore: Sendable {
+    let queue: DatabaseQueue
+
+    private static let columns = "json, state"
+
+    private static func demand(_ row: Row) throws -> Demand {
+        try row.decoded(Demand.self)
+    }
+
+    /// Grava a demanda nova com a conversa dela, na mesma transação. Os números são os seguintes
+    /// aos maiores; devolve as duas como ficaram.
+    public func create(_ demand: Demand, conversation: Conversation) async throws -> (Demand, Conversation) {
+        try await queue.write { db in
+            let created = try ConversationStore.insert(conversation, in: db)
+            var demand = demand
+            demand.number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM demands") ?? 0) + 1
+            try db.execute(
+                sql: "INSERT INTO demands (id, number, state, assignee, conversation, createdAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    demand.id.uuidString, demand.number, demand.state.rawValue, demand.assignee?.rawValue,
+                    demand.conversationID.uuidString, demand.createdAt.timeIntervalSince1970, try OrbitaJSON.encodeString(demand),
+                ]
+            )
+            return (demand, created)
+        }
+    }
+
+    public func update(_ demand: Demand) async throws {
+        let json = try OrbitaJSON.encodeString(demand)
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE demands SET state = ?, assignee = ?, json = ? WHERE id = ?",
+                arguments: [demand.state.rawValue, demand.assignee?.rawValue, json, demand.id.uuidString]
+            )
+        }
+    }
+
+    public func get(_ id: UUID) async throws -> Demand? {
+        try await queue.read { db in
+            try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM demands WHERE id = ?", arguments: [id.uuidString]).map(Self.demand)
+        }
+    }
+
+    public func get(number: Int) async throws -> Demand? {
+        try await queue.read { db in
+            try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM demands WHERE number = ?", arguments: [number]).map(Self.demand)
+        }
+    }
+
+    /// As abertas, na ordem do quadro.
+    public func open() async throws -> [Demand] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM demands WHERE state NOT IN ('done', 'discarded')")
+                .map(Self.demand).sorted(by: Demand.boardOrder)
+        }
+    }
+
+    /// As últimas `limit`, abertas e fechadas, da mais nova para a mais antiga.
+    public func recent(limit: Int) async throws -> [Demand] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM demands ORDER BY number DESC LIMIT ?", arguments: [limit])
+                .map(Self.demand)
         }
     }
 }

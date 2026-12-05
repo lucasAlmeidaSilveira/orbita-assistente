@@ -27,6 +27,7 @@ public final class OrbitaDatabase: Sendable {
     public let proposals: ProposalStore
     public let pendings: PendingStore
     public let turns: TurnStore
+    public let demands: DemandStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -73,6 +74,7 @@ public final class OrbitaDatabase: Sendable {
         self.proposals = ProposalStore(queue: queue)
         self.pendings = PendingStore(queue: queue)
         self.turns = TurnStore(queue: queue)
+        self.demands = DemandStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -349,6 +351,21 @@ public final class OrbitaDatabase: Sendable {
                 CREATE INDEX turns_agent ON turns(agent, startedAt);
                 CREATE TRIGGER turns_no_update BEFORE UPDATE ON turns
                 BEGIN SELECT RAISE(ABORT, 'turns é só de inserção'); END;
+                """)
+        }
+        migrator.registerMigration("empresa-2") { db in
+            try db.execute(sql: """
+                -- `state` e `assignee` repetem o JSON, para filtrar.
+                CREATE TABLE demands (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    number INTEGER NOT NULL UNIQUE,
+                    state TEXT NOT NULL,
+                    assignee TEXT,
+                    conversation TEXT NOT NULL,
+                    createdAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                CREATE INDEX demands_state ON demands(state);
                 """)
         }
         return migrator

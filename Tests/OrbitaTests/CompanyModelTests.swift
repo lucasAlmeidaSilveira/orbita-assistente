@@ -15,7 +15,7 @@ struct CompanyModelTests {
         model.start()
         await eventually { model.isConnected }
         #expect(model.agents.map(\.planet) == ["Ceres", "Titã", "Io", "Europa"])
-        #expect(model.statusLine == "4 NA EQUIPE · 1 PEDE VOCÊ")
+        #expect(model.statusLine == "4 NA EQUIPE · 3 PEDEM VOCÊ")
         #expect(model.manual.text.hasPrefix("Somos uma equipe pequena"))
         #expect(model.claudeCode??.isReady == true)
 
@@ -36,7 +36,8 @@ struct CompanyModelTests {
         #expect(model.conversations[lume]?.proposal(proposal.id)?.state == .approved)
         // A equipe nova chega pelo aviso do Helper.
         await eventually { model.agents.map(\.planet).contains("Calisto") }
-        #expect(model.snapshot.proposals.isEmpty)
+        #expect(!model.snapshot.proposals.contains { $0.id == proposal.id })
+        #expect(model.statusLine == "5 NA EQUIPE · 2 PEDEM VOCÊ")
 
         // A ficha: o Helper devolve o problema, e o que vale é gravado.
         var io = try #require(model.agent(AgentID("io")))
@@ -97,6 +98,8 @@ struct CompanyModelTests {
         #expect(await model.send("Oi.", to: direct))
         await eventually { model.conversations[direct]?.messages.count == 2 && model.conversations[direct]?.isThinking == false }
         #expect(model.conversations[direct]?.messages.last?.text == "Oi, Lucas.")
+        // A resposta chega antes de o agente voltar a "em espera": o aviso do estado vem logo depois.
+        await eventually { model.activity(of: AgentID("tita")) == .idle }
         #expect(model.activity(of: AgentID("tita")) == .idle)
         #expect(model.snapshot.conversations.first?.lastText == "Oi, Lucas.")
 

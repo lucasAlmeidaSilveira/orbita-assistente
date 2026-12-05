@@ -63,6 +63,7 @@ public enum CompanyPresentation {
         case .rejected: ("○ RECUSADA", .quiet)
         case .expired: ("○ NÃO VALE MAIS", .quiet)
         case .failed: ("✕ NÃO DEU", .danger)
+        case .commented: ("○ VOCÊ COMENTOU", .quiet)
         }
     }
 
@@ -72,14 +73,19 @@ public enum CompanyPresentation {
         case .createAgent: "PROPOSTA · NOVO AGENTE"
         case .editAgent: "PROPOSTA · MUDANÇA NA FICHA"
         case .editManual: "PROPOSTA · MANUAL DA EMPRESA"
+        case .editContext: "PROPOSTA · CONTEXTO DE UM AGENTE"
+        case .decision: "PROPOSTA · DECISÃO"
         }
     }
 
     /// O texto inteiro que a proposta põe no lugar do de agora: o contexto do agente ou o manual.
-    public static func proposalText(_ kind: Proposal.Kind) -> (label: String, text: String) {
+    /// `nil` quando a proposta não troca texto (uma decisão).
+    public static func proposalText(_ kind: Proposal.Kind) -> (label: String, text: String)? {
         switch kind {
         case .createAgent(let draft), .editAgent(_, let draft): ("Contexto", draft.context)
         case .editManual(let text): ("Manual", text)
+        case .editContext(_, _, let after): ("Contexto novo", after)
+        case .decision: nil
         }
     }
 

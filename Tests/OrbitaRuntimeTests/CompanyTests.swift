@@ -172,7 +172,7 @@ struct CompanyTests {
         let detail = try await Self.settled(company, lume)
 
         #expect(provider.requests.count == 2)
-        #expect(!provider.requests[0].user.contains("<fichas_lidas>"))
+        #expect(!provider.requests[0].user.contains("<leituras>"))
         #expect(provider.requests[1].user.contains("<ficha agente=\"Titã\">"))
         #expect(provider.requests[1].user.contains("Memória:\nPrefere exemplos."))
         // A rodada da leitura não fala nem propõe.
@@ -329,9 +329,13 @@ struct CompanyTests {
         let direct = try await Self.direct(company, "Titã")
         _ = await company.handle(.send(conversation: direct.conversation.id, text: "Oi."))
         var detail = try await Self.settled(company, direct.conversation.id)
-        #expect(detail.messages.map(\.text) == ["Oi.", "Titã terminou o turno sem responder aqui."])
-        #expect(detail.messages.last?.isError == true)
-        #expect(detail.messages.last?.author == .system)
+        // A conversa diz que ficou sem resposta e o que o Órbita recusou.
+        #expect(detail.messages.map(\.text) == [
+            "Oi.", "Titã terminou o turno sem responder aqui.",
+            "O Órbita recusou neste turno de Titã:\n- Mensagem para “c9”: essa conversa não veio neste turno.\n- Mensagem vazia para c1.\n- Memória com mais de 4000 caracteres: ficou a anterior.",
+        ])
+        #expect(detail.messages[1].isError)
+        #expect(detail.messages.map(\.author) == [.user, .system, .system])
         var turn = try #require(try await database.turns.recent(of: AgentID("tita"), limit: 1).first)
         #expect(turn.rejections == [
             "Mensagem para “c9”: essa conversa não veio neste turno.",
@@ -342,11 +346,16 @@ struct CompanyTests {
 
         _ = await company.handle(.send(conversation: direct.conversation.id, text: "E agora?"))
         detail = try await Self.settled(company, direct.conversation.id)
-        #expect(detail.messages.last?.text == "Agora sim.")
-        // Só colega de verdade fica na menção: nem quem não existe, nem ele mesmo.
-        #expect(detail.messages.last?.mentions == [AgentID("io")])
+        let reply = try #require(detail.messages.last { $0.author == .agent(AgentID("tita")) })
+        #expect(reply.text == "Agora sim.")
+        // Na conversa direta ninguém é chamado: nem quem não existe, nem ele mesmo, nem um colega.
+        #expect(reply.mentions.isEmpty)
+        #expect(try await database.pendings.waiting().isEmpty)
         turn = try #require(try await database.turns.recent(of: AgentID("tita"), limit: 1).first)
-        #expect(turn.rejections == ["Menção a “Netuno”: não é um colega.", "Menção a “Titã”: não é um colega."])
+        #expect(turn.rejections == [
+            "Menção a “Netuno”: não é um colega.", "Menção a “Titã”: não é um colega.",
+            "Menção em c1: a conversa direta é só com o usuário. Para chamar colegas, abra uma conversa de equipe.",
+        ])
     }
 
     @Test("A falha do modelo aparece na conversa e no estado do agente, e sai no turno seguinte que dá certo")
@@ -496,6 +505,8 @@ struct CompanyTests {
         let direct = try await Self.direct(company, "Titã")
         _ = await company.handle(.send(conversation: direct.conversation.id, text: "Oi."))
         _ = try await Self.settled(company, direct.conversation.id)
+        // Um pedido que muda a empresa espera o turno terminar de avisar as telas.
+        _ = await company.handle(.setShift(true))
         await company.stop()
         var sawShift = false
         var sawWorking = false

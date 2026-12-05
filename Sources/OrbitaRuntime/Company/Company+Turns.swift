@@ -30,12 +30,21 @@ extension Company {
     private func work(_ agentID: AgentID, worker: UUID) async {
         var announced = false
         while isCurrent(worker, of: agentID) {
+            // Espera a mudança em curso terminar: quem acordou o agente pode ainda estar gravando
+            // outras pendências dele (um turno que o chama e muda a demanda dele), e o turno leva todas.
+            await beginChange()
             rewake.remove(agentID)
             let waiting = ((try? await database.pendings.waiting(for: agentID)) ?? []).filter(isEligible)
+            endChange()
             guard isCurrent(worker, of: agentID) else { return }
             guard !waiting.isEmpty, let agent = agents.first(where: { $0.id == agentID }) else {
                 // Chegou pendência enquanto o banco respondia: a lista lida pode ser de antes dela.
                 if rewake.contains(agentID) { continue }
+                break
+            }
+            // O plano esgotou: nada roda até a volta, e as pendências ficam como estão.
+            if let pause = provider.pause {
+                await holdForPlan(pause, agent: agent, waiting: waiting)
                 break
             }
             if !announced {
@@ -47,11 +56,58 @@ extension Company {
         }
         guard workers[agentID]?.id == worker else { return }
         workers[agentID] = nil
-        guard announced else { return }
-        await broadcastSnapshot()
-        if let conversation = try? await database.conversations.all().first(where: { $0.agent == agentID }) {
-            await broadcastConversation(conversation.id)
+        // As conversas já foram avisadas no fim de cada turno; falta o agente voltar a "em espera".
+        if announced { await broadcastSnapshot() }
+    }
+
+    // MARK: Plano esgotado
+
+    /// Marca a espera pela volta do plano. Quem escreveu na conversa direta fica sabendo, uma vez,
+    /// que a resposta vem depois.
+    private func holdForPlan(_ pause: ProviderPause, agent: Agent, waiting: [Pending]) async {
+        schedulePlanReturn(at: pause.until)
+        for conversation in Set(waiting.filter(\.isDirect).map(\.conversationID)) {
+            let last = try? await database.conversations.messages(of: conversation, limit: 1).last
+            guard last?.author != .system else { continue }
+            await notice(
+                "\(Self.text(of: pause.error)). \(agent.planet) responde quando o plano voltar.", in: conversation, isError: true
+            )
+            await broadcastConversation(conversation)
         }
+        await broadcastSnapshot()
+    }
+
+    private func schedulePlanReturn(at until: Date) {
+        if let planWait, planWait.until >= until { return }
+        planWait?.task.cancel()
+        // Um segundo a mais: acordar em cima da hora ainda encontraria o plano parado.
+        let delay = max(0, until.timeIntervalSince(now())) + 1
+        planWait = (until, Task { [weak self, sleep] in
+            try? await sleep(.seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self?.planReturned(until)
+        })
+    }
+
+    private func planReturned(_ until: Date) async {
+        guard planWait?.until == until else { return }
+        planWait = nil
+        await wakeWaiting()
+        await broadcastSnapshot()
+    }
+
+    // MARK: Um turno
+
+    /// As demandas que o agente vê no turno: o quadro inteiro para quem tem Coordenar; para os
+    /// outros, as dele e as das pendências.
+    private func visibleDemands(for agent: Agent, pendings: [Pending]) async -> [Demand] {
+        let open = (try? await database.demands.open()) ?? []
+        if agent.skills.contains(.coordinate) { return open }
+        var visible = open.filter { $0.assignee == agent.id }
+        for id in Set(pendings.compactMap(\.demandID)) where !visible.contains(where: { $0.id == id }) {
+            if let demand = try? await database.demands.get(id) { visible.append(demand) }
+        }
+        return visible.sorted(by: Demand.boardOrder)
     }
 
     private func runTurn(of agent: Agent, pendings: [Pending], worker: UUID) async {
@@ -61,11 +117,19 @@ extension Company {
         for pending in pendings where seen.insert(pending.conversationID).inserted {
             guard let conversation = try? await database.conversations.get(pending.conversationID) else { continue }
             let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.historyLimit)) ?? []
-            contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages))
+            let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
+            contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals))
+        }
+        let demands = await visibleDemands(for: agent, pendings: pendings)
+        // As conversas das demandas entram só pela referência: o agente pode falar nelas.
+        var linked: [Conversation] = []
+        for demand in demands where !seen.contains(demand.conversationID) {
+            if let conversation = try? await database.conversations.get(demand.conversationID) { linked.append(conversation) }
         }
         guard isCurrent(worker, of: agent.id) else { return }
         let prompt = assembler.agentTurn(
-            agent: agent, team: agents, manual: manual, pendings: pendings, conversations: contexts, now: startedAt
+            agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
+            demands: demands, linked: linked, now: startedAt
         )
         let request = CompletionRequest(
             model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
@@ -83,24 +147,22 @@ extension Company {
         // O agente foi apagado (ou o Helper está encerrando) enquanto o modelo respondia.
         guard isCurrent(worker, of: agent.id) else { return }
         if case .failure(let error) = result, error is CancellationError { return }
-        await finishTurn(
-            of: agent.id, pendings: pendings, conversations: contexts.map(\.conversation), refs: prompt.conversations,
-            model: agent.model.model, startedAt: startedAt, result: result
-        )
+        // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.
+        if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
+        await finishTurn(of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result)
     }
 
     /// Confere e aplica cada item da saída. O que não vale é recusado com o motivo, que fica no
-    /// registro do turno; o resto segue.
+    /// registro do turno e num aviso na conversa; o resto segue.
     private func finishTurn(
-        of agentID: AgentID, pendings: [Pending], conversations: [Conversation], refs: [String: UUID],
-        model: String, startedAt: Date, result: Result<Completion<TurnOutput>, any Error>
+        of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
+        result: Result<Completion<TurnOutput>, any Error>
     ) async {
         let turnID = UUID()
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
-        var rejections: [String] = []
+        var applied = Applied(touched: Set(pendings.map(\.conversationID)))
         var outcome = AgentTurn.Outcome.ok
         var usage = UsageTotals()
-        var touched = Set(conversations.map(\.id))
 
         switch result {
         case .success(let completion):
@@ -108,57 +170,20 @@ extension Company {
                 calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
                 cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
             )
-            var answered: Set<UUID> = []
-            for item in completion.output.messages {
-                let ref = item.conversation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                guard let conversation = refs[ref] else {
-                    rejections.append("Mensagem para “\(item.conversation)”: essa conversa não veio neste turno.")
-                    continue
-                }
-                var text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else {
-                    rejections.append("Mensagem vazia para \(ref).")
-                    continue
-                }
-                if text.count > ConversationMessage.maxText {
-                    text = String(text.prefix(ConversationMessage.maxText - 1)) + "…"
-                    rejections.append("Mensagem para \(ref) cortada em \(ConversationMessage.maxText) caracteres.")
-                }
-                var mentions: [AgentID] = []
-                for name in item.mentions {
-                    if let colleague = agent(named: name), colleague.id != agentID {
-                        if !mentions.contains(colleague.id) { mentions.append(colleague.id) }
-                    } else {
-                        rejections.append("Menção a “\(name)”: não é um colega.")
-                    }
-                }
-                do {
-                    try await database.conversations.append(ConversationMessage(
-                        conversationID: conversation, author: .agent(agentID), text: text, mentions: mentions,
-                        turnID: turnID, createdAt: now()
-                    ))
-                    answered.insert(conversation)
-                } catch {
-                    rejections.append("Mensagem para \(ref) não pôde ser gravada.")
-                }
-            }
-            if let memory = completion.output.memory?.trimmingCharacters(in: .whitespacesAndNewlines) {
-                if memory.count > Agent.maxMemory {
-                    rejections.append("Memória com mais de \(Agent.maxMemory) caracteres: ficou a anterior.")
-                } else if var current = agents.first(where: { $0.id == agentID }), current.memory != memory {
-                    // A memória é do agente: gravá-la não sobe a versão da ficha, que é do usuário.
-                    current.memory = memory
-                    do {
-                        try await database.agents.upsert(current)
-                        if let index = agents.firstIndex(where: { $0.id == agentID }) { agents[index] = current }
-                    } catch {
-                        rejections.append("A memória não pôde ser gravada.")
-                    }
-                }
+            if let agent = agents.first(where: { $0.id == agentID }) {
+                await apply(completion.output, of: agent, prompt: prompt, turn: turnID, into: &applied)
             }
             // O usuário perguntou e ficou sem resposta: a conversa diz isso, em vez de ficar muda.
-            for conversation in Set(pendings.filter(\.isDirect).map(\.conversationID)).subtracting(answered) {
+            for conversation in Set(pendings.filter(\.isDirect).map(\.conversationID)).subtracting(applied.answered) {
                 await notice("\(planet) terminou o turno sem responder aqui.", in: conversation, isError: true, turn: turnID)
+            }
+            // O que foi recusado aparece na conversa do turno: o agente lê na próxima vez, e o usuário vê.
+            let refusals = applied.rejections.filter(\.isRefusal).map(\.text)
+            if !refusals.isEmpty, let conversation = pendings.first?.conversationID {
+                await notice(
+                    "O Órbita recusou neste turno de \(planet):\n" + refusals.map { "- \($0)" }.joined(separator: "\n"),
+                    in: conversation, turn: turnID
+                )
             }
             failures[agentID] = nil
         case .failure(let error):
@@ -167,7 +192,6 @@ extension Company {
             failures[agentID] = reason
             for conversation in Set(pendings.map(\.conversationID)) {
                 await notice(reason, in: conversation, isError: true, turn: turnID)
-                touched.insert(conversation)
             }
             Self.log.error("Turno falhou: \(String(describing: type(of: error)), privacy: .public)")
         }
@@ -178,14 +202,14 @@ extension Company {
             try await database.pendings.consume(pendings.map(\.id), by: turnID)
             try await database.turns.insert(AgentTurn(
                 id: turnID, agent: agentID, pendings: pendings.map(\.id), model: model, startedAt: startedAt,
-                endedAt: now(), outcome: outcome, rejections: rejections, usage: usage
+                endedAt: now(), outcome: outcome, rejections: applied.rejections.map(\.text), usage: usage
             ))
         } catch {
             Self.log.error("Turno não pôde ser registrado: \(String(describing: type(of: error)), privacy: .public)")
             // Sem consumir, o mesmo turno rodaria para sempre: o agente para até a próxima pendência.
             workers[agentID]?.task.cancel()
         }
-        for conversation in touched { await broadcastConversation(conversation) }
+        for conversation in applied.touched { await broadcastConversation(conversation) }
         await broadcastSnapshot()
     }
 }
