@@ -94,7 +94,7 @@ struct ModelRef: Codable, Sendable, Hashable {
 }
 ```
 
-O catálogo (`ModelCatalog.entries`): Haiku 5.5 (`claude-haiku-5-5`), Sonnet 5.5 (`claude-sonnet-5-5`) e Fable 5.2 (`claude-fable-5-2`). O Lume usa o Fable 5.2 (`ModelCatalog.lume`). Nas saídas do modelo, o agente é escolhido pelo apelido (`haiku`, `sonnet`, `fable`), e `""` deixa o padrão.
+O catálogo (`ModelCatalog.entries`): Haiku 5.5 (`claude-haiku-5-5`), Sonnet 5.5 (`claude-sonnet-5-5`), Opus 5.5 (`claude-opus-5-5`) e Fable 5.2 (`claude-fable-5-2`). O Lume usa o Fable 5.2 (`ModelCatalog.lume`). Nas saídas do modelo, o agente é escolhido pelo apelido (`haiku`, `sonnet`, `opus`, `fable`), e `""` deixa o padrão.
 
 `ProviderID` ainda tem `openai`, `local` e `agentSDK`, sem provedor por trás: servem aos testes que provam a recusa.
 
@@ -389,7 +389,7 @@ struct UsageReport: Codable, Sendable, Hashable {     // o consumo de hoje, para
 
 - **Tokens.** Conta o `usage` do resultado do Claude Code, por dia do fuso do Mac, inclusive o de uma resposta que terminou em erro. A falha sem resposta não conta. Um turno com ferramentas conta como uma chamada.
 - **Onde fica.** Tabela `usage`: uma linha por conta, dia, finalidade e modelo. Dias com mais de 30 são apagados. Linhas com finalidade que o app não conhece mais são puladas ao ler.
-- **Custo.** Estimativa pelo preço de tabela (`ModelCatalog.Entry.price`, lido em 02/12/2026), do que as chamadas custariam pela API: Haiku 5.5 US$ 0,10 / 0,50; Sonnet 5.5 US$ 2 / 10; Fable 5.2 US$ 8 / 40 por milhão (entrada / saída). Pelo plano, nada disso é cobrado: o que conta é o limite do plano.
+- **Custo.** Estimativa pelo preço de tabela (`ModelCatalog.Entry.price`, lido em 02/12/2026), do que as chamadas custariam pela API: Haiku 5.5 US$ 0,10 / 0,50; Sonnet 5.5 US$ 2 / 10; Opus 5.5 US$ 4 / 20 (lido em 05/12/2026); Fable 5.2 US$ 8 / 40 por milhão (entrada / saída). Pelo plano, nada disso é cobrado: o que conta é o limite do plano.
 
 ## 6. XPC entre app e Helper
 

@@ -60,7 +60,7 @@ O Lume responde sempre, com o Fable 5.2 e prazo de 180 s por rodada.
 `lume.md`, com três trechos preenchidos em código:
 
 - `{habilidades}`: o catálogo, com o identificador e o que cada uma dá;
-- `{modelos}`: o catálogo de modelos, com o apelido (`haiku`, `sonnet`, `fable`) e quando usar;
+- `{modelos}`: o catálogo de modelos, com o apelido (`haiku`, `sonnet`, `opus`, `fable`) e quando usar;
 - `{modelo_padrao}`: o apelido do padrão de agente novo (`sonnet`).
 
 Ele explica a empresa, a entrevista antes de criar um agente (pelo que responde, o que decide sozinho, com quem fala, um exemplo de trabalho bem feito; no máximo duas perguntas por vez), como escrever o contexto (em segunda pessoa, de 600 a 2.500 caracteres, sem repetir o manual), as ações e o formato.

@@ -55,7 +55,7 @@ Swift 6 com concorrência estrita, SwiftPM, macOS 14+, sem projeto Xcode.
 | Cargo | Uma linha: "Tech lead", "Engenharia de prompt" |
 | Contexto | Texto livre: responsabilidade, como trabalha, com quem fala, o que decide sozinho. É o que define o agente |
 | Habilidades | Lista curta do catálogo abaixo, conferida em código |
-| Modelo | Um do `ModelCatalog` (Haiku 5.5, Sonnet 5.5 ou Fable 5.2) |
+| Modelo | Um do `ModelCatalog` (Haiku 5.5, Sonnet 5.5, Opus 5.5 ou Fable 5.2) |
 | Memória | Texto que o próprio agente reescreve ao fim de um turno. O usuário lê e edita na ficha |
 | Escuta | Só com Ler WhatsApp: as conversas que ele recebe (até 30) |
 | Repositórios | Só com Código: as pastas que ele pode ler, cada uma a raiz de um repositório git |

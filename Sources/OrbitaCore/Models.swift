@@ -45,6 +45,10 @@ public enum ModelCatalog {
         Entry(model: ModelRef(provider: .anthropic, model: "claude-sonnet-5-5"), label: "Sonnet 5.5",
               note: "intermediário, para decisões com mais contexto",
               price: ModelPrice(input: 2, output: 10, cacheRead: 0.05)),
+        // Preço do Opus lido em 05/12/2026.
+        Entry(model: ModelRef(provider: .anthropic, model: "claude-opus-5-5"), label: "Opus 5.5",
+              note: "avançado, para tarefas difíceis",
+              price: ModelPrice(input: 4, output: 20, cacheRead: 0.05)),
         Entry(model: ModelRef(provider: .anthropic, model: "claude-fable-5-2"), label: "Fable 5.2",
               note: "o mais capaz, para raciocínio pesado e prompts longos",
               price: ModelPrice(input: 8, output: 40, cacheRead: 0.025)),

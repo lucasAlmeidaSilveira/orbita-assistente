@@ -46,7 +46,7 @@ struct UsagePresentationTests {
     @Test("O preço de cada modelo do catálogo, entrada e saída por milhão de tokens")
     func prices() throws {
         let prices = ModelCatalog.entries.map { UsagePresentation.price($0.price) }
-        #expect(prices == ["US$ 0,10 / 0,50 por milhão", "US$ 2 / 10 por milhão", "US$ 8 / 40 por milhão"])
+        #expect(prices == ["US$ 0,10 / 0,50 por milhão", "US$ 2 / 10 por milhão", "US$ 4 / 20 por milhão", "US$ 8 / 40 por milhão"])
         #expect(UsagePresentation.price(try #require(ModelCatalog.price(of: "claude-haiku-5-5")), unit: false) == "US$ 0,10 / 0,50")
         #expect(ModelCatalog.price(of: "modelo-desconhecido") == nil)
     }

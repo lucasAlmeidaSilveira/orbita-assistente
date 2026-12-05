@@ -122,7 +122,7 @@ extension ModelCatalog {
     /// O modelo de um agente novo quando ninguém escolheu: o intermediário.
     public static let agentDefault = ModelRef(provider: .anthropic, model: "claude-sonnet-5-5")
 
-    /// O apelido curto de um modelo do catálogo ("haiku", "sonnet", "fable"), para o Lume escolher.
+    /// O apelido curto de um modelo do catálogo ("haiku", "sonnet", "opus", "fable"), para o Lume escolher.
     public static func alias(of model: String) -> String? {
         guard let label = label(of: model) else { return nil }
         return label.split(separator: " ").first.map { $0.lowercased() }

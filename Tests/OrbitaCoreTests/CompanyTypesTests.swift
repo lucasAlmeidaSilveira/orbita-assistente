@@ -112,6 +112,8 @@ struct CompanyTypesTests {
     func aliases() {
         #expect(ModelCatalog.alias(of: "claude-sonnet-5-5") == "sonnet")
         #expect(ModelCatalog.model(alias: "FABLE")?.model == "claude-fable-5-2")
+        #expect(ModelCatalog.model(alias: "opus")?.model == "claude-opus-5-5")
+        #expect(ModelCatalog.entries.map(\.label) == ["Haiku 5.5", "Sonnet 5.5", "Opus 5.5", "Fable 5.2"])
         #expect(ModelCatalog.model(alias: "gpt") == nil)
     }
 
@@ -200,7 +202,7 @@ struct CompanyTypesTests {
             #expect(Set(root["required"] as? [String] ?? []) == Set(properties.keys))
         }
         // O schema do Lume oferece os modelos do catálogo pelo apelido, e vazio para o padrão.
-        #expect(ReceptionTurn.jsonSchema.contains(#""enum":["","haiku","sonnet","fable"]"#))
+        #expect(ReceptionTurn.jsonSchema.contains(#""enum":["","haiku","sonnet","opus","fable"]"#))
     }
 
     // MARK: Demandas e equipe
