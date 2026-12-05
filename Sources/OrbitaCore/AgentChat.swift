@@ -38,7 +38,7 @@ public struct AgentChatMessage: Codable, Sendable, Hashable, Identifiable {
     public var card: AgentChatCard?
     /// A decisão que a resposta gravou no log, quando ela fez alguma coisa (saídas ou ferramentas).
     public var decision: UUID?
-    /// A resposta falhou (modelo, orçamento, plano): `text` diz o motivo.
+    /// A resposta falhou (modelo, plano): `text` diz o motivo.
     public var isError: Bool
 
     public init(

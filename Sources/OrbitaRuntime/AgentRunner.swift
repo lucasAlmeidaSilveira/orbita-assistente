@@ -219,7 +219,7 @@ public actor AgentRunner {
         return !(condition?.rule.isEnabled ?? false)
     }
 
-    /// Toda chamada passa pelo medidor: ele confere o orçamento, espera a vez no minuto e soma o gasto.
+    /// Toda chamada passa pelo medidor, que soma o gasto.
     private func metered(_ provider: (any LLMProvider)?, manifest: AgentManifest, purpose: UsagePurpose) throws -> any LLMProvider {
         guard let base = provider else { throw ProviderError.unavailable(manifest.model.provider) }
         return meter.map {
