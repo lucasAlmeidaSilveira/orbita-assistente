@@ -174,7 +174,69 @@ public enum CompanyPresentation {
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Coordenar e Prompts valem nas demandas e nas propostas."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama as rotas marcadas abaixo; as que não são GET mudam dados no sistema de fora, na hora. Coordenar e Prompts valem nas demandas e nas propostas."
+
+    // MARK: Rotas de API
+
+    /// O que o cartão dos Ajustes diz das APIs.
+    public static let apisCaption = "Sistemas de fora que os agentes chamam por rotas HTTP (o painel de uma loja, um gerenciador de tarefas). Você cadastra aqui o endereço, a chave e as rotas, e marca na ficha de cada agente quais rotas ele chama. GET só lê; POST, PUT, PATCH e DELETE mudam dados na hora, sem Aprovar. Cada chamada aparece num aviso na conversa."
+
+    /// O que o cartão dos Ajustes diz da chave.
+    public static let apisPrivacy = "A chave vai para o Keychain deste Mac e não volta para a tela. Quem faz a chamada é o Órbita, com a chave: o modelo pede a rota e nunca vê a chave. Prefira uma chave que só alcance o que os agentes precisam."
+
+    /// O que o formulário diz das rotas.
+    public static let apiRoutesHint = "Uma rota por linha: o método e o caminho, e depois de um traço, para que serve. Ponha entre chaves o que o agente preenche. Ex.: PATCH /api/tasks/{id} — muda o estado de uma task"
+
+    /// O que o cartão da ficha diz das rotas do agente.
+    public static func apiRoutesCaption(planet: String) -> String {
+        "As rotas que \(planet) chama, com a chave que fica no Órbita. As que não são GET mudam dados no sistema de fora, na hora e sem Aprovar: marque só o que \(planet) precisa. Cada chamada aparece num aviso na conversa. Num turno com mensagens do WhatsApp, elas ficam de fora."
+    }
+
+    /// "4 rotas · chave no Keychain"
+    public static func apiDetail(_ service: ApiService) -> String {
+        let routes = service.routes.count == 1 ? "1 rota" : "\(service.routes.count) rotas"
+        let key = service.keyHeader.isEmpty ? "sem chave" : service.hasKey ? "chave no Keychain" : "sem chave guardada"
+        return "\(routes) · \(key)"
+    }
+
+    /// Quem chama a API, para a linha dela nos Ajustes.
+    public static func apiUsers(_ planets: [String]) -> String {
+        planets.isEmpty ? "Nenhum agente chama ainda." : "Chamada por \(planets.joined(separator: ", "))."
+    }
+
+    /// As rotas em texto, uma por linha, como o formulário mostra: "PATCH /api/tasks/{id} — muda o estado".
+    public static func apiRoutesText(_ routes: [ApiRoute]) -> String {
+        routes.map { $0.summary.isEmpty ? $0.id : "\($0.id) — \($0.summary)" }.joined(separator: "\n")
+    }
+
+    /// As rotas escritas no formulário. Devolve as rotas ou a linha que não serve.
+    public static func apiRoutes(from text: String) -> Result<[ApiRoute], ApiRouteLineProblem> {
+        var routes: [ApiRoute] = []
+        for (index, raw) in text.components(separatedBy: .newlines).enumerated() {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            var head = line
+            var summary = ""
+            for separator in [" — ", " – ", " - "] {
+                if let range = line.range(of: separator) {
+                    head = String(line[..<range.lowerBound])
+                    summary = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    break
+                }
+            }
+            let parts = head.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count == 2, let method = ApiMethod(rawValue: parts[0].uppercased()) else {
+                return .failure(ApiRouteLineProblem(line: index + 1, text: "comece pelo método (GET, POST, PUT, PATCH ou DELETE) e o caminho."))
+            }
+            routes.append(ApiRoute(method: method, path: String(parts[1]), summary: summary))
+        }
+        return .success(routes)
+    }
+
+    /// A marca de uma rota na ficha: "só lê" no GET, "muda dados" nas outras.
+    public static func apiRouteBadge(_ route: ApiRoute) -> String {
+        route.method.isRead ? "só lê" : route.method == .delete ? "apaga" : "muda dados"
+    }
 
 
     // MARK: Skills do skills.sh
@@ -596,4 +658,12 @@ public enum CompanyPresentation {
         }
         return rich
     }
+}
+
+/// Uma linha das rotas que não serve, no formulário das APIs.
+public struct ApiRouteLineProblem: Error, Sendable, Hashable {
+    public let line: Int
+    public let text: String
+
+    public var message: String { "Linha \(line): \(text)" }
 }

@@ -358,7 +358,7 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequest","queries"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequest","queries"]"#))
     }
 
     @Test("A proposta de código e o pedido de PR vêm planos; sem demanda, o turno não pede PR")

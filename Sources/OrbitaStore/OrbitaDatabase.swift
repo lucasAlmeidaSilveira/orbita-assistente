@@ -23,6 +23,7 @@ public final class OrbitaDatabase: Sendable {
     public let skillPacks: SkillPackStore
     /// Os arquivos das imagens das mensagens, na pasta `images` ao lado do banco.
     public let images: ImageStore
+    public let apiServices: ApiServiceStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -114,6 +115,7 @@ public final class OrbitaDatabase: Sendable {
         chatMessages = ChatMessageStore(queue: queue)
         skillPacks = SkillPackStore(queue: queue)
         self.images = ImageStore(queue: queue, directory: images)
+        apiServices = ApiServiceStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -454,6 +456,15 @@ public final class OrbitaDatabase: Sendable {
                     name TEXT PRIMARY KEY NOT NULL,
                     json TEXT NOT NULL,
                     body TEXT NOT NULL
+                );
+                """)
+        }
+        migrator.registerMigration("empresa-7") { db in
+            try db.execute(sql: """
+                -- As APIs que o usuário cadastrou, com as rotas. A chave de cada uma fica no Keychain.
+                CREATE TABLE api_services (
+                    name TEXT PRIMARY KEY NOT NULL,
+                    json TEXT NOT NULL
                 );
                 """)
         }

@@ -8,8 +8,8 @@ import OrbitaRuntime
 import OrbitaStore
 
 /// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
-/// serviço Mach; é o único que abre o banco, roda o `claude` e toca no Keychain (só pela chave
-/// que cifra a sessão do WhatsApp). Aqui mora a empresa
+/// serviço Mach; é o único que abre o banco, roda o `claude` e toca no Keychain (pela chave que
+/// cifra a sessão do WhatsApp e pelas chaves das APIs). Aqui mora a empresa
 /// (`docs/ARCHITECTURE.md`): a equipe, as conversas e os turnos.
 @main
 enum OrbitaHelper {
@@ -37,7 +37,8 @@ enum OrbitaHelper {
         let provider = ClaudeCodeProvider(connection: claudeCode)
         let company = Company(
             database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage(),
-            whatsapp: whatsapp(secrets: KeychainStore()), skills: .system, databases: databases()
+            whatsapp: whatsapp(secrets: KeychainStore()), skills: .system, databases: databases(),
+            secrets: KeychainStore(), apis: ApiHTTPClient()
         )
         try await company.start()
 
