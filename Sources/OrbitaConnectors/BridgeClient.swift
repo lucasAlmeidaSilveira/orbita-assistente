@@ -66,7 +66,7 @@ public enum BridgeNotification: Sendable, Hashable {
     case message(BridgeMessage)
 }
 
-/// Os seis métodos do `whatsapp-bridge`, tipados. Não existe método de envio: o bridge é somente leitura.
+/// Os sete métodos do `whatsapp-bridge`, tipados. Não existe método de envio: o bridge é somente leitura.
 public struct BridgeClient: Sendable {
     private let rpc: JSONRPCClient
 
@@ -107,6 +107,15 @@ public struct BridgeClient: Sendable {
         struct Params: Encodable, Sendable { let chat: String; let id: String; let dir: String }
         struct Saved: Decodable { let path: String }
         let reply = try await rpc.call("audio", params: Params(chat: chat, id: id, dir: directory), timeout: .seconds(60))
+        return try decode(Saved.self, from: reply).path
+    }
+
+    /// Baixa a imagem de uma mensagem recente para um arquivo novo em `directory` e devolve o caminho.
+    /// É leitura, como o áudio. Quem chama apaga o arquivo.
+    public func image(chat: ContactID, id: String, directory: String) async throws -> String {
+        struct Params: Encodable, Sendable { let chat: String; let id: String; let dir: String }
+        struct Saved: Decodable { let path: String }
+        let reply = try await rpc.call("image", params: Params(chat: chat, id: id, dir: directory), timeout: .seconds(60))
         return try decode(Saved.self, from: reply).path
     }
 

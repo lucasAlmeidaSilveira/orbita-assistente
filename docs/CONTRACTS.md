@@ -204,10 +204,13 @@ struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
     let turnID: UUID?
     let isError: Bool                   // aviso de falha
     let createdAt: Date
+    let images: [UUID]                  // as imagens anexadas (ImageStore), pelo id; vazio na maioria
 }
 ```
 
 Há uma conversa `lume` e uma `direct` por agente (índice único no banco). As mensagens são só de inserção.
+
+Imagem só entra numa mensagem por dois caminhos: o usuário anexa (até 4 por mensagem; o texto pode ir vazio) e o Lume passa as do pedido dele no `askAgent` (seção 4). Agente nenhum anexa imagem. A mensagem gravada antes das imagens não tem a chave `images` no JSON e abre com a lista vazia.
 
 ```swift
 struct Demand: Codable, Sendable, Hashable, Identifiable {
@@ -421,16 +424,17 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
     "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
-    "state": "", "request": ""
+    "state": "", "request": "", "images": []
   }]
 }
 ```
 
 - `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória) ou `demand` (a demanda com as últimas mensagens da conversa dela). O resultado volta na rodada seguinte, em `<leituras>`. Até 3 rodadas por resposta; a última não lê.
-- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres).
+- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`).
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
+- `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
 ## 5. Consumo
@@ -487,7 +491,8 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `lumeConversation` | `conversation` | A conversa com o Lume, criada na primeira vez |
 | `directConversation(AgentID)` | `conversation` | A conversa direta, criada na primeira vez |
 | `conversation(UUID)` | `conversation` | Uma conversa com as últimas 200 mensagens |
-| `send(conversation:text:)` | `conversation` | Uma mensagem do usuário. A resposta do agente ou do Lume chega depois, por aviso |
+| `send(conversation:text:images:)` | `conversation` | Uma mensagem do usuário, com até 4 imagens (`[Data]`; sem imagem, o texto não pode ir vazio). O Helper reduz cada uma de novo (`ImageNormalizer`) antes de gravar. A resposta do agente ou do Lume chega depois, por aviso |
+| `image(UUID)` | `image` | Os bytes (JPEG) de uma imagem de mensagem, para a tela mostrar |
 | `openConversation(topic:text:)` | `conversation` | Abre uma conversa de equipe; o texto precisa chamar alguém com `@` |
 | `resumeConversation(UUID)` | `conversation` | Destrava uma conversa pausada ("Continuar") |
 | `clearLumeConversation` | `conversation` | Apaga as mensagens da conversa com o Lume e cancela a resposta em andamento |
@@ -549,6 +554,7 @@ enum CompanyResponse: Codable, Sendable {
     case skills(SkillsState)
     case skillListings([SkillListing])
     case skillText(String)
+    case image(Data)                         // JPEG, no formato do Órbita
 }
 
 /// Helper → app: o que mudou sem o app pedir.
@@ -655,6 +661,7 @@ struct IncomingMessage {                 // uma mensagem do WhatsApp, como o bri
     let id: String; let chat: ContactID; let chatName: String; let isGroup: Bool
     let sender: ContactID; let senderName: String; let text: String; let mentionsMe: Bool
     let quoted: QuotedMessage?; let attachments: [AttachmentInfo]; let sentAt: Date
+    let images: [UUID]                   // a foto que o Órbita baixou e guardou; vazio em tudo o mais
 }
 ```
 
@@ -691,6 +698,7 @@ Chaves em `settings`:
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado e a hora da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, ou "Nova conversa" com o Lume) e na limpeza de turnos antigos (30 dias).
 - `settings` e `usage` vêm de antes e seguem como estão.
+- **Imagens.** Ficam fora do banco, em `images/<id>.jpg` ao lado dele (`0600`, pasta `0700`), já no formato do Órbita (`ImageNormalizer`: JPEG de qualidade 0,85, lado maior até 1.568 px, área até 1,15 MP, sobre branco, sem metadados; o original passa de 40 MB ou 120 MP e nem é aberto). Não há tabela nem migração: quem segura a imagem é a mensagem que cita o id em `images`, no JSON de `conversation_messages` ou de `chat_messages`. A faxina (`ImageStore.sweep`) apaga o arquivo que nenhuma mensagem cita e roda depois de cada limpeza de mensagens (retenção, teto, "Nunca ler", Desconectar, sessão encerrada, "Nova conversa" com o Lume, agente apagado). Entre gravar o arquivo e gravar a mensagem, a imagem fica "em trânsito" e a faxina não a toca.
 - **A cópia.** Antes da `empresa-5`, um banco em disco que ainda tem `manifests` é copiado uma vez (`VACUUM INTO`) para `orbita-antes-da-empresa.sqlite`, na mesma pasta, `0600`, sem `messages` nem `deliveries` (as mensagens do WhatsApp). Um banco que já nasceu na empresa não ganha cópia.
 
 ## 8. JSON-RPC com o `whatsapp-bridge` (somente leitura)
@@ -707,8 +715,11 @@ Métodos (Helper → bridge). **Esta é a lista completa; um teste falha se o br
 | `listChats` | `{ "query": "texto|null", "limit": 50 }` | `[{ "id", "name", "isGroup", "participantCount", "lastMessageAt" }]` |
 | `history` | `{ "chat": "jid", "since": "iso", "limit": 200 }` | `[Message]` |
 | `audio` | `{ "chat": "jid", "id": "id da mensagem", "dir": "path" }` | `{ "path": "arquivo do áudio" }` |
+| `image` | `{ "chat": "jid", "id": "id da mensagem", "dir": "path" }` | `{ "path": "arquivo da imagem" }` |
 
 `audio` baixa o áudio de uma mensagem que chegou nesta sessão do bridge (ele guarda como baixar os 200 áudios mais recentes, só em memória) para um arquivo novo em `dir`: pasta `0700`, arquivo `0600`, nome aleatório. É leitura: um download da rede de mídia, sem nada passar pelo socket, e a mensagem não fica marcada como ouvida. Responde erro se a mensagem não é um áudio recente, se tem mais de 10 minutos ou 16 MB, ou se o download falha (nesse caso não sobra arquivo). O download tem 50 s: o Helper desiste do pedido em 60, e o bridge para antes, apaga o pedaço gravado e responde erro, para nunca terminar um arquivo que já não tem quem apague. Quem apaga o arquivo é o Helper, ao fim da transcrição. O Helper só chama `audio` depois de a mensagem passar no `ListenFilter` e com a transcrição ligada: áudio de conversa não escutada nunca vai a disco.
+
+`image` faz o mesmo com a foto de uma mensagem (`imageMessage`; figurinha, vídeo e documento ficam de fora): o bridge guarda como baixar as 200 imagens mais recentes, só em memória, e grava num arquivo novo em `dir` (`0700`/`0600`, nome aleatório, extensão do tipo). Responde erro se a mensagem não é uma imagem recente, se tem mais de 16 MB ou se o download falha (sem sobrar arquivo), com o mesmo prazo de 50 s. O Helper só chama `image` depois de a mensagem passar no `ListenFilter`, e nunca para a mensagem do próprio usuário; ele apaga o arquivo assim que a reduz e a grava no formato do Órbita (seção 7).
 
 `history` existe no bridge e no `BridgeClient`, mas hoje nada no Helper o chama: o contexto de um turno vem do que já está em `chat_messages`.
 
@@ -720,7 +731,7 @@ Notificações (bridge → Helper):
 | `status` | mesmo formato do resultado de `status` |
 | `message` | `Message` |
 
-`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": null, "sentAt": "iso" }`. `audioPath` é sempre `null`: o bridge não baixa áudio sozinho (ver `audio`). O Swift converte em `IncomingMessage`; com a transcrição ligada, o áudio de uma mensagem que passou no filtro vira o texto `[áudio] …`. `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
+`Message` = `{ "id", "chat", "chatName", "isGroup", "sender", "senderName", "text", "mentionsMe", "quoted": { "id", "senderName", "text" } | null, "attachments": [{ "type", "mimeType", "fileName", "size" }], "audioPath": null, "sentAt": "iso" }`. `audioPath` é sempre `null`: o bridge não baixa áudio sozinho (ver `audio`). O Swift converte em `IncomingMessage`; com a transcrição ligada, o áudio de uma mensagem que passou no filtro vira o texto `[áudio] …`, e a foto dela é baixada (`image`), reduzida e gravada, e o id entra em `IncomingMessage.images`. `mentionsMe` é verdadeiro quando a mensagem me menciona com @ ou responde a uma mensagem minha: nos dois casos ela é dirigida a mim.
 
 `message` sai para a mensagem que chega com o bridge conectado e para a do pendente (a que chegou com ele fora do ar e o WhatsApp entrega ao conectar) enviada nas últimas 24 horas. O histórico da sincronização e o pendente mais antigo ficam só na memória do bridge, para `listChats` e `history`. A mesma mensagem não sai duas vezes na mesma subida do bridge; entre subidas, quem não deixa repetir é o Helper (o `id` da mensagem é a chave de `chat_messages`).
 

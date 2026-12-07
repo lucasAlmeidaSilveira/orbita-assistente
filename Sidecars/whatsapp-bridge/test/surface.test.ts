@@ -10,7 +10,7 @@ import { METHODS, NOTIFICATIONS } from '../src/protocol.ts'
 import { ErrorCode } from '../src/rpc.ts'
 import { FakeBackend, makeServer } from './support.ts'
 
-const CONTRACT_METHODS = ['audio', 'connect', 'disconnect', 'history', 'listChats', 'status']
+const CONTRACT_METHODS = ['audio', 'connect', 'disconnect', 'history', 'image', 'listChats', 'status']
 const CONTRACT_NOTIFICATIONS = ['message', 'qr', 'status']
 
 /** O único arquivo que pode mandar um nó ao WhatsApp: o pedido do próximo lote do pendente. */

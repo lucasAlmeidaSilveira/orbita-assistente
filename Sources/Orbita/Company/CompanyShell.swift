@@ -39,8 +39,9 @@ struct CompanyShell: View {
     @State private var route: CompanyRoute
     /// A conversa pedida na abertura pelo número (`--screen=conversa:3`), até o retrato chegar.
     @State private var wantedConversation: Int?
-    /// O que está escrito e não enviado em cada conversa.
+    /// O que está escrito e não enviado em cada conversa, e as imagens anexadas.
     @State private var messageDrafts: [DraftKey: String] = [:]
+    @State private var imageDrafts: [DraftKey: [DraftImage]] = [:]
     /// As fichas em edição.
     @State private var fichas: [AgentID: FichaDraft] = [:]
     @State private var manualDraft: String?
@@ -223,12 +224,20 @@ struct CompanyShell: View {
             if case .agent(let id) = entry.key { return alive.contains(id) }
             return true
         }
+        imageDrafts = imageDrafts.filter { entry in
+            if case .agent(let id) = entry.key { return alive.contains(id) }
+            return true
+        }
         // Antes de conectar a equipe ainda não chegou: a tela pedida na abertura espera.
         if model.isConnected, let agent = route.agent, !alive.contains(agent) { route = .lume }
     }
 
     private func messageDraft(_ key: DraftKey) -> Binding<String> {
         Binding(get: { messageDrafts[key] ?? "" }, set: { messageDrafts[key] = $0.isEmpty ? nil : $0 })
+    }
+
+    private func imageDraft(_ key: DraftKey) -> Binding<[DraftImage]> {
+        Binding(get: { imageDrafts[key] ?? [] }, set: { imageDrafts[key] = $0.isEmpty ? nil : $0 })
     }
 
     private func ficha(_ agent: Agent) -> Binding<FichaDraft> {
@@ -255,7 +264,10 @@ struct CompanyShell: View {
         case .proposals:
             ProposalsView(model: model) { open(.proposal($0)) }
         case .conversation(let id):
-            TeamConversationScreen(model: model, conversation: id, draft: messageDraft(.conversation(id)), spotlight: $spotlight)
+            TeamConversationScreen(
+                model: model, conversation: id, draft: messageDraft(.conversation(id)), images: imageDraft(.conversation(id)),
+                spotlight: $spotlight
+            )
                 // O campo e a rolagem são desta conversa: outra conversa, outra tela.
                 .id(id)
         case .newConversation:
@@ -292,7 +304,7 @@ struct CompanyShell: View {
                     text: "O Lume é o agente principal da empresa: cria agentes, ajusta a ficha de cada um e o manual, e aciona a equipe para atender o que você pede, com o expediente ligado ou não. O que muda a equipe vira um cartão, e nada muda antes do seu Aprovar.",
                     suggestions: ["Quero criar um agente", "Quem está na equipe?", "O que você consegue fazer?"]
                 ),
-                draft: messageDraft(.lume)
+                draft: messageDraft(.lume), images: imageDraft(.lume)
             )
         }
         .alert("Limpar a conversa com o Lume?", isPresented: $confirmsClearing) {
@@ -364,7 +376,7 @@ struct CompanyShell: View {
                         title: "Converse com \(agent.planet)",
                         text: "A conversa direta responde mesmo com o expediente desligado. Para mudar como \(agent.planet) trabalha, edite a ficha ou peça ao Lume."
                     ),
-                    draft: messageDraft(.agent(agent.id)), spotlight: $spotlight
+                    draft: messageDraft(.agent(agent.id)), images: imageDraft(.agent(agent.id)), spotlight: $spotlight
                 )
                 // O campo e a rolagem são desta conversa: outra conversa, outra tela.
                 .id(agent.id)

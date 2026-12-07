@@ -74,10 +74,13 @@ public struct CompletionRequest: Sendable, Hashable {
     /// Prazo da chamada, em segundos, para o provedor que roda um processo por chamada (o Claude
     /// Code). `nil` = o prazo do provedor.
     public var timeout: TimeInterval?
+    /// As imagens que vão depois de `user`, cada uma com a legenda que a apresenta.
+    public var images: [PromptImage]
 
     public init(
         model: String, system: String, systemSuffix: String? = nil, user: String, schema: String? = nil,
-        maxTokens: Int = 16_000, effort: Effort? = nil, cachesSystem: Bool = false, timeout: TimeInterval? = nil
+        maxTokens: Int = 16_000, effort: Effort? = nil, cachesSystem: Bool = false, timeout: TimeInterval? = nil,
+        images: [PromptImage] = []
     ) {
         self.model = model
         self.system = system
@@ -88,12 +91,28 @@ public struct CompletionRequest: Sendable, Hashable {
         self.effort = effort
         self.cachesSystem = cachesSystem
         self.timeout = timeout
+        self.images = images
     }
 
     /// O SYSTEM inteiro, como o modelo o lê.
     public var fullSystem: String {
         guard let systemSuffix, !systemSuffix.isEmpty else { return system }
         return system + "\n\n" + systemSuffix
+    }
+}
+
+/// Uma imagem do pedido, no USER, depois do texto. A legenda vem logo antes dela e diz de onde ela é
+/// e qual a referência dela no texto (`i1`); a imagem que veio de fora diz que é dado não confiável.
+public struct PromptImage: Sendable, Hashable {
+    public var caption: String
+    /// Os bytes, no tipo de `mediaType` (o Órbita guarda tudo em JPEG).
+    public var data: Data
+    public var mediaType: String
+
+    public init(caption: String, data: Data, mediaType: String = OrbitaImage.mediaType) {
+        self.caption = caption
+        self.data = data
+        self.mediaType = mediaType
     }
 }
 

@@ -51,7 +51,8 @@ public enum WhatsAppBoot {
     public static func source(
         _ installation: Installation, secrets: any SecretStore,
         sessionDirectory: URL = WhatsAppSource.defaultSessionDirectory,
-        audio: AudioInbox? = AudioInbox(transcriber: LocalTranscriber())
+        audio: AudioInbox? = AudioInbox(transcriber: LocalTranscriber()),
+        photos: ImageInbox? = ImageInbox()
     ) -> WhatsAppSource {
         let launcher = SidecarProcess.launcher(
             executable: installation.node,
@@ -61,7 +62,7 @@ public enum WhatsAppBoot {
             workingDirectory: installation.script.deletingLastPathComponent().deletingLastPathComponent()
         )
         return WhatsAppSource(
-            supervisor: SidecarSupervisor(launcher: launcher), sessionDirectory: sessionDirectory, audio: audio
+            supervisor: SidecarSupervisor(launcher: launcher), sessionDirectory: sessionDirectory, audio: audio, photos: photos
         )
     }
 }

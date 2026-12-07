@@ -37,6 +37,11 @@ export function createMethods(backend: Backend): Record<MethodName, Handler> {
       const path = await backend.audio(text(params, 'chat'), text(params, 'id'), text(params, 'dir'))
       return { path }
     },
+
+    image: async (params) => {
+      const path = await backend.image(text(params, 'chat'), text(params, 'id'), text(params, 'dir'))
+      return { path }
+    },
   }
 }
 

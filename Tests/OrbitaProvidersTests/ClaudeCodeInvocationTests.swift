@@ -79,6 +79,40 @@ struct ClaudeCodeInvocationTests {
         #expect(invocation.arguments.contains(Self.systemFile.path))
     }
 
+    @Test("Com imagens, o pedido entra numa linha de stream-json: o texto, e cada imagem depois da legenda dela; os argumentos só trocam o formato")
+    func images() throws {
+        let photo = PromptImage(caption: "Imagem i1: anexada pelo usuário.", data: Data([0xFF, 0xD8, 0xFF, 0x01]))
+        let base = Self.request()
+        let request = CompletionRequest(
+            model: base.model, system: base.system, systemSuffix: base.systemSuffix, user: base.user, schema: base.schema,
+            maxTokens: base.maxTokens, effort: base.effort, cachesSystem: true, images: [photo]
+        )
+        let invocation = try Self.invocation(request)
+        #expect(invocation.streamsOutput)
+        #expect(!(try Self.invocation()).streamsOutput)
+        var expected = try Self.invocation().arguments
+        expected.replaceSubrange(1...2, with: ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+        #expect(invocation.arguments == expected)
+        // Uma linha só, terminada em quebra de linha, e nada do pedido nos argumentos.
+        let text = try #require(String(data: invocation.input, encoding: .utf8))
+        #expect(text.hasSuffix("\n") && text.dropLast().split(separator: "\n").count == 1)
+        for marker in ["MARCADOR-MENSAGEM", "Imagem i1"] {
+            #expect(!invocation.arguments.contains { $0.contains(marker) })
+        }
+        let line = try #require(try JSONSerialization.jsonObject(with: invocation.input) as? [String: Any])
+        #expect(line["type"] as? String == "user")
+        let message = try #require(line["message"] as? [String: Any])
+        #expect(message["role"] as? String == "user")
+        let content = try #require(message["content"] as? [[String: Any]])
+        #expect(content.map { $0["type"] as? String } == ["text", "text", "image"])
+        #expect(content[0]["text"] as? String == Self.message)
+        #expect(content[1]["text"] as? String == photo.caption)
+        let source = try #require(content[2]["source"] as? [String: Any])
+        #expect(source["type"] as? String == "base64")
+        #expect(source["media_type"] as? String == "image/jpeg")
+        #expect(source["data"] as? String == photo.data.base64EncodedString())
+    }
+
     @Test("O esforço vai em --effort só quando o pedido tem um")
     func effort() throws {
         #expect(!(try Self.invocation(Self.request(effort: nil))).arguments.contains("--effort"))

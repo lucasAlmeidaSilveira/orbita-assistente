@@ -29,6 +29,8 @@ extension Company {
         var readings: [String] = []
         var read: Set<String> = []
         var result: Result<ReceptionTurn, any Error> = .failure(CancellationError())
+        // As imagens que a rodada mostrou: é delas que o `askAgent` escolhe as que passa adiante.
+        var shown: [TurnAssembler.TurnImage] = []
 
         for round in 1...Self.lumeRounds {
             let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.lumeHistoryLimit)) ?? []
@@ -42,9 +44,10 @@ extension Company {
                 conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
                 readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, now: now()
             )
+            shown = prompt.images
             let request = CompletionRequest(
                 model: model.model, system: prompt.system, user: prompt.user, schema: ReceptionTurn.jsonSchema,
-                effort: model.effort, timeout: ClaudeCodeTimeouts.lume
+                effort: model.effort, timeout: ClaudeCodeTimeouts.lume, images: promptImages(prompt.images)
             )
             do {
                 let turn = try await lume.complete(request, returning: ReceptionTurn.self).output
@@ -78,7 +81,7 @@ extension Company {
         defer { endChange() }
         // "Nova conversa" ou outra mensagem chegou enquanto ele respondia.
         guard isCurrentLume(id) else { return }
-        await finishLume(in: conversation.id, result: result)
+        await finishLume(in: conversation.id, result: result, images: shown)
     }
 
     /// A demanda com as últimas mensagens da conversa dela. Não usa o modelo.
@@ -97,20 +100,37 @@ extension Company {
 
     /// As ações de demanda e os pedidos à equipe valem na hora: é o usuário que está pedindo, e ele
     /// pode sempre. O que foi feito (ou por que não deu) fica como aviso na conversa com o Lume.
-    private func perform(_ action: ReceptionTurn.Action, in conversation: UUID, turn: UUID) async {
+    private func perform(
+        _ action: ReceptionTurn.Action, in conversation: UUID, turn: UUID, images shown: [TurnAssembler.TurnImage] = []
+    ) async {
         do {
             switch action {
-            case .askAgent(let name, let request):
+            case .askAgent(let name, let request, let refs):
                 let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let target = agent(named: name) else { throw DemandProblem(text: "não existe agente chamado “\(name)”.") }
                 guard !text.isEmpty else { throw DemandProblem(text: "o pedido a \(target.planet) veio sem texto.") }
                 guard text.count <= ConversationMessage.maxText else {
                     throw DemandProblem(text: "o pedido a \(target.planet) passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres.")
                 }
+                // As imagens vão junto pela referência que o Lume viu nesta rodada; a que não é dela fica de fora, com aviso.
+                var images: [UUID] = []
+                var unknown: [String] = []
+                for ref in refs {
+                    let key = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if let image = shown.first(where: { $0.ref == key }) {
+                        if !images.contains(image.id) { images.append(image.id) }
+                    } else if !key.isEmpty {
+                        unknown.append(ref)
+                    }
+                }
                 // O pedido fica escrito na conversa direta do agente, e é lá que ele responde: o turno
                 // dele é o de sempre, com as habilidades conferidas item por item.
                 let direct = try await database.conversations.open(.direct(target.id), now: now())
-                let message = try await post(text, by: .lume, in: direct, turn: turn)
+                let message = try await post(text, by: .lume, in: direct, turn: turn, images: images)
+                if !unknown.isEmpty {
+                    let list = unknown.map { "“\(PromptText.oneLine($0, limit: 20))”" }.joined(separator: ", ")
+                    await notice("O pedido a \(target.planet) saiu sem a imagem \(list): ela não está nesta conversa.", in: conversation, isError: true, turn: turn)
+                }
                 try await database.pendings.insert(Pending(
                     agent: target.id, reason: .lumeRequest(conversation: direct.id, message: message.id), createdAt: message.createdAt
                 ))
@@ -230,7 +250,9 @@ extension Company {
         await broadcastConversation(lume.id)
     }
 
-    private func finishLume(in conversation: UUID, result: Result<ReceptionTurn, any Error>) async {
+    private func finishLume(
+        in conversation: UUID, result: Result<ReceptionTurn, any Error>, images: [TurnAssembler.TurnImage] = []
+    ) async {
         let turnID = UUID()
         switch result {
         case .success(let turn):
@@ -260,7 +282,7 @@ extension Company {
                     if let proposal = proposal(for: action, in: conversation, author: .lume) {
                         try await add(proposal, turn: turnID)
                     } else {
-                        await perform(action, in: conversation, turn: turnID)
+                        await perform(action, in: conversation, turn: turnID, images: images)
                     }
                 }
                 if heldBack { await notice(Self.lumeHeldBack, in: conversation, isError: true, turn: turnID) }

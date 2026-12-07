@@ -353,8 +353,10 @@ public actor Company {
         case .conversation(let id):
             guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
             return .conversation(detail)
-        case .send(let conversation, let text):
-            return try await send(text, to: conversation)
+        case .send(let conversation, let text, let images):
+            return try await send(text, images: images, to: conversation)
+        case .image(let id):
+            return imageResponse(id)
         case .openConversation(let topic, let text):
             return try await openConversation(topic: topic, text: text)
         case .resumeConversation(let id):
@@ -517,6 +519,7 @@ public actor Company {
         rewake.remove(id)
         failures[id] = nil
         try await database.agents.delete(id)
+        await sweepImages()
         agents.removeAll { $0.id == id }
         await refreshOutside()
         await expireProposals(note: "\(agent.planet) saiu da equipe.") { proposal in
@@ -532,28 +535,45 @@ public actor Company {
 
     // MARK: Conversas
 
-    private func send(_ text: String, to id: UUID) async throws -> CompanyResponse {
+    private func send(_ text: String, images uploads: [Data] = [], to id: UUID) async throws -> CompanyResponse {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .failure(message: "Escreva a mensagem.") }
+        guard !trimmed.isEmpty || !uploads.isEmpty else { return .failure(message: "Escreva a mensagem.") }
         guard trimmed.count <= ConversationMessage.maxText else {
             return .failure(message: "A mensagem passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres.")
+        }
+        guard uploads.count <= OrbitaImage.perMessage else {
+            return .failure(message: "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens.")
         }
         guard let conversation = try await database.conversations.get(id) else { return .failure(message: Self.unknownConversation) }
         if case .direct(let agent) = conversation.kind, !agents.contains(where: { $0.id == agent }) {
             return .failure(message: Self.unknownAgent)
         }
-        switch conversation.kind {
-        case .lume:
-            try await post(trimmed, by: .user, in: conversation)
-            startLume(in: conversation)
-        case .direct(let agent):
-            let message = try await post(trimmed, by: .user, in: conversation)
-            try await database.pendings.insert(
-                Pending(agent: agent, reason: .directMessage(conversation: id, message: message.id), createdAt: message.createdAt)
-            )
-            wake(agent)
-        case .team:
-            try await userSpoke(trimmed, in: conversation)
+        let images: [UUID]
+        do {
+            images = try await saveUserImages(uploads)
+        } catch let problem as ImageProblem {
+            return .failure(message: problem.text)
+        }
+        do {
+            switch conversation.kind {
+            case .lume:
+                try await post(trimmed, by: .user, in: conversation, images: images)
+                startLume(in: conversation)
+            case .direct(let agent):
+                let message = try await post(trimmed, by: .user, in: conversation, images: images)
+                try await database.pendings.insert(
+                    Pending(agent: agent, reason: .directMessage(conversation: id, message: message.id), createdAt: message.createdAt)
+                )
+                wake(agent)
+            case .team:
+                try await userSpoke(trimmed, in: conversation, images: images)
+            }
+            database.images.settle(images)
+        } catch {
+            // A mensagem pode ter sido gravada antes do erro: a faxina tira só a imagem que ninguém cita.
+            database.images.settle(images)
+            await sweepImages()
+            throw error
         }
         await broadcastSnapshot()
         guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
@@ -568,6 +588,7 @@ public actor Company {
         lumeAsked = 0
         let conversation = try await database.conversations.open(.lume, now: now())
         try await database.conversations.clear(conversation.id)
+        await sweepImages()
         let detail = try await detail(of: conversation)
         broadcast(.conversation(detail))
         await broadcastSnapshot()

@@ -23,11 +23,17 @@ struct ConversationView: View {
     /// Um aviso em cima do campo ("o expediente está desligado…").
     var hint: String?
     @Binding var draft: String
+    /// As imagens anexadas e ainda não enviadas (até `OrbitaImage.perMessage`).
+    var images: Binding<[DraftImage]> = .constant([])
     /// A proposta em que a tela deve parar ao abrir ("Responder", na faixa do agente e na tela
     /// Propostas). A conversa que tem o cartão para nele e esvazia o pedido.
     var spotlight: Binding<UUID?> = .constant(nil)
 
     @FocusState private var isInputFocused: Bool
+    /// Por que uma imagem não entrou (não abre, passou de quatro).
+    @State private var imageProblem: String?
+    @State private var isReadingImages = false
+    @State private var isDropTarget = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var detail: ConversationDetail? { conversation.flatMap { model.conversations[$0] } }
@@ -133,6 +139,10 @@ struct ConversationView: View {
             .padding(.leading, Tokens.Size.lumeAvatar + Tokens.Space.s12)
         } else if message.isError || message.author == .system {
             ConversationNotice(message.text, isError: message.isError)
+        } else if !message.images.isEmpty {
+            ConversationRow(self.speaker(of: message.author), time: time, text: message.text, mentions: mentionNames) {
+                MessageImages(ids: message.images, model: model)
+            }
         } else {
             ConversationRow(self.speaker(of: message.author), time: time, text: message.text, mentions: mentionNames)
         }
@@ -181,10 +191,18 @@ struct ConversationView: View {
     // MARK: Campo
 
     private var canWrite: Bool { conversation != nil && model.isConnected }
+    private var canSend: Bool {
+        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty) && !isSending && !isReadingImages
+    }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            if let notice = model.notice {
+            if let imageProblem {
+                Text("✕ \(imageProblem)")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let notice = model.notice {
                 Text("✕ \(notice)")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.danger)
@@ -211,6 +229,10 @@ struct ConversationView: View {
                     }
                 }
             }
+            VStack(alignment: .leading, spacing: 0) {
+            if !images.wrappedValue.isEmpty {
+                DraftImagesStrip(images: images)
+            }
             HStack(alignment: .bottom, spacing: Tokens.Space.s8) {
                 TextField(
                     "", text: $draft,
@@ -222,8 +244,23 @@ struct ConversationView: View {
                 .lineLimit(1...6)
                 .focused($isInputFocused)
                 .onSubmit { send(draft) }
+                // Colar uma imagem (ou um arquivo de imagem) a anexa; texto continua colando como texto.
+                .onPasteCommand(of: DraftImage.pasteTypes) { providers in attach(providers) }
                 .padding(.vertical, Tokens.Space.s10)
                 .accessibilityLabel(isTeam ? "Mensagem para a conversa, arroba chama alguém" : "Mensagem para \(addressee)")
+                Button { chooseImages() } label: {
+                    Image(systemName: "photo.badge.plus")
+                        .font(Tokens.Fonts.iconBar)
+                        .foregroundStyle(Tokens.Colors.textSecondary)
+                        .frame(width: Tokens.Size.button, height: Tokens.Size.button)
+                        .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(images.wrappedValue.count >= OrbitaImage.perMessage || isReadingImages)
+                .padding(.bottom, Tokens.Space.s4)
+                .orbitaTip("Anexar imagem: até \(OrbitaImage.perMessage) por mensagem. Também dá para colar ou arrastar")
+                .accessibilityLabel("Anexar imagem")
                 MicButton(text: $draft)
                     .padding(.bottom, Tokens.Space.s4)
                 Button { send(draft) } label: {
@@ -234,16 +271,26 @@ struct ConversationView: View {
                         .background(Tokens.Colors.accent, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
                 }
                 .buttonStyle(.plain)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
+                .disabled(!canSend)
                 .padding(.bottom, Tokens.Space.s4)
                 .orbitaTip("Enviar", shortcut: "↩")
                 .accessibilityLabel("Enviar")
+            }
             }
             .disabled(!canWrite)
             .padding(.leading, Tokens.Space.s14)
             .padding(.trailing, Tokens.Space.s6)
             .background(Tokens.Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: Tokens.Radius.panel))
-            .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.panel).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
+            .overlay(
+                RoundedRectangle(cornerRadius: Tokens.Radius.panel)
+                    .strokeBorder(isDropTarget ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline)
+            )
+            // Arrastar uma imagem (do Finder, do navegador, de uma captura) para o campo a anexa.
+            .onDrop(of: DraftImage.pasteTypes, isTargeted: $isDropTarget) { providers in
+                guard canWrite else { return false }
+                attach(providers)
+                return true
+            }
         }
         .frame(maxWidth: Tokens.Size.conversationColumn, alignment: .leading)
         .padding(.top, Tokens.Space.s8)
@@ -253,12 +300,53 @@ struct ConversationView: View {
     }
 
     private func send(_ text: String) {
-        guard let conversation, canWrite, !isSending else { return }
+        guard let conversation, canWrite, !isSending, !isReadingImages else { return }
         // Enviou: o microfone desliga antes de o campo esvaziar.
         Dictation.shared.stop()
         let wasDraft = text == draft
+        // As sugestões da conversa vazia vão sem as imagens do campo.
+        let attached = wasDraft ? images.wrappedValue : []
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty else { return }
+        imageProblem = nil
         Task {
-            if await model.send(text, to: conversation), wasDraft { draft = "" }
+            if await model.send(text, images: attached, to: conversation), wasDraft {
+                draft = ""
+                images.wrappedValue.removeAll { sent in attached.contains(sent) }
+            }
+        }
+    }
+
+    // MARK: Imagens
+
+    private func chooseImages() {
+        guard canWrite, let chosen = DraftImage.choose() else { return }
+        add(chosen)
+    }
+
+    private func attach(_ providers: [NSItemProvider]) {
+        guard canWrite else { return }
+        Task { add(await DraftImage.load(providers)) }
+    }
+
+    /// Reduz e anexa, até `OrbitaImage.perMessage`. O que não entra diz por quê, em cima do campo.
+    private func add(_ sources: [Data]) {
+        guard !sources.isEmpty else { return }
+        let room = OrbitaImage.perMessage - images.wrappedValue.count
+        guard room > 0 else {
+            imageProblem = "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens."
+            return
+        }
+        isReadingImages = true
+        Task {
+            let made = await DraftImage.make(from: Array(sources.prefix(room)))
+            images.wrappedValue += made.images
+            isReadingImages = false
+            if sources.count > room {
+                imageProblem = "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens: \(sources.count - room) ficaram de fora."
+            } else {
+                imageProblem = made.problem
+            }
+            isInputFocused = true
         }
     }
 }

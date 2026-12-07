@@ -69,7 +69,15 @@ extension IncomingMessage {
     public func replacingText(_ text: String) -> IncomingMessage {
         IncomingMessage(
             id: id, chat: chat, chatName: chatName, isGroup: isGroup, sender: sender, senderName: senderName,
-            text: text, mentionsMe: mentionsMe, quoted: quoted, attachments: attachments, sentAt: sentAt
+            text: text, mentionsMe: mentionsMe, quoted: quoted, attachments: attachments, sentAt: sentAt, images: images
+        )
+    }
+
+    /// A mesma mensagem com as imagens que o Órbita guardou dela.
+    public func withImages(_ images: [UUID]) -> IncomingMessage {
+        IncomingMessage(
+            id: id, chat: chat, chatName: chatName, isGroup: isGroup, sender: sender, senderName: senderName,
+            text: text, mentionsMe: mentionsMe, quoted: quoted, attachments: attachments, sentAt: sentAt, images: images
         )
     }
 }

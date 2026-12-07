@@ -22,8 +22,10 @@ extension ClaudeCodeInvocation {
             throw ProviderError.invalidOutput("o pedido não tem um JSON Schema válido")
         }
         let access = request.access
-        var arguments = [
-            "-p",
+        var arguments = ["-p"]
+        // Com imagem, o pedido também entra em `stream-json` (ver `completion`).
+        if !request.images.isEmpty { arguments += ["--input-format", "stream-json"] }
+        arguments += [
             "--output-format", "stream-json",
             "--verbose",
             "--json-schema", request.schema,
@@ -60,7 +62,8 @@ extension ClaudeCodeInvocation {
             arguments: arguments,
             environment: environment,
             workingDirectory: request.workingDirectory,
-            input: Data(request.user.utf8)
+            input: request.images.isEmpty ? Data(request.user.utf8) : try streamInput(text: request.user, images: request.images),
+            streamsOutput: true
         )
     }
 

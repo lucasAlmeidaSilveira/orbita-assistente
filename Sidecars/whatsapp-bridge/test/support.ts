@@ -36,6 +36,11 @@ export class FakeBackend implements Backend {
     this.calls.push(`audio:${chat}:${id}:${dir}`)
     return `${dir}/audio.ogg`
   }
+
+  async image(chat: string, id: string, dir: string): Promise<string> {
+    this.calls.push(`image:${chat}:${id}:${dir}`)
+    return `${dir}/imagem.jpg`
+  }
 }
 
 export type Reply = {

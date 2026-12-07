@@ -71,6 +71,33 @@ struct ClaudeCodeProcessTests {
         #expect(try isEmpty(fake.workspace))
     }
 
+    @Test("Com imagem, o processo recebe a linha de stream-json pela entrada padrão e a resposta vem da última linha da saída em fluxo")
+    func streamsWithImages() async throws {
+        let stream = [
+            #"{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000000"}"#,
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"StructuredOutput","input":{"resposta":"ok","viu_graphify":false}}]}}"#,
+            ClaudeCodeFixtures.success.replacingOccurrences(of: "\n", with: ""),
+        ].joined(separator: "\n")
+        let fake = try await FakeClaude(response: stream)
+        let base = request()
+        let photo = PromptImage(caption: "Imagem i1: anexada pelo usuário.", data: Data([0xFF, 0xD8, 0xFF]))
+        let withImage = CompletionRequest(
+            model: base.model, system: base.system, systemSuffix: base.systemSuffix, user: base.user, schema: base.schema,
+            maxTokens: base.maxTokens, effort: base.effort, images: [photo]
+        )
+        let completion = try await fake.provider().complete(withImage, returning: Reply.self)
+        #expect(completion.output == Reply(resposta: "ok", viuGraphify: false))
+        #expect(completion.outputTokens == 194)
+        let run = try #require(fake.runs.first)
+        #expect(run.stdin == String(decoding: try ClaudeCodeInvocation.streamInput(text: base.user, images: [photo]), as: UTF8.self))
+        #expect(run.arguments.contains("--input-format") && run.arguments.contains("stream-json"))
+        #expect(!run.arguments.contains { $0.contains("MARCADOR-MENSAGEM") || $0.contains("Imagem i1") })
+
+        // A saída em fluxo sem a linha de resultado é erro, não resposta vazia.
+        try fake.set("response", #"{"type":"system","subtype":"init"}"#)
+        await #expect(throws: ProviderError.self) { try await fake.provider().complete(withImage, returning: Reply.self) }
+    }
+
     @Test("Critério de aceite: cancelar a chamada encerra o processo (o PID some) e apaga o arquivo do SYSTEM")
     func cancelKillsProcess() async throws {
         let fake = try await FakeClaude()

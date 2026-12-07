@@ -1,7 +1,7 @@
-// Contrato do bridge: docs/CONTRACTS.md, seção 9. Mudou aqui? Mude lá no mesmo commit.
+// Contrato do bridge: docs/CONTRACTS.md, seção 8. Mudou aqui? Mude lá no mesmo commit.
 
 /** Lista completa dos métodos. Um teste falha se o bridge expuser qualquer outro. */
-export const METHODS = ['status', 'connect', 'disconnect', 'listChats', 'history', 'audio'] as const
+export const METHODS = ['status', 'connect', 'disconnect', 'listChats', 'history', 'audio', 'image'] as const
 export type MethodName = (typeof METHODS)[number]
 
 /** Lista completa das notificações (bridge → Helper). */
@@ -64,4 +64,6 @@ export interface Backend {
   history(chat: string, since: Date, limit: number): Message[]
   /** Baixa o áudio de uma mensagem recente para um arquivo em `dir` e devolve o caminho. */
   audio(chat: string, id: string, dir: string): Promise<string>
+  /** Baixa a imagem de uma mensagem recente para um arquivo em `dir` e devolve o caminho. */
+  image(chat: string, id: string, dir: string): Promise<string>
 }

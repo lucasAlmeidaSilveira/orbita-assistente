@@ -14,11 +14,14 @@ public struct IncomingMessage: Codable, Sendable, Hashable {
     public let quoted: QuotedMessage?
     public let attachments: [AttachmentInfo]
     public let sentAt: Date
+    /// As imagens da mensagem que o Órbita baixou e guardou (`ImageStore`), pelo id. Só a foto de uma
+    /// conversa escutada, recebida (nunca a do próprio usuário); vazio em tudo o mais.
+    public let images: [UUID]
 
     public init(
         id: String, chat: ContactID, chatName: String, isGroup: Bool,
         sender: ContactID, senderName: String, text: String, mentionsMe: Bool = false,
-        quoted: QuotedMessage? = nil, attachments: [AttachmentInfo] = [], sentAt: Date
+        quoted: QuotedMessage? = nil, attachments: [AttachmentInfo] = [], sentAt: Date, images: [UUID] = []
     ) {
         self.id = id
         self.chat = chat
@@ -31,6 +34,33 @@ public struct IncomingMessage: Codable, Sendable, Hashable {
         self.quoted = quoted
         self.attachments = attachments
         self.sentAt = sentAt
+        self.images = images
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, chat, chatName, isGroup, sender, senderName, text, mentionsMe, quoted, attachments, sentAt, images
+    }
+
+    /// As mensagens gravadas antes das imagens não têm `images`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        chat = try container.decode(ContactID.self, forKey: .chat)
+        chatName = try container.decode(String.self, forKey: .chatName)
+        isGroup = try container.decode(Bool.self, forKey: .isGroup)
+        sender = try container.decode(ContactID.self, forKey: .sender)
+        senderName = try container.decode(String.self, forKey: .senderName)
+        text = try container.decode(String.self, forKey: .text)
+        mentionsMe = try container.decodeIfPresent(Bool.self, forKey: .mentionsMe) ?? false
+        quoted = try container.decodeIfPresent(QuotedMessage.self, forKey: .quoted)
+        attachments = try container.decodeIfPresent([AttachmentInfo].self, forKey: .attachments) ?? []
+        sentAt = try container.decode(Date.self, forKey: .sentAt)
+        images = try container.decodeIfPresent([UUID].self, forKey: .images) ?? []
+    }
+
+    /// Uma foto (`imageMessage`): o que o Helper pede ao bridge para baixar.
+    public var hasImage: Bool {
+        attachments.contains { $0.type == "image" }
     }
 }
 

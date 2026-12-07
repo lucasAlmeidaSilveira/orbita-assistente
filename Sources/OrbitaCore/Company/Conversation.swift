@@ -156,10 +156,14 @@ public struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
     /// Aviso de falha (o modelo não respondeu, o plano esgotou).
     public let isError: Bool
     public let createdAt: Date
+    /// As imagens da mensagem (`ImageStore`), pelo id: as que o usuário anexou, ou as que o Lume
+    /// passou a um agente com o pedido.
+    public let images: [UUID]
 
     public init(
         id: UUID = UUID(), conversationID: UUID, author: Author, text: String, mentions: [AgentID] = [],
-        proposalID: UUID? = nil, turnID: UUID? = nil, isError: Bool = false, createdAt: Date = Date()
+        proposalID: UUID? = nil, turnID: UUID? = nil, isError: Bool = false, createdAt: Date = Date(),
+        images: [UUID] = []
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -170,6 +174,26 @@ public struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
         self.turnID = turnID
         self.isError = isError
         self.createdAt = createdAt
+        self.images = images
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, conversationID, author, text, mentions, proposalID, turnID, isError, createdAt, images
+    }
+
+    /// As mensagens gravadas antes das imagens não têm `images`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        conversationID = try container.decode(UUID.self, forKey: .conversationID)
+        author = try container.decode(Author.self, forKey: .author)
+        text = try container.decode(String.self, forKey: .text)
+        mentions = try container.decode([AgentID].self, forKey: .mentions)
+        proposalID = try container.decodeIfPresent(UUID.self, forKey: .proposalID)
+        turnID = try container.decodeIfPresent(UUID.self, forKey: .turnID)
+        isError = try container.decode(Bool.self, forKey: .isError)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        images = try container.decodeIfPresent([UUID].self, forKey: .images) ?? []
     }
 
     /// O maior texto de uma mensagem, do usuário ou de um agente.

@@ -89,7 +89,7 @@ extension Company {
     /// de trabalho, no trabalho de código; sem liberação, uma pasta vazia que sai no fim.
     func runToolTurn(
         of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none,
-        reading folders: [String] = []
+        reading folders: [String] = [], images: [PromptImage] = []
     ) async throws -> ToolRun<TurnOutput> {
         var folder: URL
         var scratch: URL?
@@ -112,7 +112,8 @@ extension Company {
             user: prompt.user, schema: TurnOutput.jsonSchema, workingDirectory: folder,
             access: access,
             timeout: writes ? Self.codeTimeout : Self.turnTimeout,
-            maxTurns: writes ? Self.codeMaxTurns : ToolRunRequest.defaultMaxTurns
+            maxTurns: writes ? Self.codeMaxTurns : ToolRunRequest.defaultMaxTurns,
+            images: images
         )
         return try await metered(account: agent.id, purpose: .chat).runTools(request, returning: TurnOutput.self)
     }

@@ -45,11 +45,13 @@ extension Company {
     /// chamado entram na conversa, quem é chamado ganha pendência, e a trava conta.
     @discardableResult
     func post(
-        _ text: String, by author: Author, in conversation: Conversation, mentions: [AgentID] = [], turn: UUID? = nil
+        _ text: String, by author: Author, in conversation: Conversation, mentions: [AgentID] = [], turn: UUID? = nil,
+        images: [UUID] = []
     ) async throws -> ConversationMessage {
         let called = mentions.filter { id in author != .agent(id) && agents.contains { $0.id == id } }
         let message = ConversationMessage(
-            conversationID: conversation.id, author: author, text: text, mentions: called, turnID: turn, createdAt: now()
+            conversationID: conversation.id, author: author, text: text, mentions: called, turnID: turn, createdAt: now(),
+            images: images
         )
         try await database.conversations.append(message)
         guard conversation.isTeam else { return message }
@@ -114,9 +116,9 @@ extension Company {
 
     /// A fala do usuário numa conversa de equipe: quem está no texto com `@` acorda; sem `@`,
     /// acorda de quem a conversa é.
-    func userSpoke(_ text: String, in conversation: Conversation) async throws {
+    func userSpoke(_ text: String, in conversation: Conversation, images: [UUID] = []) async throws {
         let called = mentions(in: text)
-        let message = try await post(text, by: .user, in: conversation, mentions: called)
+        let message = try await post(text, by: .user, in: conversation, mentions: called, images: images)
         if called.isEmpty {
             if let owner = await owner(of: conversation) {
                 try await database.pendings.insert(Pending(
