@@ -361,6 +361,7 @@ struct TurnAssembler: Sendable {
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
             tag("equipe", teamLines),
         ]
+        if let apis, apis.isUsable { parts.append(Self.apisBlock(apis.services)) }
         if !packs.isEmpty { parts.append(packsBlock(packs, runsCommands: !(code?.working.isEmpty ?? true))) }
         for instructions in code?.instructions ?? [] {
             // As regras do repositório, escritas pelo dono dele: valem para o trabalho de código.
