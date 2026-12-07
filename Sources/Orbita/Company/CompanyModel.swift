@@ -37,6 +37,8 @@ final class CompanyModel {
     private(set) var transcription = TranscriptionStatus.missing
     /// As skills do skills.sh instaladas e se dá para buscar e instalar.
     private(set) var skills = SkillsState.empty
+    /// As APIs cadastradas, com as rotas de cada uma.
+    private(set) var apis = ApiState.empty
     /// As propostas com a resposta a caminho do Helper.
     private(set) var answering: Set<UUID> = []
     /// As conversas com uma mensagem a caminho do Helper.
@@ -187,6 +189,7 @@ final class CompanyModel {
         if case .neverRead(let list)? = try? await client.send(.neverRead) { neverRead = list }
         if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
         if case .skills(let state)? = try? await client.send(.skills) { skills = state }
+        if case .apis(let state)? = try? await client.send(.apis) { apis = state }
     }
 
     private func apply(_ update: CompanyUpdate) {
@@ -208,6 +211,8 @@ final class CompanyModel {
             whatsapp = status
         case .skills(let state):
             skills = state
+        case .apis(let state):
+            apis = state
         }
     }
 
@@ -258,6 +263,7 @@ final class CompanyModel {
             case .privacy(let settings): privacy = settings
             case .transcription(let status): transcription = status
             case .skills(let state): skills = state
+            case .apis(let state): apis = state
             case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image: break
             }
             return response
@@ -467,6 +473,29 @@ final class CompanyModel {
     func skillText(_ name: String) async -> String? {
         if case .skillText(let text)? = await skillsRequest(.skillText(name)).response { return text }
         return nil
+    }
+
+    // MARK: Rotas de API
+
+    /// Um pedido das APIs. A falha volta em texto, para o cartão dizer no lugar do clique.
+    private func apiRequest(_ request: CompanyRequest) async -> String? {
+        do {
+            let response = try await client.send(request)
+            if case .failure(let message) = response { return message }
+            if case .apis(let state) = response { apis = state }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Grava a API com as rotas. A chave vai ao Helper e não volta. Devolve o motivo quando não dá.
+    func saveApi(_ draft: ApiServiceDraft) async -> String? {
+        await apiRequest(.saveApi(draft))
+    }
+
+    func removeApi(_ name: String) async -> String? {
+        await apiRequest(.removeApi(name))
     }
 
     func loadTranscription() async {

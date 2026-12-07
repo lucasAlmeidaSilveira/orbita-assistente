@@ -102,7 +102,7 @@ struct DatabaseTypesTests {
         let back = try OrbitaJSON.decode(Agent.self, from: try JSONSerialization.data(withJSONObject: fields))
         #expect(back.databases.isEmpty && back.skills == [.code])
         #expect(Skill(rawValue: "database") == .database)
-        #expect(Skill.allCases.sorted() == [.coordinate, .readWhatsApp, .web, .code, .database, .prompts])
+        #expect(Skill.allCases.sorted() == [.coordinate, .readWhatsApp, .web, .code, .database, .api, .prompts])
     }
 
     @Test("Banco na ficha pede a habilidade, nome único, caminho absoluto e o host escolhido")

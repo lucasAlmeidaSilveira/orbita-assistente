@@ -81,6 +81,16 @@ extension Company {
                 applied.refuse("Consulta ao banco: o turno já usou as \(Self.queryRounds) rodadas de consulta; as desta rodada não rodaram.")
             }
         }
+        // Chamadas que sobraram, do mesmo jeito: nenhuma delas saiu.
+        if !output.calls.isEmpty {
+            if !agent.skills.contains(.api) {
+                applied.refuse("Chamada de API: você não tem a habilidade Rotas de API.")
+            } else if agent.apis.isEmpty {
+                applied.refuse("Chamada de API: nenhuma API foi marcada na sua ficha.")
+            } else {
+                applied.refuse("Chamada de API: o turno já usou as \(Self.queryRounds) rodadas; as chamadas desta rodada não foram feitas.")
+            }
+        }
 
         // Mensagens
         for item in capped(output.messages, Self.turnMessages, "mensagens", &applied) {

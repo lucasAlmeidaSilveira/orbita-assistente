@@ -25,6 +25,7 @@ import OrbitaDesign
 ///     Orbita --size=<largura>x<altura>   tamanho da janela (até o tamanho da tela)
 ///     Orbita --scroll=fim                na ficha e nos Ajustes, rola até o fim da tela;
 ///                                        --scroll=skills leva os Ajustes ao cartão Skills
+///                                        --scroll=apis leva os Ajustes ao cartão APIs
 ///     Orbita --lume=<mensagem>           manda essa mensagem na conversa que a janela abre; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
@@ -74,6 +75,7 @@ struct LaunchOptions: Sendable {
     var click: CGPoint? { clicks.first }
     var size: CGSize?
     /// `--scroll=fim`: a ficha e os Ajustes rolam até o fim da tela. `--scroll=skills`: os Ajustes vão ao cartão Skills.
+    /// `--scroll=apis`: os Ajustes vão ao cartão APIs.
     var scroll: String?
     /// Mensagens à conversa que a janela abre, em ordem.
     var lume: [String] = []

@@ -372,6 +372,39 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         public static let maxSQL = 4_000
     }
 
+    /// Uma chamada a uma rota de API da ficha (pede a habilidade Rotas de API). O Helper confere que
+    /// a rota está marcada, chama com a chave e chama o agente de novo, no mesmo turno, com a resposta.
+    public struct Call: Sendable, Hashable, Decodable {
+        /// O nome da API.
+        public var api: String
+        public var method: ApiMethod
+        /// O caminho, com os trechos entre chaves já preenchidos (`/api/tasks/42`).
+        public var path: String
+        /// A consulta sem o `?` (`status=aberta&limite=10`); vazia quando não tem.
+        public var query: String
+        /// O corpo em JSON; vazio quando não tem.
+        public var body: String
+
+        public init(api: String, method: ApiMethod, path: String, query: String = "", body: String = "") {
+            self.api = api
+            self.method = method
+            self.path = path
+            self.query = query
+            self.body = body
+        }
+
+        private enum CodingKeys: String, CodingKey { case api, method, path, query, body }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            api = try container.decode(String.self, forKey: .api)
+            method = try container.decode(ApiMethod.self, forKey: .method)
+            path = try container.decode(String.self, forKey: .path)
+            query = try container.decodeIfPresent(String.self, forKey: .query) ?? ""
+            body = try container.decodeIfPresent(String.self, forKey: .body) ?? ""
+        }
+    }
+
     public var messages: [Message]
     public var newConversations: [NewConversation]
     public var demandUpdates: [DemandUpdate]

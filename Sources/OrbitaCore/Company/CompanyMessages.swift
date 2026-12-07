@@ -246,6 +246,13 @@ public enum CompanyRequest: Codable, Sendable {
     case removeSkill(String)
     /// O texto de uma skill instalada, como entra no prompt.
     case skillText(String)
+
+    // Rotas de API: o usuário cadastra a API (a chave vai para o Keychain) e as rotas.
+    case apis
+    /// Cadastra ou muda uma API. Não fala com ela: só guarda.
+    case saveApi(ApiServiceDraft)
+    /// Tira a API, as rotas dela das fichas e a chave do Keychain.
+    case removeApi(String)
 }
 
 public enum CompanyResponse: Codable, Sendable {
@@ -272,6 +279,7 @@ public enum CompanyResponse: Codable, Sendable {
     case skillText(String)
     /// Uma imagem, em JPEG.
     case image(Data)
+    case apis(ApiState)
 }
 
 /// Helper → App: o que mudou sem o app pedir.
@@ -287,4 +295,6 @@ public enum CompanyUpdate: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     /// As skills instaladas mudaram.
     case skills(SkillsState)
+    /// As APIs cadastradas mudaram.
+    case apis(ApiState)
 }

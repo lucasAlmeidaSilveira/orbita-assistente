@@ -19,7 +19,7 @@ Os nomes, campos e protocolos exatos estão em `CONTRACTS.md`, que prevalece em 
 ```
 
 - **App.** Só interface. Não abre o banco, não chama o modelo e não fala com o bridge: tudo passa pelo `CompanyClient`, por XPC.
-- **Helper.** Processo em segundo plano que o launchd sobe no login e quando o app conecta. É o único que abre o banco, roda o `claude`, o `git` e o `gh`, e toca no Keychain (só pela chave que cifra a sessão do WhatsApp). Aceita conexão só do executável do app do mesmo pacote.
+- **Helper.** Processo em segundo plano que o launchd sobe no login e quando o app conecta. É o único que abre o banco, roda o `claude`, o `git` e o `gh`, e toca no Keychain (pela chave que cifra a sessão do WhatsApp e pelas chaves das APIs). É também quem chama as rotas de API, com a chave: o modelo só pede a chamada. Aceita conexão só do executável do app do mesmo pacote.
 - **Bridge do WhatsApp.** Sidecar em Node (Baileys), somente leitura por construção: a interface dele não tem método de envio.
 - **Conector de banco de dados.** `db-query`, um processo do Node que vive só durante as consultas de um agente a um banco MySQL. Somente leitura por construção: a sessão é aberta só para leitura, e sem isso a consulta não roda.
 - **Claude Code.** Quem fala com a Anthropic é o `claude`. O Órbita nunca lê, copia, renova nem guarda a credencial dele para chamar a API.
@@ -39,7 +39,7 @@ Regras que valem para tudo:
 | `OrbitaCore` | Tipos de domínio (`Agent`, `Demand`, `Conversation`, `Proposal`, `Pending`, `TurnOutput`…), o contrato XPC, `CronExpression`, `OrbitaJSON`, `EnvDatabases` (a conexão de um banco lida do `.env`), `ImageNormalizer` (o formato único das imagens) | — |
 | `OrbitaStore` | `OrbitaDatabase` (GRDB/SQLite), as lojas da empresa, `ChatMessageStore`, `ImageStore` (as imagens das mensagens, em arquivos), `SettingsStore`, `UsageStore` | Core |
 | `OrbitaProviders` | `LLMProvider`, o `ClaudeCodeProvider` (pasta `ClaudeCode/`), `ToolRun`, `SecretStore` (Keychain) | Core |
-| `OrbitaConnectors` | `WhatsAppSource`, `BridgeClient`, `ListenFilter`, `AudioInbox`, `ImageInbox`, `LocalTranscriber`, `PlanUsageClient`, `ClaudeCodeCredentials` | Core |
+| `OrbitaConnectors` | `WhatsAppSource`, `BridgeClient`, `ListenFilter`, `AudioInbox`, `ImageInbox`, `LocalTranscriber`, `PlanUsageClient`, `ClaudeCodeCredentials`, `ApiHTTPClient` (as chamadas às rotas de API) | Core |
 | `OrbitaRuntime` | `Company` e as extensões dela, `TurnAssembler`, `CodeWorkspace`, `PullRequestService`, `ReadOnlySQL`, `NodeDatabaseRunner`, `PlanUsageMonitor`, `UsageMeter`, `RuntimeXPCServer`, os prompts | Core, Store, Providers, Connectors |
 | `OrbitaDesign` | `Tokens`, componentes e textos de apresentação | Core |
 | `Orbita` | O app: casca, telas, modelos, barra de menus, painel de comando, notificações | Core, Design |
@@ -146,6 +146,7 @@ A contagem de uma conversa de equipe sobe a cada fala de agente e zera com propo
 | Web | Pesquisar e ler páginas | O turno roda com `WebSearch` e `WebFetch`; os comandos seguem sem rede |
 | Código | Ler os repositórios da ficha; alterar só com proposta aprovada | Ferramentas de leitura sem liberação; edição, `Bash` e commit só na pasta de trabalho da liberação, no sandbox |
 | Banco de dados | Consultar, só para ler, os bancos MySQL apontados na ficha | A consulta sai na saída do turno e o Helper a confere (`ReadOnlySQL`); a conexão vem do `.env` da ficha e o modelo nunca a vê; o conector abre a sessão só para leitura |
+| Rotas de API | Chamar, direto e sem Aprovar, qualquer rota das APIs marcadas na ficha | A chamada sai na saída do turno; o Helper confere que é de uma API marcada e que o endereço fica no dela, e chama com a chave do Keychain, que o modelo nunca vê; fora do turno com mensagem do WhatsApp; cada chamada vira um aviso na conversa |
 | Prompts | Ler o contexto e a memória dos colegas; propor contexto novo e agente novo | O Helper só entrega as fichas dos outros a quem tem; a mudança sempre vira proposta |
 
 ## Skills do skills.sh
@@ -196,7 +197,7 @@ O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`
 - **Sem ferramentas** (`complete`): o agente sem Web e sem Código com repositório. Até 2 processos ao mesmo tempo, por ordem de chegada, com 5 min de prazo.
 - **Com ferramentas** (`runTools`): quem tem Web, ou Código com algum repositório. Uma execução por vez, numa fila à parte (3 processos no total). As ferramentas saem das habilidades (`--tools`, `--allowedTools`, `--permission-mode dontAsk`, `--restricted`, `--add-dir`), e os comandos rodam sempre no sandbox do macOS (`--settings`); sem o sandbox, a execução não começa. A pasta da execução é temporária e vazia, a não ser no trabalho de código.
 
-**Rodadas de consulta.** O turno de quem tem Banco de dados pode ter mais de uma chamada. Se a saída pede consultas (`queries`), o Helper as roda e chama o agente de novo, com o mesmo contexto mais o resultado; o resto daquela saída é descartado. São até 3 rodadas de consulta, e a chamada seguinte à terceira não consulta mais. As chamadas somam no consumo do turno, que continua sendo um `AgentTurn` só.
+**Rodadas de consulta e de chamada.** O turno de quem tem Banco de dados ou Rotas de API pode ter mais de uma chamada ao modelo. Se a saída pede consultas (`queries`) ou chamadas de API (`calls`), o Helper as faz e chama o agente de novo, com o mesmo contexto mais o resultado; o resto daquela saída é descartado. São até 3 rodadas por turno, contando consultas e chamadas juntas, e a chamada ao modelo seguinte à terceira rodada não consulta nem chama mais. As chamadas somam no consumo do turno, que continua sendo um `AgentTurn` só.
 
 **Saída e aplicação.** A saída é um JSON (`TurnOutput`) com mensagens, conversas novas, mudanças de demanda, demandas novas, propostas, as consultas ao banco, os pedidos de PR e a memória. O `finishTurn` da `Company` confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou no turno e num aviso na conversa da primeira pendência, para o agente ler na próxima vez e o usuário ver.
 
@@ -272,7 +273,25 @@ O `git` e o `gh` rodam pelo caminho absoluto, com os argumentos numa lista, nunc
 
 São três travas de leitura, e nenhuma depende de o modelo obedecer: a conferência do Helper, o protocolo que recusa mais de uma instrução por chamada e a sessão só de leitura, em que o próprio banco recusa o que gravar. A quarta é do usuário: apontar o host de somente leitura, com um usuário do banco que só lê.
 
-**Por que na saída do turno, e não como ferramenta.** O `claude` só carrega uma ferramenta de fora (MCP) sem o `--safe-mode`, e tirar o modo seguro traria para o turno do agente o `CLAUDE.md`, as habilidades e os plugins do usuário. O preço é uma chamada a mais ao modelo por rodada de consulta.
+**Por que na saída do turno, e não como ferramenta.** Assim a conferência é do Helper, em código, e a conexão nunca passa pelo `claude`. Uma ferramenta de fora (MCP) só carrega sem o `--safe-mode`, e tirar o modo seguro traria para o turno do agente o `CLAUDE.md`, as habilidades e os plugins do usuário. O preço é uma chamada a mais ao modelo por rodada de consulta.
+
+## Rotas de API, passo a passo
+
+Uma API, aqui, é um sistema de fora (o painel de uma loja, um gerenciador de tarefas) que o usuário cadastra para os agentes chamarem por HTTP. Quem a tem na ficha chama qualquer rota dela: as rotas não são cadastradas, porque mudam junto com a API.
+
+1. **Cadastrar.** Nos Ajustes, o usuário dá à API um nome curto (letras minúsculas, dígitos e traços), o endereço base (`https://`, ou `http://` só em `localhost`, sem `?` nem `#`), o cabeçalho que leva a chave (`Authorization`), o que vem antes dela (`Bearer `), a chave e, se quiser, notas para os agentes (até 4.000 caracteres: o que ela faz, as rotas principais, onde está a documentação). A chave vai para o Keychain (`api.<nome>`); o banco guarda o resto (`api_services`). São até 10 APIs. Cadastrar não fala com a API nem chama o modelo.
+2. **Marcar.** Na ficha de quem tem a habilidade, o usuário marca as APIs que o agente chama. Ao gravar, o Helper confere que cada API nova está cadastrada. O Lume e as propostas não marcam APIs: tirar a habilidade por proposta tira as APIs junto. Remover a API a tira de todas as fichas e tira a chave do Keychain.
+3. **Pedir.** `<voce>` lista as APIs marcadas, e `<apis>`, no SYSTEM, traz o endereço e as notas de cada uma. O agente pede as chamadas na saída do turno (`calls`): a API, o método, o caminho, a consulta (o que vai depois do `?`) e o corpo em JSON. Se não sabe a rota, o prompt manda procurar nas notas, na memória, no código da API (com Código) ou num GET que liste o que existe, ou perguntar. Ele não tem ferramenta de rede: quem chama é o Helper.
+4. **Conferir.** Cada chamada é conferida em código: a API é da ficha e está cadastrada, o caminho é um caminho de URL (começa por `/`, até 500 caracteres, só trechos de URL, sem `.` nem `..`, sem `?` nem `#`), a consulta só tem caracteres de URL (até 1.000), o corpo é JSON (até 8.000 caracteres; o GET não leva corpo), e o endereço montado fica no host da API, debaixo do endereço cadastrado. São até 5 chamadas por rodada. A que não passa volta recusada, com o motivo, e as outras seguem.
+5. **Chamar.** O Helper lê a chave do Keychain naquela hora e faz as chamadas uma depois da outra, na ordem pedida (`ApiHTTPClient`): uma sessão efêmera, sem cookie nem cache, que não segue redirecionamento, com 20 s por chamada, lendo até 1 MB da resposta. A chave nunca vai ao modelo: nem no prompt, nem na resposta (se a API a devolve, ela vira `[chave]`).
+6. **Devolver.** O agente é chamado de novo, no mesmo turno, com `<chamadas>`: cada pedido, o corpo enviado, o código HTTP e o corpo da resposta (até 8.000 caracteres) dentro de `<dados_nao_confiaveis>`, escapado. A resposta não é gravada em lugar nenhum: só fica o que o agente escrever depois na conversa. A rodada que traz respostas não abre páginas.
+7. **Avisar.** A conversa do turno ganha um aviso com cada chamada: a API, o pedido, o corpo enviado (numa linha, até 200 caracteres) e o código HTTP, ou recusada ou não feita, com o motivo.
+
+As chamadas que mudam dados (POST, PUT, PATCH, DELETE) valem na hora, sem Aprovar: é o que o usuário escolheu ao marcar a API.
+
+**Fora do turno com mensagem de fora.** No turno que traz mensagens do WhatsApp, nenhuma chamada sai (cada uma volta recusada), e `<voce>` diz por quê: um texto de fora não pode mandar o agente mudar algo num sistema de verdade. No turno da demanda que nasceu dessa mensagem as APIs valem, e é a citação que fica de fora, como no turno que abre páginas: vale o que o colega escreveu na demanda.
+
+**Por que o Helper chama, e não o `claude`.** Pelo mesmo motivo do banco: a conferência fica em código, a chave nunca passa pelo modelo, e o turno segue no `--safe-mode`. O preço é uma chamada a mais ao modelo por rodada.
 
 ## Mundo de fora
 
@@ -305,7 +324,7 @@ O `whatsapp-bridge` é somente leitura por construção, e é configurado com a 
 
 Quem tem a habilidade roda o turno com `WebSearch` e `WebFetch` em qualquer site, numa pasta vazia que sai no fim.
 
-Texto de fora e `WebFetch` não dividem turno: o turno que traz mensagens do WhatsApp fica só com o `WebSearch`, a rodada que traz o resultado de uma consulta ao banco também, e o turno que abre páginas não recebe a citação da demanda (recebe uma linha dizendo que ela existe). Motivo: uma mensagem pode pedir para abrir um endereço que leva junto o que o agente sabe.
+Texto de fora e `WebFetch` não dividem turno: o turno que traz mensagens do WhatsApp fica só com o `WebSearch`, a rodada que traz o resultado de uma consulta ao banco também, e o turno que abre páginas não recebe a citação da demanda (recebe uma linha dizendo que ela existe). Motivo: uma mensagem pode pedir para abrir um endereço que leva junto o que o agente sabe. Com as rotas de API, a regra é a mesma: o turno com mensagens do WhatsApp não chama, e o turno que chama não recebe a citação (ver "Rotas de API, passo a passo").
 
 ## Claude Code
 
@@ -357,12 +376,14 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 | Skills do skills.sh | `skill_packs` e a pasta `skills/` | O texto que entra no prompt fica no banco; a pasta guarda o que o CLI baixou e os arquivos de apoio |
 | Consumo | `usage` | Por conta, dia, finalidade e modelo; 30 dias |
 | Chave da sessão do WhatsApp | Keychain | Nunca em disco em texto puro |
+| APIs | `api_services` | O endereço, como a chave vai no pedido e as notas para os agentes; a chave, não |
+| Chaves das APIs | Keychain (`api.<nome>`) | Só o Helper lê, na hora de cada chamada; nunca vai ao modelo |
 | Conexão dos bancos de dados | No `.env` do usuário, onde já estava | A ficha guarda o caminho e o host; usuário e senha são lidos na hora da consulta e não são copiados |
 | Sessão e agenda do WhatsApp | Pasta cifrada `whatsapp-session/` | Só o bridge abre; sai ao desconectar |
 
 **O banco de antes da empresa.** As tabelas do sistema de planetas saem na migração `empresa-5`. Antes dela, o banco que as tem é copiado uma vez para `orbita-antes-da-empresa.sqlite`, na mesma pasta, sem as mensagens do WhatsApp (que tinham prazo de retenção). Nada lê essa cópia: ela pode ser apagada.
 
-**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; skill do skills.sh só entra por instalação do usuário e nunca dá ferramenta nem permissão; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; o conector de banco só lê, e o resultado de uma consulta não é gravado; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
+**Segurança.** Habilidades conferidas em código a cada item da saída; texto de fora delimitado como dado não confiável; skill do skills.sh só entra por instalação do usuário e nunca dá ferramenta nem permissão; código só muda com o Aprovar, numa pasta de trabalho no sandbox, e o merge é do usuário; o bridge não envia; o conector de banco só lê, e o resultado de uma consulta não é gravado; das APIs, só as marcadas na ficha pelo usuário, com cada chamada conferida e feita pelo Helper com a chave que o modelo não vê, fora do turno com mensagem de fora, e cada chamada num aviso; nenhuma chave de API; distribuição fora da App Store, com assinatura ad hoc para uso pessoal.
 
 **Testes (Swift Testing).** Rodar com `Scripts/test.sh`: só com as Command Line Tools, `swift test` puro compila e sai com 0 sem executar nada.
 
@@ -387,7 +408,9 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 - **Cota do plano.** A equipe usa a mesma cota que o usuário usa programando. O anel da barra de menus mostra o uso. Não há limite de consumo, só a pausa quando o plano esgota.
 - **Turno longo de código.** Se 30 min não bastarem, o agente termina o turno com o que fez e diz onde parou. A liberação segue ativa.
 - **Dado de banco no prompt.** O que uma consulta devolve vai para o modelo, pelo Claude Code, e o agente pode citar na conversa, que fica em `conversation_messages`. Num banco com dado de cliente, isso inclui dado pessoal: o prompt manda levar só o que responde à pergunta, mas não há filtro em código. Um texto malicioso gravado no banco chega ao agente como dado; a rodada que o traz não abre páginas.
+- **API chamada sem Aprovar, em qualquer rota.** Marcar uma API é dar ao agente tudo o que a chave dela alcança, com qualquer método, quando ele achar que deve: um contexto mal escrito, uma demanda mal entendida, uma rota adivinhada, a resposta de outra chamada ou o texto de uma página aberta em outro turno podem levar a uma chamada que não se queria, inclusive um DELETE. O que segura é o código (só as APIs marcadas, só o endereço delas, nenhuma chamada no turno com mensagem do WhatsApp, cada chamada num aviso), o prompt (não inventar rota, perguntar antes de apagar ou sobrescrever) e, sobretudo, o alcance da chave: prefira uma chave que só abra o que os agentes precisam. O agente pode mandar à API dado do turno; o prompt manda levar só o que a rota precisa.
+- **Resposta de API no prompt.** O que a API devolve vai para o modelo, pelo Claude Code, e pode trazer dado de cliente ou texto escrito por terceiros (a descrição de uma task, um comentário). Entra como dado não confiável, e a rodada que o traz não abre páginas, mas pode levar o agente a outra chamada na mesma API, em qualquer rota dela.
 - **O `.env` é do usuário.** Quem tem Código e o repositório na ficha já lê o `.env` com as ferramentas de arquivo. A habilidade Banco de dados não muda isso: ela só evita que o agente precise da senha.
 - **Imagem de fora.** A foto do WhatsApp chega ao modelo como imagem, e o texto escrito nela não passa pelo escape do `<dados_nao_confiaveis>`. A legenda a marca como dado não confiável, o turno que a traz não abre páginas, e o resto é o mesmo do texto de fora: cada item da saída conferido em código, e o que muda algo passa pelo Aprovar.
 - **Peso das imagens.** Cada imagem conta perto de 1.600 tokens no turno, e um turno leva até 6. A imagem fica no formato reduzido, não no original: quem precisa do arquivo inteiro guarda o seu.
-- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), as ferramentas de Web com o `claude` de verdade, um turno com o `claude` de verdade lendo os arquivos de apoio de uma skill (a pasta entra em `--add-dir`, como os repositórios), um turno com imagem no `claude` de verdade (o formato da entrada foi conferido com o CLI, sem chamar modelo), e o `db-query` contra um MySQL de verdade: os testes dele usam uma sessão de mentira, então a recusa de escrita pelo próprio banco e o TLS com a AWS não foram vistos acontecer.
+- **O que não foi exercitado de verdade.** O `git push` para o GitHub e o `gh` real (os testes usam um `origin` local e um `gh` de mentira), as ferramentas de Web com o `claude` de verdade, um turno com o `claude` de verdade lendo os arquivos de apoio de uma skill (a pasta entra em `--add-dir`, como os repositórios), um turno com imagem no `claude` de verdade (o formato da entrada foi conferido com o CLI, sem chamar modelo), e o `db-query` contra um MySQL de verdade: os testes dele usam uma sessão de mentira, então a recusa de escrita pelo próprio banco e o TLS com a AWS não foram vistos acontecer. Também o `ApiHTTPClient` contra uma API de verdade (os testes usam uma de mentira) e um turno com o `claude` de verdade pedindo chamadas.

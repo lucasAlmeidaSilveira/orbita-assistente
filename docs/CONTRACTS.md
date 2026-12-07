@@ -33,6 +33,7 @@ enum Skill: String, Codable, Sendable, CaseIterable {
     case web             // Web
     case code            // Código
     case database        // Banco de dados
+    case api             // Rotas de API
     case prompts         // Prompts
 }
 
@@ -70,6 +71,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var listen: [ListenedChat]          // só com readWhatsApp
     var repositories: [AgentRepository] // só com code
     var databases: [AgentDatabase]      // só com database; a ficha gravada antes abre com a lista vazia
+    var apis: [String]                  // só com api: os nomes das APIs que ele chama, em ordem; a ficha gravada antes abre com a lista vazia
     var routine: String?                // cron de 5 campos, no fuso do Mac
     var color: PlanetColor
     let createdAt: Date
@@ -78,7 +80,8 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// O que uma proposta de agente leva. `nil` em modelo, cor, rotina e skills: o padrão (ou o de agora).
-/// Escuta, repositórios e bancos não vêm em proposta: são da ficha, na tela.
+/// Escuta, repositórios, bancos e APIs não vêm em proposta: são da ficha, na tela. A proposta
+/// que tira a habilidade tira junto o que dependia dela.
 struct AgentDraft: Codable, Sendable, Hashable {
     var planet: String
     var role: String
@@ -96,7 +99,50 @@ struct CompanyManual: Codable, Sendable, Hashable {
 }
 ```
 
-`packs` não existe nas fichas gravadas antes das skills: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
+`packs` não existe nas fichas gravadas antes das skills, nem `apis` nas de antes das Rotas de API: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
+
+### Rotas de API
+
+```swift
+enum ApiMethod: String { case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE" }
+
+/// Uma API que o usuário cadastrou nos Ajustes. Quem a tem na ficha chama qualquer rota dela. A
+/// chave não está aqui: fica no Keychain, na conta `api.<nome>` (`keychainAccount`), e só o Helper a lê.
+struct ApiService: Codable, Sendable, Hashable, Identifiable {
+    var name: String                    // 1 a 32 letras minúsculas, dígitos e traços, começando por letra ou dígito
+    var url: String                     // https://, ou http:// só em localhost; sem usuário, senha, ? nem #; sem a / do fim
+    var keyHeader: String               // "Authorization"; vazio: a API não pede chave
+    var keyPrefix: String               // "Bearer "; até 32 caracteres
+    var hasKey: Bool                    // há chave no Keychain
+    var notes: String                   // para os agentes, até 4.000; pode ficar vazio; entra em <apis>
+    var createdAt: Date
+    static let maxServices = 10
+    static let maxKey = 4_096
+    static let maxNotes = 4_000
+}
+
+/// A API como o usuário a escreve. A chave: nil mantém a guardada; "" tira.
+struct ApiServiceDraft: Codable, Sendable, Hashable {
+    var name: String
+    var url: String
+    var keyHeader: String
+    var keyPrefix: String
+    var key: String?                    // até 4.096, sem caractere de controle
+    var notes: String
+}
+
+struct ApiState: Codable, Sendable, Hashable {
+    var services: [ApiService]          // em ordem de nome
+}
+```
+
+A API gravada pelo primeiro build das Rotas de API tinha a lista de rotas (`routes`) e não tinha notas: ela abre com as rotas nas notas, uma por linha. Do mesmo jeito, a ficha que marcava rotas (`apiRoutes`) abre com as APIs delas em `apis`. Sem migração.
+
+| Regra | Onde |
+| --- | --- |
+| O caminho da chamada (`ApiPath.isValid`): começa por `/`, até 500 caracteres; cada trecho é texto de URL (letras, dígitos e `-._~!$&'()*+,;=:@%`), sem ser `.` nem `..`; sem trecho vazio, a não ser a barra do fim; sem `?` nem `#` | `Company.runCalls`, antes de cada chamada |
+| O endereço montado (o da API, o caminho e a consulta) fica no esquema, no host e na porta da API | `Company.runCalls` |
+| Limites de uma chamada (`ApiLimits`): 20 s, corpo até 8.000 caracteres, consulta até 1.000, resposta lida até 1 MB, e até 8.000 caracteres dela no prompt | `Company.runCalls` e `ApiHTTPClient` |
 
 ### Skills do skills.sh
 
@@ -173,6 +219,7 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `databases` | Só com `database`; até 4; nome obrigatório e único (sem diferenciar maiúscula); caminho absoluto; host escolhido. Ao gravar, o Helper confere que cada banco novo tem a conexão no arquivo (`EnvDatabases.endpoint`) |
 | `routine` | Um cron válido (`CronExpression.isValid`) |
 | `packs` | Até 4; sem repetir; no Helper, cada uma precisa estar instalada. Os nomes são gravados sem espaço nas pontas e em minúsculas |
+| `apis` | Só com `api`; até 10; sem repetir. No Helper, cada API nova precisa estar cadastrada. A API removida sai das fichas |
 
 **A conexão de um banco (`EnvDatabases`).** A ficha não guarda usuário nem senha. O `.env` é lido no formato do Laravel: cada `DB_HOST` abre um bloco, e `DB_PORT` (padrão 3306), `DB_DATABASE`, `DB_USERNAME` e `DB_PASSWORD` que vêm depois dele, até o próximo `DB_HOST`, são desse bloco; linha comentada não conta. Vale o bloco cujo `DB_HOST` é o `host` da ficha. O arquivo é lido pelo Helper na hora de cada consulta, e a conexão (`DatabaseEndpoint`, que não é `Codable`) só existe em memória durante ela. Não dá conexão: o arquivo que não abre, o host que saiu do arquivo ou aparece em dois blocos, o bloco sem `DB_DATABASE` ou `DB_USERNAME`, a porta inválida e o `DB_CONNECTION` que não é `mysql` nem `mariadb`. O motivo nunca traz usuário nem senha.
 
@@ -537,6 +584,9 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `updateSkill(String)` | `skills` | Instala de novo, do mesmo repositório, no commit mais novo |
 | `removeSkill(String)` | `skills` | Tira do banco, das fichas que a levavam (a versão sobe) e do disco |
 | `skillText(String)` | `skillText` | O texto como entra no prompt ("Ver o texto") |
+| `apis` | `apis` | As APIs cadastradas |
+| `saveApi(ApiServiceDraft)` | `apis` | Cadastra ou muda uma API: a chave vai para o Keychain. Não fala com a API |
+| `removeApi(String)` | `apis` | Tira do banco, das fichas que a marcavam (a versão sobe) e a chave do Keychain |
 
 Qualquer pedido pode responder `failure(message:)`, com texto em pt-BR para a tela.
 
@@ -568,6 +618,7 @@ enum CompanyResponse: Codable, Sendable {
     case skillListings([SkillListing])
     case skillText(String)
     case image(Data)                         // JPEG, no formato do Órbita
+    case apis(ApiState)
 }
 
 /// Helper → app: o que mudou sem o app pedir.
@@ -580,10 +631,11 @@ enum CompanyUpdate: Codable, Sendable {
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
     case skills(SkillsState)                 // instalou, atualizou ou removeu
+    case apis(ApiState)                      // cadastrou, mudou ou removeu uma API
 }
 ```
 
-As skills não vêm no retrato (`CompanySnapshot`): o app pede `skills` ao conectar e segue pelo aviso.
+As skills e as APIs não vêm no retrato (`CompanySnapshot`): o app pede `skills` e `apis` ao conectar e segue pelos avisos.
 
 ```swift
 enum AgentActivity: Codable, Sendable, Hashable {
@@ -707,6 +759,7 @@ Chaves em `settings`:
 | `empresa-4` | `chat_messages` (as mensagens do WhatsApp das conversas escutadas) |
 | `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` e, onde existir, `exchanges` (de uma branch que não entrou no `main`). Apaga também as preferências que só ele lia (`anthropic.access`, `lumeBudget`, `planUsage.lastSamples`, `planUsage.migrated`, `seedRevision`, `seeded`) |
 | `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que entra no prompt) |
+| `empresa-7` | `api_services` (`name`, `json` com a `ApiService`, sem a chave) |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado e a hora da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, ou "Nova conversa" com o Lume) e na limpeza de turnos antigos (30 dias).

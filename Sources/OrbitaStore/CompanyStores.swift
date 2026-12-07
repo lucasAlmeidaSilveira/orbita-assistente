@@ -547,6 +547,39 @@ public struct CodeGrantStore: Sendable {
     }
 }
 
+/// As APIs cadastradas (`ApiService`), com as rotas. A chave não está aqui: fica no Keychain.
+public struct ApiServiceStore: Sendable {
+    let queue: DatabaseQueue
+
+    /// Em ordem de nome.
+    public func all() async throws -> [ApiService] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT json FROM api_services ORDER BY name").map { try $0.decoded(ApiService.self) }
+        }
+    }
+
+    public func upsert(_ service: ApiService) async throws {
+        let json = try OrbitaJSON.encodeString(service)
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO api_services (name, json) VALUES (?, ?)
+                    ON CONFLICT(name) DO UPDATE SET json = excluded.json
+                    """,
+                arguments: [service.name, json]
+            )
+        }
+    }
+
+    @discardableResult
+    public func delete(_ name: String) async throws -> Bool {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM api_services WHERE name = ?", arguments: [name])
+            return db.changesCount > 0
+        }
+    }
+}
+
 /// As skills do skills.sh instaladas (`SkillPack`), com o texto que entra no prompt.
 public struct SkillPackStore: Sendable {
     let queue: DatabaseQueue
