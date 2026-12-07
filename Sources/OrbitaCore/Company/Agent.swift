@@ -13,6 +13,8 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
     case code
     /// Consultar os bancos de dados da ficha, só para ler.
     case database
+    /// Chamar as rotas de API marcadas na ficha, com a chave guardada no Órbita.
+    case api
     /// Ler o contexto e a memória dos outros agentes e propor mudanças.
     case prompts
 
@@ -28,6 +30,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .web: "Web"
         case .code: "Código"
         case .database: "Banco de dados"
+        case .api: "Rotas de API"
         case .prompts: "Prompts"
         }
     }
@@ -40,6 +43,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .web: "pesquisa e lê páginas na web"
         case .code: "lê os repositórios dele e altera código com proposta aprovada"
         case .database: "consulta os bancos de dados apontados na ficha dele, só para ler"
+        case .api: "chama qualquer rota das APIs marcadas na ficha dele, com a chave que fica no Órbita"
         case .prompts: "lê o contexto dos outros agentes e propõe mudanças"
         }
     }
@@ -83,6 +87,9 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public var repositories: [AgentRepository]
     /// Só com `database`: os bancos que ele consulta, só para ler.
     public var databases: [AgentDatabase]
+    /// Só com `api`: as APIs que ele chama (`ApiService.name`), em ordem de nome. Ele chama qualquer
+    /// rota delas.
+    public var apis: [String]
     /// Cron de 5 campos em que ele acorda sozinho; `nil` sem rotina.
     public var routine: String?
     /// As skills do skills.sh que entram no prompt dele, pelo nome (`SkillPack.name`), na ordem
@@ -96,7 +103,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public init(
         id: AgentID, planet: String, role: String, context: String, skills: Set<Skill> = [],
         model: ModelRef = ModelCatalog.agentDefault, memory: String = "", listen: [ListenedChat] = [],
-        repositories: [AgentRepository] = [], databases: [AgentDatabase] = [], routine: String? = nil, packs: [String] = [],
+        repositories: [AgentRepository] = [], databases: [AgentDatabase] = [], apis: [String] = [],
+        routine: String? = nil, packs: [String] = [],
         color: PlanetColor = .cyan, createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1
     ) {
         self.id = id
@@ -109,6 +117,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.listen = listen
         self.repositories = repositories
         self.databases = databases
+        self.apis = apis
         self.routine = routine
         self.packs = packs
         self.color = color
@@ -117,8 +126,9 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.version = version
     }
 
-    /// A ficha gravada antes de existirem as skills não tem `packs`, e a de antes da habilidade
-    /// Banco de dados não tem `databases`: lê como nenhuma.
+    /// A ficha gravada antes de existirem as skills não tem `packs`, a de antes da habilidade
+    /// Banco de dados não tem `databases`, e a de antes das Rotas de API não tem `apis`: lê como nenhuma.
+    /// A do primeiro build das Rotas de API marcava rotas (`apiRoutes`): vale a API de cada uma.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(AgentID.self, forKey: .id)
@@ -131,12 +141,27 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         listen = try container.decode([ListenedChat].self, forKey: .listen)
         repositories = try container.decode([AgentRepository].self, forKey: .repositories)
         databases = try container.decodeIfPresent([AgentDatabase].self, forKey: .databases) ?? []
+        if let apis = try container.decodeIfPresent([String].self, forKey: .apis) {
+            self.apis = apis
+        } else {
+            let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+            let routes = try legacy.decodeIfPresent([LegacyApiRoute].self, forKey: .apiRoutes) ?? []
+            apis = Array(Set(routes.map(\.api))).sorted()
+        }
         routine = try container.decodeIfPresent(String.self, forKey: .routine)
         packs = try container.decodeIfPresent([String].self, forKey: .packs) ?? []
         color = try container.decode(PlanetColor.self, forKey: .color)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         version = try container.decode(Int.self, forKey: .version)
+    }
+
+    private enum LegacyKeys: String, CodingKey {
+        case apiRoutes
+    }
+
+    private struct LegacyApiRoute: Decodable {
+        var api: String
     }
 
     public static let maxPlanet = 24
@@ -170,7 +195,7 @@ extension ModelCatalog {
 }
 
 /// A ficha de um agente como o Lume (ou outro agente) a propõe: só o que se decide em texto.
-/// Escuta, repositórios, bancos e rotina ficam com a ficha, na tela.
+/// Escuta, repositórios, bancos, rotas de API e rotina ficam com a ficha, na tela.
 public struct AgentDraft: Codable, Sendable, Hashable {
     public var planet: String
     public var role: String
@@ -221,7 +246,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
     }
 
     /// A ficha aplicada a um agente que já existe: o id, a memória, a escuta, os repositórios, os
-    /// bancos e a rotina ficam; uma habilidade que sai leva junto o que só ela usa.
+    /// bancos, as rotas de API e a rotina ficam; uma habilidade que sai leva junto o que só ela usa.
     public func applied(to agent: Agent) -> Agent {
         var edited = agent
         edited.planet = planet.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -235,6 +260,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         if !skills.contains(.readWhatsApp) { edited.listen = [] }
         if !skills.contains(.code) { edited.repositories = [] }
         if !skills.contains(.database) { edited.databases = [] }
+        if !skills.contains(.api) { edited.apis = [] }
         return edited
     }
 
@@ -358,6 +384,16 @@ public struct AgentValidator: Sendable {
         }
         if Set(agent.databases.map { $0.name.lowercased() }).count != agent.databases.count {
             issues.append(AgentIssue(field: "databases", message: "Dois bancos têm o mesmo nome."))
+        }
+
+        if !agent.apis.isEmpty, !agent.skills.contains(.api) {
+            issues.append(AgentIssue(field: "apis", message: "Só quem tem a habilidade Rotas de API chama APIs."))
+        }
+        if agent.apis.count > ApiService.maxServices {
+            issues.append(AgentIssue(field: "apis", message: "Um agente chama no máximo \(ApiService.maxServices) APIs."))
+        }
+        if Set(agent.apis).count != agent.apis.count {
+            issues.append(AgentIssue(field: "apis", message: "A mesma API está duas vezes na ficha."))
         }
 
         if let routine = agent.routine, !CronExpression.isValid(routine) {

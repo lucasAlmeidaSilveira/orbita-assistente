@@ -174,8 +174,40 @@ public enum CompanyPresentation {
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Coordenar e Prompts valem nas demandas e nas propostas."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Coordenar e Prompts valem nas demandas e nas propostas."
 
+    // MARK: Rotas de API
+
+    /// O que o cartão dos Ajustes diz das APIs.
+    public static let apisCaption = "Sistemas de fora que os agentes chamam por HTTP (o painel de uma loja, um gerenciador de tarefas). Você cadastra aqui o endereço e a chave, e marca na ficha de cada agente quais APIs ele chama: ele chama qualquer rota delas. GET só lê; POST, PUT, PATCH e DELETE mudam dados na hora, sem Aprovar. Cada chamada aparece num aviso na conversa."
+
+    /// O que o cartão dos Ajustes diz da chave.
+    public static let apisPrivacy = "A chave vai para o Keychain deste Mac e não volta para a tela. Quem faz a chamada é o Órbita, com a chave: o modelo pede a rota e nunca vê a chave. É a chave que limita o que os agentes alcançam: prefira uma que só abra o que eles precisam."
+
+    /// O que o formulário diz das notas.
+    public static let apiNotesHint = "Opcional. O que os agentes precisam saber para usar a API: o que ela faz, as rotas principais, onde está a documentação. Entra no prompt de quem a tem na ficha. Ex.: POST /api/tasks cria uma task; PATCH /api/tasks/{id} muda o estado."
+
+    /// O que o cartão da ficha diz das APIs do agente.
+    public static func apisFichaCaption(planet: String) -> String {
+        "As APIs que \(planet) chama, em qualquer rota, com a chave que fica no Órbita. O que não é GET muda dados no sistema de fora, na hora e sem Aprovar: marque só o que \(planet) precisa. Cada chamada aparece num aviso na conversa. Num turno com mensagens do WhatsApp, elas ficam de fora."
+    }
+
+    /// "chave no Keychain · com notas"
+    public static func apiDetail(_ service: ApiService) -> String {
+        let key = service.keyHeader.isEmpty ? "sem chave" : service.hasKey ? "chave no Keychain" : "sem chave guardada"
+        return "\(key) · \(service.notes.isEmpty ? "sem notas" : "com notas")"
+    }
+
+    /// Quem chama a API, para a linha dela nos Ajustes.
+    public static func apiUsers(_ planets: [String]) -> String {
+        planets.isEmpty ? "Nenhum agente chama ainda." : "Chamada por \(planets.joined(separator: ", "))."
+    }
+
+    /// O endereço sem o `https://`, para o chip da ficha.
+    public static func apiHost(_ service: ApiService) -> String {
+        guard let url = URL(string: service.url), let host = url.host else { return service.url }
+        return host + url.path
+    }
 
     // MARK: Skills do skills.sh
 
@@ -597,3 +629,4 @@ public enum CompanyPresentation {
         return rich
     }
 }
+

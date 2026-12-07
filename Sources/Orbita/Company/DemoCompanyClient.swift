@@ -63,7 +63,16 @@ actor DemoCompany {
     private var packs: [SkillPack] = []
     /// As imagens anexadas nas conversas, em memória.
     private var images: [UUID: Data] = [:]
+    private var apiServices: [ApiService] = []
     /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
+    /// As notas da API de demonstração.
+    static let apiNotes = """
+        O painel de tarefas da loja.
+        GET /api/tasks lista as tasks (filtros: estado, responsavel).
+        POST /api/tasks cria uma task: titulo, descricao, prioridade.
+        PATCH /api/tasks/{id} muda o estado, o PR e a branch.
+        """
+
     /// O que a busca de skills devolve na demonstração.
     static let listings = [
         SkillListing(source: "orbita-demo/skills", name: "revisao-de-texto", installs: "12.4K", url: "https://skills.sh/orbita-demo/skills/revisao-de-texto"),
@@ -267,6 +276,9 @@ actor DemoCompany {
                 characters: Self.packText.count, installedAt: start
             ),
         ]
+        apiServices = [
+            ApiService(name: "painel", url: "https://painel.loja-exemplo.com.br", hasKey: true, notes: Self.apiNotes, createdAt: start),
+        ]
         agents = [
             Agent(
                 id: AgentID("ceres"), planet: "Ceres", role: "Tech lead",
@@ -283,11 +295,12 @@ actor DemoCompany {
             Agent(
                 id: AgentID("io"), planet: "Io", role: "Desenvolvimento",
                 context: "Você é o Io, desenvolvedor. Lê o código antes de opinar, propõe a mudança com o plano e os testes, e só altera depois da aprovação.",
-                skills: [.code, .database],
+                skills: [.code, .database, .api],
                 repositories: [AgentRepository(name: "orbita-assistente", path: NSHomeDirectory() + "/Dev/orbita-assistente")],
                 databases: [AgentDatabase(
                     name: "loja", envFile: NSHomeDirectory() + "/Dev/loja/.env", host: "loja-db.cluster-ro-exemplo.us-east-1.rds.amazonaws.com"
                 )],
+                apis: ["painel"],
                 color: .cyan, createdAt: start.addingTimeInterval(120)
             ),
             Agent(
@@ -489,6 +502,7 @@ actor DemoCompany {
         clock = time
     }
 
+    /// Tira das fichas as rotas da API que `drops` diz; a versão de cada ficha que muda sobe.
     private func tick() -> Date {
         clock.addTimeInterval(45)
         return clock
@@ -738,6 +752,30 @@ actor DemoCompany {
         case .image(let id):
             guard let data = images[id] else { return .failure(message: "Essa imagem não existe mais.") }
             return .image(data)
+        case .apis:
+            return .apis(ApiState(services: apiServices))
+        case .saveApi(let incoming):
+            let draft = incoming.normalized
+            if let problem = draft.problems.first { return .failure(message: problem) }
+            let current = apiServices.first { $0.name == draft.name }
+            apiServices.removeAll { $0.name == draft.name }
+            apiServices.append(ApiService(
+                name: draft.name, url: draft.url, keyHeader: draft.keyHeader, keyPrefix: draft.keyPrefix,
+                hasKey: draft.key.map { !$0.isEmpty } ?? current?.hasKey ?? false, notes: draft.notes,
+                createdAt: current?.createdAt ?? tick()
+            ))
+            apiServices.sort { $0.name < $1.name }
+            broadcast(.apis(ApiState(services: apiServices)))
+            return .apis(ApiState(services: apiServices))
+        case .removeApi(let name):
+            apiServices.removeAll { $0.name == name }
+            for index in agents.indices where agents[index].apis.contains(name) {
+                agents[index].apis.removeAll { $0 == name }
+                agents[index].version += 1
+            }
+            broadcast(.apis(ApiState(services: apiServices)))
+            broadcast(.snapshot(snapshot()))
+            return .apis(ApiState(services: apiServices))
         case .skillText(let name):
             guard let pack = packs.first(where: { $0.name == name }) else { return .failure(message: "Essa skill não está instalada.") }
             // Só a de revisão tem texto escrito; as outras mostram a descrição como guia.

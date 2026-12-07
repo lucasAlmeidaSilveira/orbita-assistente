@@ -149,22 +149,27 @@ extension Company {
         let hasTools = code != nil || web != .none
         let packs = await packContexts(for: agent, readable: hasTools)
         guard isCurrent(worker, of: agent.id) else { return }
-        // Quem tem Banco de dados pode pedir consultas: o Helper roda e chama de novo, com o
-        // resultado, até `queryRounds` vezes. A última rodada não consulta.
+        // Quem tem Banco de dados pode pedir consultas, e quem tem Rotas de API, chamadas: o Helper
+        // roda e chama de novo, com o resultado, até `queryRounds` vezes. A última rodada não pede.
+        // Num turno com mensagem de fora, as rotas ficam de fora.
+        let apiOff = outside.isEmpty ? nil : Self.apiOffWithOutside
         var readings: [TurnAssembler.QueryReading] = []
+        var calls: [TurnAssembler.ApiCallResult] = []
         var earlier = UsageTotals()
         var uses: [ToolUse] = []
         var prompt: TurnAssembler.AgentPrompt
         var result: Result<Completion<TurnOutput>, any Error>
         var round = 1
         while true {
-            // Com o resultado de uma consulta na rodada, a web só pesquisa, como no turno com mensagem de fora.
-            let roundWeb: TurnAssembler.Web = web == .open && !readings.isEmpty ? .search : web
+            // Com o resultado de uma consulta ou de uma chamada na rodada, a web só pesquisa, como no
+            // turno com mensagem de fora.
+            let roundWeb: TurnAssembler.Web = web == .open && !(readings.isEmpty && calls.isEmpty) ? .search : web
             prompt = assembler.agentTurn(
                 agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
                 demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
                 installed: agent.skills.contains(.prompts) ? self.packs : [],
-                databases: databaseContext(for: agent, readings: readings, round: round), now: startedAt
+                databases: databaseContext(for: agent, readings: readings, round: round),
+                apis: apiContext(for: agent, results: calls, round: round, off: apiOff), now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
@@ -187,12 +192,16 @@ extension Company {
             } catch {
                 result = .failure(error)
             }
-            // A rodada que pede consulta não vale como resposta: o resto da saída dela é deixado de lado.
-            guard case .success(let completion) = result, !completion.output.queries.isEmpty,
-                  !agent.databases.isEmpty, agent.skills.contains(.database), round <= Self.queryRounds else { break }
+            // A rodada que pede consulta ou chamada não vale como resposta: o resto da saída dela é deixado de lado.
+            guard case .success(let completion) = result, round <= Self.queryRounds else { break }
+            let output = completion.output
+            let asksDatabase = !output.queries.isEmpty && agent.skills.contains(.database) && !agent.databases.isEmpty
+            let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apis.isEmpty
+            guard asksDatabase || asksApi else { break }
             guard isCurrent(worker, of: agent.id) else { return }
             earlier = earlier + Self.usage(of: completion)
-            readings += await runQueries(completion.output.queries, of: agent)
+            if asksDatabase { readings += await runQueries(output.queries, of: agent) }
+            if asksApi { calls += await runCalls(output.calls, of: agent, off: apiOff) }
             guard isCurrent(worker, of: agent.id) else { return }
             round += 1
         }
@@ -206,7 +215,7 @@ extension Company {
         if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
-            uses: uses, readings: readings, earlier: earlier
+            uses: uses, readings: readings, calls: calls, earlier: earlier
         )
     }
 
@@ -222,7 +231,8 @@ extension Company {
     private func finishTurn(
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
         result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
-        readings: [TurnAssembler.QueryReading] = [], earlier: UsageTotals = UsageTotals()
+        readings: [TurnAssembler.QueryReading] = [], calls: [TurnAssembler.ApiCallResult] = [],
+        earlier: UsageTotals = UsageTotals()
     ) async {
         let turnID = UUID()
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
@@ -234,6 +244,10 @@ extension Company {
         // O que ele consultou no banco fica dito na conversa do turno, dê o turno certo ou não.
         if !readings.isEmpty, let conversation = pendings.first?.conversationID {
             await notice(Self.querySummary(readings, by: planet), in: conversation, turn: turnID)
+        }
+        // E o que ele chamou nas APIs também: uma chamada que deu certo já mudou o sistema de fora.
+        if !calls.isEmpty, let conversation = pendings.first?.conversationID {
+            await notice(Self.callSummary(calls, by: planet), in: conversation, turn: turnID)
         }
 
         switch result {

@@ -57,6 +57,10 @@ public actor Company {
     let skillsCLI: SkillsCLI
     /// Quem roda as consultas aos bancos (somente leitura); `nil` quando o pacote foi montado sem o conector.
     let databaseRunner: (any DatabaseQuerying)?
+    /// Onde ficam as chaves das APIs: no app, o Keychain; nos testes, memória.
+    let secrets: any SecretStore
+    /// Quem faz as chamadas às rotas de API.
+    let apiCaller: any ApiCalling
     let calendar: Calendar
 
     var agents: [Agent] = []
@@ -64,6 +68,8 @@ public actor Company {
     var packs: [SkillPack] = []
     /// O CLI está instalando ou removendo: um pedido por vez na pasta dele.
     var skillsBusy = false
+    /// As APIs cadastradas, em ordem de nome, com as rotas.
+    var apiServices: [ApiService] = []
     var manual = CompanyManual.empty
     var shiftIsOn = false
 
@@ -103,6 +109,7 @@ public actor Company {
         terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
         whatsapp: WhatsAppSource? = nil, skills: SkillsCLI? = nil, databases: (any DatabaseQuerying)? = nil,
+        secrets: (any SecretStore)? = nil, apis: (any ApiCalling)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -118,6 +125,9 @@ public actor Company {
             folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbita-skills-\(UUID().uuidString)", isDirectory: true)
         )
         databaseRunner = databases
+        // Sem o Keychain e sem a rede (testes e prévias), as chaves ficam na memória e nenhuma chamada sai.
+        self.secrets = secrets ?? InMemorySecretStore()
+        apiCaller = apis ?? NoApiCalls()
         self.calendar = calendar
         workspaces = CodeWorkspace(tools: codeTools)
         pullRequests = PullRequestService(tools: codeTools)
@@ -136,6 +146,7 @@ public actor Company {
         defer { endChange() }
         agents = try await database.agents.all()
         packs = try await database.skillPacks.all()
+        apiServices = try await database.apiServices.all()
         if let text = try await database.settings.value(for: Self.manualKey) {
             manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
         }
@@ -395,6 +406,8 @@ public actor Company {
             return try await respondToWhatsApp(request)
         case .skills, .searchSkills, .installSkill, .updateSkill, .removeSkill, .skillText:
             return try await respondToSkills(request)
+        case .apis, .saveApi, .removeApi:
+            return try await respondToApis(request)
         }
     }
 
@@ -479,6 +492,8 @@ public actor Company {
         if !edited.skills.contains(.readWhatsApp) { edited.listen = [] }
         if !edited.skills.contains(.code) { edited.repositories = [] }
         if !edited.skills.contains(.database) { edited.databases = [] }
+        if !edited.skills.contains(.api) { edited.apis = [] }
+        edited.apis.sort()
         edited.databases = edited.databases.map {
             AgentDatabase(
                 name: $0.name.trimmingCharacters(in: .whitespacesAndNewlines), envFile: $0.envFile,
@@ -492,6 +507,7 @@ public actor Company {
         guard issues.isEmpty else { return .invalid(issues) }
         if let issue = await repositoryProblem(in: edited, from: current) { return .invalid([issue]) }
         if let issue = databaseProblem(in: edited, from: current) { return .invalid([issue]) }
+        if let issue = apiProblem(in: edited, from: current) { return .invalid([issue]) }
         try await store(edited, replacing: current)
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))
