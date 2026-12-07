@@ -583,8 +583,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         case updateDemand(TurnOutput.DemandUpdate)
         /// Pede algo a um agente, pelo nome: ele atende num turno dele, com as habilidades dele, e a
         /// resposta volta para a conversa com o Lume. `images`: as referências (`i1`) das imagens da
-        /// conversa que vão junto com o pedido.
-        case askAgent(name: String, request: String, images: [String] = [])
+        /// conversa que vão junto com o pedido; `files`, as dos arquivos (`a1`).
+        case askAgent(name: String, request: String, images: [String] = [], files: [String] = [])
     }
 
     public var reply: String
@@ -627,6 +627,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let request: String?
         /// As imagens que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhuma.
         let images: [String]?
+        /// Os arquivos que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhum.
+        let files: [String]?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -676,7 +678,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                     assignee: TurnOutput.assignee(flat.agent), state: try choice(flat.state, Demand.State.self)
                 ))
             case "askAgent":
-                return .askAgent(name: flat.agent, request: flat.request ?? "", images: flat.images ?? [])
+                return .askAgent(name: flat.agent, request: flat.request ?? "", images: flat.images ?? [], files: flat.files ?? [])
             default:
                 throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "ação desconhecida: \(flat.kind)")
             }
@@ -705,7 +707,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 "packs": ["type": "array", "items": text],
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
-                "request": text, "images": ["type": "array", "items": text],
+                "request": text, "images": ["type": "array", "items": text], "files": ["type": "array", "items": text],
             ]),
         ]))
     }()

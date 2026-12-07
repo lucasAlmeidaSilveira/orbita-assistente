@@ -180,7 +180,7 @@ public enum CompanyRequest: Codable, Sendable {
     case directConversation(AgentID)
     /// Abre uma conversa direta de assunto com um agente, com a primeira mensagem do usuário.
     /// Devolve a conversa com ela; as regras da mensagem são as de `send`.
-    case openDirectConversation(AgentID, text: String, images: [Data] = [])
+    case openDirectConversation(AgentID, text: String, images: [Data] = [], files: [MessageFile] = [])
     /// Troca o título de uma conversa direta (até `Conversation.maxTitle`). Devolve a conversa.
     case renameConversation(UUID, title: String)
     /// Exclui uma conversa direta de assunto; a Geral só esvazia. Devolve o retrato.
@@ -188,9 +188,10 @@ public enum CompanyRequest: Codable, Sendable {
     case conversation(UUID)
     /// Uma mensagem do usuário. Devolve a conversa com ela. Numa conversa de equipe, quem está no
     /// texto com `@` acorda; sem `@`, acorda de quem a conversa é. `images`: até
-    /// `OrbitaImage.perMessage` imagens, já no formato do Órbita (`ImageNormalizer`); com alguma, o
-    /// texto pode vir vazio.
-    case send(conversation: UUID, text: String, images: [Data] = [])
+    /// `OrbitaImage.perMessage` imagens, já no formato do Órbita (`ImageNormalizer`); `files`: até
+    /// `OrbitaFile.perMessage` arquivos `.md` (`MessageFile.read`). Com imagem ou arquivo, o texto
+    /// pode vir vazio.
+    case send(conversation: UUID, text: String, images: [Data] = [], files: [MessageFile] = [])
     /// Os bytes (JPEG) de uma imagem de mensagem, para a tela mostrar.
     case image(UUID)
     /// Abre uma conversa de equipe com a primeira mensagem do usuário, que chama com `@`.

@@ -84,7 +84,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **Banco de dados só para ler.** O agente consulta MySQL apontando o `.env` do projeto. Usuário e senha são lidos na hora de cada consulta e nunca são guardados pelo Órbita.
 - **Rotas de API.** Você cadastra uma API (endereço e chave, que fica no Keychain) e marca na ficha; o agente chama as rotas dela, e cada chamada aparece na conversa.
 - **Web.** Pesquisa e leitura de páginas para quem tem a habilidade.
-- **Imagens.** Anexe até 4 imagens por mensagem (botão, colar ou arrastar); os agentes leem imagens das conversas e fotos do WhatsApp.
+- **Imagens e arquivos .md.** Anexe até 4 imagens e até 4 arquivos `.md` por mensagem (botão do clipe, colar ou arrastar); os agentes leem as imagens e o texto dos arquivos das conversas, e as fotos do WhatsApp. O Lume passa a imagem ou o arquivo ao agente junto com o pedido.
 - **Expediente.** Uma chave geral. Desligado, a equipe só guarda o que chega, e só o Lume e as conversas diretas respondem. Ligado, cada agente trabalha o que acumulou.
 - **Órbitas.** A equipe em anéis em volta do Lume, com uma linha entre quem divide conversa e um sinal que corre enquanto um agente responde ao chamado de outro.
 - **Painel de comando.** <kbd>⌘</kbd><kbd>K</kbd> na janela e <kbd>⌥</kbd><kbd>Espaço</kbd> de qualquer app: ir a uma tela, falar com um agente, aprovar ou recusar. O que não casa vira "Pedir ao Lume".

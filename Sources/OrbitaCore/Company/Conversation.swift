@@ -188,11 +188,14 @@ public struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
     /// As imagens da mensagem (`ImageStore`), pelo id: as que o usuário anexou, ou as que o Lume
     /// passou a um agente com o pedido.
     public let images: [UUID]
+    /// Os arquivos `.md` da mensagem, com o texto inteiro: os que o usuário anexou, ou os que o
+    /// Lume passou a um agente com o pedido.
+    public let files: [MessageFile]
 
     public init(
         id: UUID = UUID(), conversationID: UUID, author: Author, text: String, mentions: [AgentID] = [],
         proposalID: UUID? = nil, turnID: UUID? = nil, isError: Bool = false, createdAt: Date = Date(),
-        images: [UUID] = []
+        images: [UUID] = [], files: [MessageFile] = []
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -204,13 +207,14 @@ public struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
         self.isError = isError
         self.createdAt = createdAt
         self.images = images
+        self.files = files
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, conversationID, author, text, mentions, proposalID, turnID, isError, createdAt, images
+        case id, conversationID, author, text, mentions, proposalID, turnID, isError, createdAt, images, files
     }
 
-    /// As mensagens gravadas antes das imagens não têm `images`.
+    /// As mensagens gravadas antes das imagens não têm `images`, e as de antes dos arquivos, `files`.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -223,6 +227,7 @@ public struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
         isError = try container.decode(Bool.self, forKey: .isError)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         images = try container.decodeIfPresent([UUID].self, forKey: .images) ?? []
+        files = try container.decodeIfPresent([MessageFile].self, forKey: .files) ?? []
     }
 
     /// O maior texto de uma mensagem, do usuário ou de um agente.

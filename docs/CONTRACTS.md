@@ -254,12 +254,20 @@ struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
     let isError: Bool                   // aviso de falha
     let createdAt: Date
     let images: [UUID]                  // as imagens anexadas (ImageStore), pelo id; vazio na maioria
+    let files: [MessageFile]            // os arquivos .md anexados, com o texto inteiro; vazio na maioria
+}
+
+struct MessageFile: Codable, Sendable, Hashable {
+    let name: String                    // sem pasta, numa linha, até 120, terminado em .md ou .markdown
+    let text: String                    // UTF-8, quebras em \n, sem a marca de ordem de bytes; até 100.000 caracteres
 }
 ```
 
 Há uma conversa `lume` e, por agente, uma `direct` Geral (`isGeneral`, índice único no banco) e quantas `direct` de assunto o usuário abrir. A Geral é a de antes das conversas de assunto, e é para ela que vão os pedidos do Lume (`lumeRequest`), as pendências do WhatsApp e a rotina; `open(.direct)` e o pedido `directConversation` falam dela. A de assunto nasce com a primeira mensagem do usuário (`openDirectConversation`) e ganha o título que o agente dá na primeira resposta (`TurnOutput.titles`); o usuário troca o título quando quiser (`renameConversation`), e o dele vale sobre o do agente. As mensagens são só de inserção.
 
 Imagem só entra numa mensagem por dois caminhos: o usuário anexa (até 4 por mensagem; o texto pode ir vazio) e o Lume passa as do pedido dele no `askAgent` (seção 4). Agente nenhum anexa imagem. A mensagem gravada antes das imagens não tem a chave `images` no JSON e abre com a lista vazia.
+
+Arquivo `.md` entra pelos mesmos dois caminhos: o usuário anexa (até 4 por mensagem, além das imagens; o texto pode ir vazio) e o Lume passa os do pedido dele no `askAgent`. O texto fica na própria mensagem, no JSON de `conversation_messages`: não há arquivo em disco nem faxina, e ele sai com a mensagem. `MessageFile.read` é quem confere: a extensão (`.md` ou `.markdown`), o tamanho (até 1 MB lido, até 100.000 caracteres), texto em UTF-8 sem byte nulo e não vazio. A tela confere ao anexar e o Helper confere de novo (`checked`) antes de gravar. A mensagem gravada antes dos arquivos não tem a chave `files` e abre com a lista vazia.
 
 ```swift
 struct Demand: Codable, Sendable, Hashable, Identifiable {
@@ -533,17 +541,18 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
     "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
-    "state": "", "request": "", "images": []
+    "state": "", "request": "", "images": [], "files": []
   }]
 }
 ```
 
 - `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória) ou `demand` (a demanda com as últimas mensagens da conversa dela). O resultado volta na rodada seguinte, em `<leituras>`. Até 3 rodadas por resposta; a última não lê.
-- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`).
+- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
 - `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta Geral do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
+- `askAgent.files`: o mesmo com os arquivos (`a1`, `a2`…). A mensagem do Lume leva uma cópia de cada arquivo, com o texto; a referência que não é deste turno vira aviso.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
 ## 5. Consumo
@@ -599,11 +608,11 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `setShift(Bool)` | `snapshot` | Liga ou desliga o expediente |
 | `lumeConversation` | `conversation` | A conversa com o Lume, criada na primeira vez |
 | `directConversation(AgentID)` | `conversation` | A conversa direta Geral do agente, criada na primeira vez |
-| `openDirectConversation(AgentID, text:images:)` | `conversation` | Abre uma conversa direta de assunto com a primeira mensagem do usuário (as regras são as de `send`) e acorda o agente nela. Sem mensagem, não há conversa |
+| `openDirectConversation(AgentID, text:images:files:)` | `conversation` | Abre uma conversa direta de assunto com a primeira mensagem do usuário (as regras são as de `send`) e acorda o agente nela. Sem mensagem, não há conversa |
 | `renameConversation(UUID, title:)` | `conversation` | Troca o título de uma conversa direta, a Geral inclusive: numa linha, até 60; vazio tira (a de assunto volta a esperar o do agente) |
 | `deleteConversation(UUID)` | `snapshot` | Exclui uma conversa direta de assunto com as mensagens, as propostas e as pendências que esperavam por ela. A Geral só esvazia, e o WhatsApp e a rotina guardados continuam. Com o agente num turno por ela, falha (espera a resposta). Pedido do Lume que esperava na Geral vira aviso na conversa com ele, e o Lume conclui |
 | `conversation(UUID)` | `conversation` | Uma conversa com as últimas 200 mensagens |
-| `send(conversation:text:images:)` | `conversation` | Uma mensagem do usuário, com até 4 imagens (`[Data]`; sem imagem, o texto não pode ir vazio). O Helper reduz cada uma de novo (`ImageNormalizer`) antes de gravar. A resposta do agente ou do Lume chega depois, por aviso |
+| `send(conversation:text:images:files:)` | `conversation` | Uma mensagem do usuário, com até 4 imagens (`[Data]`) e até 4 arquivos `.md` (`[MessageFile]`); sem nenhum dos dois, o texto não pode ir vazio. O Helper reduz cada imagem de novo (`ImageNormalizer`) e confere cada arquivo de novo (`MessageFile.checked`) antes de gravar. A resposta do agente ou do Lume chega depois, por aviso |
 | `image(UUID)` | `image` | Os bytes (JPEG) de uma imagem de mensagem, para a tela mostrar |
 | `openConversation(topic:text:)` | `conversation` | Abre uma conversa de equipe; o texto precisa chamar alguém com `@` |
 | `resumeConversation(UUID)` | `conversation` | Destrava uma conversa pausada ("Continuar") |
