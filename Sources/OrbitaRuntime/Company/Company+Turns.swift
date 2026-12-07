@@ -100,12 +100,15 @@ extension Company {
     // MARK: Um turno
 
     /// As demandas que o agente vê no turno: o quadro inteiro para quem tem Coordenar; para os
-    /// outros, as dele e as das pendências.
-    private func visibleDemands(for agent: Agent, pendings: [Pending]) async -> [Demand] {
+    /// outros, as dele, as em que ele tem parte no código, as das pendências e as das conversas que
+    /// o trouxeram (quem é chamado na conversa de uma demanda trabalha nela).
+    private func visibleDemands(for agent: Agent, pendings: [Pending], in contexts: [TurnAssembler.ConversationContext]) async -> [Demand] {
         let open = (try? await database.demands.open()) ?? []
         if agent.skills.contains(.coordinate) { return open }
-        var visible = open.filter { $0.assignee == agent.id }
-        for id in Set(pendings.compactMap(\.demandID)) where !visible.contains(where: { $0.id == id }) {
+        let parts = Set(((try? await database.grants.active()) ?? []).filter { $0.agentID == agent.id }.map(\.demandID))
+        var visible = open.filter { $0.assignee == agent.id || parts.contains($0.id) }
+        let wanted = Set(pendings.compactMap(\.demandID)).union(contexts.compactMap(\.conversation.demandID))
+        for id in wanted where !visible.contains(where: { $0.id == id }) {
             if let demand = try? await database.demands.get(id) { visible.append(demand) }
         }
         return visible.sorted(by: Demand.boardOrder)
@@ -122,9 +125,10 @@ extension Company {
         // Com mensagem de fora no turno, a web só pesquisa: abrir página fica para os outros turnos.
         let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty ? .open : .search)
         if code != nil {
-            // Os PRs abertos do agente, como estão agora no GitHub: é assim que ele sabe do merge.
+            // Os PRs abertos das demandas do agente, como estão agora no GitHub: é assim que ele sabe do merge.
             await beginChange()
-            for demand in (try? await database.demands.open()) ?? [] where demand.assignee == agent.id {
+            let parts = Set(((try? await database.grants.active()) ?? []).filter { $0.agentID == agent.id }.map(\.demandID))
+            for demand in (try? await database.demands.open()) ?? [] where demand.assignee == agent.id || parts.contains(demand.id) {
                 await refreshPullRequest(of: demand, telling: false)
             }
             endChange()
@@ -138,7 +142,7 @@ extension Company {
             let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
             contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals))
         }
-        let demands = await visibleDemands(for: agent, pendings: pendings)
+        let demands = await visibleDemands(for: agent, pendings: pendings, in: contexts)
         // As conversas das demandas entram só pela referência: o agente pode falar nelas.
         var linked: [Conversation] = []
         for demand in demands where !seen.contains(demand.conversationID) {
@@ -254,7 +258,7 @@ extension Company {
         case .success(let completion):
             usage = earlier + Self.usage(of: completion)
             // O que ele fez na pasta de trabalho fica dito na conversa da demanda, antes do que ele escreveu.
-            if let grant = prompt.grant, let summary = Self.workSummary(uses),
+            if let grant = prompt.grants.first, let summary = Self.workSummary(uses),
                let demand = try? await database.demands.get(grant.demandID) {
                 await notice("\(planet) trabalhou na pasta de trabalho da \(demand.ref): \(summary).", in: demand.conversationID, turn: turnID)
                 applied.touched.insert(demand.conversationID)

@@ -418,6 +418,41 @@ struct CompanyTeamTests {
         #expect(provider.requests[1].user.contains("As suas demandas, na ordem de prioridade:\n- d1 · Alta · Na fila · sua · conversa c1 · “Corrigir o prompt do Lume”"))
     }
 
+    @Test("A demanda que nasce numa conversa de equipe fica nela, e quem vai trabalhar junto é chamado ali; a referência que não é deste turno cria a conversa dela")
+    func demandAdoptsConversation() async throws {
+        let (company, provider, database) = try await Self.company(route: { request in
+            if Self.isTurn(of: "Ceres", request), request.user.contains("precisamos de um aviso de incidente") {
+                return Self.output(demands: [
+                    #"{"title":"Aviso de incidente","details":"Backend e frontend.","priority":"high","assignee":"Io","quote":"","conversation":"c1","with":["Titã","Io"]}"#,
+                    #"{"title":"Revisar os textos","details":"","priority":"normal","assignee":"Io","quote":"","conversation":"c9","with":[]}"#,
+                ])
+            }
+            return Self.output()
+        })
+        let opened = try await Self.open(company, "Incidentes", "@Ceres precisamos de um aviso de incidente.")
+        let snapshot = try await Self.quiet(company)
+
+        let incident = try #require(snapshot.demands.first { $0.title == "Aviso de incidente" })
+        #expect(incident.conversationID == opened.conversation.id)
+        let detail = try await Self.detail(company, opened.conversation.id)
+        #expect(detail.conversation.demandID == incident.id)
+        // A Titã é chamada na conversa da demanda, e não numa conversa à parte; o Io já é o responsável.
+        let called = try #require(detail.messages.first { $0.text == "Ceres chamou Titã para a \(incident.ref)." })
+        #expect(called.author == .system && called.mentions == [Self.tita])
+        #expect(Set(detail.conversation.participants) == [Self.ceres, Self.tita, Self.io])
+        // A referência que não é deste turno: a demanda sai com a conversa dela, e o agente sabe por quê.
+        let other = try #require(snapshot.demands.first { $0.title == "Revisar os textos" })
+        #expect(other.conversationID != opened.conversation.id)
+        #expect(detail.messages.contains { $0.author == .system && $0.text.contains("“c9” não é uma conversa de equipe deste turno sem demanda. Ela foi criada com a conversa dela.") })
+        #expect(snapshot.conversations.filter { $0.conversation.isTeam }.count == 2)
+
+        // A Titã, chamada, vê a demanda do Io no turno dela, com a conversa.
+        let titan = try #require(provider.requests.first { Self.isTurn(of: "Titã", $0) })
+        #expect(titan.user.contains("As suas demandas e as em que você trabalha ou foi chamado, na ordem de prioridade:"))
+        #expect(titan.user.contains("\(incident.ref) · Alta · Na fila · responsável Io · conversa c1 · “Aviso de incidente”"))
+        #expect(try await database.pendings.waiting().isEmpty)
+    }
+
     @Test("Coordenar é conferido em código: sem a habilidade, só o estado da própria demanda muda")
     func coordinateInCode() async throws {
         let (company, _, database) = try await Self.company(route: { request in

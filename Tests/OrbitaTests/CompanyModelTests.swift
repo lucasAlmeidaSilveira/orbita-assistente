@@ -300,10 +300,10 @@ struct CompanyModelTests {
         await eventually { model.isConnected }
         #expect(model.agent(AgentID("io"))?.repositories.map(\.name) == ["orbita-assistente"])
         #expect(model.snapshot.proposals.contains { if case .code = $0.kind { true } else { false } })
-        let demand = try #require(model.snapshot.demands.first { $0.pullRequest != nil })
-        #expect(demand.pullRequest?.state == .open)
+        let demand = try #require(model.snapshot.demands.first { !$0.pullRequests.isEmpty })
+        #expect(demand.pullRequests.map(\.state) == [.open])
         await model.refreshPullRequest(demand.id)
-        await eventually { model.snapshot.demand(demand.id)?.pullRequest?.state == .merged }
+        await eventually { model.snapshot.demand(demand.id)?.pullRequests.allSatisfy { $0.state == .merged } == true }
         #expect(model.conversations[demand.conversationID]?.messages.last?.text.contains("PR #12") == true)
 
         let existing = [AgentRepository(name: "orbita", path: "/a/orbita"), AgentRepository(name: "orbita-2", path: "/b/orbita")]

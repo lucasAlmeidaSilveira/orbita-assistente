@@ -90,7 +90,7 @@ struct DemandsView: View {
         DemandRow(
             demand, detail: CompanyPresentation.demandLine(demand),
             origin: CompanyPresentation.origin(demand.origin) { model.agent($0)?.planet },
-            assignee: demand.assignee.flatMap(model.agent)
+            agents: CompanyPresentation.demandAgents(demand, in: model.snapshot)
         ) { open(demand.conversationID) }
     }
 

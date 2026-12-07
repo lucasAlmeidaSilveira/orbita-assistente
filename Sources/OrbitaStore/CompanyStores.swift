@@ -380,6 +380,12 @@ public struct TurnStore: Sendable {
     }
 }
 
+/// O que a gravação de uma demanda recusa.
+public enum DemandStoreError: Error, Equatable {
+    /// A conversa que a demanda adotaria já é de outra demanda (ou não é de equipe).
+    case conversationTaken
+}
+
 /// As demandas: o quadro de trabalho da empresa.
 public struct DemandStore: Sendable {
     let queue: DatabaseQueue
@@ -405,6 +411,34 @@ public struct DemandStore: Sendable {
                 ]
             )
             return (demand, created)
+        }
+    }
+
+    /// Grava a demanda nova numa conversa de equipe que já existe e passa a ser a dela, na mesma
+    /// transação. Lança `DemandStoreError.conversationTaken` se a conversa já tem demanda.
+    public func create(_ demand: Demand, adopting conversation: Conversation) async throws -> (Demand, Conversation) {
+        try await queue.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT json FROM conversations WHERE id = ?", arguments: [conversation.id.uuidString]),
+                  let stored = try? row.decoded(Conversation.self), stored.demandID == nil, stored.isTeam else {
+                throw DemandStoreError.conversationTaken
+            }
+            var adopted = stored
+            adopted.demandID = demand.id
+            adopted.participants = conversation.participants
+            try db.execute(
+                sql: "UPDATE conversations SET json = ? WHERE id = ?",
+                arguments: [try OrbitaJSON.encodeString(adopted), adopted.id.uuidString]
+            )
+            var demand = demand
+            demand.number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM demands") ?? 0) + 1
+            try db.execute(
+                sql: "INSERT INTO demands (id, number, state, assignee, conversation, createdAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arguments: [
+                    demand.id.uuidString, demand.number, demand.state.rawValue, demand.assignee?.rawValue,
+                    demand.conversationID.uuidString, demand.createdAt.timeIntervalSince1970, try OrbitaJSON.encodeString(demand),
+                ]
+            )
+            return (demand, adopted)
         }
     }
 
@@ -482,10 +516,10 @@ public struct CodeGrantStore: Sendable {
         }
     }
 
-    /// A liberação ativa de uma demanda. Há no máximo uma.
-    public func active(of demand: UUID) async throws -> CodeGrant? {
+    /// As liberações ativas de uma demanda, uma por repositório, da mais antiga para a mais nova.
+    public func active(of demand: UUID) async throws -> [CodeGrant] {
         try await queue.read { db in
-            try Row.fetchOne(
+            try Row.fetchAll(
                 db, sql: "SELECT \(Self.columns) FROM code_grants WHERE demand = ? AND endedAt IS NULL ORDER BY createdAt, rowid",
                 arguments: [demand.uuidString]
             ).map(Self.grant)

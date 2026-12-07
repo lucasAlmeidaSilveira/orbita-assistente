@@ -59,8 +59,8 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
     public var state: State
     /// A conversa da demanda: é nela que se comenta e se trabalha.
     public let conversationID: UUID
-    /// O PR que o trabalho de código desta demanda abriu.
-    public var pullRequest: PullRequestRef?
+    /// Os PRs que o trabalho de código desta demanda abriu: um por repositório, na ordem em que abriram.
+    public var pullRequests: [PullRequestRef]
     /// A mensagem do WhatsApp de onde a demanda nasceu, quando nasceu de uma.
     public var quote: DemandQuote?
     public let createdAt: Date
@@ -69,7 +69,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
     public init(
         id: UUID = UUID(), number: Int = 0, title: String, details: String = "", origin: Author,
         priority: Priority = .normal, assignee: AgentID? = nil, state: State? = nil, conversationID: UUID,
-        pullRequest: PullRequestRef? = nil, quote: DemandQuote? = nil, createdAt: Date = Date(), updatedAt: Date? = nil
+        pullRequests: [PullRequestRef] = [], quote: DemandQuote? = nil, createdAt: Date = Date(), updatedAt: Date? = nil
     ) {
         self.id = id
         self.number = number
@@ -80,7 +80,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
         self.assignee = assignee
         self.state = state ?? (assignee == nil ? .new : .queued)
         self.conversationID = conversationID
-        self.pullRequest = pullRequest
+        self.pullRequests = pullRequests
         self.quote = quote
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
@@ -88,6 +88,67 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
 
     public static let maxTitle = 120
     public static let maxDetails = 4_000
+
+    private enum CodingKeys: String, CodingKey {
+        case id, number, title, details, origin, priority, assignee, state, conversationID, pullRequests, pullRequest, quote
+        case createdAt, updatedAt
+    }
+
+    /// A demanda gravada antes dos PRs por repositório tinha um só, em `pullRequest`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        number = try container.decode(Int.self, forKey: .number)
+        title = try container.decode(String.self, forKey: .title)
+        details = try container.decode(String.self, forKey: .details)
+        origin = try container.decode(Author.self, forKey: .origin)
+        priority = try container.decode(Priority.self, forKey: .priority)
+        assignee = try container.decodeIfPresent(AgentID.self, forKey: .assignee)
+        state = try container.decode(State.self, forKey: .state)
+        conversationID = try container.decode(UUID.self, forKey: .conversationID)
+        if let requests = try container.decodeIfPresent([PullRequestRef].self, forKey: .pullRequests) {
+            pullRequests = requests
+        } else {
+            pullRequests = try container.decodeIfPresent(PullRequestRef.self, forKey: .pullRequest).map { [$0] } ?? []
+        }
+        quote = try container.decodeIfPresent(DemandQuote.self, forKey: .quote)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(number, forKey: .number)
+        try container.encode(title, forKey: .title)
+        try container.encode(details, forKey: .details)
+        try container.encode(origin, forKey: .origin)
+        try container.encode(priority, forKey: .priority)
+        try container.encodeIfPresent(assignee, forKey: .assignee)
+        try container.encode(state, forKey: .state)
+        try container.encode(conversationID, forKey: .conversationID)
+        try container.encode(pullRequests, forKey: .pullRequests)
+        try container.encodeIfPresent(quote, forKey: .quote)
+        try container.encode(createdAt, forKey: .createdAt)
+        try container.encode(updatedAt, forKey: .updatedAt)
+    }
+
+    /// Os PRs que esperam o merge do usuário.
+    public var openPullRequests: [PullRequestRef] { pullRequests.filter { $0.state == .open } }
+
+    /// O PR de uma liberação, se ela já abriu um.
+    public func pullRequest(of grant: CodeGrant) -> PullRequestRef? {
+        pullRequests.first { $0.belongs(to: grant) }
+    }
+
+    /// Grava o PR no lugar do que é da mesma branch e repositório, ou no fim.
+    public mutating func store(_ request: PullRequestRef) {
+        if let index = pullRequests.firstIndex(where: { $0.url == request.url || ($0.branch == request.branch && $0.repository.lowercased() == request.repository.lowercased()) }) {
+            pullRequests[index] = request
+        } else {
+            pullRequests.append(request)
+        }
+    }
 
     /// Como o modelo e a tela citam a demanda.
     public var ref: String { "d\(number)" }

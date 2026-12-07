@@ -214,7 +214,8 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         case editContext(AgentID, before: String, after: String)
         /// Uma pergunta ao usuário ("posso seguir assim?"). O Aprovar só registra a resposta.
         case decision(String)
-        /// Alterar um repositório, na demanda da proposta. O Aprovar cria a liberação de código.
+        /// Alterar os repositórios da demanda da proposta, uma parte por repositório. O Aprovar cria
+        /// a liberação de código de cada parte.
         case code(CodeChange)
     }
 
@@ -264,6 +265,32 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         self.baseVersion = baseVersion
         self.createdAt = createdAt
         self.resolvedAt = resolvedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, conversationID, demandID, author, kind, title, detail, state, note, baseVersion, createdAt, resolvedAt
+    }
+
+    /// A proposta de código gravada antes das partes abre com uma parte só, de quem propôs.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        conversationID = try container.decode(UUID.self, forKey: .conversationID)
+        demandID = try container.decodeIfPresent(UUID.self, forKey: .demandID)
+        author = try container.decode(Author.self, forKey: .author)
+        let kind = try container.decode(Kind.self, forKey: .kind)
+        if case .code(let change) = kind, case .agent(let id) = author {
+            self.kind = .code(change.filling(author: id))
+        } else {
+            self.kind = kind
+        }
+        title = try container.decode(String.self, forKey: .title)
+        detail = try container.decode(String.self, forKey: .detail)
+        state = try container.decode(State.self, forKey: .state)
+        note = try container.decodeIfPresent(String.self, forKey: .note)
+        baseVersion = try container.decodeIfPresent(Int.self, forKey: .baseVersion)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        resolvedAt = try container.decodeIfPresent(Date.self, forKey: .resolvedAt)
     }
 }
 

@@ -85,7 +85,7 @@ O quadro de trabalho, compartilhado por todos.
 | Prioridade | Urgente, alta, normal ou baixa |
 | Responsável | Um agente, ou ninguém |
 | Estado | Nova (sem responsável), na fila, em andamento, pede você, concluída, descartada |
-| Ligações | A conversa da demanda (toda demanda nasce com uma) e o PR |
+| Ligações | A conversa da demanda (uma só: a que nasce com ela, ou a conversa de equipe em que o assunto começou) e os PRs, um por repositório |
 
 Quem pode o quê (em código, `Company+Demands.swift`):
 
@@ -95,6 +95,8 @@ Quem pode o quê (em código, `Company+Demands.swift`):
 - o usuário e o Lume, que age por ele, podem sempre.
 
 A criação e cada mudança viram um aviso do Órbita na conversa da demanda, escrito em código. Demanda nova sem responsável acorda quem tem Coordenar; sem ninguém com Coordenar, ela fica na lista para o usuário.
+
+**Uma conversa por demanda.** Tudo de uma demanda acontece na conversa dela: quem trabalha junto é chamado ali, e não numa conversa à parte. Quando um agente cria a demanda a partir de uma conversa de equipe do turno, ela adota essa conversa (`newDemands.conversation`), e os colegas que vão trabalhar junto entram por `newDemands.with`, num aviso com menção. Na tela de Demandas, a coluna de agentes mostra o responsável e todos que entraram na conversa da demanda (`CompanyPresentation.demandAgents`).
 
 ### Conversa
 
@@ -117,7 +119,7 @@ O que precisa do usuário, em cartão na conversa e na tela Propostas.
 | Mudar o manual | O Lume | Grava o texto novo |
 | Mudar o contexto de um agente | Um agente com Prompts | Grava o texto novo (o cartão mostra a diferença) |
 | Decisão | Qualquer agente | Só registra a resposta; serve para "posso seguir assim?" |
-| Alteração de código | Um agente com Código | Cria a liberação: a pasta de trabalho e a branch da demanda (ver "Código, passo a passo") |
+| Alteração de código | O responsável da demanda, com Código | Um cartão só, com uma parte por repositório: cria as liberações, todas ou nenhuma (ver "Código, passo a passo") |
 
 A resposta é **Aprovar**, **Recusar** ou **Comentar**. O comentário fecha a proposta e vira fala do usuário na conversa. Quem propôs fica sabendo de qualquer resposta por uma pendência; o Lume responde ao comentário na hora.
 
@@ -184,7 +186,7 @@ Uma skill do [skills.sh](https://skills.sh) é uma pasta com um `SKILL.md` (um g
 **Contexto, montado em código a cada turno (`TurnAssembler`).** Não há sessão do Claude Code: nada se acumula em `~/.claude`, e o agente não se lembra do turno anterior. O que precisa durar vai para a memória.
 
 - **SYSTEM:** o prompt da empresa (`Prompts/empresa/agente.md`), `<voce>`, `<seu_contexto>`, `<manual_da_empresa>`, `<equipe>` (nome, cargo e habilidades de cada um), `<skills>` (o texto das skills do skills.sh da ficha), no trabalho de código `<instrucoes_do_repositorio>` (o `CLAUDE.md` da pasta de trabalho, até 16.000 caracteres) e, por último, `<sua_memoria>`. O começo se repete entre turnos e vai para o cache.
-- **USER:** `<pendencias>`, `<demandas>` (as dele em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` e `<skills_instaladas>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências, `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`, nas rodadas depois de uma consulta ao banco, `<consultas>`, com o que veio do banco também dentro de `<dados_nao_confiaveis>`, e, nas rodadas depois de uma chamada de API, `<chamadas>`, com o corpo de cada resposta dentro de `<dados_nao_confiaveis>`.
+- **USER:** `<pendencias>`, `<demandas>` (as dele, as em que ele tem liberação e as das conversas e pendências do turno, em ordem de prioridade; o quadro inteiro para quem tem Coordenar), `<codigo>` (os repositórios, as liberações e o que o turno pode), `<fichas_da_equipe>` e `<skills_instaladas>` (só com Prompts), uma `<conversa>` com as últimas 30 mensagens de cada conversa das pendências, `<whatsapp>`, com as mensagens de fora dentro de `<dados_nao_confiaveis>`, e, nas rodadas depois de uma consulta ao banco, `<consultas>`, com o que veio do banco também dentro de `<dados_nao_confiaveis>`.
 
 O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`, `m4`). O código troca pelos ids e recusa a referência que não é do turno.
 
@@ -197,7 +199,7 @@ O modelo cita conversas, demandas e mensagens por referência curta (`c3`, `d12`
 
 **Rodadas de consulta e de chamada.** O turno de quem tem Banco de dados ou Rotas de API pode ter mais de uma chamada ao modelo. Se a saída pede consultas (`queries`) ou chamadas de API (`calls`), o Helper as faz e chama o agente de novo, com o mesmo contexto mais o resultado; o resto daquela saída é descartado. São até 3 rodadas por turno, contando consultas e chamadas juntas, e a chamada ao modelo seguinte à terceira rodada não consulta nem chama mais. As chamadas somam no consumo do turno, que continua sendo um `AgentTurn` só.
 
-**Saída e aplicação.** A saída é um JSON (`TurnOutput`) com mensagens, conversas novas, mudanças de demanda, demandas novas, propostas, as consultas ao banco, as chamadas de API, o pedido de PR e a memória. O `finishTurn` da `Company` confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou no turno e num aviso na conversa da primeira pendência, para o agente ler na próxima vez e o usuário ver.
+**Saída e aplicação.** A saída é um JSON (`TurnOutput`) com mensagens, conversas novas, mudanças de demanda, demandas novas, propostas, as consultas ao banco, os pedidos de PR e a memória. O `finishTurn` da `Company` confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou no turno e num aviso na conversa da primeira pendência, para o agente ler na próxima vez e o usuário ver.
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda e 3 propostas. Não são limite de consumo: seguram uma saída que saiu do trilho.
 
@@ -235,28 +237,28 @@ A resposta do Lume (`ReceptionTurn`) tem até 3 rodadas e até 3 ações. Numa r
 ## Código, passo a passo
 
 1. **Ler.** Sem pedir nada, o agente com Código lê os repositórios da ficha com `Read`, `Glob` e `Grep`. O turno roda numa pasta vazia, com os repositórios em `--add-dir` e em `denyWrite`, e o prazo comum de 5 min.
-2. **Propor.** Antes de mudar qualquer arquivo, ele manda a proposta de código (`CodeChange`): o repositório, a demanda, o que muda, o plano, como vai testar e os sites de que os comandos precisam (normalmente nenhum, reduzidos ao domínio). Pede a habilidade, um repositório da ficha e uma demanda aberta que seja dele ou esteja sem responsável. O cartão vai sempre para a conversa da demanda.
-3. **Aprovar.** O Helper cria a liberação (`CodeGrant`), uma por demanda:
+2. **Propor.** Antes de mudar qualquer arquivo, o responsável da demanda manda a proposta de código (`CodeChange`): um cartão só para a demanda, com uma parte por repositório (`CodePart`: quem altera, o repositório, o que muda, o plano, como vai testar e os sites de que os comandos precisam, normalmente nenhum, reduzidos ao domínio). Backend, frontend e banco dependem um do outro, por isso vão juntos: o usuário aprova ou recusa tudo de uma vez. Os colegas mandam a parte deles na conversa da demanda, e o responsável junta no cartão. O Helper confere: quem propõe tem Código e é o responsável (ou a demanda está sem responsável); cada agente de parte tem Código e o repositório na ficha; nenhum repositório aparece duas vezes nem já tem liberação na demanda. O cartão vai sempre para a conversa da demanda. Dúvidas no meio do trabalho continuam como cartões de decisão, na mesma conversa.
+3. **Aprovar.** O Helper cria as liberações (`CodeGrant`), uma por parte, todas ou nenhuma (a que falha desfaz as que já tinham saído). Para cada uma:
    - faz `git fetch` e cria a branch `orbita/<planeta>/<demanda>` no repositório, a partir da branch padrão do `origin`;
    - clona o repositório já nela (`git clone --shared`) para a pasta irmã `<repo>-<planeta>-<demanda>`, com o `.git` só dela (`CodeWorkspace`);
    - grava no clone o `user.name` e o `user.email` do repositório, e desliga a assinatura GPG. Sem os dois, o Aprovar não vale e diz por quê;
-   - dá a demanda a quem propôs, em andamento.
+   - depois de todas, dá a demanda a quem propôs (se estava sem responsável), em andamento, e chama na conversa da demanda quem tem parte.
 4. **Trabalhar.** Os turnos da conversa dessa demanda rodam com a pasta da execução na pasta de trabalho, com `Write`, `Edit` e `Bash`, prazo de 30 min e 200 rodadas. O sandbox escreve só na pasta de trabalho; a configuração e os ganchos do git dela (`.git/config`, `.git/hooks`) ficam negados; as pastas protegidas (`.ssh`, `.config`, `Library/Keychains` e as outras de `ToolRunSetup`) não são lidas; a rede alcança só os sites aprovados; a assinatura do Claude Code em commit está desligada. A pasta original do repositório fica fora do `--add-dir`. Depois do turno, a conversa ganha um aviso com a contagem do que ele fez (arquivos criados ou editados, comandos, usos negados).
-5. **PR.** O agente pede o PR na saída do turno (`pullRequest`). O Helper, fora do sandbox (`PullRequestService`):
+5. **PR.** Cada agente pede o PR do seu repositório na saída do turno (`pullRequests`), um por repositório. O Helper, fora do sandbox (`PullRequestService`):
    - traz os commits do clone (`git fetch <clone>` para uma referência de passagem em `refs/orbita/chegando/`, depois `git update-ref` na branch);
    - confere cada commit: autor e committer com o e-mail do usuário, nenhuma linha de coautoria nem assinatura de ferramenta;
    - faz `git push origin refs/heads/<branch>:refs/heads/<branch>`, só de branch `orbita/…`, nunca com `--force`;
    - roda `gh pr create --head --base --title --body`, com a descrição sem linha de assinatura. Se a branch já tem PR aberto, só sobe.
 
-   O link vai para a conversa e a demanda passa a "pede você". Sem o `gh` instalado, o pedido é recusado com esse motivo. O que já subiu nunca é reescrito: se o clone não continua dali, o PR é recusado.
+   O link vai para a conversa, e a demanda passa a "pede você" quando cada liberação tem o seu PR. Sem o `gh` instalado, o pedido é recusado com esse motivo. O que já subiu nunca é reescrito: se o clone não continua dali, o PR é recusado.
 6. **Revisão.** O comentário do usuário na conversa acorda o agente, que continua na mesma pasta. Depois de um turno na pasta de trabalho de uma demanda com PR aberto, os commits novos sobem sem o agente pedir de novo.
 7. **Merge.** Só o usuário, no GitHub. O Órbita não tem função de merge, do mesmo jeito que o bridge não tem função de envio: um teste lê o código e falha se aparecer argumento de merge, de push forçado ou de pular ganchos (`MergeSourceTests`). Sugestão: proteger a branch padrão no GitHub, como segunda trava.
-8. **Conferir.** O estado do PR é lido com `gh pr view` antes de um turno do responsável, quando a tela pede a lista de demandas e pelo "Conferir" (`refreshPullRequest`), no máximo a cada 2 min por PR. Quando o PR foi aceito ou fechado, a conversa ganha um aviso e o responsável acorda para concluir a demanda. O Órbita não conclui sozinho.
-9. **Fim da liberação.** Quando a demanda é concluída ou descartada, troca de responsável, ou o agente sai da equipe. O Helper traz o que faltava, manda a pasta de trabalho para o Lixo e mantém a branch.
+8. **Conferir.** O estado dos PRs abertos é lido com `gh pr view` antes de um turno do responsável ou de quem tem parte, quando a tela pede a lista de demandas e pelo "Conferir" (`refreshPullRequest`), no máximo a cada 2 min por PR. Cada PR aceito ou fechado vira um aviso na conversa; quando não sobra nenhum aberto, o responsável acorda para concluir a demanda. O Órbita não conclui sozinho.
+9. **Fim da liberação.** Quando a demanda é concluída ou descartada, todas terminam; quando um agente sai da equipe, só as dele. Trocar o responsável não tira a liberação de ninguém. O Helper traz o que faltava, manda a pasta de trabalho para o Lixo e mantém a branch.
 
 **Por que clone, e não worktree.** Numa worktree o Claude Code libera sozinho o `.git` do repositório original para os comandos, e um agente conseguiu mover a `main` local com `git update-ref`. Com o clone, nada do agente escreve no repositório do usuário. Depois de entregar o clone ao agente, o Helper não roda o `git` dentro dele, e a branch aberta na pasta do usuário não é mexida por baixo dele.
 
-**Qual liberação o turno usa.** A da demanda cuja conversa trouxe o turno. Com pendências de duas demandas com liberação, o turno fica com a primeira do quadro e as da outra esperam o turno seguinte. Um turno que veio só da conversa direta (a fala do usuário, ou um pedido do Lume) trabalha na primeira liberação do agente.
+**Qual liberação o turno usa.** As do agente na demanda cuja conversa trouxe o turno: com duas (dois repositórios dele na mesma demanda), o turno roda na primeira e escreve nas duas pastas. Com pendências de duas demandas com liberação, o turno fica com a primeira do quadro e as da outra esperam o turno seguinte. Um turno que veio só da conversa direta (a fala do usuário, ou um pedido do Lume) trabalha na primeira demanda com liberação do agente.
 
 O `git` e o `gh` rodam pelo caminho absoluto, com os argumentos numa lista, nunca por um shell e nunca com texto do modelo virando comando (`CommandRunner`).
 

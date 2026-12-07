@@ -34,10 +34,13 @@ extension Company {
 
     /// Cria a demanda com a conversa dela e avisa quem deve: o responsável, ou, sem responsável,
     /// quem tem Coordenar. Quem criou não é avisado do que ele mesmo fez.
+    ///
+    /// `adopting`: uma conversa de equipe sem demanda que passa a ser a dela, em vez de abrir outra
+    /// (o assunto que virou trabalho continua onde estava).
     @discardableResult
     func createDemand(
         title: String, details: String, priority: Demand.Priority, assignee: AgentID?, by author: Author,
-        quote: DemandQuote? = nil, turn: UUID? = nil
+        quote: DemandQuote? = nil, adopting: Conversation? = nil, turn: UUID? = nil
     ) async throws -> (Demand, Conversation) {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let details = details.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -47,24 +50,26 @@ extension Company {
             throw DemandProblem(text: "A descrição passa de \(UsageMeter.grouped(Demand.maxDetails)) caracteres.")
         }
         if let assignee, !agents.contains(where: { $0.id == assignee }) { throw DemandProblem(text: Self.unknownAgent) }
+        if let adopting, !adopting.isTeam || adopting.demandID != nil {
+            throw DemandProblem(text: "A conversa \(adopting.ref) não pode virar a da demanda: só uma conversa de equipe sem demanda.")
+        }
 
-        var participants: [AgentID] = []
-        if case .agent(let id) = author { participants.append(id) }
+        var participants: [AgentID] = adopting?.participants ?? []
+        if case .agent(let id) = author, !participants.contains(id) { participants.append(id) }
         if let assignee, !participants.contains(assignee) { participants.append(assignee) }
-        let draft = Conversation(
-            kind: .team(topic: String(title.prefix(Conversation.maxTopic))), participants: participants,
-            openedBy: author, createdAt: now()
-        )
         let demandID = UUID()
-        var conversation = draft
-        conversation.demandID = demandID
-        let (demand, created) = try await database.demands.create(
-            Demand(
-                id: demandID, title: title, details: details, origin: author, priority: priority, assignee: assignee,
-                conversationID: conversation.id, quote: quote, createdAt: now()
-            ),
-            conversation: conversation
+        var conversation = adopting ?? Conversation(
+            kind: .team(topic: String(title.prefix(Conversation.maxTopic))), openedBy: author, createdAt: now()
         )
+        conversation.participants = participants
+        conversation.demandID = demandID
+        let draft = Demand(
+            id: demandID, title: title, details: details, origin: author, priority: priority, assignee: assignee,
+            conversationID: conversation.id, quote: quote, createdAt: now()
+        )
+        let (demand, created) = adopting == nil
+            ? try await database.demands.create(draft, conversation: conversation)
+            : try await database.demands.create(draft, adopting: conversation)
         let owner = assignee.map { "responsável \(name(of: .agent($0)))" } ?? "sem responsável"
         await notice(
             "Demanda \(demand.ref) aberta \(by(author)) · prioridade \(priority.label.lowercased()) · \(owner).",
@@ -121,11 +126,10 @@ extension Company {
         let parts = Self.changes(from: demand, to: edited) { self.name(of: .agent($0)) }
         await notice("Demanda \(edited.ref) · \(parts.joined(separator: " · ")) · \(by(author)).", in: edited.conversationID, turn: turn)
         await progress(in: edited.conversationID)
-        // A liberação de código é de um agente numa demanda aberta: fechar ou trocar o dono a encerra.
+        // As liberações de código são de quem tem parte numa demanda aberta: fechar a demanda as
+        // encerra. Trocar o responsável não: cada parte continua com quem a faz.
         if !edited.state.isOpen {
-            await endGrant(of: edited, because: "a demanda foi \(edited.state == .done ? "concluída" : "descartada")")
-        } else if edited.assignee != demand.assignee, demand.assignee != nil {
-            await endGrant(of: edited, because: "a demanda trocou de responsável")
+            await endGrants(of: edited, because: "a demanda foi \(edited.state == .done ? "concluída" : "descartada")")
         }
 
         if edited.assignee != demand.assignee {

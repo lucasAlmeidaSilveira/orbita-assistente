@@ -63,22 +63,36 @@ public struct ParticipantStack: View {
 
 // MARK: Demanda
 
-/// Uma linha do quadro: o título com a referência, a origem, o responsável e o estado em texto.
-/// O clique abre a conversa da demanda.
+/// Uma linha do quadro: o título com a referência, a origem, quem trabalha nela e o estado em
+/// texto. O clique abre a conversa da demanda.
 public struct DemandRow: View {
     private let demand: Demand
     private let detail: String
     private let origin: String
-    private let assignee: Agent?
+    private let agents: [Agent]
     private let action: () -> Void
 
     /// `detail`: a segunda linha ("d4 · aberta 09:12"). `origin`: quem criou, como a tela diz.
-    public init(_ demand: Demand, detail: String, origin: String, assignee: Agent?, action: @escaping () -> Void) {
+    /// `agents`: quem trabalha na demanda, com o responsável primeiro
+    /// (`CompanyPresentation.demandAgents`).
+    public init(_ demand: Demand, detail: String, origin: String, agents: [Agent], action: @escaping () -> Void) {
         self.demand = demand
         self.detail = detail
         self.origin = origin
-        self.assignee = assignee
+        self.agents = agents
         self.action = action
+    }
+
+    /// O responsável é o primeiro da lista, quando a demanda tem um.
+    private var assignee: Agent? { agents.first.flatMap { $0.id == demand.assignee ? $0 : nil } }
+
+    /// "responsável Saturno; também Marte e Júpiter", para o VoiceOver.
+    private var spokenAgents: String {
+        let others = agents.filter { $0.id != assignee?.id }.map(\.planet)
+        let owner = assignee.map { "responsável \($0.planet)" } ?? "sem responsável"
+        guard !others.isEmpty else { return owner }
+        let list = others.count == 1 ? others[0] : others.dropLast().joined(separator: ", ") + " e " + others[others.count - 1]
+        return "\(owner); também \(list)"
     }
 
     public var body: some View {
@@ -103,12 +117,20 @@ public struct DemandRow: View {
                     .lineLimit(1)
                     .frame(width: Tokens.Size.demandOrigin, alignment: .leading)
                 HStack(spacing: Tokens.Space.s8) {
-                    if let assignee {
-                        PlanetSphere(color: assignee.color, size: Tokens.Size.lumeBar)
-                            .frame(width: Tokens.Size.lumeBar, height: Tokens.Size.lumeBar)
-                        Text(assignee.planet).font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textSecondary).lineLimit(1)
-                    } else {
+                    if agents.isEmpty {
                         Text("ninguém").font(Tokens.Fonts.body).italic().foregroundStyle(Tokens.Colors.textMuted)
+                    } else {
+                        HStack(spacing: -Tokens.Size.participantOverlap) {
+                            ForEach(agents) { agent in
+                                PlanetSphere(color: agent.color, size: Tokens.Size.lumeBar)
+                                    .frame(width: Tokens.Size.lumeBar, height: Tokens.Size.lumeBar)
+                            }
+                        }
+                        // O responsável vem primeiro e mais forte; quem mais trabalha nela, depois.
+                        agentNames
+                            .font(Tokens.Fonts.body)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(width: Tokens.Size.demandAssignee, alignment: .leading)
@@ -125,9 +147,22 @@ public struct DemandRow: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
             "\(demand.title), \(demand.ref), prioridade \(demand.priority.label.lowercased()), "
-                + "\(assignee.map { "responsável \($0.planet)" } ?? "sem responsável"), \(String(state.text.dropFirst(2)).lowercased()), criada por \(origin)"
+                + "\(spokenAgents), \(String(state.text.dropFirst(2)).lowercased()), criada por \(origin)"
         )
         .accessibilityHint("Abre a conversa da demanda")
+    }
+}
+
+extension DemandRow {
+    /// "Saturno, Marte, Júpiter": o responsável em `textSecondary`, os outros em `textTertiary`.
+    private var agentNames: Text {
+        var text = Text("")
+        for (index, agent) in agents.enumerated() {
+            if index > 0 { text = text + Text(", ").foregroundStyle(Tokens.Colors.textTertiary) }
+            let isOwner = agent.id == assignee?.id
+            text = text + Text(agent.planet).foregroundStyle(isOwner ? Tokens.Colors.textSecondary : Tokens.Colors.textTertiary)
+        }
+        return text
     }
 }
 
@@ -228,12 +263,12 @@ struct CompanyBoard_Previews: PreviewProvider {
                 Spacer()
                 ParticipantStack([tita, io])
             }
-            DemandRow(demand(6, "Helper cai ao desconectar o WhatsApp", .urgent, io.id, .inProgress), detail: "d6 · aberta 09:12", origin: "Você", assignee: io) {}
-            DemandRow(demand(4, "Lume cria agentes vagos", .high, io.id, .needsYou), detail: "d4 · aberta 08:40 · PR #12 aberto", origin: "Lume", assignee: io) {}
-            DemandRow(demand(5, "Revisar o contexto da Europa", .normal, tita.id, .queued), detail: "d5 · aberta ontem", origin: "Titã", assignee: tita) {}
-            DemandRow(demand(7, "Ver por que o anel da barra de menus pisca quando o plano está perto do limite", .normal, nil, .new), detail: "d7 · aberta 10:02", origin: "Lume", assignee: nil) {}
-            DemandRow(demand(2, "Definir o tom das respostas", .low, tita.id, .done), detail: "d2 · aberta 02/12 14:10", origin: "Você", assignee: tita) {}
-            DemandRow(demand(3, "Ideia antiga", .low, nil, .discarded), detail: "d3 · aberta 01/12 09:00", origin: "Europa", assignee: nil) {}
+            DemandRow(demand(6, "Helper cai ao desconectar o WhatsApp", .urgent, io.id, .inProgress), detail: "d6 · aberta 09:12", origin: "Você", agents: [io]) {}
+            DemandRow(demand(4, "Lume cria agentes vagos", .high, io.id, .needsYou), detail: "d4 · aberta 08:40 · PRs #12 e #13 abertos", origin: "Lume", agents: [io, tita]) {}
+            DemandRow(demand(5, "Revisar o contexto da Europa", .normal, tita.id, .queued), detail: "d5 · aberta ontem", origin: "Titã", agents: [tita]) {}
+            DemandRow(demand(7, "Ver por que o anel da barra de menus pisca quando o plano está perto do limite", .normal, nil, .new), detail: "d7 · aberta 10:02", origin: "Lume", agents: []) {}
+            DemandRow(demand(2, "Definir o tom das respostas", .low, tita.id, .done), detail: "d2 · aberta 02/12 14:10", origin: "Você", agents: [tita]) {}
+            DemandRow(demand(3, "Ideia antiga", .low, nil, .discarded), detail: "d3 · aberta 01/12 09:00", origin: "Europa", agents: []) {}
         }
         .padding(Tokens.Space.s24)
         .frame(width: Tokens.Size.boardColumn)

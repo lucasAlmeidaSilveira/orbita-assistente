@@ -1,9 +1,11 @@
 import Foundation
 
-/// O que um agente com a habilidade Código pede para mudar num repositório. Vira o cartão
-/// "alteração de código": sem o Aprovar do usuário, o agente só lê.
-public struct CodeChange: Codable, Sendable, Hashable {
-    /// O nome do repositório, como está na ficha do agente.
+/// Uma parte da alteração de código de uma demanda: um repositório e quem o altera. O agente da
+/// parte precisa da habilidade Código e do repositório na ficha dele.
+public struct CodePart: Codable, Sendable, Hashable {
+    /// Quem altera o repositório: quem propôs ou um colega.
+    public var agent: AgentID
+    /// O nome do repositório, como está na ficha de `agent`.
     public var repository: String
     /// O que muda.
     public var summary: String
@@ -14,7 +16,8 @@ public struct CodeChange: Codable, Sendable, Hashable {
     /// Os sites que os comandos alcançam (normalmente nenhum).
     public var sites: [String]
 
-    public init(repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = []) {
+    public init(agent: AgentID, repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = []) {
+        self.agent = agent
         self.repository = repository
         self.summary = summary
         self.plan = plan
@@ -27,17 +30,19 @@ public struct CodeChange: Codable, Sendable, Hashable {
     public static let maxTesting = 1_000
     public static let maxSites = 8
 
-    /// O pedido com os textos aparados e os sites reduzidos ao domínio, sem repetição.
-    public var normalized: CodeChange {
+    /// A parte com os textos aparados e os sites reduzidos ao domínio, sem repetição.
+    public var normalized: CodePart {
         func trim(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
         var sites: [String] = []
-        for site in self.sites.map(Self.domain) where !site.isEmpty && !sites.contains(site) { sites.append(site) }
-        return CodeChange(
-            repository: trim(repository), summary: trim(summary), plan: trim(plan), testing: trim(testing), sites: sites
+        for site in self.sites.map(CodeChange.domain) where !site.isEmpty && !sites.contains(site) { sites.append(site) }
+        return CodePart(
+            agent: agent, repository: trim(repository), summary: trim(summary), plan: trim(plan), testing: trim(testing),
+            sites: sites
         )
     }
 
-    /// Por que o pedido (já normalizado) não pode virar cartão; `nil` quando pode.
+    /// Por que a parte (já normalizada) não pode entrar no cartão; `nil` quando pode. Quem faz e se
+    /// o repositório está na ficha dele o Helper confere, contra a equipe de agora.
     public var problem: String? {
         if repository.isEmpty { return "A proposta de código não diz o repositório." }
         if summary.isEmpty { return "A proposta de código não diz o que muda." }
@@ -46,9 +51,82 @@ public struct CodeChange: Codable, Sendable, Hashable {
         if plan.count > Self.maxPlan { return "O plano passa de \(Self.maxPlan) caracteres." }
         if testing.isEmpty { return "A proposta de código não diz como vai testar." }
         if testing.count > Self.maxTesting { return "O texto de como testar passa de \(Self.maxTesting) caracteres." }
-        if sites.count > Self.maxSites { return "Só \(Self.maxSites) sites por proposta." }
-        if let bad = sites.first(where: { !Self.isDomain($0) }) { return "“\(bad)” não é um domínio." }
+        if sites.count > Self.maxSites { return "Só \(Self.maxSites) sites por parte." }
+        if let bad = sites.first(where: { !CodeChange.isDomain($0) }) { return "“\(bad)” não é um domínio." }
         return nil
+    }
+}
+
+/// A alteração de código de uma demanda: um cartão só, com uma parte por repositório (o banco, o
+/// backend e a tela, cada um com quem o altera), porque uma parte depende da outra. O Aprovar
+/// libera todas de uma vez; o Recusar recusa todas.
+public struct CodeChange: Codable, Sendable, Hashable {
+    public var parts: [CodePart]
+
+    public init(parts: [CodePart]) {
+        self.parts = parts
+    }
+
+    /// Quantos repositórios cabem num cartão.
+    public static let maxParts = 6
+
+    /// As partes aparadas.
+    public var normalized: CodeChange { CodeChange(parts: parts.map(\.normalized)) }
+
+    /// Por que o cartão (já normalizado) não pode valer; `nil` quando pode. A parte que tem
+    /// problema é dita pelo repositório.
+    public var problem: String? {
+        if parts.isEmpty { return "A proposta de código veio sem nenhuma parte." }
+        if parts.count > Self.maxParts { return "Só \(Self.maxParts) repositórios por proposta de código." }
+        var seen: Set<String> = []
+        for part in parts {
+            if let problem = part.problem {
+                return parts.count == 1 || part.repository.isEmpty ? problem : "\(part.repository): \(problem)"
+            }
+            guard seen.insert(part.repository.lowercased()).inserted else {
+                return "“\(part.repository)” aparece em duas partes: um repositório é uma parte só, com quem o altera."
+            }
+        }
+        return nil
+    }
+
+    /// Os repositórios, na ordem das partes.
+    public var repositories: [String] { parts.map(\.repository) }
+
+    private enum CodingKeys: String, CodingKey { case parts, repository, summary, plan, testing, sites }
+
+    /// A proposta gravada antes das partes tinha um repositório só, sem `parts`: ela abre como uma
+    /// parte de quem propôs, com o agente vazio, que a `Proposal` preenche com o autor.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let parts = try container.decodeIfPresent([CodePart].self, forKey: .parts) {
+            self.parts = parts
+            return
+        }
+        parts = [CodePart(
+            agent: Self.legacyAgent, repository: try container.decode(String.self, forKey: .repository),
+            summary: try container.decode(String.self, forKey: .summary),
+            plan: try container.decodeIfPresent(String.self, forKey: .plan) ?? "",
+            testing: try container.decodeIfPresent(String.self, forKey: .testing) ?? "",
+            sites: try container.decodeIfPresent([String].self, forKey: .sites) ?? []
+        )]
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(parts, forKey: .parts)
+    }
+
+    /// O agente da parte de uma proposta de antes das partes, até a `Proposal` trocar pelo autor.
+    static let legacyAgent = AgentID("")
+
+    /// A mesma alteração com o agente das partes antigas trocado por quem propôs.
+    func filling(author: AgentID) -> CodeChange {
+        CodeChange(parts: parts.map { part in
+            var part = part
+            if part.agent == Self.legacyAgent { part.agent = author }
+            return part
+        })
     }
 
     /// `https://Registry.npmjs.org/pacote` vira `registry.npmjs.org`.
@@ -70,10 +148,10 @@ public struct CodeChange: Codable, Sendable, Hashable {
     }
 }
 
-/// A liberação de código: o que o Aprovar de uma proposta de alteração dá a um agente, numa
-/// demanda. Com ela ativa, os turnos dessa demanda rodam na pasta de trabalho (um clone local do
-/// repositório) e podem editar e fazer commit lá. Vale até a demanda ser concluída, descartada ou
-/// trocar de responsável.
+/// A liberação de código: o que o Aprovar de uma parte da proposta de alteração dá a um agente,
+/// num repositório de uma demanda. Uma demanda tem uma por repositório. Com ela ativa, os turnos
+/// dessa demanda rodam na pasta de trabalho (um clone local do repositório) e podem editar e fazer
+/// commit lá. Vale até a demanda ser concluída ou descartada, ou o agente sair da equipe.
 public struct CodeGrant: Codable, Sendable, Hashable, Identifiable {
     public let id: UUID
     public let demandID: UUID
@@ -127,8 +205,8 @@ public struct CodeGrant: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// O PR de uma demanda, como o GitHub o mostrava na última conferência. O merge é do usuário, no
-/// GitHub: o Órbita só abre, atualiza e lê.
+/// Um PR de uma demanda (um por repositório), como o GitHub o mostrava na última conferência. O
+/// merge é do usuário, no GitHub: o Órbita só abre, atualiza e lê.
 public struct PullRequestRef: Codable, Sendable, Hashable {
     public enum State: String, Codable, Sendable {
         case open, merged, closed
@@ -146,15 +224,39 @@ public struct PullRequestRef: Codable, Sendable, Hashable {
     public var number: Int?
     public var state: State
     public var branch: String
+    /// O repositório da liberação que abriu o PR (o nome na ficha). Vazio no PR gravado antes de a
+    /// demanda ter um por repositório: ele é o da única liberação que ela tinha.
+    public var repository: String
     /// Quando o estado foi lido pela última vez.
     public var checkedAt: Date
 
-    public init(url: String, number: Int? = nil, state: State = .open, branch: String, checkedAt: Date = Date()) {
+    public init(
+        url: String, number: Int? = nil, state: State = .open, branch: String, repository: String = "", checkedAt: Date = Date()
+    ) {
         self.url = url
         self.number = number
         self.state = state
         self.branch = branch
+        self.repository = repository
         self.checkedAt = checkedAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case url, number, state, branch, repository, checkedAt }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        url = try container.decode(String.self, forKey: .url)
+        number = try container.decodeIfPresent(Int.self, forKey: .number)
+        state = try container.decode(State.self, forKey: .state)
+        branch = try container.decode(String.self, forKey: .branch)
+        repository = try container.decodeIfPresent(String.self, forKey: .repository) ?? ""
+        checkedAt = try container.decode(Date.self, forKey: .checkedAt)
+    }
+
+    /// Se o PR é o da liberação: a mesma branch no mesmo repositório (o PR antigo, sem
+    /// repositório, casa pela branch).
+    public func belongs(to grant: CodeGrant) -> Bool {
+        branch == grant.branch && (repository.isEmpty || repository.lowercased() == grant.repository.lowercased())
     }
 
     /// "PR #12" (ou só "PR", sem o número).

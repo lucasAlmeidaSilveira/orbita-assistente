@@ -375,13 +375,21 @@ actor DemoCompany {
         )
         let code = Proposal(
             conversationID: vagueTalk.id, demandID: vague.id, author: .agent(io),
-            kind: .code(CodeChange(
-                repository: "orbita-assistente",
-                summary: "Prompt do Lume com a entrevista proposta pela Titã; a validação da ficha passa a exigir os três pontos; o teste do prompt cobre os três casos.",
-                plan: "1. Acrescentar a entrevista (até 4 perguntas) em Prompts/empresa/lume.md.\n2. AgentValidator: avisar quando o contexto não diz o que o agente decide sozinho, não traz exemplo ou repete o cargo.\n3. Testes: um caso por ponto em LumePromptTests e AgentValidatorTests.\n4. Rodar a suíte, fazer o commit e pedir o PR.",
-                testing: "Scripts/test.sh --filter Lume"
-            )),
-            title: vague.title, detail: "orbita-assistente → branch orbita/io/d1", createdAt: start
+            kind: .code(CodeChange(parts: [
+                CodePart(
+                    agent: io, repository: "orbita-assistente",
+                    summary: "Prompt do Lume com a entrevista proposta pela Titã; a validação da ficha passa a exigir os três pontos; o teste do prompt cobre os três casos.",
+                    plan: "1. Acrescentar a entrevista (até 4 perguntas) em Prompts/empresa/lume.md.\n2. AgentValidator: avisar quando o contexto não diz o que o agente decide sozinho, não traz exemplo ou repete o cargo.\n3. Testes: um caso por ponto em LumePromptTests e AgentValidatorTests.\n4. Rodar a suíte, fazer o commit e pedir o PR.",
+                    testing: "Scripts/test.sh --filter Lume"
+                ),
+                CodePart(
+                    agent: titan, repository: "orbita-site",
+                    summary: "A página de ajuda passa a explicar a entrevista do Lume e os três pontos que a ficha exige.",
+                    plan: "1. Seção nova em ajuda/agentes.md, com um exemplo de ficha boa.\n2. Conferir os links.",
+                    testing: "pnpm test"
+                ),
+            ])),
+            title: vague.title, detail: "orbita-assistente → branch orbita/io/d1\norbita-site → branch orbita/tita/d1", createdAt: start
         )
         opening[vagueTalk.id]? += [
             ConversationMessage(
@@ -466,9 +474,10 @@ actor DemoCompany {
                 createdAt: step()
             ),
         ]
-        shortcut.pullRequest = PullRequestRef(
-            url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6", checkedAt: time
-        )
+        shortcut.pullRequests = [PullRequestRef(
+            url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6",
+            repository: "orbita-assistente", checkedAt: time
+        )]
         // Uma conversa sem demanda, que a trava pausou.
         let weekly = Conversation(
             number: 9, kind: .team(topic: "Revisão semanal dos contextos"), state: .paused, participants: [titan, europa],
@@ -665,14 +674,14 @@ actor DemoCompany {
             publish(demands[index].conversationID)
             return .snapshot(snapshot())
         case .refreshPullRequest(let id):
-            // Na demonstração, conferir o PR é ver o merge feito.
-            guard let index = demands.firstIndex(where: { $0.id == id }), var request = demands[index].pullRequest else {
+            // Na demonstração, conferir os PRs é ver o merge feito.
+            guard let index = demands.firstIndex(where: { $0.id == id }), !demands[index].pullRequests.isEmpty else {
                 return .failure(message: "Essa demanda não tem PR.")
             }
-            if request.state == .open {
+            for var request in demands[index].openPullRequests {
                 request.state = .merged
                 request.checkedAt = tick()
-                demands[index].pullRequest = request
+                demands[index].store(request)
                 append(ConversationMessage(
                     conversationID: demands[index].conversationID, author: .system,
                     text: "O \(request.title) foi aceito no GitHub: o merge está feito.", createdAt: clock

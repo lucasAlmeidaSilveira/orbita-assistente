@@ -245,7 +245,7 @@ struct CompanyStoreTests {
         #expect(recent.first?.note == "Só os antigos.")
     }
 
-    @Test("A liberação de código fica ativa até terminar, uma por demanda, e a que terminou continua no registro")
+    @Test("A liberação de código fica ativa até terminar, uma por repositório da demanda, e a que terminou continua no registro")
     func codeGrants() async throws {
         let database = try OrbitaDatabase.inMemory()
         let demand = UUID()
@@ -254,20 +254,55 @@ struct CompanyStoreTests {
             folder: "/Users/x/orbita-io-d1", branch: "orbita/io/d1", baseBranch: "main", sites: ["registry.npmjs.org"],
             createdAt: Self.date
         )
+        let site = CodeGrant(
+            demandID: demand, agentID: AgentID("tita"), repository: "site", repositoryPath: "/Users/x/site",
+            folder: "/Users/x/site-tita-d1", branch: "orbita/tita/d1", baseBranch: "main", createdAt: Self.date.addingTimeInterval(1)
+        )
         try await database.grants.insert(grant)
-        #expect(try await database.grants.active() == [grant])
-        #expect(try await database.grants.active(of: demand) == grant)
-        #expect(try await database.grants.active(of: UUID()) == nil)
+        try await database.grants.insert(site)
+        #expect(try await database.grants.active() == [grant, site])
+        #expect(try await database.grants.active(of: demand) == [grant, site])
+        #expect(try await database.grants.active(of: UUID()).isEmpty)
 
         let end = Self.date.addingTimeInterval(60)
         try await database.grants.end(grant.id, at: end)
         // Encerrar de novo não troca a hora.
         try await database.grants.end(grant.id, at: end.addingTimeInterval(60))
-        #expect(try await database.grants.active().isEmpty)
-        #expect(try await database.grants.active(of: demand) == nil)
+        #expect(try await database.grants.active() == [site])
+        #expect(try await database.grants.active(of: demand) == [site])
         let all = try await database.grants.all(of: demand)
-        #expect(all.map(\.endedAt) == [end])
+        #expect(all.map(\.endedAt) == [end, nil])
         #expect(all.first?.isActive == false)
+    }
+
+    @Test("A demanda nova adota uma conversa de equipe sem demanda, na mesma transação, e recusa a que já tem demanda")
+    func demandAdoptsConversation() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let talk = try await database.conversations.create(Conversation(
+            kind: .team(topic: "Bug da via de vidro"), participants: [AgentID("saturno"), AgentID("marte")],
+            openedBy: .agent(AgentID("saturno")), createdAt: Self.date
+        ))
+        var adopted = talk
+        adopted.participants = [AgentID("saturno"), AgentID("marte"), AgentID("netuno")]
+        let demandID = UUID()
+        let (demand, conversation) = try await database.demands.create(
+            Demand(id: demandID, title: "Via de vidro na OP", origin: .agent(AgentID("saturno")), conversationID: talk.id, createdAt: Self.date),
+            adopting: adopted
+        )
+        #expect(demand.number == 1)
+        #expect(conversation.id == talk.id)
+        #expect(conversation.number == talk.number)
+        let stored = try await database.conversations.get(talk.id)
+        #expect(stored?.demandID == demandID)
+        #expect(stored?.participants.map(\.rawValue) == ["saturno", "marte", "netuno"])
+        #expect(try await database.demands.get(demandID)?.conversationID == talk.id)
+
+        await #expect(throws: DemandStoreError.conversationTaken) {
+            _ = try await database.demands.create(
+                Demand(title: "Outra", origin: .user, conversationID: talk.id, createdAt: Self.date), adopting: adopted
+            )
+        }
+        #expect(try await database.demands.open().count == 1)
     }
 
     @Test("As mensagens do WhatsApp: a repetida não entra, a minha já nasce assentada, as novas esperam até assentar, e a retenção, o teto e “Nunca ler” apagam")

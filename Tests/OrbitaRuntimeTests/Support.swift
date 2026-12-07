@@ -52,6 +52,9 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
     /// A parada em curso: enquanto houver, toda chamada dá o erro dela sem sair (como o plano esgotado).
     private var currentPause: ProviderPause?
 
+    /// Filas por agente: a chamada cujo SYSTEM tem a chave tira a resposta da fila dela antes da comum.
+    private var keyed: [(key: String, replies: [Reply])] = []
+
     init(
         id: ProviderID = .anthropic, _ replies: [Reply], latch: Latch? = nil,
         route: (@Sendable (CompletionRequest) -> Reply?)? = nil, uses: [ToolUse] = []
@@ -73,6 +76,24 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         lock.withLock { replies += more }
     }
 
+    /// Respostas só para a chamada cujo SYSTEM tem `key` (o contexto de um agente), para turnos que
+    /// rodam ao mesmo tempo em ordem que o teste não escolhe.
+    func enqueue(_ more: [Reply], when key: String) {
+        lock.withLock {
+            if let index = keyed.firstIndex(where: { $0.key == key }) {
+                keyed[index].replies += more
+            } else {
+                keyed.append((key, more))
+            }
+        }
+    }
+
+    /// Chamado com o lock tomado.
+    private func keyedReply(for system: String) -> Reply? {
+        guard let index = keyed.firstIndex(where: { system.contains($0.key) && !$0.replies.isEmpty }) else { return nil }
+        return keyed[index].replies.removeFirst()
+    }
+
     var pause: ProviderPause? { lock.withLock { currentPause } }
 
     func setPause(_ pause: ProviderPause?) {
@@ -83,6 +104,7 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         if let pause { throw pause.error }
         let reply: Reply = lock.withLock {
             recorded.append(request)
+            if let reply = keyedReply(for: request.system) { return reply }
             if let routed = route?(request) { return routed }
             return replies.isEmpty ? .failure(.network("sem resposta de fixture")) : replies.removeFirst()
         }
@@ -117,6 +139,7 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         let reply: Reply = lock.withLock {
             recordedTools.append(request)
             folderContents.append(files)
+            if let reply = keyedReply(for: request.system) { return reply }
             return replies.isEmpty ? .failure(.network("sem resposta de fixture")) : replies.removeFirst()
         }
         await latch?.wait()

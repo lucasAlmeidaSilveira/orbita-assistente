@@ -56,7 +56,9 @@ struct ProposalsView: View {
     private func card(_ proposal: Proposal) -> some View {
         let author = CompanyPresentation.origin(proposal.author) { model.agent($0)?.planet }
         return VStack(alignment: .leading, spacing: Tokens.Space.s6) {
-            ProposalCardView(proposal, author: author, isBusy: model.answering.contains(proposal.id)) { answer in
+            ProposalCardView(
+                proposal, author: author, isBusy: model.answering.contains(proposal.id), name: { model.agent($0)?.planet }
+            ) { answer in
                 Task { await model.answer(proposal, with: answer) }
             }
             Button { open(proposal) } label: {

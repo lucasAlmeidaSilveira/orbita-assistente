@@ -269,7 +269,8 @@ public enum Tokens {
         /// O quadro de demandas e a lista de propostas: a coluna e as colunas de cada linha.
         public static let boardColumn: CGFloat = 860
         public static let demandOrigin: CGFloat = 150
-        public static let demandAssignee: CGFloat = 130
+        /// A coluna de quem trabalha na demanda: as esferas e os nomes, em até duas linhas.
+        public static let demandAssignee: CGFloat = 190
         public static let demandState: CGFloat = 130
         /// Quanto uma esfera cobre a vizinha na pilha de participantes.
         public static let participantOverlap: CGFloat = 8

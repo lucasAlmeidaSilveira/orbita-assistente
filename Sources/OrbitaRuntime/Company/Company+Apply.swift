@@ -168,13 +168,36 @@ extension Company {
                     applied.refuse("Demanda “\(item.title.prefix(60))”: a citação “\(reference.prefix(20))” não é de uma mensagem deste turno. Ela foi criada sem citação.")
                 }
             }
+            // A conversa de equipe deste turno que vira a da demanda: o assunto continua onde estava.
+            var adopting: Conversation?
+            let place = item.conversation.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !place.isEmpty {
+                if let found = await conversation(place), found.isTeam, found.demandID == nil {
+                    adopting = found
+                } else {
+                    applied.refuse(
+                        "Demanda “\(item.title.prefix(60))”: “\(place.prefix(20))” não é uma conversa de equipe deste turno sem demanda. "
+                            + "Ela foi criada com a conversa dela."
+                    )
+                }
+            }
+            let called = colleagues(item.with, of: agent.id, &applied)
             do {
                 let (demand, created) = try await createDemand(
                     title: item.title, details: item.details, priority: item.priority, assignee: assignee,
-                    by: .agent(agent.id), quote: quote, turn: turn
+                    by: .agent(agent.id), quote: quote, adopting: adopting, turn: turn
                 )
                 applied.created.append(demand)
                 applied.touched.insert(created.id)
+                // Quem vai trabalhar junto é chamado na conversa da demanda, e não numa conversa à parte.
+                let others = called.filter { $0 != assignee }
+                if !others.isEmpty {
+                    let names = others.map { self.name(of: .agent($0)) }
+                    let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " e " + names[names.count - 1]
+                    try await post(
+                        "\(agent.planet) chamou \(list) para a \(demand.ref).", by: .system, in: created, mentions: others, turn: turn
+                    )
+                }
             } catch {
                 applied.refuse("Demanda “\(item.title.prefix(60))”: \(Self.text(of: error))")
             }
@@ -216,14 +239,19 @@ extension Company {
             }
         }
 
-        // O PR
-        if let request = output.pullRequest {
+        // Os PRs, um por liberação. As pastas de trabalho do turno sem pedido sobem os commits novos
+        // para o PR que já está aberto.
+        var requested: Set<UUID> = []
+        for request in capped(output.pullRequests, CodeChange.maxParts, "pedidos de PR", &applied) {
             if let target = await demand(request.demand) {
-                await openPullRequest(request, for: target, of: agent, turn: turn, into: &applied)
+                if let grant = await openPullRequest(request, for: target, of: agent, turn: turn, into: &applied) {
+                    requested.insert(grant.id)
+                }
             } else {
                 applied.refuse("PR em “\(request.demand)”: essa demanda não veio neste turno.")
             }
-        } else if let grant = prompt.grant {
+        }
+        for grant in prompt.grants where !requested.contains(grant.id) {
             await pushReview(of: grant, by: agent, turn: turn, into: &applied)
         }
 
@@ -231,7 +259,7 @@ extension Company {
         for item in capped(output.proposals, Self.turnProposals, "propostas", &applied) {
             let proposal: Proposal
             let target: Conversation
-            if case .code(let ref, let change) = item.kind {
+            if case .code(let ref, let parts) = item.kind {
                 // O cartão de código vai para a conversa da demanda, que pode ter nascido neste turno.
                 let isNew = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == TurnOutput.newDemand
                 let wanted = isNew ? applied.created.first : await demand(ref)
@@ -244,7 +272,7 @@ extension Company {
                     continue
                 }
                 target = place
-                proposal = await codeProposal(change, for: wanted, in: place, by: agent)
+                proposal = await codeProposal(parts, for: wanted, in: place, by: agent)
             } else {
                 guard let place = await conversation(item.conversation) else {
                     applied.refuse("Proposta em “\(item.conversation)”: essa conversa não veio neste turno.")
