@@ -35,6 +35,10 @@ final class XPCCompanyClient: CompanyClient, @unchecked Sendable {
         // O CLI do skills.sh roda dentro do pedido: baixa o pacote e fala com a rede.
         case .searchSkills, .removeSkill: .seconds(SkillsTimeouts.search + 10)
         case .installSkill, .updateSkill: .seconds(SkillsTimeouts.install + 10)
+        // O gh fala com o GitHub dentro do pedido: a revisão lê três coisas ao mesmo tempo; o merge
+        // faz, lê o estado e apaga a branch, um depois do outro.
+        case .pullRequestReview: .seconds(PullRequestTimeouts.command + 10)
+        case .mergePullRequest: .seconds(PullRequestTimeouts.command * 3 + 10)
         default: nil
         }
     }

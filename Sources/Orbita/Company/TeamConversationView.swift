@@ -11,6 +11,8 @@ struct TeamConversationScreen: View {
     var images: Binding<[DraftImage]> = .constant([])
     /// A proposta em que a conversa deve parar ao abrir.
     var spotlight: Binding<UUID?> = .constant(nil)
+    /// Abre o painel Revisar PR de um PR da demanda.
+    var review: (PullRequestTarget) -> Void = { _ in }
 
     private var detail: ConversationDetail? { model.conversations[conversation] }
     private var summary: Conversation? {
@@ -27,6 +29,7 @@ struct TeamConversationScreen: View {
             VStack(spacing: 0) {
                 header(summary)
                 if let quote = demand?.quote { DemandQuoteBlock(quote: quote) }
+                if let demand, demand.state.isOpen, !demand.openPullRequests.isEmpty { waiting(demand) }
                 if summary.state == .paused { paused }
                 Hairline(axis: .horizontal)
                 ConversationView(
@@ -77,8 +80,21 @@ struct TeamConversationScreen: View {
         Task { _ = await model.updateDemand(demand.id, change) }
     }
 
-    /// Os PRs da demanda, um por repositório: cada um abre no GitHub (onde o merge é feito), e o
-    /// Conferir lê o estado de todos de novo.
+    /// Os PRs abertos da demanda, logo embaixo do cabeçalho: cada linha abre o painel Revisar PR.
+    private func waiting(_ demand: Demand) -> some View {
+        let requests = demand.openPullRequests
+        return AsksBand(requests.map(CompanyPresentation.pullRequestAsk)) { id in
+            guard let request = requests.first(where: { CompanyPresentation.pullRequestID($0) == id }) else { return }
+            review(PullRequestTarget(demand: demand.id, url: request.url))
+        }
+        .frame(maxWidth: Tokens.Size.conversationColumn, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Tokens.Space.s24)
+        .padding(.bottom, Tokens.Space.s12)
+    }
+
+    /// Os PRs da demanda, um por repositório: o aberto abre o painel Revisar PR (onde o merge é
+    /// feito), cada um abre no GitHub, e o Conferir lê o estado de todos de novo.
     private func pullRequestMenu(_ demand: Demand) -> some View {
         let requests = demand.pullRequests
         let tag = CompanyPresentation.pullRequestsTag(requests)
@@ -86,16 +102,21 @@ struct TeamConversationScreen: View {
         return OrbitaMenu {
             requests.flatMap { request -> [OrbitaMenuEntry] in
                 let place: [String?] = [request.title, request.repository.isEmpty ? nil : request.repository, request.branch]
-                return [
-                    OrbitaMenuEntry.header(place.compactMap { $0 }.joined(separator: " · ")),
-                    OrbitaMenuEntry.item(
-                        requests.count == 1 ? "Abrir no GitHub" : "Abrir o \(request.title) no GitHub",
-                        detail: request.state == .open ? "O merge é seu, lá" : request.state.label.capitalized
-                    ) {
-                        guard let url = URL(string: request.url), url.scheme == "https" else { return }
-                        NSWorkspace.shared.open(url)
-                    },
-                ]
+                var entries = [OrbitaMenuEntry.header(place.compactMap { $0 }.joined(separator: " · "))]
+                if request.state == .open {
+                    entries.append(.item(
+                        requests.count == 1 ? "Revisar e fazer merge…" : "Revisar o \(request.title)…",
+                        detail: "Checks, arquivos e diff", tone: .attention
+                    ) { review(PullRequestTarget(demand: demand.id, url: request.url)) })
+                }
+                entries.append(.item(
+                    requests.count == 1 ? "Abrir no GitHub" : "Abrir o \(request.title) no GitHub",
+                    detail: request.state == .open ? nil : request.state.label.capitalized
+                ) {
+                    guard let url = URL(string: request.url), url.scheme == "https" else { return }
+                    NSWorkspace.shared.open(url)
+                })
+                return entries
             }
             OrbitaMenuEntry.divider
             OrbitaMenuEntry.item("Conferir agora", detail: "Visto \(CompanyPresentation.time(seen))") {

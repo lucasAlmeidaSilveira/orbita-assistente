@@ -49,6 +49,9 @@ public enum Tokens {
         public static let codeTagBorder = Color(hex: 0x2A4A55)
         public static let codeTagText = Color(hex: 0x8FE3EF)
         /// Editor do prompt para Claude Code (`PromptEditor`).
+        /// O fundo das linhas do diff de código: a que entra, em ciano escuro; a que sai, em vermelho escuro.
+        public static let diffAddedBg = Color(hex: 0x06171B)
+        public static let diffRemovedBg = Color(hex: 0x1A0D0D)
         public static let promptBg = Color(hex: 0x050B10)
         public static let promptBorder = Color(hex: 0x1B3442)
         /// Marcador ⟨…⟩ de lacuna dentro do prompt e divisória entre lacunas.
@@ -279,6 +282,8 @@ public enum Tokens {
         public static let participantOverlap: CGFloat = 8
         /// A coluna da ficha do agente e dos Ajustes.
         public static let fichaColumn: CGFloat = 820
+        /// O painel Revisar PR, numa folha por cima da janela (que tem pelo menos 1280 × 800).
+        public static let reviewSheet = CGSize(width: 880, height: 720)
         /// A altura mínima do editor do contexto e a da memória e do manual.
         public static let contextEditor: CGFloat = 260
         public static let memoryEditor: CGFloat = 140

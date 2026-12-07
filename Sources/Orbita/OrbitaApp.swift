@@ -20,7 +20,7 @@ struct OrbitaApp: App {
         Window(AppRouter.windowTitle, id: AppRouter.windowID) {
             CompanyShell(
                 model: company.model, plan: company.plan, router: router, route: options.route,
-                conversation: options.conversation, script: options.lume, showsPalette: options.showsPalette
+                conversation: options.conversation, review: options.review, script: options.lume, showsPalette: options.showsPalette
             )
             .environment(\.orbitaMotionDisabled, options.still)
             .task { await SnapshotRunner.run(options, host: company.snapshotHost, router: router) }

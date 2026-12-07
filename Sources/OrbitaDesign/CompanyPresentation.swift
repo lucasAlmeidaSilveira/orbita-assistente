@@ -151,9 +151,11 @@ public enum CompanyPresentation {
         public let tag: String
         public let title: String
         public let detail: String
-        /// "Responder" na proposta, "Abrir conversa" na demanda.
+        /// "Responder" na proposta, "Abrir conversa" na demanda, "Revisar PR" na demanda com um PR aberto.
         public let action: String
         public let spoken: String
+        /// O que o clique faz, para o VoiceOver.
+        public var hint = "Abre a conversa"
     }
 
     /// "ESPERANDO VOCÊ", "ESPERANDO VOCÊ (2)": o título da faixa, como o da tela Propostas.
@@ -177,7 +179,8 @@ public enum CompanyPresentation {
 
     /// A linha de uma coisa que o agente espera do usuário. Na proposta, o tipo, o título (a
     /// pergunta, na decisão) e onde o cartão está; na demanda, a referência, o título e por que
-    /// ela parou: o PR aberto, que espera o merge, ou a última fala da conversa dela.
+    /// ela parou: o PR aberto, que espera a revisão e o merge, ou a última fala da conversa dela.
+    /// Com um PR aberto só, o clique abre a revisão dele.
     public static func askLine(
         _ ask: AgentAsk, in snapshot: CompanySnapshot, now: Date = Date(), calendar: Calendar = .current
     ) -> AskLine {
@@ -197,16 +200,18 @@ public enum CompanyPresentation {
             )
         case .demand(let demand):
             let detail: String
-            if let requests = pullRequests(demand.openPullRequests) {
-                detail = "\(requests) · \(demand.openPullRequests.count == 1 ? "o merge é seu" : "os merges são seus"), no GitHub"
+            let open = demand.openPullRequests
+            if let requests = pullRequests(open) {
+                detail = "\(requests) · \(open.count == 1 ? "espera a sua revisão" : "esperam a sua revisão")"
             } else if let author = summary?.lastAuthor, author != .user, let text = summary?.lastText, !text.isEmpty {
                 detail = "\(origin(author, name: name)): \(text)"
             } else {
                 detail = demandLine(demand, now: now, calendar: calendar)
             }
             return AskLine(
-                id: demand.id, tag: demand.ref, title: demand.title, detail: detail, action: "Abrir conversa",
-                spoken: "Demanda \(demand.number), \(demand.title), pede você. \(detail.replacingOccurrences(of: " · ", with: ", "))"
+                id: demand.id, tag: demand.ref, title: demand.title, detail: detail, action: open.count == 1 ? "Revisar PR" : "Abrir conversa",
+                spoken: "Demanda \(demand.number), \(demand.title), pede você. \(detail.replacingOccurrences(of: " · ", with: ", "))",
+                hint: open.count == 1 ? "Abre a revisão do PR" : "Abre a conversa"
             )
         }
     }

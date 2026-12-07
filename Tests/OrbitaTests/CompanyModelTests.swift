@@ -361,6 +361,28 @@ struct CompanyModelTests {
         model.stop()
     }
 
+    @Test("Na demonstração, a revisão do PR traz o diff, e o merge pelo painel deixa o PR aceito, com o aviso na conversa")
+    func reviewAndMerge() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        let demand = try #require(model.snapshot.demands.first { !$0.openPullRequests.isEmpty })
+        let request = try #require(demand.openPullRequests.first)
+
+        let read = await model.reviewPullRequest(demand: demand.id, url: request.url)
+        let review = try #require(read.review)
+        #expect(read.problem == nil && review.blocker == nil && !review.files.isEmpty)
+        #expect(await model.reviewPullRequest(demand: demand.id, url: "https://github.com/x/y/pull/1").problem == "Esse PR não é desta demanda.")
+
+        let order = PullRequestMerge(url: request.url, method: .squash, headCommit: review.headCommit, deletesBranch: true)
+        #expect(await model.mergePullRequest(demand: demand.id, order) == nil)
+        await eventually { model.snapshot.demand(demand.id)?.pullRequests.first?.state == .merged }
+        #expect(model.conversations[demand.conversationID]?.messages.last?.text
+            == "O PR #12 (orbita-assistente) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d6 saiu do GitHub.")
+        #expect(await model.mergePullRequest(demand: demand.id, order) == "O merge deste PR já foi feito.")
+        model.stop()
+    }
+
     @Test("Os limites do plano chegam pelo modelo da empresa: a leitura a cada conexão, o anel da barra, as preferências e o desconectar")
     func planLimits() async throws {
         let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))

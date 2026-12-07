@@ -395,7 +395,48 @@ struct PullRequestRef: Codable, Sendable, Hashable {
 }
 ```
 
-Nada sobe fora do prefixo `orbita/` (`CodeGrant.branchPrefix`). Não existe tipo, pedido nem comando de merge.
+Nada sobe fora do prefixo `orbita/` (`CodeGrant.branchPrefix`).
+
+**Revisar PR e o merge.** O merge só sai do clique do usuário no painel Revisar PR (`mergePullRequest`); a saída de um turno não tem campo de merge. O painel mostra o PR como o GitHub o leu na hora (`pullRequestReview`):
+
+```swift
+enum MergeMethod: String { case merge, squash, rebase }   // "Merge commit", "Squash", "Rebase"
+
+struct PullRequestReview: Codable, Sendable, Hashable {
+    struct File { var path: String; var additions, deletions: Int
+                  var patch: String                // do primeiro `@@` em diante; vazio: binário, só renomeado ou fora do que coube
+                  var isBinary, isCut: Bool }
+    struct Checks { var passed, pending: Int; var failed: [String] }   // os nomes dos que falharam
+    enum Mergeable: String { case clean, conflicting, unknown }       // unknown: o GitHub ainda calcula
+    var demandID: UUID
+    var request: PullRequestRef         // com o estado lido agora
+    var title: String                   // o do GitHub
+    var agent: AgentID?                 // quem abriu, pela liberação da branch
+    var baseBranch: String
+    var headCommit: String              // o último commit da branch nesta leitura: o merge fica amarrado a ele
+    var commits, additions, deletions, changedFiles: Int
+    var isDraft: Bool
+    var mergeable: Mergeable
+    var isBlocked: Bool                 // a proteção da base pede algo que falta (mergeStateStatus BLOCKED ou BEHIND)
+    var checks: Checks
+    var methods: [MergeMethod]          // os que o repositório aceita
+    var preferredMethod: MergeMethod    // o padrão do GitHub para o usuário, se o repositório aceita
+    var deletesBranchOnMerge: Bool      // o repositório apaga a branch sozinho
+    var files: [File]
+    var isDiffCut: Bool                 // o diff passou de `diffLimit` (150.000 bytes; `fileDiffLimit`, 40.000 por arquivo)
+    var readAt: Date
+    var blocker: String?                // por que o merge não pode sair: não aberto, rascunho, conflito, proteção, nenhum jeito aceito
+}
+
+struct PullRequestMerge: Codable, Sendable, Hashable {
+    var url: String                     // um dos PRs da demanda
+    var method: MergeMethod
+    var headCommit: String              // o que o painel mostrou: vai em `--match-head-commit`
+    var deletesBranch: Bool             // apagar a branch `orbita/…` no GitHub depois
+}
+```
+
+Checks falhando ou rodando não impedem o merge: o painel avisa e o botão diz "Fazer merge assim mesmo". Cada comando do `gh` tem até 60 s (`PullRequestTimeouts.command`).
 
 ## 4. Pendências e turnos
 
@@ -571,6 +612,8 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `createDemand(DemandDraft)` | `conversation` | Cria e devolve a conversa da demanda |
 | `updateDemand(UUID, DemandChange)` | `snapshot` | Muda a demanda, como usuário |
 | `refreshPullRequest(UUID)` | `conversation` | Lê no GitHub como estão os PRs abertos da demanda ("Conferir") |
+| `pullRequestReview(demand:url:)` | `pullRequestReview` | Lê no GitHub um PR da demanda para o painel Revisar PR: o PR, o diff e os jeitos de merge. Só lê; o PR aceito ou fechado lá desde a última conferência é gravado como no "Conferir" |
+| `mergePullRequest(demand:PullRequestMerge)` | `conversation` | O merge pelo clique no painel, amarrado ao commit que ele mostrou. Falha se o PR não é da demanda, não está aberto, o commit não é um hash ou o GitHub recusa (com o motivo dele). Feito, o PR fica aceito, a conversa ganha o aviso e, sem PR aberto, o responsável acorda |
 | `proposals` | `proposals` | As últimas 100, respondidas ou não |
 | `answerProposal(UUID, ProposalAnswer)` | `conversation` | Aprovar, Recusar ou Comentar. O Aprovar executa em código |
 | `updateAgent(Agent)` | `snapshot` ou `invalid` | Grava a ficha editada na tela. Criar é só por proposta |
@@ -601,7 +644,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 
 Qualquer pedido pode responder `failure(message:)`, com texto em pt-BR para a tela.
 
-O app espera pouco por cada resposta. Só alguns pedidos esperam a rede ou o `claude` dentro do próprio pedido, com prazo maior (`XPCCompanyClient.patience`): `planUsageRefresh`, `refreshClaudeCode`, `claudeCodeLogin` e os do CLI das skills (`searchSkills` e `removeSkill`, 70 s; `installSkill` e `updateSkill`, 190 s: os prazos do CLI em `SkillsTimeouts`, mais 10 s).
+O app espera pouco por cada resposta. Só alguns pedidos esperam a rede ou o `claude` dentro do próprio pedido, com prazo maior (`XPCCompanyClient.patience`): `planUsageRefresh`, `refreshClaudeCode`, `claudeCodeLogin`, os do CLI das skills (`searchSkills` e `removeSkill`, 70 s; `installSkill` e `updateSkill`, 190 s: os prazos do CLI em `SkillsTimeouts`, mais 10 s) e os do painel Revisar PR (`pullRequestReview`, 70 s; `mergePullRequest`, 190 s: três comandos do `gh` em fila, mais 10 s).
 
 Um pedido de skill por vez: o segundo, enquanto o CLI roda, responde `failure`.
 
@@ -630,6 +673,7 @@ enum CompanyResponse: Codable, Sendable {
     case skillText(String)
     case image(Data)                         // JPEG, no formato do Órbita
     case apis(ApiState)
+    case pullRequestReview(PullRequestReview)
 }
 
 /// Helper → app: o que mudou sem o app pedir.

@@ -79,7 +79,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **Conversas.** Uma com o Lume; com cada agente, a Geral (onde chegam os pedidos do Lume, o WhatsApp e a rotina) e quantas conversas de assunto você abrir, com o título que o agente dá e que você renomeia ou exclui; e conversas de equipe por tema. Quem é chamado com `@nome` entra e acorda; mensagem sem `@` não acorda ninguém, o que evita o "obrigado" → "de nada" sem fim.
 - **Quadro de demandas.** Prioridade, responsável e estado (nova, na fila, em andamento, pede você, concluída, descartada). Cada demanda tem uma conversa só, onde tudo dela acontece.
 - **Propostas com Aprovar, Recusar e Comentar.** Criar ou mudar agente, mudar o manual da empresa, mudar o contexto de um colega, uma decisão ("posso seguir assim?") e alteração de código.
-- **Código só com a sua permissão.** O agente lê os repositórios da ficha à vontade. Para alterar, propõe; aprovado, trabalha numa branch `orbita/<planeta>/<demanda>`, num clone isolado e no sandbox do macOS, faz commit e abre o PR com o `gh`. O merge é sempre seu, no GitHub.
+- **Código só com a sua permissão.** O agente lê os repositórios da ficha à vontade. Para alterar, propõe; aprovado, trabalha numa branch `orbita/<planeta>/<demanda>`, num clone isolado e no sandbox do macOS, faz commit e abre o PR com o `gh`. O merge é sempre seu: no painel Revisar PR você vê os checks, os conflitos e o diff e faz o merge (ou pede mudanças ao agente) sem sair do Órbita, ou faz no GitHub.
 - **WhatsApp só para ler.** Cada agente escuta as conversas que você escolher. Há uma lista "Nunca ler", prazo de retenção, transcrição de áudio no próprio Mac e leitura de fotos. Um pedido no WhatsApp pode virar demanda, com a citação da mensagem. Ninguém envia nada por lá.
 - **Banco de dados só para ler.** O agente consulta MySQL apontando o `.env` do projeto. Usuário e senha são lidos na hora de cada consulta e nunca são guardados pelo Órbita.
 - **Rotas de API.** Você cadastra uma API (endereço e chave, que fica no Keychain) e marca na ficha; o agente chama as rotas dela, e cada chamada aparece na conversa.
@@ -146,10 +146,10 @@ flowchart LR
     P -->|Aprovar| G["Branch orbita/planeta/demanda<br/>+ clone isolado"]
     G --> W["Agente trabalha<br/>no sandbox do macOS"]
     W --> PR["Commit + PR<br/>(git e gh pelo Helper)"]
-    PR --> M["Você revisa e faz<br/>o merge no GitHub"]
+    PR --> M["Você revisa e faz o merge<br/>no painel Revisar PR ou no GitHub"]
 ```
 
-O agente nunca escreve no seu repositório: trabalha num clone (`git clone --shared`) numa pasta irmã, com escrita só ali, rede só para os sites aprovados na proposta e os ganchos do git negados. O Helper traz os commits, confere autor e e-mail, sobe só branches `orbita/…`, sem push forçado, e abre o PR. Não existe função de merge no Órbita, e um teste lê o código para garantir isso.
+O agente nunca escreve no seu repositório: trabalha num clone (`git clone --shared`) numa pasta irmã, com escrita só ali, rede só para os sites aprovados na proposta e os ganchos do git negados. O Helper traz os commits, confere autor e e-mail, sobe só branches `orbita/…`, sem push forçado, e abre o PR. O merge só sai do seu clique no painel Revisar PR, amarrado ao commit que você viu (`--match-head-commit`), sem passar por cima da proteção da branch, e um teste lê o código para garantir que nenhum agente consegue pedir merge.
 
 ## Arquitetura
 
@@ -190,7 +190,7 @@ flowchart LR
 - **Texto de fora é dado não confiável.** WhatsApp, páginas, arquivos, linhas de banco e respostas de API entram no prompt delimitados, nunca no SYSTEM (a única exceção é o texto das skills que você instala e marca na ficha). O turno que traz mensagens do WhatsApp não abre páginas nem chama APIs.
 - **Sem chave de API.** As chamadas saem pelo `claude`. O Órbita nunca lê, copia ou renova a credencial do Claude Code para chamar a API, e um teste confere isso.
 - **Segredos fora do modelo.** As chaves das APIs ficam no Keychain e só o Helper as lê, na hora da chamada. A senha do banco fica no seu `.env` e vai ao conector pela entrada padrão, nunca para prompt, log ou banco do Órbita. A sessão do WhatsApp fica cifrada em disco (AES-256-GCM), com a chave no Keychain.
-- **Código isolado.** Clone por demanda, sandbox do macOS, branch `orbita/…`, sem merge, sem push forçado e sem pular ganchos.
+- **Código isolado.** Clone por demanda, sandbox do macOS, branch `orbita/…`, merge só pelo seu clique, sem push forçado e sem pular ganchos.
 - **Nada chama o modelo por efeito de tela.** Abrir, digitar ou buscar não gasta plano; só enviar uma mensagem ou clicar num botão que diz isso.
 - **Tudo local.** Um SQLite só (`~/Library/Application Support/Orbita/orbita.sqlite`, permissão `0600`), aberto apenas pelo Helper.
 
@@ -265,7 +265,7 @@ As opções de captura (`--screen`, `--click`, `--type`, `--key`, `--size`, `--p
 
 **Convenções.** Swift 6 com concorrência estrita; tipos de domínio `Codable` e `Sendable`; modelos de tela `@Observable @MainActor final class`; Views falam só com o `CompanyClient`; testes com Swift Testing; cores, fontes e tamanhos só dos tokens de `OrbitaDesign`; commits pequenos, em português, no imperativo.
 
-**Testes que leem o código.** Alguns testes falham se o código ganhar o que não pode: merge ou push forçado, encerrar processo pelo nome, ler a credencial do Claude Code, método de envio no bridge, instrução que grave no `db-query`.
+**Testes que leem o código.** Alguns testes falham se o código ganhar o que não pode: merge fora do clique do usuário ou push forçado, encerrar processo pelo nome, ler a credencial do Claude Code, método de envio no bridge, instrução que grave no `db-query`.
 
 ### Mudando com o Claude Code
 

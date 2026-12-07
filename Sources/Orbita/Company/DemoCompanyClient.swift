@@ -475,7 +475,7 @@ actor DemoCompany {
         opening[shortcutTalk.id]? += [
             ConversationMessage(
                 conversationID: shortcutTalk.id, author: .system,
-                text: "Liberação de código para Io: orbita-assistente, na branch orbita/io/d6 (a partir de main), pasta de trabalho \(folder). Sem rede. O merge continua seu, no GitHub.",
+                text: "Liberação de código para Io: orbita-assistente, na branch orbita/io/d6 (a partir de main), pasta de trabalho \(folder). Sem rede. O merge continua seu.",
                 createdAt: step()
             ),
             ConversationMessage(
@@ -489,7 +489,7 @@ actor DemoCompany {
             ),
             ConversationMessage(
                 conversationID: shortcutTalk.id, author: .system,
-                text: "PR #12 aberto por Io: https://github.com/lucas/orbita-assistente/pull/12\norbita/io/d6 → main, 1 commit. O merge é seu, no GitHub.",
+                text: "PR #12 aberto por Io: https://github.com/lucas/orbita-assistente/pull/12\norbita/io/d6 → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub.",
                 createdAt: step()
             ),
         ]
@@ -611,6 +611,63 @@ actor DemoCompany {
         broadcast(.snapshot(snapshot()))
     }
 
+    // MARK: Revisar PR
+
+    /// O PR #12 da d6 como o painel mostra na demonstração: o atalho que passa da lista para a
+    /// janela e o teste novo, com os checks verdes.
+    static func review(of request: PullRequestRef, in demand: Demand, by agent: AgentID?, at date: Date) -> PullRequestReview {
+        let shell = """
+            @@ -112,12 +112,15 @@ struct CompanyShell: View {
+                 var body: some View {
+                     VStack(spacing: 0) {
+                         CompanyHeader(model: model, onSearch: openPalette)
+            -            HStack(spacing: 0) {
+            -                CompanySidebar(model: model, route: $route)
+            -                screen.frame(maxWidth: .infinity, maxHeight: .infinity)
+            -                    .onKeyPress(keys: ["k"]) { press in
+            -                        press.modifiers.contains(.command) ? openPalette() : .ignored
+            -                    }
+            -            }
+            +            HStack(spacing: 0) {
+            +                CompanySidebar(model: model, route: $route)
+            +                screen.frame(maxWidth: .infinity, maxHeight: .infinity)
+            +            }
+                     }
+            +        // O ⌘K vale na janela inteira: o campo de mensagem com o foco não segura o atalho.
+            +        .background {
+            +            Button("Buscar ou comandar", action: openPalette)
+            +                .keyboardShortcut("k", modifiers: .command)
+            +                .hidden()
+            +        }
+                     .frame(minWidth: Tokens.Size.windowMin.width, minHeight: Tokens.Size.windowMin.height)
+            """
+        let tests = """
+            @@ -0,0 +1,12 @@
+            +import Testing
+            +@testable import Orbita
+            +
+            +@Suite("Atalho da busca")
+            +struct ShortcutTests {
+            +    @Test("O ⌘K abre a busca com o foco no campo de mensagem")
+            +    @MainActor func paletteFromMessageField() async throws {
+            +        let shell = try ShellHarness(focus: .messageField)
+            +        shell.press("k", modifiers: .command)
+            +        #expect(shell.isPaletteOpen)
+            +    }
+            +}
+            """
+        return PullRequestReview(
+            demandID: demand.id, request: request, title: "Faz o ⌘K abrir a busca de qualquer campo", agent: agent,
+            baseBranch: "main", headCommit: "9f2c4e1a7b3d5f60812c4d9e0a1b2c3d4e5f6a7b", commits: 1, additions: 22, deletions: 7,
+            changedFiles: 2, checks: PullRequestReview.Checks(passed: 3),
+            files: [
+                PullRequestReview.File(path: "Sources/Orbita/Company/CompanyShell.swift", additions: 10, deletions: 7, patch: shell),
+                PullRequestReview.File(path: "Tests/OrbitaTests/ShortcutTests.swift", additions: 12, deletions: 0, patch: tests),
+            ],
+            readAt: date
+        )
+    }
+
     // MARK: Pedidos
 
     func handle(_ request: CompanyRequest) -> CompanyResponse {
@@ -730,6 +787,32 @@ actor DemoCompany {
                     text: "O \(request.title) foi aceito no GitHub: o merge está feito.", createdAt: clock
                 ))
             }
+            publish(demands[index].conversationID)
+            guard let conversation = conversations.first(where: { $0.id == demands[index].conversationID }) else {
+                return .failure(message: "Essa conversa não existe mais.")
+            }
+            return .conversation(detail(conversation))
+        case .pullRequestReview(let id, let url):
+            guard let demand = demands.first(where: { $0.id == id }),
+                  let request = demand.pullRequests.first(where: { $0.url == url }) else { return .failure(message: "Esse PR não é desta demanda.") }
+            return .pullRequestReview(Self.review(of: request, in: demand, by: demand.assignee, at: tick()))
+        case .mergePullRequest(let id, let order):
+            // Na demonstração, o merge sai sempre: o PR fica aceito e a conversa ganha o aviso.
+            guard let index = demands.firstIndex(where: { $0.id == id }),
+                  var request = demands[index].pullRequests.first(where: { $0.url == order.url }) else {
+                return .failure(message: "Esse PR não é desta demanda.")
+            }
+            guard request.state == .open else { return .failure(message: "O merge deste PR já foi feito.") }
+            request.state = .merged
+            request.checkedAt = tick()
+            demands[index].store(request)
+            let place = request.repository.isEmpty ? "" : " (\(request.repository))"
+            let branch = order.deletesBranch ? " A branch \(request.branch) saiu do GitHub." : ""
+            append(ConversationMessage(
+                conversationID: demands[index].conversationID, author: .system,
+                text: "O \(request.title)\(place) foi aceito: merge feito pelo Órbita, com \(order.method.label.lowercased()).\(branch)",
+                createdAt: clock
+            ))
             publish(demands[index].conversationID)
             guard let conversation = conversations.first(where: { $0.id == demands[index].conversationID }) else {
                 return .failure(message: "Essa conversa não existe mais.")

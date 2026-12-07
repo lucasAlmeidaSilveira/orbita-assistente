@@ -14,7 +14,9 @@ import OrbitaDesign
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
 ///                                        vencido, nao-instalado, outra-credencial, aceita ou limite
 ///     Orbita --screen=<tela>             onde a janela abre: orbitas, demandas, propostas, nova-conversa, ajustes,
-///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>
+///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>,
+///                                        pr:<número da demanda> (a conversa dela com o painel Revisar PR
+///                                        do primeiro PR aberto; a captura é do painel)
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
 ///                                        os cliques de --click caem no painel
 ///     Orbita --screen=painel             abre o painel de comando (o do ⌥Espaço) e captura o painel
@@ -57,6 +59,8 @@ struct LaunchOptions: Sendable {
     var route = CompanyRoute.lume
     /// `--screen=conversa:<número>`: a conversa que a janela abre quando o retrato chegar.
     var conversation: Int?
+    /// `--screen=pr:<número da demanda>`: o painel Revisar PR do primeiro PR aberto dela.
+    var review: Int?
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
     var plan: DemoCompany.PlanSample?
     /// `--claude-code=<estado>`: o Claude Code na demonstração.
@@ -117,6 +121,8 @@ struct LaunchOptions: Sendable {
             case ("--screen", "comandos"?): showsPalette = true
             case ("--screen", let name?) where name.hasPrefix("conversa:"):
                 conversation = Int(name.dropFirst("conversa:".count))
+            case ("--screen", let name?) where name.hasPrefix("pr:"):
+                review = Int(name.dropFirst("pr:".count))
             case ("--screen", let name?) where name.hasPrefix("agente:"):
                 route = .agent(AgentID(String(name.dropFirst("agente:".count))), .chat)
             case ("--screen", let name?) where name.hasPrefix("ficha:"):
