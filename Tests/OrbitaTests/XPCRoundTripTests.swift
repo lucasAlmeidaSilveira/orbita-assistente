@@ -62,6 +62,12 @@ struct XPCRoundTripTests {
             let patience = try #require(XPCCompanyClient.patience(for: request))
             #expect(patience > .seconds(ClaudeCodeTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
         }
+        // A revisão lê o PR no GitHub; o merge faz, lê o estado e apaga a branch, um comando depois do outro.
+        let review = try #require(XPCCompanyClient.patience(for: .pullRequestReview(demand: UUID(), url: "https://github.com/d/r/pull/1")))
+        #expect(review > .seconds(PullRequestTimeouts.command))
+        let order = PullRequestMerge(url: "https://github.com/d/r/pull/1", method: .merge, headCommit: "", deletesBranch: true)
+        let merge = try #require(XPCCompanyClient.patience(for: .mergePullRequest(demand: UUID(), order)))
+        #expect(merge > .seconds(PullRequestTimeouts.command * 3))
         for request in [CompanyRequest.planUsageConnect, .planUsageStatus, .planUsageDisconnect, .confirmClaudeCodeAuth, .snapshot] {
             #expect(XPCCompanyClient.patience(for: request) == nil)
         }

@@ -39,6 +39,10 @@ struct CompanyShell: View {
     @State private var route: CompanyRoute
     /// A conversa pedida na abertura pelo número (`--screen=conversa:3`), até o retrato chegar.
     @State private var wantedConversation: Int?
+    /// O PR da demanda pedida na abertura pelo número (`--screen=pr:6`), até o retrato chegar.
+    @State private var wantedReview: Int?
+    /// O PR aberto no painel Revisar PR, por cima da janela.
+    @State private var reviewing: PullRequestTarget?
     /// O que está escrito e não enviado em cada conversa, e as imagens anexadas.
     @State private var messageDrafts: [DraftKey: String] = [:]
     @State private var imageDrafts: [DraftKey: [DraftImage]] = [:]
@@ -64,7 +68,7 @@ struct CompanyShell: View {
 
     init(
         model: CompanyModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil, route: CompanyRoute = .lume,
-        conversation: Int? = nil, script: [String] = [], showsPalette: Bool = false
+        conversation: Int? = nil, review: Int? = nil, script: [String] = [], showsPalette: Bool = false
     ) {
         self.model = model
         self.plan = plan
@@ -74,6 +78,7 @@ struct CompanyShell: View {
         self.script = script
         self._route = State(initialValue: route)
         self._wantedConversation = State(initialValue: conversation)
+        self._wantedReview = State(initialValue: review)
     }
 
     var body: some View {
@@ -107,13 +112,17 @@ struct CompanyShell: View {
                 }
             }
         }
+        .sheet(item: $reviewing) { target in PullRequestReviewSheet(model: model, target: target) }
         .task { if showsPalette { openPalette() } }
         // Abre a conversa da tela no Helper: ao chegar nela e de novo quando a conexão volta.
         .task(id: Opening(route: route, isConnected: model.isConnected, direct: route.agent.flatMap(model.directChoice(for:)))) {
             await openConversation()
         }
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
-        .onChange(of: model.snapshot.conversations.map(\.id), initial: true) { openWanted() }
+        .onChange(of: model.snapshot.conversations.map(\.id), initial: true) {
+            openWanted()
+            openWantedReview()
+        }
         .onChange(of: router?.pending, initial: true) { follow() }
     }
 
@@ -167,6 +176,14 @@ struct CompanyShell: View {
     }
 
     /// A conversa pedida pelo número abre quando o retrato a traz.
+    /// `--screen=pr:<número>`: a conversa da demanda, com o primeiro PR aberto dela no painel.
+    private func openWantedReview() {
+        guard let number = wantedReview, let demand = model.snapshot.demands.first(where: { $0.number == number }) else { return }
+        wantedReview = nil
+        open(demand.conversationID)
+        if let request = demand.openPullRequests.first { reviewing = PullRequestTarget(demand: demand.id, url: request.url) }
+    }
+
     private func openWanted() {
         guard let number = wantedConversation,
               let found = model.snapshot.conversations.first(where: { $0.conversation.number == number })?.conversation else { return }
@@ -189,10 +206,14 @@ struct CompanyShell: View {
         }
     }
 
-    /// Abre a conversa em que se responde ao que o agente espera: na proposta, a tela para no cartão.
+    /// Abre a conversa em que se responde ao que o agente espera: na proposta, a tela para no cartão;
+    /// na demanda com um PR aberto só, o painel Revisar PR abre por cima da conversa dela.
     private func open(_ ask: AgentAsk) {
         if case .proposal(let proposal) = ask { spotlight = proposal.id }
         open(ask.conversationID)
+        if case .demand(let demand) = ask, demand.openPullRequests.count == 1, let request = demand.openPullRequests.first {
+            reviewing = PullRequestTarget(demand: demand.id, url: request.url)
+        }
     }
 
     private func open(_ conversation: UUID) {
@@ -288,7 +309,7 @@ struct CompanyShell: View {
         case .conversation(let id):
             TeamConversationScreen(
                 model: model, conversation: id, draft: messageDraft(.conversation(id)), images: imageDraft(.conversation(id)),
-                spotlight: $spotlight
+                spotlight: $spotlight, review: { reviewing = $0 }
             )
                 // O campo e a rolagem são desta conversa: outra conversa, outra tela.
                 .id(id)

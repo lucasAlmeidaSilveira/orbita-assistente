@@ -295,7 +295,7 @@ final class CompanyModel {
             case .transcription(let status): transcription = status
             case .skills(let state): skills = state
             case .apis(let state): apis = state
-            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image: break
+            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image, .pullRequestReview: break
             }
             return response
         } catch {
@@ -428,6 +428,35 @@ final class CompanyModel {
     func refreshPullRequest(_ demand: UUID) async {
         notice = nil
         await request(.refreshPullRequest(demand))
+    }
+
+    /// Lê o PR para o painel Revisar PR. A falha volta em texto, para o painel dizer no lugar.
+    func reviewPullRequest(demand: UUID, url: String) async -> (review: PullRequestReview?, problem: String?) {
+        do {
+            switch try await client.send(.pullRequestReview(demand: demand, url: url)) {
+            case .pullRequestReview(let review): return (review, nil)
+            case .failure(let message): return (nil, message)
+            default: return (nil, "Resposta inesperada do Helper.")
+            }
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    /// O merge pedido no painel. Devolve o motivo quando não deu; feito, a conversa da demanda chega
+    /// com o aviso.
+    func mergePullRequest(demand: UUID, _ order: PullRequestMerge) async -> String? {
+        do {
+            switch try await client.send(.mergePullRequest(demand: demand, order)) {
+            case .conversation(let detail):
+                adopt(detail)
+                return nil
+            case .failure(let message): return message
+            default: return "Resposta inesperada do Helper."
+            }
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     func clearLume() async {

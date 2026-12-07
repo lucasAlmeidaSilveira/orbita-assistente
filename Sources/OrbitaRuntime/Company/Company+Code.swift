@@ -6,7 +6,8 @@ import OrbitaProviders
 /// repositórios da ficha sem pedir; para alterar, o responsável da demanda manda um cartão só, com uma
 /// parte por repositório e quem altera cada um, e o Aprovar do usuário cria a liberação de cada parte:
 /// um clone local do repositório, numa branch `orbita/<planeta>/<demanda>`. Os PRs (um por repositório)
-/// são abertos aqui, fora do sandbox, e o merge é do usuário, no GitHub.
+/// são abertos aqui, fora do sandbox, e o merge é do usuário: pelo painel Revisar PR, com o clique
+/// dele, ou no GitHub.
 extension Company {
     /// Prazo e teto de rodadas de um turno que trabalha numa pasta de trabalho.
     static let codeTimeout: TimeInterval = 1_800
@@ -269,9 +270,9 @@ extension Company {
                 + "pasta de trabalho \(grant.folder), \(network)."
         }
         let text = grants.count == 1
-            ? "Liberação de código para \(lines[0]) O merge continua seu, no GitHub."
+            ? "Liberação de código para \(lines[0]) O merge continua seu."
             : "Liberação de código da \(demand.ref), uma por repositório:\n" + lines.map { "- \($0)" }.joined(separator: "\n")
-                + "\nUm PR por repositório; os merges continuam seus, no GitHub."
+                + "\nUm PR por repositório; os merges continuam seus."
         // Quem tem parte e não propôs é chamado: acorda e trabalha na conversa da demanda. Quem propôs
         // já fica sabendo pela resposta à proposta.
         var called: [AgentID] = []
@@ -333,7 +334,7 @@ extension Company {
             let commits = opened.commits == 1 ? "1 commit" : "\(opened.commits) commits"
             await notice(
                 opened.created
-                    ? "\(opened.ref.title) aberto por \(agent.planet) em \(grant.repository): \(opened.ref.url)\n\(grant.branch) → \(grant.baseBranch), \(commits). O merge é seu, no GitHub."
+                    ? "\(opened.ref.title) aberto por \(agent.planet) em \(grant.repository): \(opened.ref.url)\n\(grant.branch) → \(grant.baseBranch), \(commits). O merge é seu: revise aqui, em Revisar PR, ou no GitHub."
                     : "\(opened.ref.title) atualizado por \(agent.planet) (\(commits) na branch): \(opened.ref.url)",
                 in: demand.conversationID, turn: turn
             )
@@ -394,6 +395,14 @@ extension Company {
             }
         }
         guard !read.isEmpty else { throw failure ?? CancellationError() }
+        return try await record(read, of: demand, telling: telling)
+    }
+
+    /// Grava os PRs lidos no GitHub. Cada um aceito ou fechado vira um aviso na conversa (`saying`
+    /// troca o texto do aviso); quando não sobra nenhum aberto, com `telling`, o responsável acorda.
+    private func record(
+        _ read: [PullRequestRef], of demand: Demand, telling: Bool, saying: ((PullRequestRef) -> String)? = nil
+    ) async throws -> Demand {
         var current = try await database.demands.get(demand.id) ?? demand
         for request in read { current.store(request) }
         try await database.demands.update(current)
@@ -402,9 +411,9 @@ extension Company {
         for request in closed {
             let place = request.repository.isEmpty ? "" : " (\(request.repository))"
             await notice(
-                request.state == .merged
+                saying?(request) ?? (request.state == .merged
                     ? "O \(request.title)\(place) foi aceito no GitHub: o merge está feito."
-                    : "O \(request.title)\(place) foi fechado no GitHub sem merge.",
+                    : "O \(request.title)\(place) foi fechado no GitHub sem merge."),
                 in: current.conversationID
             )
         }
@@ -426,6 +435,94 @@ extension Company {
             } catch {
                 return .failure(message: Self.text(of: error))
             }
+        }
+        guard let detail = try await detail(of: demand.conversationID) else { return .failure(message: Self.unknownConversation) }
+        return .conversation(detail)
+    }
+
+    // MARK: Revisar e fazer merge
+
+    /// O PR da demanda que a tela aponta pelo endereço.
+    private func pullRequest(_ url: String, of id: UUID) async throws -> Result<(Demand, PullRequestRef), DemandProblem> {
+        guard let demand = try await database.demands.get(id) else { return .failure(DemandProblem(text: "Essa demanda não existe mais.")) }
+        guard let request = demand.pullRequests.first(where: { $0.url == url }) else {
+            return .failure(DemandProblem(text: "Esse PR não é desta demanda."))
+        }
+        return .success((demand, request))
+    }
+
+    /// O pedido do painel Revisar PR: lê no GitHub o PR, o diff e os jeitos de merge. Só lê; se o
+    /// PR foi aceito ou fechado lá desde a última conferência, grava como o "Conferir".
+    func reviewPullRequest(demand id: UUID, url: String) async throws -> CompanyResponse {
+        let (demand, request): (Demand, PullRequestRef)
+        switch try await pullRequest(url, of: id) {
+        case .success(let found): (demand, request) = found
+        case .failure(let problem): return .failure(message: problem.text)
+        }
+        let read: PullRequestService.Read
+        do {
+            read = try await pullRequests.review(of: request)
+        } catch {
+            return .failure(message: Self.text(of: error))
+        }
+        var current = request
+        current.state = read.state
+        current.checkedAt = now()
+        if request.state == .open, read.state != .open {
+            await beginChange()
+            defer { endChange() }
+            _ = try? await record([current], of: demand, telling: true)
+        }
+        let opener = try await database.grants.all(of: demand.id).first { request.belongs(to: $0) }?.agentID
+        return .pullRequestReview(PullRequestReview(
+            demandID: demand.id, request: current, title: read.title, agent: opener, baseBranch: read.baseBranch,
+            headCommit: read.headCommit, commits: read.commits, additions: read.additions, deletions: read.deletions,
+            changedFiles: read.changedFiles, isDraft: read.isDraft, mergeable: read.mergeable, isBlocked: read.isBlocked,
+            checks: read.checks, methods: read.methods, preferredMethod: read.preferredMethod,
+            deletesBranchOnMerge: read.deletesBranchOnMerge, files: read.files, isDiffCut: read.isDiffCut, readAt: now()
+        ))
+    }
+
+    /// O merge pedido no painel Revisar PR: só pelo clique do usuário, nunca pela saída de um turno.
+    /// O GitHub confere o commit que o painel mostrou, os conflitos e a proteção da branch base.
+    /// Feito, o PR fica aceito, a conversa ganha o aviso e, sem PR aberto, o responsável acorda
+    /// para concluir, como depois de um merge no GitHub.
+    func mergePullRequest(demand id: UUID, _ order: PullRequestMerge) async throws -> CompanyResponse {
+        let (demand, request): (Demand, PullRequestRef)
+        switch try await pullRequest(order.url, of: id) {
+        case .success(let found): (demand, request) = found
+        case .failure(let problem): return .failure(message: problem.text)
+        }
+        guard request.state == .open else {
+            return .failure(message: request.state == .merged ? "O merge deste PR já foi feito." : "Este PR foi fechado sem merge.")
+        }
+        var merged = request
+        do {
+            merged.state = try await pullRequests.merge(request, method: order.method, headCommit: order.headCommit)
+        } catch {
+            return .failure(message: Self.text(of: error))
+        }
+        merged.checkedAt = now()
+        let place = request.repository.isEmpty ? "" : " (\(request.repository))"
+        if merged.state == .merged {
+            var branch = ""
+            if order.deletesBranch {
+                do {
+                    try await pullRequests.deleteBranch(of: request)
+                    branch = " A branch \(request.branch) saiu do GitHub."
+                } catch {
+                    branch = " A branch \(request.branch) ficou no GitHub: \(Self.text(of: error))"
+                }
+            }
+            let how = order.method.label.lowercased()
+            _ = try await record([merged], of: demand, telling: true) { _ in
+                "O \(request.title)\(place) foi aceito: merge feito pelo Órbita, com \(how).\(branch)"
+            }
+        } else {
+            // O repositório tem fila de merge: o GitHub faz quando a vez chegar, e o "Conferir" vê.
+            _ = try await record([merged], of: demand, telling: false)
+            await notice("O \(request.title)\(place) entrou na fila de merge do GitHub.", in: demand.conversationID)
+            await broadcastConversation(demand.conversationID)
         }
         guard let detail = try await detail(of: demand.conversationID) else { return .failure(message: Self.unknownConversation) }
         return .conversation(detail)

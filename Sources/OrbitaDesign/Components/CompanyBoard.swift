@@ -168,8 +168,9 @@ extension DemandRow {
 
 // MARK: Esperando você
 
-/// A faixa da página de um agente com o que ele espera do usuário: uma linha por proposta sem
-/// resposta ou demanda em "pede você". O clique na linha abre a conversa em que se responde.
+/// A faixa com o que espera o usuário: na página de um agente, uma linha por proposta sem
+/// resposta ou demanda em "pede você", e o clique abre a conversa em que se responde (ou a
+/// revisão do PR); na conversa de uma demanda, uma linha por PR aberto, que abre a revisão.
 public struct AsksBand: View {
     private let lines: [CompanyPresentation.AskLine]
     private let open: (UUID) -> Void
@@ -237,7 +238,7 @@ public struct AsksBand: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(line.spoken)
-        .accessibilityHint("Abre a conversa")
+        .accessibilityHint(line.hint)
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -283,7 +284,7 @@ struct CompanyBoard_Previews: PreviewProvider {
     static func asks(_ count: Int) -> some View {
         let lines: [CompanyPresentation.AskLine] = [
             .init(id: UUID(), tag: "Alteração de código", title: "Lume cria agentes vagos", detail: "d1 · # Lume cria agentes vagos · 09:12", action: "Responder", spoken: "Proposta de alteração de código: Lume cria agentes vagos"),
-            .init(id: UUID(), tag: "d6", title: "Corrigir o atalho da busca", detail: "PR #12 aberto · o merge é seu, no GitHub", action: "Abrir conversa", spoken: "Demanda 6, Corrigir o atalho da busca, pede você"),
+            .init(id: UUID(), tag: "d6", title: "Corrigir o atalho da busca", detail: "PR #12 aberto · espera a sua revisão", action: "Revisar PR", spoken: "Demanda 6, Corrigir o atalho da busca, pede você", hint: "Abre a revisão do PR"),
             .init(id: UUID(), tag: "Decisão", title: "Vale a mesma linha para os outros agentes que rodam teste, ou só para o Io?", detail: "d3 · # Revisar o contexto do Io · 09:14", action: "Responder", spoken: "Proposta de decisão"),
             .init(id: UUID(), tag: "d8", title: "Trocar a fonte do relatório", detail: "Io: Qual das duas fontes você prefere no título?", action: "Abrir conversa", spoken: "Demanda 8"),
             .init(id: UUID(), tag: "d9", title: "Publicar a página nova", detail: "Io: Posso publicar hoje ou espero a revisão?", action: "Abrir conversa", spoken: "Demanda 9"),

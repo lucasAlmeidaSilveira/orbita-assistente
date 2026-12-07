@@ -65,6 +65,17 @@ struct CompanyCodeTests {
                 "pr create")
                     echo "{\\"number\\":7,\\"state\\":\\"OPEN\\",\\"url\\":\\"https://github.com/teste/$repo/pull/7\\"}" > "$file"
                     echo "https://github.com/teste/$repo/pull/7" ;;
+                "pr diff")
+                    if [ -f "$here/diff-$repo.txt" ]; then cat "$here/diff-$repo.txt"; else echo "HTTP 406: diff too large" >&2; exit 1; fi ;;
+                "pr merge")
+                    # O GitHub confere o commit que o usuário viu: se a branch andou, recusa.
+                    if [ -f "$here/head-$repo.txt" ] && [ "$6" != "$(cat "$here/head-$repo.txt")" ]; then
+                        echo "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)" >&2; exit 1
+                    fi
+                    sed -i '' 's/"OPEN"/"MERGED"/' "$file" ;;
+                "repo view")
+                    echo '{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":"SQUASH","deleteBranchOnMerge":false}' ;;
+                "api --method") ;;
                 *) exit 2 ;;
                 esac
                 """
@@ -448,7 +459,7 @@ struct CompanyCodeTests {
         let granted = try #require(detail.messages.last { $0.author == .system && $0.text.hasPrefix("Liberação de código da d1, uma por repositório:") })
         #expect(granted.mentions == [Self.tita])
         #expect(granted.text.contains("- Titã: site, na branch orbita/tita/d1 (a partir de main), pasta de trabalho \(siteFolder), rede só para registry.npmjs.org."))
-        #expect(granted.text.hasSuffix("Um PR por repositório; os merges continuam seus, no GitHub."))
+        #expect(granted.text.hasSuffix("Um PR por repositório; os merges continuam seus."))
         // A Titã trabalhou na pasta dela, escrevendo só nela.
         let run = try #require(provider.toolRequests.last { $0.workingDirectory.path == siteFolder })
         #expect(run.access.writeFolders == [siteFolder])
@@ -466,7 +477,7 @@ struct CompanyCodeTests {
         #expect(after.state == .inProgress)
         detail = try Self.conversation(await company.handle(.conversation(created.conversation.id)))
         #expect(detail.messages.contains {
-            $0.text == "PR #7 aberto por Titã em site: https://github.com/teste/site/pull/7\norbita/tita/d1 → main, 1 commit. O merge é seu, no GitHub."
+            $0.text == "PR #7 aberto por Titã em site: https://github.com/teste/site/pull/7\norbita/tita/d1 → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub."
         })
 
         // O do Io, sem dizer o repositório (ele só tem um): agora sim, pede você.
@@ -603,7 +614,7 @@ struct CompanyCodeTests {
         #expect(after.state == .needsYou)
         var talk = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
         #expect(talk.messages.contains {
-            $0.text == "PR #7 aberto por Io em projeto: https://github.com/teste/projeto/pull/7\norbita/io/d1 → main, 1 commit. O merge é seu, no GitHub."
+            $0.text == "PR #7 aberto por Io em projeto: https://github.com/teste/projeto/pull/7\norbita/io/d1 → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub."
         })
 
         // A revisão: o usuário comenta, o Io faz outro commit e não pede nada; o Helper sobe.
@@ -630,6 +641,144 @@ struct CompanyCodeTests {
         #expect(after.state == .done)
         #expect(try await database.grants.active().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: sandbox.folder))
+        await company.stop()
+    }
+
+    /// O que o `gh pr view` devolve para o painel Revisar PR.
+    private static func reviewJSON(head: String, state: String = "OPEN") -> String {
+        #"""
+        {"number":7,"url":"https://github.com/teste/projeto/pull/7","state":"\#(state)","title":"Acrescenta a ajuda","isDraft":false,
+         "baseRefName":"main","headRefOid":"\#(head)","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","additions":1,"deletions":0,
+         "changedFiles":1,"commits":[{"oid":"\#(head)"}],"files":[{"path":"ajuda.md","additions":1,"deletions":0}],
+         "statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"},
+                              {"__typename":"StatusContext","context":"ci/lint","state":"PENDING"}]}
+        """#
+    }
+
+    /// Abre o PR do Io na demanda e deixa o GitHub de mentira pronto para a revisão: devolve a
+    /// conversa, a demanda, o endereço e o commit da branch.
+    private static func openedForReview(
+        _ sandbox: Sandbox, _ company: Company, _ provider: FixtureProvider
+    ) async throws -> (ConversationDetail, Demand, String, String) {
+        let detail = try await granted(company, provider)
+        let demand = try #require(detail.demand)
+        try await sandbox.commit("ajuda.md", "Acrescenta a página de ajuda")
+        provider.enqueue([output(message: "Pronto, pedi o PR.", pullRequest: pullRequest())])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "Pode abrir o PR."))
+        try await quiet(company)
+        let head = try await sandbox.run(["rev-parse", "refs/heads/orbita/io/d1"], in: sandbox.origin)
+        try reviewJSON(head: head).write(to: sandbox.pullRequestFile, atomically: true, encoding: .utf8)
+        try head.write(to: sandbox.root.appendingPathComponent("head-projeto.txt"), atomically: true, encoding: .utf8)
+        try """
+            diff --git a/ajuda.md b/ajuda.md
+            new file mode 100644
+            index 0000000..1111111
+            --- /dev/null
+            +++ b/ajuda.md
+            @@ -0,0 +1 @@
+            +conteúdo de ajuda.md
+
+            """.write(to: sandbox.root.appendingPathComponent("diff-projeto.txt"), atomically: true, encoding: .utf8)
+        return (detail, demand, "https://github.com/teste/projeto/pull/7", head)
+    }
+
+    @Test("O painel lê o PR, e o merge só sai com o clique, amarrado ao commit visto; feito, o responsável conclui")
+    func reviewAndMerge() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox)
+        let (detail, demand, url, head) = try await Self.openedForReview(sandbox, company, provider)
+        // Nada no caminho do PR fez merge: só o clique faz.
+        #expect(!sandbox.ghCalls.contains { $0.contains("merge") })
+
+        // A revisão só lê: os dados, o diff e os jeitos de merge do repositório.
+        guard case .pullRequestReview(let review) = await company.handle(.pullRequestReview(demand: demand.id, url: url)) else {
+            Issue.record("esperava a revisão do PR")
+            return
+        }
+        #expect(review.title == "Acrescenta a ajuda" && review.baseBranch == "main" && review.headCommit == head)
+        #expect(review.agent == Self.io && review.request.state == .open && review.commits == 1)
+        #expect(review.checks == PullRequestReview.Checks(passed: 1, pending: 1))
+        #expect(review.methods == [.merge, .squash] && review.preferredMethod == .squash)
+        #expect(review.files.map(\.path) == ["ajuda.md"])
+        #expect(review.files.first?.patch == "@@ -0,0 +1 @@\n+conteúdo de ajuda.md\n")
+        #expect(review.blocker == nil && !review.isDiffCut)
+        #expect(sandbox.ghCalls.contains("pr diff \(url)"))
+        #expect(sandbox.ghCalls.contains { $0.hasPrefix("repo view https://github.com/teste/projeto --json ") })
+        #expect(!sandbox.ghCalls.contains { $0.contains("merge \(url)") })
+
+        // Um endereço que não é da demanda, ou um commit que não é um hash, nem chega ao gh.
+        let stranger = PullRequestMerge(url: "https://github.com/teste/outro/pull/1", method: .merge, headCommit: head, deletesBranch: true)
+        guard case .failure(let notHere) = await company.handle(.mergePullRequest(demand: demand.id, stranger)) else {
+            Issue.record("o merge de um PR de fora da demanda passou")
+            return
+        }
+        #expect(notHere == "Esse PR não é desta demanda.")
+        let garbled = PullRequestMerge(url: url, method: .merge, headCommit: "--admin", deletesBranch: true)
+        guard case .failure = await company.handle(.mergePullRequest(demand: demand.id, garbled)) else {
+            Issue.record("o merge com um commit que não é hash passou")
+            return
+        }
+        #expect(!sandbox.ghCalls.contains { $0.hasPrefix("pr merge") })
+
+        // A branch andou depois da revisão: o GitHub recusa, e o PR continua aberto.
+        let stale = PullRequestMerge(url: url, method: .squash, headCommit: String(repeating: "0", count: 40), deletesBranch: true)
+        guard case .failure(let moved) = await company.handle(.mergePullRequest(demand: demand.id, stale)) else {
+            Issue.record("o merge de um commit velho passou")
+            return
+        }
+        #expect(moved.contains("Head branch was modified"))
+        #expect(try await database.demands.get(demand.id)?.pullRequests.first?.state == .open)
+        #expect(!sandbox.ghCalls.contains { $0.hasPrefix("api ") })
+
+        // O merge do que foi visto: o PR fica aceito, a branch sai do GitHub e o Io acorda e conclui.
+        provider.enqueue([Self.output(updates: #"{"demand":"d1","priority":"","assignee":"","state":"done","comment":"Merge feito, concluída."}"#)])
+        let order = PullRequestMerge(url: url, method: .squash, headCommit: head, deletesBranch: true)
+        let talk = try Self.conversation(await company.handle(.mergePullRequest(demand: demand.id, order)))
+        #expect(sandbox.ghCalls.contains("pr merge \(url) --squash --match-head-commit \(head)"))
+        #expect(sandbox.ghCalls.contains("api --method DELETE repos/teste/projeto/git/refs/heads/orbita/io/d1"))
+        #expect(!sandbox.ghCalls.joined().contains("--admin") && !sandbox.ghCalls.joined().contains("--auto"))
+        #expect(!sandbox.ghCalls.joined().contains("--delete-branch"))
+        #expect(talk.demand?.pullRequests.first?.state == .merged)
+        #expect(talk.messages.contains {
+            $0.text == "O PR #7 (projeto) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d1 saiu do GitHub."
+        })
+        try await Self.quiet(company)
+        #expect(provider.toolRequests.last?.user.contains("PR #7 aceito: o usuário fez o merge") == true)
+        let after = try #require(try await database.demands.get(demand.id))
+        #expect(after.state == .done)
+        #expect(try await database.grants.active().isEmpty)
+
+        // De novo, não: o merge já foi feito.
+        guard case .failure(let again) = await company.handle(.mergePullRequest(demand: demand.id, order)) else {
+            Issue.record("o segundo merge passou")
+            return
+        }
+        #expect(again == "O merge deste PR já foi feito.")
+        #expect(sandbox.ghCalls.filter { $0.hasPrefix("pr merge") }.count == 2)
+        _ = detail
+        await company.stop()
+    }
+
+    @Test("A revisão de um PR que teve merge no GitHub grava como o Conferir e acorda o responsável")
+    func reviewSeesMergeOnGitHub() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox)
+        let (detail, demand, url, head) = try await Self.openedForReview(sandbox, company, provider)
+        try Self.reviewJSON(head: head, state: "MERGED").write(to: sandbox.pullRequestFile, atomically: true, encoding: .utf8)
+        provider.enqueue([Self.output(updates: #"{"demand":"d1","priority":"","assignee":"","state":"done","comment":"Concluída."}"#)])
+        guard case .pullRequestReview(let review) = await company.handle(.pullRequestReview(demand: demand.id, url: url)) else {
+            Issue.record("esperava a revisão do PR")
+            return
+        }
+        #expect(review.request.state == .merged)
+        #expect(review.blocker == "O merge deste PR já foi feito.")
+        let talk = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
+        #expect(talk.messages.contains { $0.text == "O PR #7 (projeto) foi aceito no GitHub: o merge está feito." })
+        try await Self.quiet(company)
+        #expect(try await database.demands.get(demand.id)?.state == .done)
+        #expect(!sandbox.ghCalls.contains { $0.hasPrefix("pr merge") })
         await company.stop()
     }
 
@@ -748,28 +897,65 @@ private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     }
 }
 
-/// O merge é do usuário, no GitHub: como o bridge não tem envio, o Órbita não tem merge nem push
-/// forçado. Este teste lê o código para a regra não depender de revisão.
-@Suite("Empresa: nada faz merge nem força o push, pelo código-fonte")
+/// O merge é do usuário: só o clique dele no painel Revisar PR o faz, e nada força o push nem passa
+/// por cima da proteção do GitHub. Este teste lê o código para a regra não depender de revisão.
+@Suite("Empresa: o merge só sai do clique do usuário, e nada força o push, pelo código-fonte")
 struct MergeSourceTests {
     private static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
-    @Test("Nenhum argumento de merge, de push forçado ou de pular os ganchos no Swift do app e do Helper")
-    func swiftCode() throws {
-        let items = try #require(FileManager.default.enumerator(at: Self.root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil))
-        let files = items.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
-        #expect(files.count > 40)
-        for file in files {
+    /// O Swift do app e do Helper, sem os comentários.
+    private static func sources() throws -> [(name: String, code: String)] {
+        let items = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil))
+        return try items.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map { file in
             let code = try String(contentsOf: file, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false)
                 .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
                 .joined(separator: "\n")
-            for banned in ["\"merge\"", "pr merge", "\"--force\"", "--force-with-lease", "\"-f\"", "--no-verify", "\"+refs", "--admin"] {
-                #expect(!code.contains(banned), "\(file.lastPathComponent) usa \(banned)")
+            return (file.lastPathComponent, code)
+        }
+    }
+
+    private static func count(_ text: String, in code: String) -> Int {
+        code.components(separatedBy: text).count - 1
+    }
+
+    @Test("Nenhum argumento de push forçado, de pular os ganchos, de passar por cima da proteção ou de merge automático")
+    func swiftCode() throws {
+        let files = try Self.sources()
+        #expect(files.count > 40)
+        for (name, code) in files {
+            for banned in ["\"--force\"", "--force-with-lease", "\"-f\"", "--no-verify", "\"+refs", "--admin", "--auto", "--delete-branch"] {
+                #expect(!code.contains(banned), "\(name) usa \(banned)")
             }
         }
         // O único push do código sobe a branch da liberação, com o mesmo nome dos dois lados.
-        let pushes = try files.filter { try String(contentsOf: $0, encoding: .utf8).contains("\"push\"") }.map(\.lastPathComponent)
-        #expect(pushes == ["CodeWorkspace.swift"])
+        #expect(files.filter { $0.code.contains("\"push\"") }.map(\.name) == ["CodeWorkspace.swift"])
+    }
+
+    @Test("O gh pr merge existe num lugar só, amarrado ao commit visto, e só o pedido do painel o chama")
+    func mergeOnlyFromTheUser() throws {
+        let files = try Self.sources()
+        // O comando: só no PullRequestService, uma vez, com --match-head-commit.
+        let merging = files.filter { $0.code.contains("\"merge\"") || $0.code.contains("pr merge") }
+        #expect(merging.map(\.name) == ["PullRequestService.swift"])
+        let service = try #require(merging.first?.code)
+        #expect(Self.count("[\"pr\", \"merge\"", in: service) == 1)
+        #expect(service.contains("\"--match-head-commit\", headCommit"))
+        // A função: só a Company a chama, uma vez, no pedido do painel (`mergePullRequest`).
+        let callers = files.filter { $0.code.contains("pullRequests.merge(") }
+        #expect(callers.map(\.name) == ["Company+Code.swift"])
+        let company = try #require(callers.first?.code)
+        #expect(Self.count("pullRequests.merge(", in: company) == 1)
+        let handler = try #require(company.range(of: "func mergePullRequest(demand id: UUID, _ order: PullRequestMerge)"))
+        let call = try #require(company.range(of: "pullRequests.merge("))
+        let nextFunction = company[handler.upperBound...].range(of: "\n    func ")?.lowerBound ?? company.endIndex
+        #expect(call.lowerBound > handler.upperBound && call.lowerBound < nextFunction, "o merge fica dentro do pedido do painel")
+        // O pedido do painel só chega pelo XPC, e a saída de um turno não tem como pedir merge.
+        let router = try #require(files.first { $0.code.contains("private func respond(to request: CompanyRequest)") }?.code)
+        #expect(Self.count("case .mergePullRequest(", in: router) == 1)
+        #expect(files.filter { $0.code.contains("try await mergePullRequest(demand:") }.count == 1)
+        #expect(Self.count("try await mergePullRequest(demand:", in: router) == 1)
+        #expect(!TurnOutput.jsonSchema.lowercased().contains("merge"))
+        #expect(!ReceptionTurn.jsonSchema.lowercased().contains("merge"))
     }
 }

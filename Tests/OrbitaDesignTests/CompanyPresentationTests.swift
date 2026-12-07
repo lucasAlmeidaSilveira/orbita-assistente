@@ -321,13 +321,16 @@ struct CompanyPresentationTests {
         #expect(change.title == "Lume cria agentes vagos")
         #expect(change.detail == "conversa com Io · 09:14")
 
-        // A demanda diz por que parou: o PR que espera o merge, a última fala, ou só quando abriu
-        // (a última fala é sua: não é ela que espera você).
+        // A demanda diz por que parou: o PR que espera a revisão (e o clique abre a revisão dele), a
+        // última fala, ou só quando abriu (a última fala é sua: não é ela que espera você).
         #expect(line(.demand(merge)).tag == "d6")
-        #expect(line(.demand(merge)).detail == "PR #12 aberto · o merge é seu, no GitHub")
-        #expect(line(.demand(merge)).action == "Abrir conversa")
-        #expect(line(.demand(merge)).spoken == "Demanda 6, Corrigir o atalho, pede você. PR #12 aberto, o merge é seu, no GitHub")
+        #expect(line(.demand(merge)).detail == "PR #12 aberto · espera a sua revisão")
+        #expect(line(.demand(merge)).action == "Revisar PR")
+        #expect(line(.demand(merge)).hint == "Abre a revisão do PR")
+        #expect(line(.demand(merge)).spoken == "Demanda 6, Corrigir o atalho, pede você. PR #12 aberto, espera a sua revisão")
         #expect(line(.demand(asked)).detail == "Io: Qual das duas fontes?")
+        #expect(line(.demand(asked)).action == "Abrir conversa")
+        #expect(line(.demand(asked)).hint == "Abre a conversa")
         #expect(line(.demand(answered)).detail == "d9 · aberta 09:14")
 
         #expect(CompanyPresentation.asksTitle(1) == "◐ Esperando você")

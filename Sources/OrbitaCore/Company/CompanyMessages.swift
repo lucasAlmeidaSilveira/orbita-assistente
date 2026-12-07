@@ -204,6 +204,11 @@ public enum CompanyRequest: Codable, Sendable {
     case updateDemand(UUID, DemandChange)
     /// Lê no GitHub como está o PR da demanda ("Conferir"). Devolve a conversa dela.
     case refreshPullRequest(UUID)
+    /// Lê no GitHub um PR da demanda para o painel Revisar PR: os checks, os conflitos, os arquivos
+    /// e o diff. Só lê. Devolve `pullRequestReview`.
+    case pullRequestReview(demand: UUID, url: String)
+    /// O merge de um PR da demanda, pelo clique do usuário no painel. Devolve a conversa dela.
+    case mergePullRequest(demand: UUID, PullRequestMerge)
     /// As últimas propostas, respondidas ou não, da mais nova para a mais antiga.
     case proposals
     /// Apaga as mensagens da conversa com o Lume e cancela a resposta em andamento.
@@ -287,6 +292,7 @@ public enum CompanyResponse: Codable, Sendable {
     /// Uma imagem, em JPEG.
     case image(Data)
     case apis(ApiState)
+    case pullRequestReview(PullRequestReview)
 }
 
 /// Helper → App: o que mudou sem o app pedir.

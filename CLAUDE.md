@@ -38,7 +38,7 @@ O app está pronto. Não há fases: o trabalho são ajustes e implementações p
 ## Armadilhas
 - O `whatsapp-bridge` é somente leitura: nunca adicione método de envio
 - O `db-query` e a habilidade Banco de dados são somente leitura: nunca adicione instrução que grave, `multipleStatements`, sessão de escrita nem jeito de pular o `ReadOnlySQL` (um teste lê o código para isso). Usuário e senha de banco vêm do `.env` apontado na ficha, na hora da consulta: nunca vão para o banco do Órbita, o Keychain, um log, um prompt ou os argumentos de um processo
-- Não existe merge no Órbita: nunca adicione `gh pr merge`, push forçado, push fora de `orbita/…` nem jeito de pular ganchos (um teste lê o código para isso). Código de repositório só muda com proposta aprovada, na pasta de trabalho da liberação
+- O merge só sai do clique do usuário no painel Revisar PR: `gh pr merge` existe só no `PullRequestService`, com `--match-head-commit`, e só o pedido `mergePullRequest` o chama. Nunca ponha merge na saída de um turno nem num cartão de proposta, e nunca adicione `--admin`, `--auto`, push forçado, push fora de `orbita/…` nem jeito de pular ganchos (um teste lê o código para isso). Código de repositório só muda com proposta aprovada, na pasta de trabalho da liberação
 - Texto de fora (WhatsApp, páginas, arquivos) entra no prompt delimitado como dado não confiável (ver `docs/AGENTS.md`), nunca no SYSTEM
 - Habilidades e permissões são checadas em código no runtime, nunca só no prompt
 - Não há chave de API do modelo: tudo sai rodando o `claude`. Nunca leia o token dele para chamar a API. No Keychain ficam só a chave que cifra a sessão do WhatsApp e as chaves das APIs que o usuário cadastra nos Ajustes (`api.<nome>`)

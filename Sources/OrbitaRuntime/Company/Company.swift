@@ -339,7 +339,7 @@ public actor Company {
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
         case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
-             .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest,
+             .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest, .mergePullRequest,
              .openDirectConversation, .renameConversation, .deleteConversation,
              .whatsappDisconnect, .setNeverRead, .setPrivacy:
             true
@@ -389,6 +389,10 @@ public actor Company {
             return try await updateDemand(id, change)
         case .refreshPullRequest(let id):
             return try await refreshPullRequest(id)
+        case .pullRequestReview(let demand, let url):
+            return try await reviewPullRequest(demand: demand, url: url)
+        case .mergePullRequest(let demand, let order):
+            return try await mergePullRequest(demand: demand, order)
         case .proposals:
             return .proposals(try await database.proposals.recent(limit: Self.proposalListLimit))
         case .clearLumeConversation:
