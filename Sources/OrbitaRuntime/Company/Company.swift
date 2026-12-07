@@ -362,8 +362,8 @@ public actor Company {
             let conversation = try await database.conversations.open(.direct(agent), now: now())
             if !existed { await broadcastSnapshot() }
             return .conversation(try await detail(of: conversation))
-        case .openDirectConversation(let agent, let text, let images):
-            return try await openDirectConversation(with: agent, text: text, images: images)
+        case .openDirectConversation(let agent, let text, let images, let files):
+            return try await openDirectConversation(with: agent, text: text, images: images, files: files)
         case .renameConversation(let id, let title):
             return try await renameConversation(id, to: title)
         case .deleteConversation(let id):
@@ -371,8 +371,8 @@ public actor Company {
         case .conversation(let id):
             guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
             return .conversation(detail)
-        case .send(let conversation, let text, let images):
-            return try await send(text, images: images, to: conversation)
+        case .send(let conversation, let text, let images, let files):
+            return try await send(text, images: images, files: files, to: conversation)
         case .image(let id):
             return imageResponse(id)
         case .openConversation(let topic, let text):
@@ -563,18 +563,31 @@ public actor Company {
     // MARK: Conversas
 
     /// O que impede a mensagem do usuário de sair; `nil` se ela pode.
-    private static func messageProblem(_ trimmed: String, images: [Data]) -> String? {
-        if trimmed.isEmpty && images.isEmpty { return "Escreva a mensagem." }
+    private static func messageProblem(_ trimmed: String, images: [Data], files: [MessageFile]) -> String? {
+        if trimmed.isEmpty && images.isEmpty && files.isEmpty { return "Escreva a mensagem." }
         if trimmed.count > ConversationMessage.maxText {
             return "A mensagem passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres."
         }
         if images.count > OrbitaImage.perMessage { return "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens." }
+        if files.count > OrbitaFile.perMessage { return "Uma mensagem leva no máximo \(OrbitaFile.perMessage) arquivos." }
         return nil
     }
 
-    private func send(_ text: String, images uploads: [Data] = [], to id: UUID) async throws -> CompanyResponse {
+    /// Os arquivos que a tela mandou, conferidos de novo: é o Helper quem garante o formato.
+    private static func checkedFiles(_ files: [MessageFile]) -> Result<[MessageFile], FileProblem> {
+        Result { try files.map { try $0.checked() } }.mapError { $0 as? FileProblem ?? .notText }
+    }
+
+    private func send(
+        _ text: String, images uploads: [Data] = [], files sent: [MessageFile] = [], to id: UUID
+    ) async throws -> CompanyResponse {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let problem = Self.messageProblem(trimmed, images: uploads) { return .failure(message: problem) }
+        if let problem = Self.messageProblem(trimmed, images: uploads, files: sent) { return .failure(message: problem) }
+        let files: [MessageFile]
+        switch Self.checkedFiles(sent) {
+        case .success(let checked): files = checked
+        case .failure(let problem): return .failure(message: problem.text)
+        }
         guard let conversation = try await database.conversations.get(id) else { return .failure(message: Self.unknownConversation) }
         if case .direct(let agent) = conversation.kind, !agents.contains(where: { $0.id == agent }) {
             return .failure(message: Self.unknownAgent)
@@ -588,16 +601,16 @@ public actor Company {
         do {
             switch conversation.kind {
             case .lume:
-                try await post(trimmed, by: .user, in: conversation, images: images)
+                try await post(trimmed, by: .user, in: conversation, images: images, files: files)
                 startLume(in: conversation)
             case .direct(let agent):
-                let message = try await post(trimmed, by: .user, in: conversation, images: images)
+                let message = try await post(trimmed, by: .user, in: conversation, images: images, files: files)
                 try await database.pendings.insert(
                     Pending(agent: agent, reason: .directMessage(conversation: id, message: message.id), createdAt: message.createdAt)
                 )
                 wake(agent)
             case .team:
-                try await userSpoke(trimmed, in: conversation, images: images)
+                try await userSpoke(trimmed, in: conversation, images: images, files: files)
             }
             database.images.settle(images)
         } catch {
@@ -614,15 +627,18 @@ public actor Company {
 
     /// Uma conversa direta de assunto, que nasce com a primeira mensagem do usuário: sem ela, a
     /// lista não guarda conversa vazia. O título vem na primeira resposta do agente.
-    private func openDirectConversation(with agent: AgentID, text: String, images: [Data]) async throws -> CompanyResponse {
+    private func openDirectConversation(
+        with agent: AgentID, text: String, images: [Data], files: [MessageFile]
+    ) async throws -> CompanyResponse {
         guard agents.contains(where: { $0.id == agent }) else { return .failure(message: Self.unknownAgent) }
-        if let problem = Self.messageProblem(text.trimmingCharacters(in: .whitespacesAndNewlines), images: images) {
+        if let problem = Self.messageProblem(text.trimmingCharacters(in: .whitespacesAndNewlines), images: images, files: files) {
             return .failure(message: problem)
         }
+        if case .failure(let problem) = Self.checkedFiles(files) { return .failure(message: problem.text) }
         let created = try await database.conversations.create(Conversation(kind: .direct(agent), createdAt: now(), isGeneral: false))
         let response: CompanyResponse
         do {
-            response = try await send(text, images: images, to: created.id)
+            response = try await send(text, images: images, files: files, to: created.id)
         } catch {
             _ = try? await database.conversations.remove(created.id, keeping: false)
             throw error

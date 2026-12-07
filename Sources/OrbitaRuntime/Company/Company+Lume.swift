@@ -29,8 +29,9 @@ extension Company {
         var readings: [String] = []
         var read: Set<String> = []
         var result: Result<ReceptionTurn, any Error> = .failure(CancellationError())
-        // As imagens que a rodada mostrou: é delas que o `askAgent` escolhe as que passa adiante.
+        // As imagens e os arquivos que a rodada mostrou: é deles que o `askAgent` escolhe o que passa adiante.
         var shown: [TurnAssembler.TurnImage] = []
+        var shownFiles: [TurnAssembler.TurnFile] = []
 
         for round in 1...Self.lumeRounds {
             let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.lumeHistoryLimit)) ?? []
@@ -45,6 +46,7 @@ extension Company {
                 readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, now: now()
             )
             shown = prompt.images
+            shownFiles = prompt.files
             let request = CompletionRequest(
                 model: model.model, system: prompt.system, user: prompt.user, schema: ReceptionTurn.jsonSchema,
                 effort: model.effort, timeout: ClaudeCodeTimeouts.lume, images: promptImages(prompt.images)
@@ -81,7 +83,7 @@ extension Company {
         defer { endChange() }
         // "Nova conversa" ou outra mensagem chegou enquanto ele respondia.
         guard isCurrentLume(id) else { return }
-        await finishLume(in: conversation.id, result: result, images: shown)
+        await finishLume(in: conversation.id, result: result, images: shown, files: shownFiles)
     }
 
     /// A demanda com as últimas mensagens da conversa dela. Não usa o modelo.
@@ -101,11 +103,12 @@ extension Company {
     /// As ações de demanda e os pedidos à equipe valem na hora: é o usuário que está pedindo, e ele
     /// pode sempre. O que foi feito (ou por que não deu) fica como aviso na conversa com o Lume.
     private func perform(
-        _ action: ReceptionTurn.Action, in conversation: UUID, turn: UUID, images shown: [TurnAssembler.TurnImage] = []
+        _ action: ReceptionTurn.Action, in conversation: UUID, turn: UUID, images shown: [TurnAssembler.TurnImage] = [],
+        files shownFiles: [TurnAssembler.TurnFile] = []
     ) async {
         do {
             switch action {
-            case .askAgent(let name, let request, let refs):
+            case .askAgent(let name, let request, let refs, let fileRefs):
                 let text = request.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let target = agent(named: name) else { throw DemandProblem(text: "não existe agente chamado “\(name)”.") }
                 guard !text.isEmpty else { throw DemandProblem(text: "o pedido a \(target.planet) veio sem texto.") }
@@ -123,13 +126,30 @@ extension Company {
                         unknown.append(ref)
                     }
                 }
+                // Os arquivos também, com o texto: a mensagem do Lume leva uma cópia.
+                var files: [MessageFile] = []
+                var unknownFiles: [String] = []
+                for ref in fileRefs {
+                    let key = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if let file = shownFiles.first(where: { $0.ref == key }) {
+                        if !files.contains(file.file) { files.append(file.file) }
+                    } else if !key.isEmpty {
+                        unknownFiles.append(ref)
+                    }
+                }
                 // O pedido fica escrito na conversa direta do agente, e é lá que ele responde: o turno
                 // dele é o de sempre, com as habilidades conferidas item por item.
                 let direct = try await database.conversations.open(.direct(target.id), now: now())
-                let message = try await post(text, by: .lume, in: direct, turn: turn, images: images)
+                let message = try await post(text, by: .lume, in: direct, turn: turn, images: images, files: files)
                 if !unknown.isEmpty {
                     let list = unknown.map { "“\(PromptText.oneLine($0, limit: 20))”" }.joined(separator: ", ")
                     await notice("O pedido a \(target.planet) saiu sem a imagem \(list): ela não está nesta conversa.", in: conversation, isError: true, turn: turn)
+                }
+                if !unknownFiles.isEmpty {
+                    let list = unknownFiles.map { "“\(PromptText.oneLine($0, limit: 20))”" }.joined(separator: ", ")
+                    await notice(
+                        "O pedido a \(target.planet) saiu sem o arquivo \(list): ele não está nesta conversa.", in: conversation, isError: true, turn: turn
+                    )
                 }
                 try await database.pendings.insert(Pending(
                     agent: target.id, reason: .lumeRequest(conversation: direct.id, message: message.id), createdAt: message.createdAt
@@ -253,7 +273,8 @@ extension Company {
     }
 
     private func finishLume(
-        in conversation: UUID, result: Result<ReceptionTurn, any Error>, images: [TurnAssembler.TurnImage] = []
+        in conversation: UUID, result: Result<ReceptionTurn, any Error>, images: [TurnAssembler.TurnImage] = [],
+        files: [TurnAssembler.TurnFile] = []
     ) async {
         let turnID = UUID()
         switch result {
@@ -284,7 +305,7 @@ extension Company {
                     if let proposal = proposal(for: action, in: conversation, author: .lume) {
                         try await add(proposal, turn: turnID)
                     } else {
-                        await perform(action, in: conversation, turn: turnID, images: images)
+                        await perform(action, in: conversation, turn: turnID, images: images, files: files)
                     }
                 }
                 if heldBack { await notice(Self.lumeHeldBack, in: conversation, isError: true, turn: turnID) }

@@ -23,20 +23,20 @@ struct ConversationView: View {
     /// Um aviso em cima do campo ("o expediente está desligado…").
     var hint: String?
     @Binding var draft: String
-    /// As imagens anexadas e ainda não enviadas (até `OrbitaImage.perMessage`).
-    var images: Binding<[DraftImage]> = .constant([])
+    /// As imagens e os arquivos `.md` anexados e ainda não enviados.
+    var attachments: Binding<DraftAttachments> = .constant(DraftAttachments())
     /// A proposta em que a tela deve parar ao abrir ("Responder", na faixa do agente e na tela
     /// Propostas). A conversa que tem o cartão para nele e esvazia o pedido.
     var spotlight: Binding<UUID?> = .constant(nil)
     /// Na conversa que ainda não existe (a direta de assunto, antes da primeira mensagem): manda a
     /// primeira mensagem, que cria a conversa. Devolve se foi aceita.
-    var start: ((String, [DraftImage]) async -> Bool)?
+    var start: ((String, DraftAttachments) async -> Bool)?
     /// A primeira mensagem está a caminho (com `start`).
     var isStarting = false
 
     @FocusState private var isInputFocused: Bool
-    /// Por que uma imagem não entrou (não abre, passou de quatro).
-    @State private var imageProblem: String?
+    /// Por que uma imagem ou um arquivo não entrou (não abre, não é .md, passou de quatro).
+    @State private var attachProblem: String?
     @State private var isReadingImages = false
     @State private var isDropTarget = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -144,9 +144,10 @@ struct ConversationView: View {
             .padding(.leading, Tokens.Size.lumeAvatar + Tokens.Space.s12)
         } else if message.isError || message.author == .system {
             ConversationNotice(message.text, isError: message.isError)
-        } else if !message.images.isEmpty {
+        } else if !message.images.isEmpty || !message.files.isEmpty {
             ConversationRow(self.speaker(of: message.author), time: time, text: message.text, mentions: mentionNames) {
-                MessageImages(ids: message.images, model: model)
+                if !message.images.isEmpty { MessageImages(ids: message.images, model: model) }
+                if !message.files.isEmpty { MessageFiles(files: message.files) }
             }
         } else {
             ConversationRow(self.speaker(of: message.author), time: time, text: message.text, mentions: mentionNames)
@@ -197,13 +198,13 @@ struct ConversationView: View {
 
     private var canWrite: Bool { (conversation != nil || start != nil) && model.isConnected }
     private var canSend: Bool {
-        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty) && !isSending && !isReadingImages
+        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.wrappedValue.isEmpty) && !isSending && !isReadingImages
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-            if let imageProblem {
-                Text("✕ \(imageProblem)")
+            if let attachProblem {
+                Text("✕ \(attachProblem)")
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.danger)
                     .fixedSize(horizontal: false, vertical: true)
@@ -235,8 +236,8 @@ struct ConversationView: View {
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-            if !images.wrappedValue.isEmpty {
-                DraftImagesStrip(images: images)
+            if !attachments.wrappedValue.isEmpty {
+                DraftAttachmentsStrip(attachments: attachments)
             }
             HStack(alignment: .bottom, spacing: Tokens.Space.s8) {
                 TextField(
@@ -249,12 +250,12 @@ struct ConversationView: View {
                 .lineLimit(1...6)
                 .focused($isInputFocused)
                 .onSubmit { send(draft) }
-                // Colar uma imagem (ou um arquivo de imagem) a anexa; texto continua colando como texto.
-                .onPasteCommand(of: DraftImage.pasteTypes) { providers in attach(providers) }
+                // Colar uma imagem, um arquivo de imagem ou um .md o anexa; texto continua colando como texto.
+                .onPasteCommand(of: DraftAttachments.pasteTypes) { providers in attach(providers) }
                 .padding(.vertical, Tokens.Space.s10)
                 .accessibilityLabel(isTeam ? "Mensagem para a conversa, arroba chama alguém" : "Mensagem para \(addressee)")
-                Button { chooseImages() } label: {
-                    Image(systemName: "photo.badge.plus")
+                Button { chooseAttachments() } label: {
+                    Image(systemName: "paperclip")
                         .font(Tokens.Fonts.iconBar)
                         .foregroundStyle(Tokens.Colors.textSecondary)
                         .frame(width: Tokens.Size.button, height: Tokens.Size.button)
@@ -262,10 +263,12 @@ struct ConversationView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .disabled(images.wrappedValue.count >= OrbitaImage.perMessage || isReadingImages)
+                .disabled(!attachments.wrappedValue.hasRoom || isReadingImages)
                 .padding(.bottom, Tokens.Space.s4)
-                .orbitaTip("Anexar imagem: até \(OrbitaImage.perMessage) por mensagem. Também dá para colar ou arrastar")
-                .accessibilityLabel("Anexar imagem")
+                .orbitaTip(
+                    "Anexar imagem ou arquivo .md: até \(OrbitaImage.perMessage) de cada por mensagem. Também dá para colar ou arrastar"
+                )
+                .accessibilityLabel("Anexar imagem ou arquivo .md")
                 MicButton(text: $draft)
                     .padding(.bottom, Tokens.Space.s4)
                 Button { send(draft) } label: {
@@ -290,8 +293,8 @@ struct ConversationView: View {
                 RoundedRectangle(cornerRadius: Tokens.Radius.panel)
                     .strokeBorder(isDropTarget ? Tokens.Colors.accent : Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline)
             )
-            // Arrastar uma imagem (do Finder, do navegador, de uma captura) para o campo a anexa.
-            .onDrop(of: DraftImage.pasteTypes, isTargeted: $isDropTarget) { providers in
+            // Arrastar uma imagem (do Finder, do navegador, de uma captura) ou um .md para o campo o anexa.
+            .onDrop(of: DraftAttachments.pasteTypes, isTargeted: $isDropTarget) { providers in
                 guard canWrite else { return false }
                 attach(providers)
                 return true
@@ -309,54 +312,67 @@ struct ConversationView: View {
         // Enviou: o microfone desliga antes de o campo esvaziar.
         Dictation.shared.stop()
         let wasDraft = text == draft
-        // As sugestões da conversa vazia vão sem as imagens do campo.
-        let attached = wasDraft ? images.wrappedValue : []
+        // As sugestões da conversa vazia vão sem o que está anexado no campo.
+        let attached = wasDraft ? attachments.wrappedValue : DraftAttachments()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty else { return }
-        imageProblem = nil
+        attachProblem = nil
         Task {
             let accepted = if let conversation {
-                await model.send(text, images: attached, to: conversation)
+                await model.send(text, attachments: attached, to: conversation)
             } else {
                 await start?(text, attached) ?? false
             }
             if accepted, wasDraft {
                 draft = ""
-                images.wrappedValue.removeAll { sent in attached.contains(sent) }
+                attachments.wrappedValue.remove(attached)
             }
         }
     }
 
-    // MARK: Imagens
+    // MARK: Anexos
 
-    private func chooseImages() {
-        guard canWrite, let chosen = DraftImage.choose() else { return }
-        add(chosen)
+    private func chooseAttachments() {
+        guard canWrite, let picked = DraftAttachments.choose() else { return }
+        add(picked)
     }
 
     private func attach(_ providers: [NSItemProvider]) {
         guard canWrite else { return }
-        Task { add(await DraftImage.load(providers)) }
+        Task { add(await DraftAttachments.load(providers)) }
     }
 
-    /// Reduz e anexa, até `OrbitaImage.perMessage`. O que não entra diz por quê, em cima do campo.
-    private func add(_ sources: [Data]) {
-        guard !sources.isEmpty else { return }
-        let room = OrbitaImage.perMessage - images.wrappedValue.count
-        guard room > 0 else {
-            imageProblem = "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens."
+    /// Anexa até `OrbitaFile.perMessage` arquivos e reduz e anexa até `OrbitaImage.perMessage`
+    /// imagens. O que não entra diz por quê, em cima do campo.
+    private func add(_ picked: DraftAttachments.Picked) {
+        var problems = picked.problems
+        let fileRoom = max(0, OrbitaFile.perMessage - attachments.wrappedValue.files.count)
+        attachments.wrappedValue.files += picked.files.prefix(fileRoom).map { DraftFile(file: $0) }
+        if picked.files.count > fileRoom {
+            problems.append(Self.limitText(OrbitaFile.perMessage, "arquivos", left: picked.files.count - fileRoom, room: fileRoom))
+        }
+        let imageRoom = max(0, OrbitaImage.perMessage - attachments.wrappedValue.images.count)
+        if picked.images.count > imageRoom {
+            problems.append(Self.limitText(OrbitaImage.perMessage, "imagens", left: picked.images.count - imageRoom, room: imageRoom))
+        }
+        attachProblem = problems.isEmpty ? nil : problems.joined(separator: " ")
+        let sources = Array(picked.images.prefix(imageRoom))
+        guard !sources.isEmpty else {
+            if !picked.files.isEmpty { isInputFocused = true }
             return
         }
         isReadingImages = true
         Task {
-            let made = await DraftImage.make(from: Array(sources.prefix(room)))
-            images.wrappedValue += made.images
+            let made = await DraftImage.make(from: sources)
+            attachments.wrappedValue.images += made.images
             isReadingImages = false
-            if sources.count > room {
-                imageProblem = "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens: \(sources.count - room) ficaram de fora."
-            } else {
-                imageProblem = made.problem
-            }
+            if let problem = made.problem { problems.append(problem) }
+            attachProblem = problems.isEmpty ? nil : problems.joined(separator: " ")
             isInputFocused = true
         }
+    }
+
+    /// "Uma mensagem leva no máximo 4 imagens." ou, com algumas que entraram, quantas ficaram de fora.
+    private static func limitText(_ limit: Int, _ what: String, left: Int, room: Int) -> String {
+        room == 0 ? "Uma mensagem leva no máximo \(limit) \(what)." : "Uma mensagem leva no máximo \(limit) \(what): \(left) ficaram de fora."
     }
 }

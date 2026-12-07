@@ -325,13 +325,15 @@ final class CompanyModel {
     /// Abre uma conversa direta de assunto com a primeira mensagem e a escolhe na página do agente.
     /// Devolve se a mensagem foi aceita (o campo esvazia).
     @discardableResult
-    func startDirect(with agent: AgentID, text: String, images: [DraftImage] = []) async -> Bool {
+    func startDirect(with agent: AgentID, text: String, attachments: DraftAttachments = DraftAttachments()) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty || !images.isEmpty, !startingDirect.contains(agent) else { return false }
+        guard !message.isEmpty || !attachments.isEmpty, !startingDirect.contains(agent) else { return false }
         startingDirect.insert(agent)
         defer { startingDirect.remove(agent) }
         notice = nil
-        guard case .conversation(let detail)? = await request(.openDirectConversation(agent, text: message, images: images.map(\.data)))
+        guard case .conversation(let detail)? = await request(.openDirectConversation(
+            agent, text: message, images: attachments.images.map(\.data), files: attachments.files.map(\.file)
+        ))
         else { return false }
         directChoices[agent] = .conversation(detail.conversation.id)
         return true
@@ -361,15 +363,18 @@ final class CompanyModel {
         }
     }
 
-    /// Devolve se a mensagem foi aceita (o campo esvazia). Com imagem, o texto pode ir vazio.
+    /// Devolve se a mensagem foi aceita (o campo esvazia). Com imagem ou arquivo, o texto pode ir vazio.
     @discardableResult
-    func send(_ text: String, images: [DraftImage] = [], to conversation: UUID) async -> Bool {
+    func send(_ text: String, attachments: DraftAttachments = DraftAttachments(), to conversation: UUID) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty || !images.isEmpty, !sending.contains(conversation) else { return false }
+        guard !message.isEmpty || !attachments.isEmpty, !sending.contains(conversation) else { return false }
         sending.insert(conversation)
         defer { sending.remove(conversation) }
         notice = nil
-        if case .conversation? = await request(.send(conversation: conversation, text: message, images: images.map(\.data))) { return true }
+        let request = CompanyRequest.send(
+            conversation: conversation, text: message, images: attachments.images.map(\.data), files: attachments.files.map(\.file)
+        )
+        if case .conversation? = await self.request(request) { return true }
         return false
     }
 

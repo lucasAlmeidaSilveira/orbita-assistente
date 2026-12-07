@@ -306,7 +306,7 @@ struct CompanyModelTests {
         #expect(max(draft.thumbnail.size.width, draft.thumbnail.size.height) <= CGFloat(OrbitaImage.maxSide))
 
         #expect(await model.send("   ", to: direct) == false)
-        #expect(await model.send("", images: [draft], to: direct))
+        #expect(await model.send("", attachments: DraftAttachments(images: [draft]), to: direct))
         await eventually { model.conversations[direct]?.messages.count == 2 && model.conversations[direct]?.isThinking == false }
         let sent = try #require(model.conversations[direct]?.messages.first)
         #expect(sent.text == "" && sent.images.count == 1)
@@ -328,6 +328,56 @@ struct CompanyModelTests {
         await company.stop()
     }
 
+    @Test("O campo lê o .md do disco e conferido; imagem vai para reduzir, e o resto fica de fora com o motivo")
+    func picksFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-anexos-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func write(_ name: String, _ data: Data) throws -> URL {
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url)
+            return url
+        }
+        let picked = DraftAttachments.pick([
+            try write("plano.md", Data("# Plano\r\nok".utf8)),
+            try write("foto.png", try Self.png(width: 10, height: 10)),
+            try write("contrato.pdf", Data("%PDF".utf8)),
+            try write("vazio.md", Data()),
+            try write("enorme.md", Data(count: OrbitaFile.maxSourceBytes + 1)),
+        ])
+        #expect(picked.files == [MessageFile(name: "plano.md", text: "# Plano\nok")])
+        #expect(picked.images.count == 1)
+        #expect(picked.problems == [
+            "contrato.pdf: só entram imagens e arquivos .md.",
+            "vazio.md: O arquivo está vazio.",
+            "enorme.md: O arquivo passa de 100.000 caracteres.",
+        ])
+    }
+
+    @Test("Pelo XPC, o arquivo .md anexado vai ao Helper e volta com a mensagem; a mensagem só com arquivo vale")
+    func filesOverXPC() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        try await database.agents.upsert(Agent(id: AgentID("tita"), planet: "Titã", role: "Prompts", context: "Você é a Titã."))
+        let provider = ScriptedProvider(#"{"messages":[{"conversation":"c1","text":"Li o plano.","mentions":[]}],"memory":{"update":false,"text":""}}"#)
+        let company = Company(database: database, provider: provider)
+        try await company.start()
+        let server = RuntimeXPCServer(port: company, listener: .anonymous())
+        server.resume()
+        defer { server.invalidate() }
+
+        let model = CompanyModel(client: XPCCompanyClient(target: .endpoint(server.endpoint)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        let direct = try #require(await model.openDirect(AgentID("tita")))
+        let plan = MessageFile(name: "plano.md", text: "# Plano\n- revisar")
+        #expect(await model.send(" ", attachments: DraftAttachments(files: [DraftFile(file: plan)]), to: direct))
+        await eventually { model.conversations[direct]?.messages.count == 2 && model.conversations[direct]?.isThinking == false }
+        let sent = try #require(model.conversations[direct]?.messages.first)
+        #expect(sent.text == "" && sent.files == [plan])
+        model.stop()
+        await company.stop()
+    }
+
     @Test("Na demonstração, a mensagem com imagem fica na conversa e a imagem volta pelo id")
     func demoImages() async throws {
         let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
@@ -335,7 +385,7 @@ struct CompanyModelTests {
         await eventually { model.isConnected }
         let direct = try #require(await model.openDirect(AgentID("io")))
         let made = await DraftImage.make(from: [try Self.png(width: 200, height: 100)])
-        #expect(await model.send("Olha", images: made.images, to: direct))
+        #expect(await model.send("Olha", attachments: DraftAttachments(images: made.images), to: direct))
         await eventually { model.conversations[direct]?.messages.contains { !$0.images.isEmpty } == true }
         let id = try #require(model.conversations[direct]?.messages.first { !$0.images.isEmpty }?.images.first)
         #expect(await model.image(id) != nil)

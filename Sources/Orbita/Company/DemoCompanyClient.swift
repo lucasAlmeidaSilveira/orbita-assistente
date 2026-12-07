@@ -80,6 +80,26 @@ actor DemoCompany {
         SkillListing(source: "orbita-demo/skills", name: "revisao-de-codigo", installs: "920", url: "https://skills.sh/orbita-demo/skills/revisao-de-codigo"),
     ]
 
+    /// O plano que o usuário anexou na conversa de assunto da Titã sobre os cargos, para as telas
+    /// mostrarem uma mensagem com arquivo.
+    static let planningFile = MessageFile(name: "planejamento-2027.md", text: """
+        # Planejamento 2027
+
+        ## O que a equipe faz hoje
+        - Io: código do site e da loja
+        - Titã: prompts e contexto da equipe
+        - Ceres: atendimento e pedidos da loja
+        - Europa: pedidos que chegam pelo WhatsApp
+
+        ## O que falta
+        - Revisão do que o Io propõe antes de chegar em mim
+        - Alguém que acompanhe o pedido do WhatsApp até a entrega
+
+        ## Prazos
+        - Março: equipe completa
+        - Junho: primeira revisão dos cargos
+        """)
+
     /// O "print" da ficha do Io que o usuário anexou na conversa com a Titã: desenhado aqui, no
     /// formato do Órbita, para as telas mostrarem uma mensagem com imagem.
     static func fichaPrint() -> Data {
@@ -332,7 +352,10 @@ actor DemoCompany {
             ConversationMessage(conversationID: manualTalk.id, author: .user, text: "Revisa o manual da empresa comigo?", createdAt: step()),
         ]
         messages[roles.id] = [
-            ConversationMessage(conversationID: roles.id, author: .user, text: "Que cargos faltam na equipe para o ano que vem?", createdAt: step()),
+            ConversationMessage(
+                conversationID: roles.id, author: .user, text: "Que cargos faltam na equipe para o ano que vem? O plano está no arquivo.",
+                createdAt: step(), files: [Self.planningFile]
+            ),
             ConversationMessage(
                 conversationID: roles.id, author: .agent(AgentID("tita")),
                 text: "Pelo que vocês fazem hoje, falta alguém que revise o código antes de chegar em você e alguém que acompanhe os pedidos do WhatsApp até o fim. O resto a equipe cobre.",
@@ -687,11 +710,11 @@ actor DemoCompany {
             conversations.append(conversation)
             broadcast(.snapshot(snapshot()))
             return .conversation(detail(conversation))
-        case .openDirectConversation(let agent, let text, let uploads):
+        case .openDirectConversation(let agent, let text, let uploads, let files):
             guard agents.contains(where: { $0.id == agent }) else { return .failure(message: "Esse agente não existe mais.") }
             let conversation = Conversation(number: nextConversationNumber(), kind: .direct(agent), createdAt: tick(), isGeneral: false)
             conversations.append(conversation)
-            return handle(.send(conversation: conversation.id, text: text, images: uploads))
+            return handle(.send(conversation: conversation.id, text: text, images: uploads, files: files))
         case .renameConversation(let id, let title):
             guard let index = conversations.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
             let clean = Conversation.normalizedTitle(title)
@@ -715,14 +738,14 @@ actor DemoCompany {
         case .conversation(let id):
             guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
             return .conversation(detail(conversation))
-        case .send(let id, let text, let uploads):
+        case .send(let id, let text, let uploads, let files):
             guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
             let ids = uploads.map { data in
                 let id = UUID()
                 images[id] = data
                 return id
             }
-            append(ConversationMessage(conversationID: id, author: .user, text: text, createdAt: tick(), images: ids))
+            append(ConversationMessage(conversationID: id, author: .user, text: text, createdAt: tick(), images: ids, files: files))
             if let index = conversations.firstIndex(where: { $0.id == id }) { conversations[index].state = .open }
             thinking.insert(id)
             publish(id)

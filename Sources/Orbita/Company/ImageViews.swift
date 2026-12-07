@@ -13,9 +13,6 @@ struct DraftImage: Identifiable, Equatable {
 
     static func == (lhs: DraftImage, rhs: DraftImage) -> Bool { lhs.id == rhs.id }
 
-    /// Os tipos que o campo aceita ao colar e ao arrastar.
-    static let pasteTypes: [UTType] = [.image, .fileURL]
-
     /// Reduz as imagens fora da tela. O que não abre como imagem fica de fora e volta no motivo.
     static func make(from sources: [Data]) async -> (images: [DraftImage], problem: String?) {
         let results = await Task.detached(priority: .userInitiated) {
@@ -38,91 +35,16 @@ struct DraftImage: Identifiable, Equatable {
         return (images, problem)
     }
 
-    /// Os bytes do que foi colado ou arrastado: a imagem em si, ou o arquivo de imagem. No ator
-    /// principal, onde a colagem e o arrasto entregam os itens (`NSItemProvider` não é `Sendable`).
+    /// Os bytes da imagem colada ou arrastada (não de um arquivo). No ator principal, onde a colagem
+    /// e o arrasto entregam os itens (`NSItemProvider` não é `Sendable`).
     @MainActor
-    static func load(_ providers: [NSItemProvider]) async -> [Data] {
-        var loaded: [Data] = []
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                if let url = await fileURL(from: provider), let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image),
-                   let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
-                    loaded.append(data)
-                }
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-                      let data = await imageData(from: provider) {
-                loaded.append(data)
-            }
-        }
-        return loaded
-    }
-
-    @MainActor
-    private static func fileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in continuation.resume(returning: url) }
-        }
-    }
-
-    @MainActor
-    private static func imageData(from provider: NSItemProvider) async -> Data? {
+    static func imageData(from provider: NSItemProvider) async -> Data? {
         await withCheckedContinuation { continuation in
             provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                 continuation.resume(returning: data)
             }
         }
     }
-
-    /// O painel do macOS para escolher imagens. `nil`: o usuário cancelou.
-    @MainActor
-    static func choose() -> [Data]? {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.message = "Escolha até \(OrbitaImage.perMessage) imagens"
-        panel.prompt = "Anexar"
-        guard panel.runModal() == .OK else { return nil }
-        return panel.urls.compactMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
-    }
-}
-
-/// As miniaturas do que está anexado no campo, cada uma com o ✕ que tira.
-struct DraftImagesStrip: View {
-    @Binding var images: [DraftImage]
-
-    var body: some View {
-        HStack(spacing: Tokens.Space.s8) {
-            ForEach(images) { image in
-                Image(nsImage: image.thumbnail)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: Self.side, height: Self.side)
-                    .clipShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
-                    .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.border, lineWidth: Tokens.Stroke.hairline))
-                    .overlay(alignment: .topTrailing) {
-                        Button { images.removeAll { $0.id == image.id } } label: {
-                            Image(systemName: "xmark")
-                                .font(Tokens.Fonts.caption.weight(.semibold))
-                                .foregroundStyle(Tokens.Colors.textPrimary)
-                                .frame(width: 18, height: 18)
-                                .background(Tokens.Colors.surfaceRaised, in: Circle())
-                                .overlay(Circle().strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
-                        }
-                        .buttonStyle(.plain)
-                        .offset(x: 6, y: -6)
-                        .orbitaTip("Tirar a imagem")
-                        .accessibilityLabel("Tirar a imagem")
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel("Imagem anexada")
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.top, Tokens.Space.s10)
-    }
-
-    static let side: CGFloat = 56
 }
 
 /// As imagens de uma mensagem na conversa. Os bytes vêm do Helper, pelo `CompanyModel`; o clique
@@ -225,15 +147,16 @@ private struct ImageViewer: View {
 
 struct ImageViews_Previews: PreviewProvider {
     private struct Strip: View {
-        @State var images: [DraftImage] = {
+        @State var attachments: DraftAttachments = {
             let data = DemoCompany.fichaPrint()
-            return NSImage(data: data).map { thumbnail in
+            let images = NSImage(data: data).map { thumbnail in
                 [DraftImage(data: data, thumbnail: thumbnail), DraftImage(data: data, thumbnail: thumbnail)]
             } ?? []
+            return DraftAttachments(images: images, files: [DraftFile(file: DemoCompany.planningFile)])
         }()
 
         var body: some View {
-            DraftImagesStrip(images: $images)
+            DraftAttachmentsStrip(attachments: $attachments)
                 .padding(Tokens.Space.s24)
                 .frame(width: 480)
                 .background(Tokens.Colors.bg)
