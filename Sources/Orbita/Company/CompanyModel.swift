@@ -19,9 +19,11 @@ final class CompanyModel {
     private(set) var connection = Connection.connecting
     /// As conversas que a janela já abriu, como o Helper as mandou por último.
     private(set) var conversations: [UUID: ConversationDetail] = [:]
-    /// A conversa com o Lume e a direta de cada agente, depois de abertas.
+    /// A conversa com o Lume, depois de aberta.
     private(set) var lumeConversation: UUID?
-    private(set) var directConversations: [AgentID: UUID] = [:]
+    /// A conversa direta escolhida na página de cada agente, enquanto a janela está aberta. Sem
+    /// escolha, vale a mais recente dele (`directChoice(for:)`).
+    private(set) var directChoices: [AgentID: DirectChoice] = [:]
     /// Todas as demandas, abertas e fechadas, da mais nova para a mais antiga: a tela Demandas pede.
     private(set) var allDemands: [Demand] = []
     /// As últimas propostas, respondidas ou não: a tela Propostas pede.
@@ -43,6 +45,8 @@ final class CompanyModel {
     private(set) var answering: Set<UUID> = []
     /// As conversas com uma mensagem a caminho do Helper.
     private(set) var sending: Set<UUID> = []
+    /// Os agentes com uma conversa nova a caminho do Helper.
+    private(set) var startingDirect: Set<AgentID> = []
     /// A última ação que não deu certo, em frase.
     var notice: String?
     /// As imagens das mensagens que a janela já mostrou, da mais antiga para a mais nova (`imageCacheLimit`).
@@ -82,6 +86,36 @@ final class CompanyModel {
     func agent(_ id: AgentID) -> Agent? { snapshot.agent(id) }
 
     func activity(of id: AgentID) -> AgentActivity { snapshot.activity[id] ?? .idle }
+
+    /// O que a página do agente mostra na aba Conversa: uma conversa direta dele ou a conversa nova,
+    /// que só existe no Helper depois da primeira mensagem.
+    enum DirectChoice: Hashable {
+        case conversation(UUID)
+        case new
+    }
+
+    /// As conversas diretas do agente, na ordem da lista: a Geral em cima, depois as de assunto, da
+    /// mais recente para a mais antiga.
+    func directConversations(of agent: AgentID) -> [ConversationSummary] {
+        let own = snapshot.conversations.filter { $0.conversation.agent == agent }
+        return own.filter(\.conversation.isGeneral) + own.filter { !$0.conversation.isGeneral }.sorted { left, right in
+            left.conversation.updatedAt == right.conversation.updatedAt
+                ? left.conversation.number > right.conversation.number
+                : left.conversation.updatedAt > right.conversation.updatedAt
+        }
+    }
+
+    /// A escolha da página do agente; sem escolha, a conversa direta dele que andou por último.
+    /// `nil`: ele ainda não tem nenhuma (a Geral nasce quando a página abre).
+    func directChoice(for agent: AgentID) -> DirectChoice? {
+        if let chosen = directChoices[agent] { return chosen }
+        let latest = snapshot.conversations.first { $0.conversation.agent == agent }
+        return latest.map { .conversation($0.id) }
+    }
+
+    func choose(_ choice: DirectChoice, for agent: AgentID) {
+        directChoices[agent] = choice
+    }
 
     /// Quantas coisas esperam o usuário: as propostas e as demandas em "pede você" que não têm
     /// uma proposta esperando (essas já contam pela proposta).
@@ -216,14 +250,10 @@ final class CompanyModel {
         }
     }
 
-    /// Guarda a conversa se a janela a acompanha (já abriu) ou se é a do Lume ou a de um agente.
+    /// Guarda a conversa que o Helper mandou; a do Lume fica marcada.
     private func adopt(_ detail: ConversationDetail) {
         let id = detail.conversation.id
-        switch detail.conversation.kind {
-        case .lume: lumeConversation = id
-        case .direct(let agent): directConversations[agent] = id
-        case .team: break
-        }
+        if case .lume = detail.conversation.kind { lumeConversation = id }
         // Uma resposta de pedido pode chegar depois do aviso mais novo: a mais curta não pisa na mais longa.
         if let known = conversations[id], known.messages.count > detail.messages.count,
            known.messages.first?.id == detail.messages.first?.id, !detail.messages.isEmpty {
@@ -234,9 +264,10 @@ final class CompanyModel {
 
     /// As conversas de quem saiu da equipe saem da janela.
     private func drop(missingFrom fresh: CompanySnapshot) {
-        for (agent, id) in directConversations where fresh.agent(agent) == nil {
-            directConversations[agent] = nil
-            conversations[id] = nil
+        for agent in directChoices.keys where fresh.agent(agent) == nil { directChoices[agent] = nil }
+        conversations = conversations.filter { _, detail in
+            guard let agent = detail.conversation.agent else { return true }
+            return fresh.agent(agent) != nil
         }
     }
 
@@ -289,6 +320,39 @@ final class CompanyModel {
     func openDirect(_ agent: AgentID) async -> UUID? {
         if case .conversation(let detail)? = await request(.directConversation(agent)) { return detail.conversation.id }
         return nil
+    }
+
+    /// Abre uma conversa direta de assunto com a primeira mensagem e a escolhe na página do agente.
+    /// Devolve se a mensagem foi aceita (o campo esvazia).
+    @discardableResult
+    func startDirect(with agent: AgentID, text: String, images: [DraftImage] = []) async -> Bool {
+        let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !message.isEmpty || !images.isEmpty, !startingDirect.contains(agent) else { return false }
+        startingDirect.insert(agent)
+        defer { startingDirect.remove(agent) }
+        notice = nil
+        guard case .conversation(let detail)? = await request(.openDirectConversation(agent, text: message, images: images.map(\.data)))
+        else { return false }
+        directChoices[agent] = .conversation(detail.conversation.id)
+        return true
+    }
+
+    /// Troca o título de uma conversa direta. Devolve se trocou.
+    @discardableResult
+    func rename(_ conversation: UUID, to title: String) async -> Bool {
+        notice = nil
+        if case .conversation? = await request(.renameConversation(conversation, title: title)) { return true }
+        return false
+    }
+
+    /// Exclui uma conversa direta de assunto (a Geral só esvazia). A página do agente volta para a
+    /// conversa que andou por último.
+    func deleteConversation(_ conversation: Conversation) async {
+        notice = nil
+        guard case .snapshot? = await request(.deleteConversation(conversation.id)), let agent = conversation.agent else { return }
+        guard !conversation.isGeneral else { return }
+        conversations[conversation.id] = nil
+        if directChoices[agent] == .conversation(conversation.id) { directChoices[agent] = nil }
     }
 
     func reload(_ conversation: UUID) async {

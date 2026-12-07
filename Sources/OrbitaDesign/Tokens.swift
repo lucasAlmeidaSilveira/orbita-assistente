@@ -266,6 +266,9 @@ public enum Tokens {
         // Conversas, demandas e ficha
         /// A coluna de leitura de uma conversa: as falas não passam disto numa janela larga.
         public static let conversationColumn: CGFloat = 760
+        /// A coluna das conversas diretas, na aba Conversa da página do agente. Com a barra lateral,
+        /// a janela mínima ainda cabe a coluna de leitura inteira.
+        public static let directList: CGFloat = 212
         /// O quadro de demandas e a lista de propostas: a coluna e as colunas de cada linha.
         public static let boardColumn: CGFloat = 860
         public static let demandOrigin: CGFloat = 150

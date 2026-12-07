@@ -36,8 +36,11 @@ struct CompanyCommandTests {
         let line = try #require(commands.first { $0.id == "demanda:\(demand.id)" })
         #expect(line.detail == "d2 · Urgente · Nova · sem responsável")
         #expect(line.action == .go(.conversation(demand.conversationID)))
-        // A conversa de uma demanda entra só pela demanda.
-        #expect(commands.filter { $0.kind == .conversation }.map(\.detail) == ["Pausada pela trava"])
+        // A conversa de uma demanda entra só pela demanda; a direta de assunto entra quando tem título.
+        #expect(commands.filter { $0.kind == .conversation }.map(\.detail) == ["Pausada pela trava", "Conversa com Titã"])
+        let topic = try #require(commands.first { $0.title == "Cargos da equipe para 2027" })
+        let titled = try #require(company.snapshot.conversations.first { $0.conversation.title == "Cargos da equipe para 2027" })
+        #expect(topic.action == .open(titled.id))
         // As propostas vêm por último, um par por proposta.
         #expect(commands.suffix(8).allSatisfy { $0.kind == .proposal })
         #expect(commands.filter { $0.kind == .proposal }.count == 8)

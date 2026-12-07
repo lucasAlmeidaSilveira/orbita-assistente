@@ -239,6 +239,8 @@ struct Conversation: Codable, Sendable, Hashable, Identifiable {
     var agentStreak: Int                // falas seguidas de agentes; pausa em 20 (streakLimit)
     let createdAt: Date
     var updatedAt: Date
+    var title: String?                  // na direta de assunto: até 60, numa linha; nil até alguém dar
+    var isGeneral: Bool                 // a direta Geral do agente; sem a chave no JSON, a direta é a Geral
 }
 
 struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
@@ -255,7 +257,7 @@ struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
 }
 ```
 
-Há uma conversa `lume` e uma `direct` por agente (índice único no banco). As mensagens são só de inserção.
+Há uma conversa `lume` e, por agente, uma `direct` Geral (`isGeneral`, índice único no banco) e quantas `direct` de assunto o usuário abrir. A Geral é a de antes das conversas de assunto, e é para ela que vão os pedidos do Lume (`lumeRequest`), as pendências do WhatsApp e a rotina; `open(.direct)` e o pedido `directConversation` falam dela. A de assunto nasce com a primeira mensagem do usuário (`openDirectConversation`) e ganha o título que o agente dá na primeira resposta (`TurnOutput.titles`); o usuário troca o título quando quiser (`renameConversation`), e o dele vale sobre o do agente. As mensagens são só de inserção.
 
 Imagem só entra numa mensagem por dois caminhos: o usuário anexa (até 4 por mensagem; o texto pode ir vazio) e o Lume passa as do pedido dele no `askAgent` (seção 4). Agente nenhum anexa imagem. A mensagem gravada antes das imagens não tem a chave `images` no JSON e abre com a lista vazia.
 
@@ -409,7 +411,7 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
         case proposalAnswered(proposal: UUID, conversation: UUID, inDirect: Bool)
         case whatsapp(conversation: UUID, chat: ContactID, messages: [String])   // até 60 ids
         case routine(conversation: UUID, at: Date)
-        case lumeRequest(conversation: UUID, message: UUID)      // o Lume, pelo usuário; a conversa é a direta do agente
+        case lumeRequest(conversation: UUID, message: UUID)      // o Lume, pelo usuário; a conversa é a Geral do agente
     }
     let id: UUID
     let agent: AgentID
@@ -421,7 +423,9 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
 
 `isDirect` (roda com o expediente desligado): `directMessage`, `lumeRequest`, e `proposalAnswered` com `inDirect`.
 
-`lumeRequest`: `message` é a fala do Lume com o pedido, gravada na conversa direta do agente. Quando o turno que a consome termina, o que o agente escreveu nessa conversa é copiado para a conversa com o Lume (ver `ARCHITECTURE.md`, "Lume").
+`outlivesClearing`: `whatsapp` e `routine`, que não citam nada da conversa e continuam quando a Geral é limpa.
+
+`lumeRequest`: `message` é a fala do Lume com o pedido, gravada na conversa direta Geral do agente. Quando o turno que a consome termina, o que o agente escreveu nessa conversa é copiado para a conversa com o Lume (ver `ARCHITECTURE.md`, "Lume").
 
 ```swift
 struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
@@ -459,6 +463,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "queries": [{ "database": "loja", "sql": "SELECT id, nome FROM clientes LIMIT 5" }],
   "calls": [{ "api": "painel", "method": "PATCH", "path": "/api/tasks/42", "query": "", "body": "{\"estado\":\"feito\"}" }],
   "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
+  "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -473,9 +478,10 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
+| `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
-Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda e 3 propostas. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
+Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas e 3 títulos. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
 
 ### Saída do Lume (`ReceptionTurn`)
 
@@ -496,7 +502,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
-- `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
+- `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta Geral do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
 ## 5. Consumo
@@ -551,7 +557,10 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `snapshot` | `snapshot` | O retrato da empresa |
 | `setShift(Bool)` | `snapshot` | Liga ou desliga o expediente |
 | `lumeConversation` | `conversation` | A conversa com o Lume, criada na primeira vez |
-| `directConversation(AgentID)` | `conversation` | A conversa direta, criada na primeira vez |
+| `directConversation(AgentID)` | `conversation` | A conversa direta Geral do agente, criada na primeira vez |
+| `openDirectConversation(AgentID, text:images:)` | `conversation` | Abre uma conversa direta de assunto com a primeira mensagem do usuário (as regras são as de `send`) e acorda o agente nela. Sem mensagem, não há conversa |
+| `renameConversation(UUID, title:)` | `conversation` | Troca o título de uma conversa direta, a Geral inclusive: numa linha, até 60; vazio tira (a de assunto volta a esperar o do agente) |
+| `deleteConversation(UUID)` | `snapshot` | Exclui uma conversa direta de assunto com as mensagens, as propostas e as pendências que esperavam por ela. A Geral só esvazia, e o WhatsApp e a rotina guardados continuam. Com o agente num turno por ela, falha (espera a resposta). Pedido do Lume que esperava na Geral vira aviso na conversa com ele, e o Lume conclui |
 | `conversation(UUID)` | `conversation` | Uma conversa com as últimas 200 mensagens |
 | `send(conversation:text:images:)` | `conversation` | Uma mensagem do usuário, com até 4 imagens (`[Data]`; sem imagem, o texto não pode ir vazio). O Helper reduz cada uma de novo (`ImageNormalizer`) antes de gravar. A resposta do agente ou do Lume chega depois, por aviso |
 | `image(UUID)` | `image` | Os bytes (JPEG) de uma imagem de mensagem, para a tela mostrar |
@@ -762,11 +771,12 @@ Chaves em `settings`:
 | `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` e, onde existir, `exchanges` (de uma branch que não entrou no `main`). Apaga também as preferências que só ele lia (`anthropic.access`, `lumeBudget`, `planUsage.lastSamples`, `planUsage.migrated`, `seedRevision`, `seeded`) |
 | `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que entra no prompt) |
 | `empresa-7` | `api_services` (`name`, `json` com a `ApiService`, sem a chave) |
+| `empresa-8` | `conversations.general`: a direta que já existia vira a Geral, e o índice único passa a valer só para a do Lume e a Geral de cada agente, para caberem as diretas de assunto |
 
-- Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado e a hora da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
-- `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, ou "Nova conversa" com o Lume) e na limpeza de turnos antigos (30 dias).
+- Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
+- `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, "Nova conversa" com o Lume, a conversa direta excluída ou a Geral limpa) e na limpeza de turnos antigos (30 dias).
 - `settings` e `usage` vêm de antes e seguem como estão.
-- **Imagens.** Ficam fora do banco, em `images/<id>.jpg` ao lado dele (`0600`, pasta `0700`), já no formato do Órbita (`ImageNormalizer`: JPEG de qualidade 0,85, lado maior até 1.568 px, área até 1,15 MP, sobre branco, sem metadados; o original passa de 40 MB ou 120 MP e nem é aberto). Não há tabela nem migração: quem segura a imagem é a mensagem que cita o id em `images`, no JSON de `conversation_messages` ou de `chat_messages`. A faxina (`ImageStore.sweep`) apaga o arquivo que nenhuma mensagem cita e roda depois de cada limpeza de mensagens (retenção, teto, "Nunca ler", Desconectar, sessão encerrada, "Nova conversa" com o Lume, agente apagado). Entre gravar o arquivo e gravar a mensagem, a imagem fica "em trânsito" e a faxina não a toca.
+- **Imagens.** Ficam fora do banco, em `images/<id>.jpg` ao lado dele (`0600`, pasta `0700`), já no formato do Órbita (`ImageNormalizer`: JPEG de qualidade 0,85, lado maior até 1.568 px, área até 1,15 MP, sobre branco, sem metadados; o original passa de 40 MB ou 120 MP e nem é aberto). Não há tabela nem migração: quem segura a imagem é a mensagem que cita o id em `images`, no JSON de `conversation_messages` ou de `chat_messages`. A faxina (`ImageStore.sweep`) apaga o arquivo que nenhuma mensagem cita e roda depois de cada limpeza de mensagens (retenção, teto, "Nunca ler", Desconectar, sessão encerrada, "Nova conversa" com o Lume, conversa direta excluída ou limpa, agente apagado). Entre gravar o arquivo e gravar a mensagem, a imagem fica "em trânsito" e a faxina não a toca.
 - **A cópia.** Antes da `empresa-5`, um banco em disco que ainda tem `manifests` é copiado uma vez (`VACUUM INTO`) para `orbita-antes-da-empresa.sqlite`, na mesma pasta, `0600`, sem `messages` nem `deliveries` (as mensagens do WhatsApp). Um banco que já nasceu na empresa não ganha cópia.
 
 ## 8. JSON-RPC com o `whatsapp-bridge` (somente leitura)

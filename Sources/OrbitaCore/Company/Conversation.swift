@@ -53,7 +53,8 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
     public enum Kind: Codable, Sendable, Hashable {
         /// O usuário e o Lume. Existe uma só.
         case lume
-        /// O usuário e um agente. Uma por agente; responde com o expediente ligado ou não.
+        /// O usuário e um agente; responde com o expediente ligado ou não. Cada agente tem a Geral
+        /// (`isGeneral`) e as de assunto, que o usuário abre.
         case direct(AgentID)
         /// De equipe: um tema e quem foi chamado. Toda demanda tem a sua.
         case team(topic: String)
@@ -82,11 +83,18 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
     public let createdAt: Date
     /// A hora da última mensagem.
     public var updatedAt: Date
+    /// Numa conversa direta de assunto: o título, que o agente dá na primeira resposta e o usuário
+    /// troca quando quiser. `nil` enquanto ninguém deu; a Geral não precisa de um.
+    public var title: String?
+    /// A conversa direta Geral do agente: é para ela que vão os pedidos do Lume, o WhatsApp e a
+    /// rotina. Há uma por agente (índice único no banco); as outras diretas são de assunto.
+    public var isGeneral: Bool
 
+    /// `isGeneral` vazio: a direta é a Geral, como era antes das conversas de assunto.
     public init(
         id: UUID = UUID(), number: Int = 0, kind: Kind, state: State = .open, participants: [AgentID] = [],
         demandID: UUID? = nil, openedBy: Author = .user, agentStreak: Int = 0,
-        createdAt: Date = Date(), updatedAt: Date? = nil
+        createdAt: Date = Date(), updatedAt: Date? = nil, title: String? = nil, isGeneral: Bool? = nil
     ) {
         self.id = id
         self.number = number
@@ -98,13 +106,16 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
         self.agentStreak = agentStreak
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
+        self.title = title
+        self.isGeneral = isGeneral ?? kind.isDirect
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, number, kind, state, participants, demandID, openedBy, agentStreak, createdAt, updatedAt
+        case id, number, kind, state, participants, demandID, openedBy, agentStreak, createdAt, updatedAt, title, isGeneral
     }
 
-    /// As conversas gravadas antes das de equipe não têm os campos novos.
+    /// As conversas gravadas antes das de equipe não têm os campos novos, e a direta gravada antes
+    /// das conversas de assunto é a Geral.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -117,11 +128,19 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
         agentStreak = try container.decodeIfPresent(Int.self, forKey: .agentStreak) ?? 0
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        isGeneral = try container.decodeIfPresent(Bool.self, forKey: .isGeneral) ?? kind.isDirect
     }
 
     /// Mensagens seguidas de agentes sem progresso que pausam uma conversa de equipe.
     public static let streakLimit = 20
     public static let maxTopic = 80
+    public static let maxTitle = 60
+
+    /// O título como fica gravado: numa linha só, sem espaço sobrando.
+    public static func normalizedTitle(_ raw: String) -> String {
+        raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 
     /// Como o modelo cita a conversa.
     public var ref: String { "c\(number)" }
@@ -139,6 +158,16 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
     }
 
     public var isTeam: Bool { topic != nil }
+
+    /// Uma conversa direta de assunto (não a Geral).
+    public var isDirectTopic: Bool { agent != nil && !isGeneral }
+}
+
+extension Conversation.Kind {
+    public var isDirect: Bool {
+        if case .direct = self { return true }
+        return false
+    }
 }
 
 /// Uma mensagem de uma conversa. Só de inserção: nada a altera depois de gravada.

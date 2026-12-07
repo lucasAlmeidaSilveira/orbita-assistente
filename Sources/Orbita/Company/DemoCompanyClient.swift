@@ -323,6 +323,25 @@ actor DemoCompany {
                 createdAt: step()
             ),
         ]
+        // As conversas de assunto da Titã, além da Geral: uma com título e uma que ainda espera o dela.
+        var manualTalk = Conversation(number: 30, kind: .direct(AgentID("tita")), createdAt: start, isGeneral: false)
+        var roles = Conversation(
+            number: 31, kind: .direct(AgentID("tita")), createdAt: start, title: "Cargos da equipe para 2027", isGeneral: false
+        )
+        messages[manualTalk.id] = [
+            ConversationMessage(conversationID: manualTalk.id, author: .user, text: "Revisa o manual da empresa comigo?", createdAt: step()),
+        ]
+        messages[roles.id] = [
+            ConversationMessage(conversationID: roles.id, author: .user, text: "Que cargos faltam na equipe para o ano que vem?", createdAt: step()),
+            ConversationMessage(
+                conversationID: roles.id, author: .agent(AgentID("tita")),
+                text: "Pelo que vocês fazem hoje, falta alguém que revise o código antes de chegar em você e alguém que acompanhe os pedidos do WhatsApp até o fim. O resto a equipe cobre.",
+                createdAt: step()
+            ),
+        ]
+        manualTalk.updatedAt = messages[manualTalk.id]?.last?.createdAt ?? start
+        roles.updatedAt = messages[roles.id]?.last?.createdAt ?? start
+        conversations += [manualTalk, roles]
         let draft = AgentDraft(
             planet: "Calisto", role: "Revisão de código",
             context: "Você é a Calisto, revisora de código. Lê cada proposta do Io antes de ela chegar ao Lucas e aponta o que pode quebrar, em até cinco linhas. Não reescreve: aponta.",
@@ -536,8 +555,7 @@ actor DemoCompany {
     private func snapshot() -> CompanySnapshot {
         var activity: [AgentID: AgentActivity] = [:]
         for agent in agents {
-            let direct = conversations.first { $0.agent == agent.id }
-            let isAnswering = direct.map { thinking.contains($0.id) } == true || calls.contains { $0.to == agent.id }
+            let isAnswering = conversations.contains { $0.agent == agent.id && thinking.contains($0.id) } || calls.contains { $0.to == agent.id }
             activity[agent.id] = isAnswering || busy.contains(agent.id) ? .working : .idle
         }
         let summaries = conversations.sorted { $0.updatedAt > $1.updatedAt }.map { conversation in
@@ -607,11 +625,36 @@ actor DemoCompany {
             return .conversation(detail(conversations[0]))
         case .directConversation(let agent):
             guard agents.contains(where: { $0.id == agent }) else { return .failure(message: "Esse agente não existe mais.") }
-            if let existing = conversations.first(where: { $0.agent == agent }) { return .conversation(detail(existing)) }
+            if let existing = conversations.first(where: { $0.agent == agent && $0.isGeneral }) { return .conversation(detail(existing)) }
             let conversation = Conversation(number: nextConversationNumber(), kind: .direct(agent), createdAt: tick())
             conversations.append(conversation)
             broadcast(.snapshot(snapshot()))
             return .conversation(detail(conversation))
+        case .openDirectConversation(let agent, let text, let uploads):
+            guard agents.contains(where: { $0.id == agent }) else { return .failure(message: "Esse agente não existe mais.") }
+            let conversation = Conversation(number: nextConversationNumber(), kind: .direct(agent), createdAt: tick(), isGeneral: false)
+            conversations.append(conversation)
+            return handle(.send(conversation: conversation.id, text: text, images: uploads))
+        case .renameConversation(let id, let title):
+            guard let index = conversations.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            let clean = Conversation.normalizedTitle(title)
+            guard clean.count <= Conversation.maxTitle else { return .failure(message: "O título passa de \(Conversation.maxTitle) caracteres.") }
+            conversations[index].title = clean.isEmpty ? nil : clean
+            publish(id)
+            return .conversation(detail(conversations[index]))
+        case .deleteConversation(let id):
+            guard let index = conversations.firstIndex(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            messages[id] = []
+            proposals.removeAll { $0.conversationID == id && $0.state == .pending }
+            thinking.remove(id)
+            if conversations[index].isGeneral {
+                publish(id)
+            } else {
+                conversations.remove(at: index)
+                messages[id] = nil
+                broadcast(.snapshot(snapshot()))
+            }
+            return .snapshot(snapshot())
         case .conversation(let id):
             guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
             return .conversation(detail(conversation))
@@ -914,6 +957,11 @@ actor DemoCompany {
             }
         case .direct(let agent):
             let planet = agents.first { $0.id == agent }?.planet ?? agent.rawValue
+            // Na demonstração, o título é o começo do pedido; com o Helper, o agente escreve um.
+            if let index = conversations.firstIndex(where: { $0.id == conversation.id }), conversations[index].isDirectTopic,
+               conversations[index].title == nil {
+                conversations[index].title = String(Conversation.normalizedTitle(text).prefix(Conversation.maxTitle))
+            }
             append(ConversationMessage(
                 conversationID: conversation.id, author: .agent(agent),
                 text: "Sou \(planet), na demonstração. Com o Helper no ar, eu respondo de verdade pelo Claude Code.",

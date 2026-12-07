@@ -13,7 +13,7 @@ struct ConversationView: View {
     }
 
     let model: CompanyModel
-    /// `nil` enquanto o Helper não abriu a conversa.
+    /// `nil` enquanto o Helper não abriu a conversa, ou na conversa nova (`start`).
     let conversation: UUID?
     /// Quem responde aqui: o nome vai no campo e no "está escrevendo".
     let speaker: Speaker
@@ -28,6 +28,11 @@ struct ConversationView: View {
     /// A proposta em que a tela deve parar ao abrir ("Responder", na faixa do agente e na tela
     /// Propostas). A conversa que tem o cartão para nele e esvazia o pedido.
     var spotlight: Binding<UUID?> = .constant(nil)
+    /// Na conversa que ainda não existe (a direta de assunto, antes da primeira mensagem): manda a
+    /// primeira mensagem, que cria a conversa. Devolve se foi aceita.
+    var start: ((String, [DraftImage]) async -> Bool)?
+    /// A primeira mensagem está a caminho (com `start`).
+    var isStarting = false
 
     @FocusState private var isInputFocused: Bool
     /// Por que uma imagem não entrou (não abre, passou de quatro).
@@ -38,7 +43,7 @@ struct ConversationView: View {
 
     private var detail: ConversationDetail? { conversation.flatMap { model.conversations[$0] } }
     private var isThinking: Bool { detail?.isThinking ?? false }
-    private var isSending: Bool { conversation.map(model.sending.contains) ?? false }
+    private var isSending: Bool { conversation.map(model.sending.contains) ?? isStarting }
     private var scrollAnimation: Animation? { reduceMotion ? nil : .default }
     /// "o Lume" ou o nome do agente: de um nome de planeta o app não sabe o gênero.
     private var addressee: String { speaker == .lume ? "o Lume" : speaker.name }
@@ -180,7 +185,7 @@ struct ConversationView: View {
                 }
                 .frame(maxWidth: Tokens.Size.readingColumn)
                 .padding(.top, Tokens.Space.s4)
-                .disabled(conversation == nil || !model.isConnected)
+                .disabled(!canWrite)
             }
             Spacer(minLength: Tokens.Space.s20)
         }
@@ -190,7 +195,7 @@ struct ConversationView: View {
 
     // MARK: Campo
 
-    private var canWrite: Bool { conversation != nil && model.isConnected }
+    private var canWrite: Bool { (conversation != nil || start != nil) && model.isConnected }
     private var canSend: Bool {
         (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.wrappedValue.isEmpty) && !isSending && !isReadingImages
     }
@@ -300,7 +305,7 @@ struct ConversationView: View {
     }
 
     private func send(_ text: String) {
-        guard let conversation, canWrite, !isSending, !isReadingImages else { return }
+        guard canWrite, !isSending, !isReadingImages else { return }
         // Enviou: o microfone desliga antes de o campo esvaziar.
         Dictation.shared.stop()
         let wasDraft = text == draft
@@ -309,7 +314,12 @@ struct ConversationView: View {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty else { return }
         imageProblem = nil
         Task {
-            if await model.send(text, images: attached, to: conversation), wasDraft {
+            let accepted = if let conversation {
+                await model.send(text, images: attached, to: conversation)
+            } else {
+                await start?(text, attached) ?? false
+            }
+            if accepted, wasDraft {
                 draft = ""
                 images.wrappedValue.removeAll { sent in attached.contains(sent) }
             }

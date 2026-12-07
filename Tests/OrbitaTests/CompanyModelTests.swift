@@ -59,7 +59,7 @@ struct CompanyModelTests {
 
         // A conversa direta abre, a mensagem vai e a resposta chega por aviso.
         let direct = try #require(await model.openDirect(AgentID("io")))
-        #expect(model.directConversations[AgentID("io")] == direct)
+        await eventually { model.directChoice(for: AgentID("io")) == .conversation(direct) }
         #expect(await model.send("  Oi.  ", to: direct))
         #expect(model.conversations[direct]?.messages.map(\.text) == ["Oi."])
         await eventually { model.conversations[direct]?.messages.count == 2 }
@@ -90,8 +90,57 @@ struct CompanyModelTests {
         // Apagado, o agente e a conversa dele saem da janela.
         #expect(await model.delete(AgentID("io")))
         #expect(model.agent(AgentID("io")) == nil)
-        #expect(model.directConversations[AgentID("io")] == nil)
+        #expect(model.directChoice(for: AgentID("io")) == nil)
         #expect(model.conversations[direct] == nil)
+        model.stop()
+    }
+
+    @Test("Na demonstração, a página do agente lista as conversas diretas, abre uma nova com a primeira mensagem, renomeia e exclui")
+    func directTopics() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        let tita = AgentID("tita")
+        // A Geral em cima; as de assunto, da mais recente para a mais antiga.
+        var list = model.directConversations(of: tita).map(\.conversation)
+        #expect(list.map(\.isGeneral) == [true, false, false])
+        #expect(list.map(\.title) == [nil, "Cargos da equipe para 2027", nil])
+        // Sem escolha, a página abre na que andou por último.
+        #expect(model.directChoice(for: tita) == .conversation(list[1].id))
+
+        // A conversa nova só existe depois da primeira mensagem, e fica escolhida.
+        model.choose(.new, for: tita)
+        #expect(model.directChoice(for: tita) == .new)
+        #expect(await model.startDirect(with: tita, text: "   ") == false)
+        #expect(await model.startDirect(with: tita, text: "Plano de férias da equipe"))
+        guard case .conversation(let created)? = model.directChoice(for: tita) else {
+            Issue.record("a conversa nova não ficou escolhida")
+            return
+        }
+        await eventually { model.directConversations(of: tita).count == 4 }
+        await eventually { model.conversations[created]?.messages.count == 2 }
+        // Na demonstração o título é o começo do pedido; com o Helper, quem dá é o agente.
+        await eventually { model.directConversations(of: tita).first { $0.id == created }?.conversation.title == "Plano de férias da equipe" }
+        #expect(model.directConversations(of: tita).map(\.id)[1] == created)
+
+        #expect(await model.rename(created, to: "  Férias\n de janeiro "))
+        await eventually { model.directConversations(of: tita).first { $0.id == created }?.conversation.title == "Férias de janeiro" }
+        #expect(await model.rename(created, to: String(repeating: "a", count: Conversation.maxTitle + 1)) == false)
+        #expect(model.notice == "O título passa de \(Conversation.maxTitle) caracteres.")
+
+        // Excluída, ela sai da lista e a página volta para a que andou por último.
+        let conversation = try #require(model.directConversations(of: tita).first { $0.id == created }?.conversation)
+        await model.deleteConversation(conversation)
+        await eventually { model.directConversations(of: tita).count == 3 }
+        #expect(model.conversations[created] == nil)
+        list = model.directConversations(of: tita).map(\.conversation)
+        #expect(model.directChoice(for: tita) == .conversation(list.first { !$0.isGeneral }?.id ?? UUID()))
+
+        // A Geral não sai: só esvazia.
+        let general = list[0]
+        await model.deleteConversation(general)
+        await eventually { model.conversations[general.id]?.messages.isEmpty == true }
+        #expect(model.directConversations(of: tita).first?.id == general.id)
         model.stop()
     }
 

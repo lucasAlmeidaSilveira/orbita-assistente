@@ -76,6 +76,15 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
     public var isLumeRequest: Bool {
         if case .lumeRequest = reason { true } else { false }
     }
+
+    /// Continua valendo quando a conversa é limpa: o WhatsApp e a rotina não citam nada dela.
+    public var outlivesClearing: Bool {
+        switch reason {
+        case .whatsapp, .routine: true
+        case .directMessage, .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .proposalAnswered,
+             .lumeRequest: false
+        }
+    }
 }
 
 /// Um turno de um agente: uma chamada ao modelo com as pendências dele. Gravado uma vez, quando
@@ -356,6 +365,18 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         public static let maxBody = 8_000
     }
 
+    /// O título de uma conversa direta de assunto que ainda não tem um, dado na primeira resposta.
+    public struct Title: Sendable, Hashable, Decodable {
+        /// A referência da conversa (`c3`).
+        public var conversation: String
+        public var title: String
+
+        public init(conversation: String, title: String) {
+            self.conversation = conversation
+            self.title = title
+        }
+    }
+
     /// Uma consulta a um banco da ficha (pede a habilidade Banco de dados). O Helper confere que
     /// é só leitura, roda e chama o agente de novo, no mesmo turno, com o resultado.
     public struct Query: Sendable, Hashable, Decodable {
@@ -418,13 +439,15 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     public var calls: [Call]
     /// Os PRs que o turno pede, um por liberação; vazio quando não pede nenhum.
     public var pullRequests: [PullRequest]
+    /// Os títulos das conversas diretas de assunto que ainda não têm um.
+    public var titles: [Title]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
-        pullRequests: [PullRequest] = [], memory: String? = nil
+        pullRequests: [PullRequest] = [], titles: [Title] = [], memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -434,11 +457,12 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.queries = queries
         self.calls = calls
         self.pullRequests = pullRequests
+        self.titles = titles
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -464,6 +488,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         // Plano, sem `null`: o pedido com a demanda vazia não é pedido.
         pullRequests = (try container.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? [])
             .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        titles = (try container.decodeIfPresent([Title].self, forKey: .titles) ?? [])
+            .filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -528,6 +554,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "api": text, "method": ["enum": ApiMethod.allCases.map(\.rawValue)], "path": text, "query": text, "body": text,
             ]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
+            "titles": list(["conversation": text, "title": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()

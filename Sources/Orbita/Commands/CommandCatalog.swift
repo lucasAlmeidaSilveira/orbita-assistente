@@ -6,6 +6,8 @@ import OrbitaDesign
 /// "Pedir ao Lume" leva um texto à conversa com ele, que é onde o Lume já trabalha.
 enum CommandAction: Hashable, Sendable {
     case go(CompanyRoute)
+    /// Uma conversa pelo id: a janela acha a tela dela (a direta abre na página do agente, escolhida na lista).
+    case open(UUID)
     case setShift(Bool)
     /// A mesma resposta do cartão da proposta.
     case answer(UUID, approve: Bool)
@@ -52,7 +54,7 @@ enum CommandCatalog {
         var held = 0
         var proposals: [Proposal] = []
         var demands: [Demand] = []
-        /// As conversas de equipe, da mais recente para a mais antiga.
+        /// As conversas de equipe e as diretas de assunto que já têm título, da mais recente para a mais antiga.
         var conversations: [Conversation] = []
 
         init() {}
@@ -66,7 +68,7 @@ enum CommandCatalog {
             demands = snapshot.demands
             conversations = snapshot.conversations.map(\.conversation).filter { conversation in
                 if case .team = conversation.kind { return true }
-                return false
+                return conversation.isDirectTopic && conversation.title != nil
             }
         }
     }
@@ -145,10 +147,18 @@ enum CommandCatalog {
         }
     }
 
-    /// As conversas de equipe que não são de uma demanda (essas já entram pela demanda).
+    /// As conversas de equipe que não são de uma demanda (essas já entram pela demanda) e as diretas
+    /// de assunto com título.
     private static func conversations(_ input: Input) -> [Command] {
         input.conversations.filter { $0.demandID == nil }.map { conversation in
-            Command(
+            if let agent = conversation.agent {
+                let planet = input.agents.first { $0.id == agent }?.planet ?? agent.rawValue
+                return Command(
+                    id: "conversa:\(conversation.id)", kind: .conversation, title: conversation.title ?? "Conversa",
+                    detail: "Conversa com \(planet)", keywords: ["abrir", "direta", planet], action: .open(conversation.id)
+                )
+            }
+            return Command(
                 id: "conversa:\(conversation.id)", kind: .conversation, title: conversation.topic ?? "Conversa",
                 detail: conversation.state == .paused ? "Pausada pela trava" : "Conversa de equipe", keywords: ["abrir", "equipe"],
                 action: .go(.conversation(conversation.id))

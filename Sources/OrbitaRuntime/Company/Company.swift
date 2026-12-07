@@ -340,6 +340,7 @@ public actor Company {
         switch request {
         case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
              .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest,
+             .openDirectConversation, .renameConversation, .deleteConversation,
              .whatsappDisconnect, .setNeverRead, .setPrivacy:
             true
         default:
@@ -361,6 +362,12 @@ public actor Company {
             let conversation = try await database.conversations.open(.direct(agent), now: now())
             if !existed { await broadcastSnapshot() }
             return .conversation(try await detail(of: conversation))
+        case .openDirectConversation(let agent, let text, let images):
+            return try await openDirectConversation(with: agent, text: text, images: images)
+        case .renameConversation(let id, let title):
+            return try await renameConversation(id, to: title)
+        case .deleteConversation(let id):
+            return try await deleteConversation(id)
         case .conversation(let id):
             guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
             return .conversation(detail)
@@ -543,7 +550,7 @@ public actor Company {
         }
         await endGrants(of: agent)
         await releaseDemands(of: agent)
-        if owedLume { await lumeLost(agent.planet) }
+        if owedLume { await lumeLost("\(agent.planet) saiu da equipe antes de responder ao pedido do Lume.") }
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))
         return .snapshot(snapshot)
@@ -551,15 +558,19 @@ public actor Company {
 
     // MARK: Conversas
 
+    /// O que impede a mensagem do usuário de sair; `nil` se ela pode.
+    private static func messageProblem(_ trimmed: String, images: [Data]) -> String? {
+        if trimmed.isEmpty && images.isEmpty { return "Escreva a mensagem." }
+        if trimmed.count > ConversationMessage.maxText {
+            return "A mensagem passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres."
+        }
+        if images.count > OrbitaImage.perMessage { return "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens." }
+        return nil
+    }
+
     private func send(_ text: String, images uploads: [Data] = [], to id: UUID) async throws -> CompanyResponse {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !uploads.isEmpty else { return .failure(message: "Escreva a mensagem.") }
-        guard trimmed.count <= ConversationMessage.maxText else {
-            return .failure(message: "A mensagem passa de \(UsageMeter.grouped(ConversationMessage.maxText)) caracteres.")
-        }
-        guard uploads.count <= OrbitaImage.perMessage else {
-            return .failure(message: "Uma mensagem leva no máximo \(OrbitaImage.perMessage) imagens.")
-        }
+        if let problem = Self.messageProblem(trimmed, images: uploads) { return .failure(message: problem) }
         guard let conversation = try await database.conversations.get(id) else { return .failure(message: Self.unknownConversation) }
         if case .direct(let agent) = conversation.kind, !agents.contains(where: { $0.id == agent }) {
             return .failure(message: Self.unknownAgent)
@@ -595,6 +606,64 @@ public actor Company {
         guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
         broadcast(.conversation(detail))
         return .conversation(detail)
+    }
+
+    /// Uma conversa direta de assunto, que nasce com a primeira mensagem do usuário: sem ela, a
+    /// lista não guarda conversa vazia. O título vem na primeira resposta do agente.
+    private func openDirectConversation(with agent: AgentID, text: String, images: [Data]) async throws -> CompanyResponse {
+        guard agents.contains(where: { $0.id == agent }) else { return .failure(message: Self.unknownAgent) }
+        if let problem = Self.messageProblem(text.trimmingCharacters(in: .whitespacesAndNewlines), images: images) {
+            return .failure(message: problem)
+        }
+        let created = try await database.conversations.create(Conversation(kind: .direct(agent), createdAt: now(), isGeneral: false))
+        let response: CompanyResponse
+        do {
+            response = try await send(text, images: images, to: created.id)
+        } catch {
+            _ = try? await database.conversations.remove(created.id, keeping: false)
+            throw error
+        }
+        if case .failure = response { _ = try? await database.conversations.remove(created.id, keeping: false) }
+        return response
+    }
+
+    /// O título que o usuário dá a uma conversa direta. Vazio tira o título, e a conversa de
+    /// assunto volta a esperar o do agente.
+    private func renameConversation(_ id: UUID, to raw: String) async throws -> CompanyResponse {
+        guard let conversation = try await database.conversations.get(id) else { return .failure(message: Self.unknownConversation) }
+        guard conversation.agent != nil else { return .failure(message: "Só a conversa direta com um agente tem título.") }
+        let title = Conversation.normalizedTitle(raw)
+        guard title.count <= Conversation.maxTitle else {
+            return .failure(message: "O título passa de \(Conversation.maxTitle) caracteres.")
+        }
+        let wanted = title.isEmpty ? nil : title
+        if wanted != conversation.title { try await database.conversations.setTitle(wanted, of: id) }
+        await broadcastSnapshot()
+        guard let detail = try await detail(of: id) else { return .failure(message: Self.unknownConversation) }
+        broadcast(.conversation(detail))
+        return .conversation(detail)
+    }
+
+    /// Exclui uma conversa direta de assunto, com as mensagens, as propostas e o que esperava por
+    /// ela. A Geral só esvazia: é para ela que vão o Lume, o WhatsApp e a rotina, e o que ainda vai
+    /// chegar do WhatsApp e da rotina continua. Com o agente respondendo ali, espera a resposta.
+    private func deleteConversation(_ id: UUID) async throws -> CompanyResponse {
+        guard let conversation = try await database.conversations.get(id) else { return .failure(message: Self.unknownConversation) }
+        guard let agentID = conversation.agent else { return .failure(message: "Só a conversa direta com um agente sai por aqui.") }
+        let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
+        guard await workingAgents(in: id).isEmpty else {
+            return .failure(message: "\(planet) está respondendo nesta conversa: tente de novo quando a resposta chegar.")
+        }
+        let removed = try await database.conversations.remove(id, keeping: conversation.isGeneral)
+        paused.remove(id)
+        await sweepImages()
+        if removed.contains(where: \.isLumeRequest) {
+            await lumeLost("A conversa Geral de \(planet) foi limpa antes da resposta ao pedido do Lume.")
+        }
+        if conversation.isGeneral { await broadcastConversation(id) }
+        let snapshot = await snapshot()
+        broadcast(.snapshot(snapshot))
+        return .snapshot(snapshot)
     }
 
     /// "Nova conversa" com o Lume: apaga as mensagens e as propostas dela e cancela a resposta em andamento.
