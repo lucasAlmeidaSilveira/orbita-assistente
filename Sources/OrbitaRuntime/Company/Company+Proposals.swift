@@ -105,9 +105,12 @@ extension Company {
                 problem = "A pergunta passa de \(UsageMeter.grouped(Self.maxDecision)) caracteres."
             }
             return make(.decision(question), "Decisão", question, problem: problem)
-        case .code(_, let change):
+        case .code(_, let requests):
             // A de código nasce em `codeProposal`, com a demanda já achada: por aqui ela não tem onde ficar.
-            return make(.code(change), "Alterar código", change.summary, problem: "A proposta de código precisa de uma demanda.")
+            let change = CodeChange(parts: requests.map { request in
+                CodePart(agent: agent(named: request.agent)?.id ?? author.id, repository: request.repository, summary: request.summary)
+            })
+            return make(.code(change), "Alterar código", requests.first?.summary ?? "", problem: "A proposta de código precisa de uma demanda.")
         }
     }
 

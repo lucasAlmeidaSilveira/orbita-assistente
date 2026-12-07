@@ -132,27 +132,74 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.writing(["Titã", "Io", "Ceres"]) == "Titã, Io e Ceres estão escrevendo")
     }
 
-    @Test("O cartão de código diz o repositório com a branch, o que muda, como testa e a rede; o PR aparece na demanda com o estado")
+    @Test("O cartão de código diz, por parte, quem faz, o repositório com a branch, o que muda, como testa e a rede; os PRs aparecem na demanda com o estado")
     func code() {
-        let change = CodeChange(repository: "orbita", summary: "Troca o atalho.", plan: "1. Trocar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"])
-        let lines = CompanyPresentation.codeLines(change, place: "orbita → branch orbita/io/d4")
-        #expect(lines.map(\.label) == ["Repositório", "O que muda", "Como testa", "Rede"])
-        #expect(lines.map(\.text) == ["orbita → branch orbita/io/d4", "Troca o atalho.", "Scripts/test.sh", "registry.npmjs.org"])
-        #expect(CompanyPresentation.codeLines(CodeChange(repository: "orbita", summary: "x"), place: "").map(\.text) == ["orbita", "x", "", "Nenhuma"])
+        let io = AgentID("io"), tita = AgentID("tita")
+        let part = CodePart(agent: io, repository: "orbita", summary: "Troca o atalho.", plan: "1. Trocar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"])
+        let lines = CompanyPresentation.codeLines(part, place: "orbita → branch orbita/io/d4", agent: "Io")
+        #expect(lines.map(\.label) == ["Quem faz", "Repositório", "O que muda", "Como testa", "Rede"])
+        #expect(lines.map(\.text) == ["Io", "orbita → branch orbita/io/d4", "Troca o atalho.", "Scripts/test.sh", "registry.npmjs.org"])
+        #expect(CompanyPresentation.codeLines(CodePart(agent: io, repository: "orbita", summary: "x"), place: "", agent: "Io").map(\.text) == ["Io", "orbita", "x", "", "Nenhuma"])
+        let change = CodeChange(parts: [part])
         #expect(CompanyPresentation.proposalKind(.code(change)) == "PROPOSTA · ALTERAÇÃO DE CÓDIGO")
         #expect(CompanyPresentation.proposalText(.code(change))?.text == "1. Trocar.")
+        let name: (AgentID) -> String = { $0 == io ? "Io" : "Titã" }
+        #expect(CompanyPresentation.codeFooter(change, name: name) == "Aprovado, Io trabalha na branch, faz commit e abre o PR. O merge é seu.")
 
-        var request = PullRequestRef(url: "https://github.com/dono/orbita/pull/12", number: 12, branch: "orbita/io/d4")
+        // Várias partes: um lugar por parte, os planos com o repositório e o pé que diz que valem juntas.
+        let site = CodePart(agent: tita, repository: "site", summary: "Ajuda.", plan: "1. Escrever.", testing: "pnpm test")
+        let both = CodeChange(parts: [part, site])
+        let proposal = Proposal(
+            conversationID: UUID(), author: .agent(io), kind: .code(both), title: "Atalho",
+            detail: "orbita → branch orbita/io/d4\nsite → branch orbita/tita/d4"
+        )
+        #expect(CompanyPresentation.codePlaces(proposal) == ["orbita → branch orbita/io/d4", "site → branch orbita/tita/d4"])
+        #expect(CompanyPresentation.proposalText(.code(both))?.label == "Planos")
+        #expect(CompanyPresentation.proposalText(.code(both))?.text == "orbita\n1. Trocar.\n\nsite\n1. Escrever.")
+        #expect(CompanyPresentation.codeFooter(both, name: name)
+            == "Aprovado, as 2 partes valem juntas: Io e Titã trabalham cada repositório na sua branch, com commit e um PR por repositório. Os merges são seus.")
+
+        var request = PullRequestRef(url: "https://github.com/dono/orbita/pull/12", number: 12, branch: "orbita/io/d4", repository: "orbita")
         #expect(CompanyPresentation.pullRequest(request) == ("◐ PR #12 · ABERTO", .attention))
         var demand = Demand(number: 4, title: "Atalho", origin: .user, conversationID: UUID(), createdAt: Date())
         #expect(!CompanyPresentation.demandLine(demand).contains("PR"))
-        demand.pullRequest = request
+        demand.store(request)
         #expect(CompanyPresentation.demandLine(demand).hasSuffix(" · PR #12 aberto"))
+        #expect(CompanyPresentation.pullRequestsTag(demand.pullRequests) == ("◐ PR #12 · ABERTO", .attention))
+        let other = PullRequestRef(url: "https://github.com/dono/site/pull/3", number: 3, branch: "orbita/tita/d4", repository: "site")
+        demand.store(other)
+        #expect(CompanyPresentation.demandLine(demand).hasSuffix(" · PRs #12 e #3 abertos"))
+        #expect(CompanyPresentation.pullRequestsTag(demand.pullRequests) == ("◐ 2 PRS · 2 ABERTOS", .attention))
         request.state = .merged
+        demand.store(request)
+        #expect(CompanyPresentation.pullRequests(demand.pullRequests) == "2 PRs: 1 aberto, 1 aceito")
+        #expect(CompanyPresentation.pullRequestsTag(demand.pullRequests) == ("◐ 2 PRS · 1 ABERTO", .attention))
+        var done = other
+        done.state = .merged
+        demand.store(done)
+        #expect(CompanyPresentation.pullRequestsTag(demand.pullRequests) == ("● 2 PRS · ACEITOS", .active))
+        #expect(CompanyPresentation.pullRequests(demand.pullRequests) == "PRs #12 e #3 aceitos")
         #expect(CompanyPresentation.pullRequest(request) == ("● PR #12 · ACEITO", .active))
         request.state = .closed
         request.number = nil
         #expect(CompanyPresentation.pullRequest(request) == ("○ PR · FECHADO", .quiet))
+    }
+
+    @Test("Quem trabalha numa demanda: o responsável primeiro, depois quem entrou na conversa dela, sem repetir; sem ninguém, vazio")
+    func demandAgents() {
+        let saturno = Agent(id: AgentID("saturno"), planet: "Saturno", role: "Tech lead", context: "…", color: .amber)
+        let marte = Agent(id: AgentID("marte"), planet: "Marte", role: "Backend", context: "…", color: .cyan)
+        let netuno = Agent(id: AgentID("netuno"), planet: "Netuno", role: "Banco", context: "…", color: .violet)
+        let talk = Conversation(kind: .team(topic: "Aviso de incidente"), participants: [saturno.id, netuno.id, marte.id, AgentID("saiu")])
+        let demand = Demand(number: 4, title: "Aviso de incidente", origin: .user, assignee: marte.id, conversationID: talk.id)
+        let snapshot = CompanySnapshot(agents: [saturno, marte, netuno], conversations: [ConversationSummary(conversation: talk)], demands: [demand])
+        // Quem saiu da equipe não aparece.
+        #expect(CompanyPresentation.demandAgents(demand, in: snapshot).map(\.planet) == ["Marte", "Saturno", "Netuno"])
+        var loose = demand
+        loose.assignee = nil
+        #expect(CompanyPresentation.demandAgents(loose, in: snapshot).map(\.planet) == ["Saturno", "Netuno", "Marte"])
+        let alone = Demand(number: 5, title: "Sem conversa no retrato", origin: .user, conversationID: UUID())
+        #expect(CompanyPresentation.demandAgents(alone, in: snapshot).isEmpty)
     }
 
     @Test("O WhatsApp nos Ajustes: o estado em frase, o número sem mostrar inteiro, quem escuta e a transcrição com o motivo")
@@ -237,7 +284,7 @@ struct CompanyPresentationTests {
         )
         let direct = Conversation(kind: .direct(io.id))
         let code = Proposal(
-            conversationID: direct.id, author: .agent(io.id), kind: .code(CodeChange(repository: "orbita", summary: "Muda o prompt")),
+            conversationID: direct.id, author: .agent(io.id), kind: .code(CodeChange(parts: [CodePart(agent: io.id, repository: "orbita", summary: "Muda o prompt")])),
             title: "Lume cria agentes vagos", detail: "orbita → branch orbita/io/d1", createdAt: opened
         )
         let askedTalk = Conversation(kind: .team(topic: "Trocar a fonte"))
@@ -245,7 +292,7 @@ struct CompanyPresentationTests {
         let answeredTalk = Conversation(kind: .team(topic: "Publicar a página"))
         let answered = Demand(number: 9, title: "Publicar a página", origin: .user, assignee: io.id, state: .needsYou, conversationID: answeredTalk.id, createdAt: opened)
         var merge = Demand(number: 6, title: "Corrigir o atalho", origin: .user, assignee: io.id, state: .needsYou, conversationID: UUID(), createdAt: opened)
-        merge.pullRequest = PullRequestRef(url: "https://github.com/lucas/orbita/pull/12", number: 12, branch: "orbita/io/d6")
+        merge.store(PullRequestRef(url: "https://github.com/lucas/orbita/pull/12", number: 12, branch: "orbita/io/d6"))
         let snapshot = CompanySnapshot(
             agents: [io],
             conversations: [

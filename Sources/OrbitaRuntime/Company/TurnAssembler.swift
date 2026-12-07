@@ -43,16 +43,22 @@ struct TurnAssembler: Sendable {
             var demand: Demand
         }
 
+        /// O `CLAUDE.md` da raiz de uma pasta de trabalho, que o modo seguro do Claude Code não carrega.
+        struct Instructions: Sendable {
+            var repository: String
+            var text: String
+        }
+
         /// Os repositórios da ficha cuja pasta existe.
         var repositories: [AgentRepository]
         /// Os da ficha cuja pasta não foi achada.
         var missing: [String] = []
         /// As liberações ativas do agente, na ordem do quadro.
         var grants: [Grant] = []
-        /// A liberação em que este turno trabalha: a pasta da execução é a pasta de trabalho dela.
-        var working: Grant?
-        /// O `CLAUDE.md` da raiz da pasta de trabalho, que o modo seguro do Claude Code não carrega.
-        var instructions: String?
+        /// As liberações em que este turno trabalha, todas da mesma demanda (uma por repositório): a
+        /// pasta da execução é a pasta de trabalho da primeira.
+        var working: [Grant] = []
+        var instructions: [Instructions] = []
     }
 
     /// Uma conversa do WhatsApp que entra no turno: as mensagens novas, com a referência que a
@@ -125,8 +131,8 @@ struct TurnAssembler: Sendable {
         var conversations: [String: UUID]
         /// A referência curta de cada demanda que o turno mostra (`d12`) e o id dela.
         var demands: [String: UUID] = [:]
-        /// A liberação de código em que o turno trabalhou, se foi um turno de escrita.
-        var grant: CodeGrant?
+        /// As liberações de código em que o turno trabalhou, se foi um turno de escrita.
+        var grants: [CodeGrant] = []
         /// As mensagens do WhatsApp que o turno mostra como novas, pela referência (`m3`).
         var quotes: [String: IncomingMessage] = [:]
         /// As imagens que vão com o USER, na ordem em que aparecem no texto.
@@ -300,12 +306,12 @@ struct TurnAssembler: Sendable {
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
             tag("equipe", teamLines),
         ]
-        if !packs.isEmpty { parts.append(packsBlock(packs, runsCommands: code?.working != nil)) }
-        if let instructions = code?.instructions, let working = code?.working {
+        if !packs.isEmpty { parts.append(packsBlock(packs, runsCommands: !(code?.working.isEmpty ?? true))) }
+        for instructions in code?.instructions ?? [] {
             // As regras do repositório, escritas pelo dono dele: valem para o trabalho de código.
             parts.append(
-                "<instrucoes_do_repositorio repositorio=\"\(Self.attribute(working.grant.repository))\" arquivo=\"CLAUDE.md\">\n"
-                    + Self.escape(instructions) + "\n</instrucoes_do_repositorio>"
+                "<instrucoes_do_repositorio repositorio=\"\(Self.attribute(instructions.repository))\" arquivo=\"CLAUDE.md\">\n"
+                    + Self.escape(instructions.text) + "\n</instrucoes_do_repositorio>"
             )
         }
         let system = parts.joined(separator: "\n\n")
@@ -390,7 +396,12 @@ struct TurnAssembler: Sendable {
             let lines = demands.map { demand in
                 demandLine(demand, team: team, viewer: agent.id, conversation: conversationsByID[demand.conversationID], withDetails: !board || demand.assignee == agent.id)
             }
-            let title = board ? "O quadro inteiro, na ordem de prioridade:" : "As suas demandas, na ordem de prioridade:"
+            // Sem Coordenar, vêm as dele e as em que ele tem parte ou foi chamado.
+            let title = board
+                ? "O quadro inteiro, na ordem de prioridade:"
+                : demands.allSatisfy { $0.assignee == agent.id }
+                    ? "As suas demandas, na ordem de prioridade:"
+                    : "As suas demandas e as em que você trabalha ou foi chamado, na ordem de prioridade:"
             user.append(tag("demandas", ([title] + lines).joined(separator: "\n")))
         }
         if let code, agent.skills.contains(.code) {
@@ -414,7 +425,7 @@ struct TurnAssembler: Sendable {
         }
         return AgentPrompt(
             system: system, suffix: suffix, user: user.joined(separator: "\n\n"), conversations: refs, demands: demandRefs,
-            grant: code?.working?.grant, quotes: quotes, images: images.images
+            grants: code?.working.map(\.grant) ?? [], quotes: quotes, images: images.images
         )
     }
 
@@ -590,23 +601,37 @@ struct TurnAssembler: Sendable {
                     item.demand.ref, Self.escape(item.grant.repository), "branch \(item.grant.branch)",
                     "pasta de trabalho \(Self.escape(item.grant.folder))",
                 ]
-                if let request = item.demand.pullRequest { parts.append(Self.pullRequestText(request)) }
+                if let request = item.demand.pullRequest(of: item.grant) { parts.append(Self.pullRequestText(request)) }
                 return "- " + parts.joined(separator: " · ")
             }
         }
-        if let working = code.working {
-            let network = working.grant.sites.isEmpty
-                ? "sem rede" : "com rede só para \(working.grant.sites.joined(separator: ", "))"
-            lines.append(
-                "Neste turno você trabalha na liberação da \(working.demand.ref): a pasta atual é a pasta de trabalho (um clone só seu do repositório), na branch "
-                    + "\(working.grant.branch). Você cria e edita arquivos só nela, roda comandos com o Bash (no sandbox, \(network)) "
-                    + "e faz commit com o git. Não há push nem gh: quando os commits estiverem prontos, peça o PR em \"pullRequest\"."
-            )
-            if code.grants.count > 1 {
+        if let first = code.working.first {
+            var sites: [String] = []
+            for site in code.working.flatMap(\.grant.sites) where !sites.contains(site) { sites.append(site) }
+            let network = sites.isEmpty ? "sem rede" : "com rede só para \(sites.joined(separator: ", "))"
+            if code.working.count == 1 {
+                lines.append(
+                    "Neste turno você trabalha na liberação da \(first.demand.ref): a pasta atual é a pasta de trabalho (um clone só seu do repositório), na branch "
+                        + "\(first.grant.branch). Você cria e edita arquivos só nela, roda comandos com o Bash (no sandbox, \(network)) "
+                        + "e faz commit com o git. Não há push nem gh: quando os commits estiverem prontos, peça o PR em \"pullRequests\"."
+                )
+            } else {
+                let folders = code.working.map { "\(Self.escape($0.grant.repository)) em \(Self.escape($0.grant.folder))" }.joined(separator: "; ")
+                lines.append(
+                    "Neste turno você trabalha nas suas liberações da \(first.demand.ref), uma pasta de trabalho por repositório (cada uma um clone só seu, "
+                        + "na branch \(first.grant.branch)): \(folders). A pasta atual é a de \(Self.escape(first.grant.repository)). Você cria e edita "
+                        + "arquivos só nelas, roda comandos com o Bash (no sandbox, \(network)) e faz commit com o git em cada uma. Não há push nem gh: "
+                        + "quando os commits de um repositório estiverem prontos, peça o PR dele em \"pullRequests\", com o repositório."
+                )
+            }
+            if code.grants.contains(where: { $0.demand.id != first.demand.id }) {
                 lines.append("As outras liberações ficam para o turno da conversa de cada demanda.")
             }
         } else if code.grants.isEmpty {
-            lines.append("Neste turno você só lê. Para alterar um repositório, mande a proposta de código (\"code\") e espere o Aprovar.")
+            lines.append(
+                "Neste turno você só lê. Para alterar um repositório, a demanda precisa da proposta de código (\"code\", um cartão só, "
+                    + "com uma parte por repositório) e do Aprovar."
+            )
         } else {
             lines.append(
                 "Neste turno você só lê: ele não veio da conversa de uma demanda com liberação. O trabalho na pasta de trabalho "
@@ -645,7 +670,9 @@ struct TurnAssembler: Sendable {
         }
         var parts = [demand.ref, demand.priority.label, demand.state.label, owner]
         if let conversation { parts.append("conversa \(conversation.ref)") }
-        if let request = demand.pullRequest { parts.append(Self.pullRequestText(request)) }
+        for request in demand.pullRequests {
+            parts.append((request.repository.isEmpty ? "" : "\(Self.escape(request.repository)): ") + Self.pullRequestText(request))
+        }
         parts.append("“\(Self.escape(demand.title))”")
         var line = "- " + parts.joined(separator: " · ")
         if withDetails, !demand.details.isEmpty {

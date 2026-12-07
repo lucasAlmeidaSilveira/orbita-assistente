@@ -358,47 +358,80 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequest","queries"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequests","queries"]"#))
     }
 
-    @Test("A proposta de código e o pedido de PR vêm planos; sem demanda, o turno não pede PR")
+    @Test("A proposta de código vem plana, com uma parte por repositório, e os pedidos de PR em lista; sem demanda, o pedido não vale")
     func codeOutput() throws {
         let output = try OrbitaJSON.decode(TurnOutput.self, from: #"""
             {"messages":[],"newConversations":[],"demandUpdates":[],"newDemands":[],
-             "proposals":[{"kind":"code","conversation":"","agent":"","planet":"","role":"","context":"","skills":[],"model":"","text":"",
-                           "demand":"d12","repository":"orbita-assistente","summary":"Muda o prompt.","plan":"1. Editar.","testing":"Scripts/test.sh","sites":["registry.npmjs.org"]}],
-             "pullRequest":{"demand":"d12","title":"Muda o prompt","body":"O que mudou."},
+             "proposals":[{"kind":"code","conversation":"","agent":"","planet":"","role":"","context":"","skills":[],"model":"","text":"","packs":[],
+                           "demand":"d12","parts":[
+                             {"agent":"","repository":"orbita-assistente","summary":"Muda o prompt.","plan":"1. Editar.","testing":"Scripts/test.sh","sites":["registry.npmjs.org"]},
+                             {"agent":"Titã","repository":"orbita-site","summary":"Muda a ajuda.","plan":"1. Escrever.","testing":"pnpm test","sites":[]}]}],
+             "queries":[],
+             "pullRequests":[{"demand":"d12","repository":"orbita-site","title":"Muda o prompt","body":"O que mudou."},
+                             {"demand":" ","repository":"","title":"","body":""}],
              "memory":{"update":false,"text":""}}
             """#)
-        #expect(output.proposals.map(\.kind) == [.code(demand: "d12", CodeChange(
-            repository: "orbita-assistente", summary: "Muda o prompt.", plan: "1. Editar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"]
-        ))])
-        #expect(output.pullRequest == TurnOutput.PullRequest(demand: "d12", title: "Muda o prompt", body: "O que mudou."))
+        #expect(output.proposals.map(\.kind) == [.code(demand: "d12", parts: [
+            TurnOutput.CodePartRequest(
+                repository: "orbita-assistente", summary: "Muda o prompt.", plan: "1. Editar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"]
+            ),
+            TurnOutput.CodePartRequest(agent: "Titã", repository: "orbita-site", summary: "Muda a ajuda.", plan: "1. Escrever.", testing: "pnpm test"),
+        ])])
+        #expect(output.pullRequests == [TurnOutput.PullRequest(demand: "d12", repository: "orbita-site", title: "Muda o prompt", body: "O que mudou.")])
 
-        let none = try OrbitaJSON.decode(TurnOutput.self, from: #"""
-            {"messages":[],"newConversations":[],"demandUpdates":[],"newDemands":[],"proposals":[],
-             "pullRequest":{"demand":" ","title":"","body":""},"memory":{"update":false,"text":""}}
-            """#)
-        #expect(none.pullRequest == nil)
-        // A saída de antes desta etapa, sem o campo, continua valendo.
+        // A saída sem o campo continua valendo, sem pedido de PR.
         let old = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"memory":{"update":false,"text":""}}"#)
-        #expect(old.pullRequest == nil)
+        #expect(old.pullRequests.isEmpty)
+        // O schema pede as partes, com quem faz cada uma, e os PRs com o repositório.
+        #expect(TurnOutput.jsonSchema.contains(#""parts":{"items":{"additionalProperties":false,"properties":{"agent":"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["body","demand","repository","title"]"#))
     }
 
-    @Test("A alteração de código: textos aparados, sites reduzidos ao domínio e o que falta dito")
+    @Test("A alteração de código: textos aparados, sites reduzidos ao domínio, o que falta dito pelo repositório e um repositório por parte")
     func codeChange() {
-        let change = CodeChange(
-            repository: " orbita ", summary: " Muda X. ", plan: "Passos.", testing: "Testes.",
+        let io = AgentID("io"), tita = AgentID("tita")
+        let part = CodePart(
+            agent: io, repository: " orbita ", summary: " Muda X. ", plan: "Passos.", testing: "Testes.",
             sites: ["https://Registry.npmjs.org/pacote", "registry.npmjs.org", " github.com:443 "]
         ).normalized
-        #expect(change.repository == "orbita" && change.summary == "Muda X.")
-        #expect(change.sites == ["registry.npmjs.org", "github.com"])
-        #expect(change.problem == nil)
-        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "", testing: "t").problem == "A proposta de código veio sem o plano.")
-        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "p", testing: "").problem == "A proposta de código não diz como vai testar.")
-        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "p", testing: "t", sites: ["localhost"]).problem == "“localhost” não é um domínio.")
-        #expect(CodeChange(repository: "orbita", summary: "Muda.", plan: "p", testing: "t", sites: ["a b.com"]).problem == "“a b.com” não é um domínio.")
+        #expect(part.repository == "orbita" && part.summary == "Muda X.")
+        #expect(part.sites == ["registry.npmjs.org", "github.com"])
+        #expect(part.problem == nil)
+        #expect(CodePart(agent: io, repository: "orbita", summary: "Muda.", plan: "", testing: "t").problem == "A proposta de código veio sem o plano.")
+        #expect(CodePart(agent: io, repository: "orbita", summary: "Muda.", plan: "p", testing: "").problem == "A proposta de código não diz como vai testar.")
+        #expect(CodePart(agent: io, repository: "orbita", summary: "Muda.", plan: "p", testing: "t", sites: ["localhost"]).problem == "“localhost” não é um domínio.")
+        #expect(CodePart(agent: io, repository: "orbita", summary: "Muda.", plan: "p", testing: "t", sites: ["a b.com"]).problem == "“a b.com” não é um domínio.")
         #expect(!CodeChange.isDomain("-x.com") && CodeChange.isDomain("api.github.com"))
+
+        let site = CodePart(agent: tita, repository: "site", summary: "Ajuda.", plan: "p", testing: "t")
+        #expect(CodeChange(parts: [part, site]).problem == nil)
+        #expect(CodeChange(parts: []).problem == "A proposta de código veio sem nenhuma parte.")
+        // Com várias partes, o problema diz de qual repositório é.
+        #expect(CodeChange(parts: [part, CodePart(agent: tita, repository: "site", summary: "Ajuda.", plan: "", testing: "t")]).problem
+            == "site: A proposta de código veio sem o plano.")
+        #expect(CodeChange(parts: [part, CodePart(agent: tita, repository: "Orbita", summary: "Outra.", plan: "p", testing: "t")]).problem
+            == "“Orbita” aparece em duas partes: um repositório é uma parte só, com quem o altera.")
+        #expect(CodeChange(parts: Array(repeating: site, count: CodeChange.maxParts + 1)).problem == "Só 6 repositórios por proposta de código.")
+    }
+
+    @Test("A proposta de código gravada antes das partes abre com uma parte só, de quem propôs, e grava já com as partes")
+    func legacyCodeProposal() throws {
+        let id = UUID(), conversation = UUID()
+        let text = #"""
+            {"id":"\#(id.uuidString)","conversationID":"\#(conversation.uuidString)","author":"agent:marte",
+             "kind":{"code":{"_0":{"repository":"3print","summary":"Muda.","plan":"1. Editar.","testing":"phpunit","sites":[]}}},
+             "title":"Backend","detail":"3print → branch orbita/marte/d6","state":"approved","createdAt":"2026-12-01T12:00:00Z"}
+            """#
+        let proposal = try OrbitaJSON.decode(Proposal.self, from: text)
+        #expect(proposal.kind == .code(CodeChange(parts: [
+            CodePart(agent: AgentID("marte"), repository: "3print", summary: "Muda.", plan: "1. Editar.", testing: "phpunit"),
+        ])))
+        let again = try OrbitaJSON.decode(Proposal.self, from: try OrbitaJSON.encodeString(proposal))
+        #expect(again == proposal)
+        #expect(try OrbitaJSON.encodeString(proposal).contains(#""parts""#))
     }
 
     @Test("A liberação diz a branch e o que ninguém escreve na pasta de trabalho; a demanda antiga não tem PR")
@@ -413,12 +446,38 @@ struct CompanyTypesTests {
 
         let demand = Demand(title: "Título", origin: .user, conversationID: UUID(), createdAt: Date(timeIntervalSince1970: 1_796_212_800))
         var text = try OrbitaJSON.encodeString(demand)
-        #expect(try OrbitaJSON.decode(Demand.self, from: text).pullRequest == nil)
+        #expect(try OrbitaJSON.decode(Demand.self, from: text).pullRequests.isEmpty)
         var withRequest = demand
-        withRequest.pullRequest = PullRequestRef(url: "https://github.com/a/b/pull/12", number: 12, branch: "orbita/io/d12", checkedAt: Date(timeIntervalSince1970: 1_796_212_800))
+        let request = PullRequestRef(
+            url: "https://github.com/a/b/pull/12", number: 12, branch: "orbita/io/d12", repository: "orbita",
+            checkedAt: Date(timeIntervalSince1970: 1_796_212_800)
+        )
+        withRequest.store(request)
         text = try OrbitaJSON.encodeString(withRequest)
         #expect(try OrbitaJSON.decode(Demand.self, from: text) == withRequest)
-        #expect(withRequest.pullRequest?.title == "PR #12")
+        #expect(withRequest.pullRequest(of: grant)?.title == "PR #12")
+
+        // O PR de outro repositório entra ao lado; o mesmo PR lido de novo toma o lugar dele.
+        var site = request
+        site.url = "https://github.com/a/site/pull/3"
+        site.number = 3
+        site.repository = "site"
+        withRequest.store(site)
+        var merged = request
+        merged.state = .merged
+        withRequest.store(merged)
+        #expect(withRequest.pullRequests.map(\.number) == [12, 3])
+        #expect(withRequest.openPullRequests.map(\.number) == [3])
+
+        // A demanda gravada com um PR só (antes dos PRs por repositório) abre com ele na lista, sem
+        // repositório, e ele casa com a liberação pela branch.
+        var old = try JSONSerialization.jsonObject(with: Data(try OrbitaJSON.encodeString(demand).utf8)) as! [String: Any]
+        old.removeValue(forKey: "pullRequests")
+        old["pullRequest"] = ["url": "https://github.com/a/b/pull/12", "number": 12, "state": "open", "branch": "orbita/io/d12", "checkedAt": "2026-12-01T12:00:00Z"]
+        let legacy = try OrbitaJSON.decode(Demand.self, from: String(data: try JSONSerialization.data(withJSONObject: old), encoding: .utf8)!)
+        #expect(legacy.pullRequests.map(\.number) == [12])
+        #expect(legacy.pullRequests.first?.repository == "")
+        #expect(legacy.pullRequest(of: grant)?.number == 12)
     }
 
     @Test("A demanda nova cita a mensagem pela referência; a citação guarda quem pediu, onde e o texto cortado; as pendências de fora não rodam com o expediente desligado")
@@ -522,7 +581,7 @@ struct CompanyTypesTests {
         let running = Demand(number: 1, title: "Agentes vagos", origin: .user, assignee: io, state: .inProgress, conversationID: UUID())
         let code = Proposal(
             conversationID: running.conversationID, demandID: running.id, author: .agent(io),
-            kind: .code(CodeChange(repository: "orbita", summary: "Muda o prompt")), title: "Agentes vagos", detail: ""
+            kind: .code(CodeChange(parts: [CodePart(agent: io, repository: "orbita", summary: "Muda o prompt")])), title: "Agentes vagos", detail: ""
         )
         let question = Proposal(conversationID: talk, demandID: review.id, author: .agent(tita), kind: .decision("Vale para todos?"), title: "Decisão", detail: "Vale para todos?")
         let fromLume = Proposal(conversationID: UUID(), author: .lume, kind: .editManual("Somos diretos."), title: "Manual", detail: "")

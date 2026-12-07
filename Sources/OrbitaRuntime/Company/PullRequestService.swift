@@ -100,7 +100,8 @@ public struct PullRequestService: Sendable {
         try await workspaces.push(grant)
 
         let view = try await gh(["pr", "view", grant.branch, "--json", "url,number,state"], in: grant.repositoryPath)
-        if view.succeeded, let existing = Self.reference(in: view.output, branch: grant.branch, now: now), existing.state == .open {
+        if view.succeeded, var existing = Self.reference(in: view.output, branch: grant.branch, now: now), existing.state == .open {
+            existing.repository = grant.repository
             return Opened(ref: existing, created: false, commits: commits)
         }
         let created = try await gh(
@@ -112,7 +113,9 @@ public struct PullRequestService: Sendable {
         guard let url = lines.last(where: { $0.hasPrefix("https://") }) else {
             throw CommandFailure("O gh abriu o PR, mas não devolveu o link.")
         }
-        let ref = PullRequestRef(url: url, number: PullRequestRef.number(in: url), state: .open, branch: grant.branch, checkedAt: now)
+        let ref = PullRequestRef(
+            url: url, number: PullRequestRef.number(in: url), state: .open, branch: grant.branch, repository: grant.repository, checkedAt: now
+        )
         return Opened(ref: ref, created: true, commits: commits)
     }
 

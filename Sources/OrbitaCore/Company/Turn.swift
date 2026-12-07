@@ -193,16 +193,26 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         public var assignee: String
         /// A mensagem do WhatsApp de onde o pedido veio, pela referência do turno (`m4`); vazio: nenhuma.
         public var quote: String
+        /// Uma conversa de equipe deste turno, ainda sem demanda, que passa a ser a da demanda (`c3`):
+        /// o assunto que virou trabalho continua nela, sem abrir outra. Vazio: a demanda abre a dela.
+        public var conversation: String
+        /// Os colegas chamados para a conversa da demanda: acordam e trabalham nela.
+        public var with: [String]
 
-        public init(title: String, details: String = "", priority: Demand.Priority = .normal, assignee: String = "", quote: String = "") {
+        public init(
+            title: String, details: String = "", priority: Demand.Priority = .normal, assignee: String = "", quote: String = "",
+            conversation: String = "", with: [String] = []
+        ) {
             self.title = title
             self.details = details
             self.priority = priority
             self.assignee = assignee
             self.quote = quote
+            self.conversation = conversation
+            self.with = with
         }
 
-        private enum CodingKeys: String, CodingKey { case title, details, priority, assignee, quote }
+        private enum CodingKeys: String, CodingKey { case title, details, priority, assignee, quote, conversation, with }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -211,6 +221,41 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             priority = try TurnOutput.optional(Demand.Priority.self, container, .priority) ?? .normal
             assignee = try container.decodeIfPresent(String.self, forKey: .assignee) ?? ""
             quote = try container.decodeIfPresent(String.self, forKey: .quote) ?? ""
+            conversation = try container.decodeIfPresent(String.self, forKey: .conversation) ?? ""
+            with = try container.decodeIfPresent([String].self, forKey: .with) ?? []
+        }
+    }
+
+    /// Uma parte da proposta de código, como o modelo pede: quem altera, pelo nome (vazio: quem
+    /// propõe), e o repositório, pelo nome na ficha dele.
+    public struct CodePartRequest: Sendable, Hashable, Decodable {
+        public var agent: String
+        public var repository: String
+        public var summary: String
+        public var plan: String
+        public var testing: String
+        public var sites: [String]
+
+        public init(agent: String = "", repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = []) {
+            self.agent = agent
+            self.repository = repository
+            self.summary = summary
+            self.plan = plan
+            self.testing = testing
+            self.sites = sites
+        }
+
+        private enum CodingKeys: String, CodingKey { case agent, repository, summary, plan, testing, sites }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            func text(_ key: CodingKeys) throws -> String { try container.decodeIfPresent(String.self, forKey: key) ?? "" }
+            agent = try text(.agent)
+            repository = try text(.repository)
+            summary = try text(.summary)
+            plan = try text(.plan)
+            testing = try text(.testing)
+            sites = try container.decodeIfPresent([String].self, forKey: .sites) ?? []
         }
     }
 
@@ -226,9 +271,10 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             case editPacks(agent: String, packs: [String])
             /// Uma pergunta de sim ou não ao usuário.
             case decision(String)
-            /// Alterar um repositório (pede a habilidade Código). `demand` é a referência da demanda
-            /// (`d12`), ou `TurnOutput.newDemand` para a primeira criada neste turno.
-            case code(demand: String, CodeChange)
+            /// Alterar os repositórios de uma demanda, uma parte por repositório (pede a habilidade
+            /// Código). `demand` é a referência da demanda (`d12`), ou `TurnOutput.newDemand` para a
+            /// primeira criada neste turno.
+            case code(demand: String, parts: [CodePartRequest])
         }
 
         /// A referência da conversa onde o cartão aparece. A proposta de código não usa: o cartão
@@ -242,8 +288,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case conversation, kind, agent, planet, role, context, skills, model, text, packs
-            case demand, repository, summary, plan, testing, sites
+            case conversation, kind, agent, planet, role, context, skills, model, text, packs, demand, parts
         }
 
         public init(from decoder: any Decoder) throws {
@@ -273,28 +318,38 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             case "decision":
                 kind = .decision(try text(.text))
             case "code":
-                kind = .code(demand: try text(.demand), CodeChange(
-                    repository: try text(.repository), summary: try text(.summary), plan: try text(.plan),
-                    testing: try text(.testing), sites: try container.decodeIfPresent([String].self, forKey: .sites) ?? []
-                ))
+                kind = .code(demand: try text(.demand), parts: try container.decodeIfPresent([CodePartRequest].self, forKey: .parts) ?? [])
             default:
                 throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "proposta desconhecida: \(name)")
             }
         }
     }
 
-    /// O pedido de abrir (ou atualizar) o PR de uma demanda com liberação de código. O Helper
-    /// confere, sobe a branch e abre o PR; o merge é do usuário.
+    /// O pedido de abrir (ou atualizar) o PR de uma liberação de código: um repositório de uma
+    /// demanda. O Helper confere, sobe a branch e abre o PR; o merge é do usuário.
     public struct PullRequest: Sendable, Hashable, Decodable {
         /// A referência da demanda (`d12`).
         public var demand: String
+        /// O repositório da liberação, pelo nome na ficha. Vazio: a única liberação do agente na demanda.
+        public var repository: String
         public var title: String
         public var body: String
 
-        public init(demand: String, title: String, body: String = "") {
+        public init(demand: String, repository: String = "", title: String, body: String = "") {
             self.demand = demand
+            self.repository = repository
             self.title = title
             self.body = body
+        }
+
+        private enum CodingKeys: String, CodingKey { case demand, repository, title, body }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            demand = try container.decodeIfPresent(String.self, forKey: .demand) ?? ""
+            repository = try container.decodeIfPresent(String.self, forKey: .repository) ?? ""
+            title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+            body = try container.decodeIfPresent(String.self, forKey: .body) ?? ""
         }
 
         public static let maxTitle = 120
@@ -325,15 +380,15 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     /// As consultas ao banco. Na rodada em que vêm, o resto da saída não vale: o agente responde
     /// na rodada seguinte, com o resultado.
     public var queries: [Query]
-    /// `nil` quando o turno não pede PR.
-    public var pullRequest: PullRequest?
+    /// Os PRs que o turno pede, um por liberação; vazio quando não pede nenhum.
+    public var pullRequests: [PullRequest]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [],
-        pullRequest: PullRequest? = nil, memory: String? = nil
+        pullRequests: [PullRequest] = [], memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -341,12 +396,12 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.newDemands = newDemands
         self.proposals = proposals
         self.queries = queries
-        self.pullRequest = pullRequest
+        self.pullRequests = pullRequests
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, pullRequest, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, pullRequests, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -367,13 +422,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         proposals = try container.decodeIfPresent([ProposalRequest].self, forKey: .proposals) ?? []
         queries = (try container.decodeIfPresent([Query].self, forKey: .queries) ?? [])
             .filter { !$0.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        // Plano, sem `null`: a demanda vazia diz que não há pedido de PR.
-        if let request = try container.decodeIfPresent(PullRequest.self, forKey: .pullRequest),
-           !request.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            pullRequest = request
-        } else {
-            pullRequest = nil
-        }
+        // Plano, sem `null`: o pedido com a demanda vazia não é pedido.
+        pullRequests = (try container.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? [])
+            .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -421,16 +472,20 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "demand": text, "priority": ["enum": [""] + priorities], "assignee": text,
                 "state": ["enum": [""] + states], "comment": text,
             ]),
-            "newDemands": list(["title": text, "details": text, "priority": ["enum": priorities], "assignee": text, "quote": text]),
+            "newDemands": list([
+                "title": text, "details": text, "priority": ["enum": priorities], "assignee": text, "quote": text,
+                "conversation": text, "with": names,
+            ]),
             "proposals": list([
                 "kind": ["enum": ["editContext", "createAgent", "editPacks", "decision", "code"]], "conversation": text, "agent": text,
                 "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
                 "model": ["enum": [""] + aliases], "text": text, "packs": names,
-                "demand": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names,
+                "demand": text,
+                "parts": list(["agent": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names]),
             ]),
             "queries": list(["database": text, "sql": text]),
-            "pullRequest": object(["demand": text, "title": text, "body": text]),
+            "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()

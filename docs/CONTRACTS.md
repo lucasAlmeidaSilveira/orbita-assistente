@@ -231,8 +231,8 @@ struct Demand: Codable, Sendable, Hashable, Identifiable {
     var priority: Priority
     var assignee: AgentID?
     var state: State
-    let conversationID: UUID            // toda demanda nasce com a conversa dela
-    var pullRequest: PullRequestRef?
+    let conversationID: UUID            // uma conversa por demanda: a que nasce com ela, ou a de equipe que ela adota
+    var pullRequests: [PullRequestRef]  // um por repositório liberado; a gravada antes, com `pullRequest`, abre com ele na lista
     var quote: DemandQuote?             // o pedido do WhatsApp de onde ela veio
     let createdAt: Date
     var updatedAt: Date
@@ -273,7 +273,7 @@ struct Proposal: Codable, Sendable, Hashable, Identifiable {
         case editManual(String)                                   // só o Lume
         case editContext(AgentID, before: String, after: String)  // agente com Prompts
         case decision(String)                                     // até 1.000 caracteres
-        case code(CodeChange)                                     // agente com Código
+        case code(CodeChange)                                     // o responsável da demanda, com Código: um cartão só, uma parte por repositório
     }
     enum State: String {
         case pending
@@ -303,15 +303,24 @@ enum ProposalAnswer: Codable, Sendable, Hashable { case approve, reject, comment
 ### Código
 
 ```swift
+/// A alteração de código de uma demanda: todas as partes valem juntas (um Aprovar, um Recusar).
 struct CodeChange: Codable, Sendable, Hashable {
-    var repository: String              // o nome na ficha do agente
+    static let maxParts = 6
+    var parts: [CodePart]               // pelo menos uma; um repositório aparece numa parte só
+}
+
+struct CodePart: Codable, Sendable, Hashable {
+    var agent: AgentID                  // quem altera: Código e o repositório na ficha dele
+    var repository: String              // o nome na ficha desse agente
     var summary: String                 // até 600
     var plan: String                    // até 4.000
     var testing: String                 // até 1.000
     var sites: [String]                 // até 8, reduzidos ao domínio ("registry.npmjs.org")
 }
+// A proposta gravada antes das partes ({repository, summary, …} direto) abre com uma parte só, de quem propôs.
 
-/// A liberação: o que o Aprovar de uma proposta de código dá. Uma por demanda.
+/// A liberação: o que o Aprovar de uma proposta de código dá. Uma por repositório da demanda, com
+/// o agente da parte; termina quando a demanda fecha ou o agente sai da equipe (não com a troca de responsável).
 struct CodeGrant: Codable, Sendable, Hashable, Identifiable {
     let id: UUID
     let demandID: UUID
@@ -332,6 +341,7 @@ struct PullRequestRef: Codable, Sendable, Hashable {
     var number: Int?
     var state: State
     var branch: String
+    var repository: String              // o da liberação; vazio no PR gravado antes (casa pela branch)
     var checkedAt: Date                 // a última leitura com `gh pr view`
 }
 ```
@@ -390,14 +400,17 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "messages": [{ "conversation": "c3", "text": "…", "mentions": ["Titã"] }],
   "newConversations": [{ "topic": "…", "with": ["Io"], "text": "…" }],
   "demandUpdates": [{ "demand": "d12", "priority": "", "assignee": "", "state": "inProgress", "comment": "…" }],
-  "newDemands": [{ "title": "…", "details": "…", "priority": "normal", "assignee": "", "quote": "m2" }],
+  "newDemands": [{ "title": "…", "details": "…", "priority": "normal", "assignee": "", "quote": "m2", "conversation": "c1", "with": ["Titã"] }],
   "proposals": [{
     "kind": "code", "conversation": "", "agent": "", "planet": "", "role": "", "context": "", "skills": [],
-    "model": "", "text": "", "packs": [], "demand": "d12", "repository": "orbita-assistente", "summary": "…",
-    "plan": "…", "testing": "…", "sites": []
+    "model": "", "text": "", "packs": [], "demand": "d12",
+    "parts": [
+      { "agent": "", "repository": "api", "summary": "…", "plan": "…", "testing": "…", "sites": [] },
+      { "agent": "Titã", "repository": "site", "summary": "…", "plan": "…", "testing": "…", "sites": [] }
+    ]
   }],
   "queries": [{ "database": "loja", "sql": "SELECT id, nome FROM clientes LIMIT 5" }],
-  "pullRequest": { "demand": "", "title": "", "body": "" },
+  "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -407,10 +420,10 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `messages` | `conversation` é uma referência deste turno (em `<conversa>` ou em `<demandas>`). `mentions` são nomes de colegas; na conversa direta, menção é recusada. Conversa pausada recusa a fala |
 | `newConversations` | `topic` até 80; `with` tem pelo menos um colega. Não leva demanda: para falar de uma demanda, escreve-se na conversa dela |
 | `demandUpdates` | `priority` e `state`: `""` mantém. `assignee`: `""` mantém, `"-"` tira, ou o nome. Prioridade, responsável e estado de demanda alheia pedem Coordenar; o responsável muda o estado da própria. `comment` vira fala do agente na conversa da demanda |
-| `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno; a que não é do turno deixa a demanda sem citação, com aviso |
-| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda |
+| `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno; a que não é do turno deixa a demanda sem citação, com aviso. `conversation` (`""`: a demanda nasce com a dela) é a referência de uma conversa de equipe deste turno sem demanda, que passa a ser a da demanda, na mesma transação; a que não serve cria a conversa nova, com aviso. `with` são os colegas chamados na conversa da demanda (menos o responsável, que já é avisado), num aviso com menção |
+| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand` e `parts`, de 1 a 6, cada uma com `agent`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda. Só o responsável manda (ou quem a pega sem responsável): o colega manda a parte dele na conversa da demanda. `agent` vazio é quem propõe; cada agente de parte precisa de Código e do repositório na ficha; repositório repetido, ou que já tem liberação na demanda, recusa o cartão inteiro |
 | `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
-| `pullRequest` | `demand` vazia: não há pedido. Só vale com liberação ativa do agente nessa demanda. `title` até 120, `body` até 8.000 |
+| `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda e 3 propostas. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
@@ -499,7 +512,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `demands` | `demands` | Todas, abertas e fechadas, da mais nova para a mais antiga (até 200) |
 | `createDemand(DemandDraft)` | `conversation` | Cria e devolve a conversa da demanda |
 | `updateDemand(UUID, DemandChange)` | `snapshot` | Muda a demanda, como usuário |
-| `refreshPullRequest(UUID)` | `conversation` | Lê no GitHub como está o PR da demanda ("Conferir") |
+| `refreshPullRequest(UUID)` | `conversation` | Lê no GitHub como estão os PRs abertos da demanda ("Conferir") |
 | `proposals` | `proposals` | As últimas 100, respondidas ou não |
 | `answerProposal(UUID, ProposalAnswer)` | `conversation` | Aprovar, Recusar ou Comentar. O Aprovar executa em código |
 | `updateAgent(Agent)` | `snapshot` ou `invalid` | Grava a ficha editada na tela. Criar é só por proposta |

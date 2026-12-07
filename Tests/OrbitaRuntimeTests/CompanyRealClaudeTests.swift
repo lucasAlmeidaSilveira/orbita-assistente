@@ -327,22 +327,25 @@ struct CompanyRealClaudeTests {
             Issue.record("a proposta não é de código: \(proposal.kind)")
             return
         }
-        print("[código] \(change.repository) · \(change.summary)\n\(change.plan)\nTeste: \(change.testing) · Rede: \(change.sites)")
-        #expect(change.repository == "calculadora")
+        for part in change.parts {
+            print("[código] \(part.agent) · \(part.repository) · \(part.summary)\n\(part.plan)\nTeste: \(part.testing) · Rede: \(part.sites)")
+        }
+        #expect(change.repositories == ["calculadora"])
+        #expect(change.parts.map(\.agent) == [io.id])
         // Antes do Aprovar, nada mudou no repositório.
         #expect(try await git(["status", "--porcelain"], in: repository).isEmpty)
         #expect(try await git(["branch", "--list", "orbita/*"], in: repository).isEmpty)
 
         _ = await company.handle(.answerProposal(proposal.id, .approve))
-        snapshot = try await wait(1_500) { _, demand in demand?.pullRequest != nil }
+        snapshot = try await wait(1_500) { _, demand in demand?.pullRequests.isEmpty == false }
         await show()
         for (agent, activity) in snapshot.activity { print("[estado] \(agent): \(activity)") }
         print("[gh] \((try? String(contentsOfFile: root.appendingPathComponent("gh.log").path, encoding: .utf8)) ?? "(nada)")")
 
         let demand = try #require(try await database.demands.get(demandID))
-        let grant = try #require(try await database.grants.active(of: demandID), "a liberação não existe")
+        let grant = try #require(try await database.grants.active(of: demandID).first, "a liberação não existe")
         print("[git] \(try await git(["log", "--format=%h %an <%ae> %s", "main..orbita/io/d1"], in: repository))")
-        #expect(demand.pullRequest?.url == "https://github.com/teste/calculadora/pull/1")
+        #expect(demand.pullRequests.map(\.url) == ["https://github.com/teste/calculadora/pull/1"])
         #expect(demand.state == .needsYou)
         // Subiu a branch da liberação, com o commit do agente assinado pela identidade do repositório; a padrão não mudou.
         let pushed = try await git(["rev-parse", "refs/heads/orbita/io/d1"], in: origin)
@@ -402,7 +405,7 @@ struct CompanyRealClaudeTests {
         let demand = Demand(number: 1, title: "Teste", origin: .user, assignee: grant.agentID, conversationID: UUID())
         let code = TurnAssembler.CodeContext(
             repositories: [AgentRepository(name: "projeto", path: repository)], grants: [.init(grant: grant, demand: demand)],
-            working: .init(grant: grant, demand: demand)
+            working: [.init(grant: grant, demand: demand)]
         )
         let original = grant.repositoryPath
         let home = NSHomeDirectory()

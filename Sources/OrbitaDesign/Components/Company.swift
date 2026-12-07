@@ -129,24 +129,33 @@ public struct ConversationNotice: View {
 
 /// O cartão de uma proposta: o que muda, escrito em código, com Aprovar, Recusar e Comentar. Nada
 /// muda antes do Aprovar. O texto inteiro (o contexto do agente, o manual) abre no próprio cartão;
-/// a proposta de contexto mostra a diferença, com o que sai riscado.
+/// a proposta de contexto mostra a diferença, com o que sai riscado. A de código traz uma parte por
+/// repositório, cada uma com quem a faz, e o Aprovar vale para todas.
 public struct ProposalCardView: View {
     private let proposal: Proposal
     private let author: String?
     private let isBusy: Bool
+    private let name: (AgentID) -> String?
     private let answer: (ProposalAnswer) -> Void
     @State private var showsText = false
     @State private var isCommenting = false
     @State private var comment = ""
     @FocusState private var commentIsFocused: Bool
 
-    /// `author`: quem propôs, quando não é óbvio pela conversa ("IO").
-    public init(_ proposal: Proposal, author: String? = nil, isBusy: Bool = false, answer: @escaping (ProposalAnswer) -> Void) {
+    /// `author`: quem propôs, quando não é óbvio pela conversa ("IO"). `name`: o nome de um agente,
+    /// para dizer quem faz cada parte da proposta de código.
+    public init(
+        _ proposal: Proposal, author: String? = nil, isBusy: Bool = false, name: @escaping (AgentID) -> String? = { _ in nil },
+        answer: @escaping (ProposalAnswer) -> Void
+    ) {
         self.proposal = proposal
         self.author = author
         self.isBusy = isBusy
+        self.name = name
         self.answer = answer
     }
+
+    private func planet(_ id: AgentID) -> String { name(id) ?? id.rawValue.capitalized }
 
     private var isPending: Bool { proposal.state == .pending }
 
@@ -176,22 +185,31 @@ public struct ProposalCardView: View {
 
     private var trimmedComment: String { comment.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// As linhas da alteração de código: o rótulo à esquerda e o texto à direita.
+    /// As linhas da alteração de código, uma grade por parte (o rótulo à esquerda e o texto à
+    /// direita), separadas por um fio.
     private func codeGrid(_ change: CodeChange) -> some View {
-        Grid(alignment: .topLeading, horizontalSpacing: Tokens.Space.s12, verticalSpacing: Tokens.Space.s6) {
-            ForEach(CompanyPresentation.codeLines(change, place: proposal.detail), id: \.label) { line in
-                GridRow {
-                    Text(line.label)
-                        .font(Tokens.Fonts.caption)
-                        .foregroundStyle(Tokens.Colors.textMuted)
-                        .gridColumnAlignment(.leading)
-                    Text(line.text)
-                        .font(line.label == "O que muda" ? Tokens.Fonts.caption : Tokens.Fonts.mono12)
-                        .foregroundStyle(Tokens.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+        let places = CompanyPresentation.codePlaces(proposal)
+        return VStack(alignment: .leading, spacing: Tokens.Space.s10) {
+            ForEach(Array(change.parts.enumerated()), id: \.offset) { index, part in
+                if index > 0 {
+                    Rectangle().fill(Tokens.Colors.borderSubtle).frame(height: Tokens.Stroke.hairline)
                 }
-                .accessibilityElement(children: .combine)
+                Grid(alignment: .topLeading, horizontalSpacing: Tokens.Space.s12, verticalSpacing: Tokens.Space.s6) {
+                    ForEach(CompanyPresentation.codeLines(part, place: places[index], agent: planet(part.agent)), id: \.label) { line in
+                        GridRow {
+                            Text(line.label)
+                                .font(Tokens.Fonts.caption)
+                                .foregroundStyle(Tokens.Colors.textMuted)
+                                .gridColumnAlignment(.leading)
+                            Text(line.text)
+                                .font(line.label == "O que muda" || line.label == "Quem faz" ? Tokens.Fonts.caption : Tokens.Fonts.mono12)
+                                .foregroundStyle(line.label == "Quem faz" ? Tokens.Colors.textPrimary : Tokens.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
             }
         }
     }
@@ -260,8 +278,8 @@ public struct ProposalCardView: View {
             } else {
                 buttons(full: full)
             }
-            if code != nil, isPending {
-                Text("Aprovado, \(author.map { $0.capitalized } ?? "o agente") trabalha na branch, faz commit e abre o PR. O merge é seu.")
+            if let code, isPending {
+                Text(CompanyPresentation.codeFooter(code, name: planet))
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -294,7 +312,7 @@ public struct ProposalCardView: View {
                 .orbitaTip("Nem sim nem não: o comentário vai para a conversa e quem propôs responde.")
             }
             if !full.text.isEmpty {
-                let what = difference != nil ? "a diferença" : code != nil ? "o plano" : "o texto"
+                let what = difference != nil ? "a diferença" : code.map { $0.parts.count > 1 ? "os planos" : "o plano" } ?? "o texto"
                 Button(showsText ? "Esconder \(what)" : "Ver \(what)") { showsText.toggle() }
                     .buttonStyle(.orbita(.secondary, height: Tokens.Size.reply))
                     .accessibilityLabel("\(showsText ? "Esconder" : "Ver") \(what) de \(proposal.title)")
@@ -470,11 +488,19 @@ struct CompanyComponents_Previews: PreviewProvider {
 
     static let code = Proposal(
         conversationID: conversation, author: .agent(AgentID("io")),
-        kind: .code(CodeChange(
-            repository: "orbita-assistente", summary: "Prompt do Lume com a entrevista; a ficha exige os três pontos.",
-            plan: "1. Mudar o prompt.\n2. Mudar a validação.\n3. Testes.", testing: "Scripts/test.sh --filter Lume"
-        )),
-        title: "Entrevista do Lume antes de criar agente", detail: "orbita-assistente → branch orbita/io/d4"
+        kind: .code(CodeChange(parts: [
+            CodePart(
+                agent: AgentID("io"), repository: "orbita-assistente",
+                summary: "Prompt do Lume com a entrevista; a ficha exige os três pontos.",
+                plan: "1. Mudar o prompt.\n2. Mudar a validação.\n3. Testes.", testing: "Scripts/test.sh --filter Lume"
+            ),
+            CodePart(
+                agent: AgentID("tita"), repository: "orbita-site", summary: "A página de ajuda explica a entrevista.",
+                plan: "1. Texto novo na ajuda.", testing: "pnpm test"
+            ),
+        ])),
+        title: "Entrevista do Lume antes de criar agente",
+        detail: "orbita-assistente → branch orbita/io/d4\norbita-site → branch orbita/tita/d4"
     )
 
     static var previews: some View {
@@ -484,7 +510,7 @@ struct CompanyComponents_Previews: PreviewProvider {
                 ProposalCardView(proposal(.pending)) { _ in }
             }
             ConversationRow(.agent(name: "Titã", color: .violet), time: "09:16", text: "Três problemas:\n- não pergunta o que decide sozinho;\n- não pede exemplo;\n- repete o cargo em `context`.")
-            ProposalCardView(code) { _ in }
+            ProposalCardView(code, name: { ["io": "Io", "tita": "Titã"][$0.rawValue] }) { _ in }
             ProposalCardView(proposal(.approved)) { _ in }
             ProposalCardView(proposal(.failed, note: "Já existe um agente chamado “Calisto”.")) { _ in }
             ProposalCardView(proposal(.expired, note: "Uma proposta mais nova tomou o lugar.")) { _ in }

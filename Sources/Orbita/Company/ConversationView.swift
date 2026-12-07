@@ -132,7 +132,7 @@ struct ConversationView: View {
             // A proposta vem logo depois da fala que a explica: só o cartão, na coluna do texto.
             ProposalCardView(
                 proposal, author: isTeam ? self.speaker(of: proposal.author).name : nil,
-                isBusy: model.answering.contains(proposal.id)
+                isBusy: model.answering.contains(proposal.id), name: { model.agent($0)?.planet }
             ) { answer in
                 Task { await model.answer(proposal, with: answer) }
             }

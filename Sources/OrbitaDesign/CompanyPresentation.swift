@@ -103,8 +103,42 @@ public enum CompanyPresentation {
     public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
         var line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
         if let quote = demand.quote { line += " · do WhatsApp (\(quote.place))" }
-        guard let request = demand.pullRequest else { return line }
-        return "\(line) · \(request.title) \(request.state.label)"
+        guard let requests = pullRequests(demand.pullRequests) else { return line }
+        return "\(line) · \(requests)"
+    }
+
+    /// Os PRs de uma demanda numa frase: "PR #12 aberto", "PRs #12 e #13 abertos", "3 PRs: 2 abertos,
+    /// 1 aceito". `nil` sem nenhum.
+    public static func pullRequests(_ requests: [PullRequestRef]) -> String? {
+        guard let first = requests.first else { return nil }
+        if requests.count == 1 { return "\(first.title) \(first.state.label)" }
+        func plural(_ state: PullRequestRef.State) -> String { state.label + "s" }
+        let states = Set(requests.map(\.state))
+        if states.count == 1 {
+            let numbers = requests.compactMap(\.number).map { "#\($0)" }
+            guard numbers.count == requests.count else { return "\(requests.count) PRs \(plural(first.state))" }
+            return "PRs \(list(numbers)) \(plural(first.state))"
+        }
+        let counts = [PullRequestRef.State.open, .merged, .closed].compactMap { state -> String? in
+            let count = requests.filter { $0.state == state }.count
+            return count == 0 ? nil : "\(count) \(count == 1 ? state.label : plural(state))"
+        }
+        return "\(requests.count) PRs: \(counts.joined(separator: ", "))"
+    }
+
+    /// "a", "a e b", "a, b e c".
+    static func list(_ items: [String]) -> String {
+        guard items.count > 1 else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " e " + items[items.count - 1]
+    }
+
+    /// Quem trabalha numa demanda, para a coluna do quadro: o responsável primeiro e depois cada
+    /// agente que entrou na conversa dela (falou ou foi chamado com @), na ordem em que entrou.
+    public static func demandAgents(_ demand: Demand, in snapshot: CompanySnapshot) -> [Agent] {
+        let participants = snapshot.conversations.first { $0.id == demand.conversationID }?.conversation.participants ?? []
+        var ids: [AgentID] = demand.assignee.map { [$0] } ?? []
+        for id in participants where !ids.contains(id) { ids.append(id) }
+        return ids.compactMap(snapshot.agent)
     }
 
     // MARK: O que espera o usuário
@@ -159,8 +193,8 @@ public enum CompanyPresentation {
             )
         case .demand(let demand):
             let detail: String
-            if let request = demand.pullRequest, request.state == .open {
-                detail = "\(request.title) \(request.state.label) · o merge é seu, no GitHub"
+            if let requests = pullRequests(demand.openPullRequests) {
+                detail = "\(requests) · \(demand.openPullRequests.count == 1 ? "o merge é seu" : "os merges são seus"), no GitHub"
             } else if let author = summary?.lastAuthor, author != .user, let text = summary?.lastText, !text.isEmpty {
                 detail = "\(origin(author, name: name)): \(text)"
             } else {
@@ -523,15 +557,37 @@ public enum CompanyPresentation {
         }
     }
 
-    /// As linhas do cartão de alteração de código: o rótulo e o texto de cada uma. `place` é o
-    /// repositório com a branch ("orbita-assistente → branch orbita/io/d4").
-    public static func codeLines(_ change: CodeChange, place: String) -> [(label: String, text: String)] {
+    /// As linhas de uma parte do cartão de alteração de código: o rótulo e o texto de cada uma.
+    /// `place` é o repositório com a branch ("orbita-assistente → branch orbita/io/d4"); `agent`, quem
+    /// altera o repositório.
+    public static func codeLines(_ part: CodePart, place: String, agent: String) -> [(label: String, text: String)] {
         [
-            ("Repositório", place.isEmpty ? change.repository : place),
-            ("O que muda", change.summary),
-            ("Como testa", change.testing),
-            ("Rede", change.sites.isEmpty ? "Nenhuma" : change.sites.joined(separator: ", ")),
+            ("Quem faz", agent),
+            ("Repositório", place.isEmpty ? part.repository : place),
+            ("O que muda", part.summary),
+            ("Como testa", part.testing),
+            ("Rede", part.sites.isEmpty ? "Nenhuma" : part.sites.joined(separator: ", ")),
         ]
+    }
+
+    /// Onde fica cada parte do cartão de código, na ordem das partes: as linhas do detalhe que o
+    /// Helper escreve ("3print → branch orbita/marte/d4"). Vazio onde falta.
+    public static func codePlaces(_ proposal: Proposal) -> [String] {
+        guard case .code(let change) = proposal.kind else { return [] }
+        let lines = proposal.detail.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return change.parts.indices.map { $0 < lines.count ? lines[$0] : "" }
+    }
+
+    /// O pé do cartão de código que espera: o que o Aprovar faz. Com várias partes, cada um na sua branch.
+    public static func codeFooter(_ change: CodeChange, name: (AgentID) -> String) -> String {
+        var people: [String] = []
+        for part in change.parts where !people.contains(name(part.agent)) { people.append(name(part.agent)) }
+        if change.parts.count == 1 {
+            return "Aprovado, \(people.first ?? "o agente") trabalha na branch, faz commit e abre o PR. O merge é seu."
+        }
+        let who = people.count == 1 ? "\(people[0]) trabalha" : "\(list(people)) trabalham"
+        return "Aprovado, as \(change.parts.count) partes valem juntas: \(who) cada repositório na sua branch, com commit e um PR por "
+            + "repositório. Os merges são seus."
     }
 
     /// "PR #12 · ABERTO" e o tom: aberto pede o merge do usuário.
@@ -543,6 +599,16 @@ public enum CompanyPresentation {
         }
     }
 
+    /// O selo dos PRs de uma demanda: o de um PR só, ou "3 PRS · 2 ABERTOS" quando há vários. Com
+    /// algum aberto, pede o merge do usuário.
+    public static func pullRequestsTag(_ requests: [PullRequestRef]) -> (text: String, tone: Tone) {
+        if requests.count == 1 { return pullRequest(requests[0]) }
+        let open = requests.filter { $0.state == .open }.count
+        if open > 0 { return ("◐ \(requests.count) PRS · \(open) \(open == 1 ? "ABERTO" : "ABERTOS")", .attention) }
+        if requests.allSatisfy({ $0.state == .merged }) { return ("● \(requests.count) PRS · ACEITOS", .active) }
+        return ("○ \(requests.count) PRS · FECHADOS", .quiet)
+    }
+
     /// O texto inteiro que a proposta põe no lugar do de agora: o contexto do agente ou o manual.
     /// `nil` quando a proposta não troca texto (uma decisão).
     public static func proposalText(_ kind: Proposal.Kind) -> (label: String, text: String)? {
@@ -551,7 +617,10 @@ public enum CompanyPresentation {
         case .editManual(let text): ("Manual", text)
         case .editContext(_, _, let after): ("Contexto novo", after)
         case .decision: nil
-        case .code(let change): ("Plano", change.plan)
+        case .code(let change):
+            change.parts.count == 1
+                ? ("Plano", change.parts[0].plan)
+                : ("Planos", change.parts.map { "\($0.repository)\n\($0.plan)" }.joined(separator: "\n\n"))
         }
     }
 
