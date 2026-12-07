@@ -31,6 +31,7 @@ extension Company {
     static let turnDemands = 10
     static let turnDemandUpdates = 20
     static let turnProposals = 3
+    static let turnTitles = 3
 
     private func capped<Item>(_ items: [Item], _ limit: Int, _ what: String, _ applied: inout Applied) -> [Item] {
         if items.count > limit { applied.refuse("Só \(limit) \(what) por turno: o resto ficou de fora.") }
@@ -118,6 +119,31 @@ extension Company {
                 applied.touched.insert(target.id)
             } catch {
                 applied.refuse("Mensagem para \(target.ref) não pôde ser gravada.")
+            }
+        }
+
+        // Títulos: só a conversa direta de assunto do próprio agente, enquanto ninguém deu um. O
+        // usuário pode ter dado enquanto o modelo respondia: o dele fica.
+        for item in capped(output.titles, Self.turnTitles, "títulos", &applied) {
+            guard let target = await conversation(item.conversation) else {
+                applied.refuse("Título para “\(item.conversation)”: essa conversa não veio neste turno.")
+                continue
+            }
+            guard target.agent == agent.id, !target.isGeneral else {
+                applied.refuse("Título em \(target.ref): só a sua conversa direta de assunto ganha título.")
+                continue
+            }
+            guard target.title == nil else { continue }
+            var title = Conversation.normalizedTitle(item.title)
+            if title.count > Conversation.maxTitle {
+                title = String(title.prefix(Conversation.maxTitle - 1)) + "…"
+                applied.rejections.append(Rejection(text: "Título de \(target.ref) cortado em \(Conversation.maxTitle) caracteres.", isRefusal: false))
+            }
+            guard !title.isEmpty else { continue }
+            if (try? await database.conversations.setTitle(title, of: target.id)) != nil {
+                applied.touched.insert(target.id)
+            } else {
+                applied.refuse("O título de \(target.ref) não pôde ser gravado.")
             }
         }
 

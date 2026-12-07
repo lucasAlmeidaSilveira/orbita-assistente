@@ -762,6 +762,15 @@ struct TurnAssembler: Sendable {
     private func attributes(of conversation: Conversation, demands: [UUID: Demand]) -> String {
         var parts = ["ref=\"\(conversation.ref)\"", "tipo=\"\(Self.kindText(conversation))\""]
         if let topic = conversation.topic { parts.append("tema=\"\(Self.attribute(topic))\"") }
+        if conversation.agent != nil {
+            if conversation.isGeneral {
+                parts.append("geral=\"sim\"")
+            } else if let title = conversation.title {
+                parts.append("titulo=\"\(Self.attribute(title))\"")
+            } else {
+                parts.append("sem_titulo=\"sim\"")
+            }
+        }
         if let demand = conversation.demandID.flatMap({ demands[$0] }) { parts.append("demanda=\"\(demand.ref)\"") }
         if conversation.state == .paused { parts.append("estado=\"pausada\"") }
         return parts.joined(separator: " ")

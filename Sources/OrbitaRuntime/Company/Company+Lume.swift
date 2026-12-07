@@ -237,9 +237,11 @@ extension Company {
     }
 
     /// Quem devia uma resposta ao Lume saiu da equipe antes de dar.
-    func lumeLost(_ planet: String) async {
+    /// O pedido do Lume ficou sem quem responda: `reason` diz por quê, na conversa com ele, e o Lume
+    /// conclui com o que tem.
+    func lumeLost(_ reason: String) async {
         guard let lume = try? await database.conversations.open(.lume, now: now()) else { return }
-        await notice("\(planet) saiu da equipe antes de responder ao pedido do Lume.", in: lume.id, isError: true)
+        await notice(reason, in: lume.id, isError: true)
         await resumeLume(in: lume)
     }
 

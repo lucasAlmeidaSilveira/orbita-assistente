@@ -67,6 +67,8 @@ final class CommandPaletteModel {
         switch command.action {
         case .go(let route):
             finish(.company(route))
+        case .open(let conversation):
+            finish(.conversation(conversation))
         case .askLume(let text):
             guard isOnline else {
                 problem = "O Helper precisa estar no ar para falar com o Lume."

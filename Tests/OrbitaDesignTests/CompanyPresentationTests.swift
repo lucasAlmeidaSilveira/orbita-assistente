@@ -334,5 +334,12 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.asksTitle(3) == "◐ Esperando você (3)")
         #expect(CompanyPresentation.place(of: Conversation(kind: .lume)) { _ in nil } == "conversa com o Lume")
         #expect(CompanyPresentation.place(of: nil) { _ in nil } == "a conversa")
+        // A Geral e a de assunto sem título dizem só com quem; a com título, o título.
+        let general = Conversation(kind: .direct(AgentID("io")))
+        let untitled = Conversation(kind: .direct(AgentID("io")), isGeneral: false)
+        let titled = Conversation(kind: .direct(AgentID("io")), title: "Férias", isGeneral: false)
+        #expect(CompanyPresentation.place(of: general) { _ in "Io" } == "conversa com Io")
+        #expect(CompanyPresentation.place(of: untitled) { _ in "Io" } == "conversa com Io")
+        #expect(CompanyPresentation.place(of: titled) { _ in "Io" } == "“Férias” com Io")
     }
 }

@@ -468,6 +468,18 @@ public final class OrbitaDatabase: Sendable {
                 );
                 """)
         }
+        migrator.registerMigration("empresa-8") { db in
+            try db.execute(sql: """
+                -- Cada agente passa a ter várias conversas diretas: a Geral (a que já existia, para
+                -- onde vão o Lume, o WhatsApp e a rotina) e as de assunto, que o usuário abre.
+                -- `general` vale pela coluna.
+                ALTER TABLE conversations ADD COLUMN general INTEGER NOT NULL DEFAULT 0;
+                UPDATE conversations SET general = 1 WHERE kind = 'direct';
+                DROP INDEX conversations_single;
+                CREATE UNIQUE INDEX conversations_single ON conversations(kind, IFNULL(agent, ''))
+                    WHERE kind = 'lume' OR (kind = 'direct' AND general = 1);
+                """)
+        }
         return migrator
     }
 }

@@ -41,6 +41,94 @@ struct CompanyStoreTests {
         #expect(try await database.conversations.get(UUID()) == nil)
     }
 
+    @Test("A direta de antes vira a Geral; um agente tem uma Geral só e quantas conversas de assunto quiser")
+    func directTopics() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-conversas-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("orbita.sqlite")
+        let before: Conversation
+        do {
+            // Como estava antes das conversas de assunto: uma direta por agente.
+            let old = try OrbitaDatabase(url: url, upTo: "empresa-6")
+            let conversation = Conversation(number: 1, kind: .direct(AgentID("tita")), createdAt: Self.date)
+            // O JSON de antes não tinha o título nem a marca de Geral.
+            var fields = try #require(
+                JSONSerialization.jsonObject(with: Data(OrbitaJSON.encodeString(conversation).utf8)) as? [String: Any]
+            )
+            fields["isGeneral"] = nil
+            fields["title"] = nil
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+            try await old.queue.write { db in
+                try db.execute(
+                    sql: "INSERT INTO conversations (id, number, kind, agent, state, updatedAt, json) VALUES (?, 1, 'direct', 'tita', 'open', ?, ?)",
+                    arguments: [conversation.id.uuidString, Self.date.timeIntervalSince1970, json]
+                )
+            }
+            before = conversation
+        }
+        let database = try OrbitaDatabase(url: url)
+        let general = try await database.conversations.open(.direct(AgentID("tita")), now: Self.date)
+        #expect(general.id == before.id)
+        #expect(general.isGeneral)
+        #expect(general.title == nil)
+
+        // As de assunto não esbarram na Geral nem umas nas outras.
+        let topic = try await database.conversations.create(Conversation(kind: .direct(AgentID("tita")), createdAt: Self.date, isGeneral: false))
+        let other = try await database.conversations.create(Conversation(kind: .direct(AgentID("tita")), createdAt: Self.date, isGeneral: false))
+        let numbers: [Int] = [topic.number, other.number]
+        #expect(numbers == [2, 3])
+        #expect(try await database.conversations.get(topic.id)?.isGeneral == false)
+        #expect(try await database.conversations.open(.direct(AgentID("tita")), now: Self.date) == general)
+        // Uma segunda Geral do mesmo agente o banco recusa.
+        await #expect(throws: (any Error).self) {
+            _ = try await database.conversations.create(Conversation(kind: .direct(AgentID("tita")), createdAt: Self.date))
+        }
+
+        // O título fica no JSON, e tirar volta a `nil`.
+        let titled = try await database.conversations.setTitle("Férias de janeiro", of: topic.id)
+        #expect(titled?.title == "Férias de janeiro")
+        #expect(try await database.conversations.get(topic.id)?.title == "Férias de janeiro")
+        #expect(try await database.conversations.all().first { $0.id == topic.id }?.title == "Férias de janeiro")
+        try await database.conversations.setTitle(nil, of: topic.id)
+        #expect(try await database.conversations.get(topic.id)?.title == nil)
+        #expect(try await database.conversations.setTitle("Outro", of: UUID()) == nil)
+    }
+
+    @Test("Tirar uma conversa leva as mensagens, as propostas e o que esperava por ela; limpar deixa a conversa, o WhatsApp e a rotina")
+    func removeConversation() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let tita = AgentID("tita")
+        let general = try await database.conversations.open(.direct(tita), now: Self.date)
+        let topic = try await database.conversations.create(Conversation(kind: .direct(tita), createdAt: Self.date, isGeneral: false))
+        for conversation in [general, topic] {
+            let message = ConversationMessage(conversationID: conversation.id, author: .user, text: "Oi.", createdAt: Self.date)
+            try await database.conversations.append(message)
+            try await database.proposals.insert(Proposal(
+                conversationID: conversation.id, author: .agent(tita), kind: .decision("Sigo?"), title: "Sigo?", detail: "", createdAt: Self.date
+            ))
+            try await database.pendings.insert(Pending(
+                agent: tita, reason: .directMessage(conversation: conversation.id, message: message.id), createdAt: Self.date
+            ))
+        }
+        let routine = Pending(agent: tita, reason: .routine(conversation: general.id, at: Self.date), createdAt: Self.date)
+        try await database.pendings.insert(routine)
+
+        let removed = try await database.conversations.remove(topic.id, keeping: false)
+        #expect(removed.count == 1)
+        #expect(try await database.conversations.get(topic.id) == nil)
+        #expect(try await database.conversations.messages(of: topic.id, limit: 10).isEmpty)
+        #expect(try await database.proposals.all(of: topic.id).isEmpty)
+
+        // A Geral fica, vazia; a rotina, que não cita nada dela, continua esperando.
+        let cleared = try await database.conversations.remove(general.id, keeping: true)
+        #expect(cleared.map(\.isLumeRequest) == [false])
+        #expect(try await database.conversations.get(general.id) != nil)
+        #expect(try await database.conversations.messages(of: general.id, limit: 10).isEmpty)
+        #expect(try await database.proposals.all(of: general.id).isEmpty)
+        #expect(try await database.pendings.waiting().map(\.id) == [routine.id])
+    }
+
     @Test("Mensagens ficam na ordem em que entram, e a conversa sobe na lista")
     func messages() async throws {
         let database = try OrbitaDatabase.inMemory()

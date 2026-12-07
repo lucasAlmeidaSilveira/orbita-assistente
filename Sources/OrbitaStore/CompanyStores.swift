@@ -49,14 +49,15 @@ public struct AgentStore: Sendable {
 public struct ConversationStore: Sendable {
     let queue: DatabaseQueue
 
-    private static let columns = "json, state, updatedAt"
+    private static let columns = "json, state, updatedAt, general"
 
     private static func conversation(_ row: Row) throws -> Conversation {
         var conversation = try row.decoded(Conversation.self)
-        // O estado e a hora da última mensagem valem pela coluna.
+        // O estado, a hora da última mensagem e se é a Geral valem pela coluna.
         let state: String = row["state"]
         conversation.state = Conversation.State(rawValue: state) ?? .open
         conversation.updatedAt = Date(timeIntervalSince1970: row["updatedAt"])
+        conversation.isGeneral = row["general"]
         return conversation
     }
 
@@ -75,27 +76,18 @@ public struct ConversationStore: Sendable {
         }
     }
 
-    /// A conversa desse tipo, criada na primeira vez: a do Lume é uma só, e a direta, uma por agente.
-    /// O número é o seguinte ao maior, na mesma transação.
+    /// A conversa desse tipo, criada na primeira vez: a do Lume é uma só, e a direta é a Geral do
+    /// agente, uma por agente. O número é o seguinte ao maior, na mesma transação.
     public func open(_ kind: Conversation.Kind, now: Date) async throws -> Conversation {
         let (name, agent) = Self.key(kind)
         return try await queue.write { db in
             if let row = try Row.fetchOne(
-                db, sql: "SELECT \(Self.columns) FROM conversations WHERE kind = ? AND IFNULL(agent, '') = ?",
+                db, sql: "SELECT \(Self.columns) FROM conversations WHERE kind = ? AND IFNULL(agent, '') = ? AND (kind = 'lume' OR general = 1)",
                 arguments: [name, agent ?? ""]
             ) {
                 return try Self.conversation(row)
             }
-            let number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM conversations") ?? 0) + 1
-            let conversation = Conversation(number: number, kind: kind, createdAt: now)
-            try db.execute(
-                sql: "INSERT INTO conversations (id, number, kind, agent, state, updatedAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                arguments: [
-                    conversation.id.uuidString, number, name, agent, conversation.state.rawValue,
-                    now.timeIntervalSince1970, try OrbitaJSON.encodeString(conversation),
-                ]
-            )
-            return conversation
+            return try Self.insert(Conversation(kind: kind, createdAt: now), in: db)
         }
     }
 
@@ -107,17 +99,17 @@ public struct ConversationStore: Sendable {
         }
     }
 
-    /// Grava uma conversa nova com o número seguinte ao maior. Serve às de equipe, que são muitas;
-    /// a do Lume e as diretas nascem em `open`.
+    /// Grava uma conversa nova com o número seguinte ao maior. Serve às de equipe e às diretas de
+    /// assunto, que são muitas; a do Lume e a Geral de cada agente nascem em `open`.
     static func insert(_ conversation: Conversation, in db: Database) throws -> Conversation {
         var created = conversation
         created.number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM conversations") ?? 0) + 1
         let (name, agent) = key(created.kind)
         try db.execute(
-            sql: "INSERT INTO conversations (id, number, kind, agent, state, updatedAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            sql: "INSERT INTO conversations (id, number, kind, agent, state, updatedAt, general, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             arguments: [
                 created.id.uuidString, created.number, name, agent, created.state.rawValue,
-                created.updatedAt.timeIntervalSince1970, try OrbitaJSON.encodeString(created),
+                created.updatedAt.timeIntervalSince1970, created.isGeneral, try OrbitaJSON.encodeString(created),
             ]
         )
         return created
@@ -136,6 +128,43 @@ public struct ConversationStore: Sendable {
                 sql: "UPDATE conversations SET state = ?, json = ? WHERE id = ?",
                 arguments: [conversation.state.rawValue, json, conversation.id.uuidString]
             )
+        }
+    }
+
+    /// Troca o título de uma conversa; `nil` tira. Lê e grava na mesma transação: o título não pisa
+    /// no que outro pedido mudou no JSON. Devolve a conversa como ficou, ou `nil` se ela não existe.
+    @discardableResult
+    public func setTitle(_ title: String?, of id: UUID) async throws -> Conversation? {
+        try await queue.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM conversations WHERE id = ?", arguments: [id.uuidString])
+            else { return nil }
+            var conversation = try Self.conversation(row)
+            conversation.title = title
+            try db.execute(
+                sql: "UPDATE conversations SET json = ? WHERE id = ?",
+                arguments: [try OrbitaJSON.encodeString(conversation), id.uuidString]
+            )
+            return conversation
+        }
+    }
+
+    /// Tira as mensagens, as propostas e as pendências que ainda esperavam por uma conversa, na
+    /// mesma transação. Com `keeping`, a conversa fica, vazia, e as pendências que não citam nada
+    /// dela (`Pending.outlivesClearing`) continuam; sem, ela sai inteira. Devolve as pendências tiradas.
+    public func remove(_ id: UUID, keeping: Bool) async throws -> [Pending] {
+        try await queue.write { db in
+            let waiting = try Row.fetchAll(db, sql: "SELECT json FROM pendings WHERE turn IS NULL")
+                .map { try $0.decoded(Pending.self) }
+                .filter { $0.conversationID == id && !(keeping && $0.outlivesClearing) }
+            for pending in waiting {
+                try db.execute(sql: "DELETE FROM pendings WHERE id = ?", arguments: [pending.id.uuidString])
+            }
+            try db.execute(sql: "DELETE FROM conversation_messages WHERE conversation = ?", arguments: [id.uuidString])
+            try db.execute(sql: "DELETE FROM proposals WHERE conversation = ?", arguments: [id.uuidString])
+            if !keeping {
+                try db.execute(sql: "DELETE FROM conversations WHERE id = ?", arguments: [id.uuidString])
+            }
+            return waiting
         }
     }
 

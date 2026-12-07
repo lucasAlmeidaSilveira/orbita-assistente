@@ -176,8 +176,15 @@ public enum CompanyRequest: Codable, Sendable {
     case setShift(Bool)
     /// A conversa com o Lume, criada na primeira vez.
     case lumeConversation
-    /// A conversa direta com um agente, criada na primeira vez.
+    /// A conversa direta Geral de um agente, criada na primeira vez.
     case directConversation(AgentID)
+    /// Abre uma conversa direta de assunto com um agente, com a primeira mensagem do usuário.
+    /// Devolve a conversa com ela; as regras da mensagem são as de `send`.
+    case openDirectConversation(AgentID, text: String, images: [Data] = [])
+    /// Troca o título de uma conversa direta (até `Conversation.maxTitle`). Devolve a conversa.
+    case renameConversation(UUID, title: String)
+    /// Exclui uma conversa direta de assunto; a Geral só esvazia. Devolve o retrato.
+    case deleteConversation(UUID)
     case conversation(UUID)
     /// Uma mensagem do usuário. Devolve a conversa com ela. Numa conversa de equipe, quem está no
     /// texto com `@` acorda; sem `@`, acorda de quem a conversa é. `images`: até

@@ -161,12 +161,16 @@ public enum CompanyPresentation {
         count > 1 ? "◐ Esperando você (\(count))" : "◐ Esperando você"
     }
 
-    /// Onde uma conversa fica, como a tela diz: "conversa com o Lume", "conversa com Io", "# Tema".
+    /// Onde uma conversa fica, como a tela diz: "conversa com o Lume", "conversa com Io" (a Geral, ou
+    /// a de assunto ainda sem título), "“Título” com Io", "# Tema".
     public static func place(of conversation: Conversation?, name: (AgentID) -> String?) -> String {
         guard let conversation else { return "a conversa" }
         switch conversation.kind {
         case .lume: return "conversa com o Lume"
-        case .direct(let agent): return "conversa com \(name(agent) ?? agent.rawValue)"
+        case .direct(let agent):
+            let planet = name(agent) ?? agent.rawValue
+            if !conversation.isGeneral, let title = conversation.title { return "“\(title)” com \(planet)" }
+            return "conversa com \(planet)"
         case .team(let topic): return "# \(topic)"
         }
     }

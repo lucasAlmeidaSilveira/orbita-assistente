@@ -333,7 +333,7 @@ struct CompanyTests {
         #expect(!request.system.contains("- Titã —"))
         #expect(request.systemSuffix == "<sua_memoria>\n(vazia)\n</sua_memoria>")
         #expect(request.user.contains("- O usuário escreveu para você na conversa direta c1."))
-        #expect(request.user.contains("<conversa ref=\"c1\" tipo=\"direta com o usuário\">\n[02/12 09:00] Usuário: Oi, sou o Lucas.\n</conversa>"))
+        #expect(request.user.contains("<conversa ref=\"c1\" tipo=\"direta com o usuário\" geral=\"sim\">\n[02/12 09:00] Usuário: Oi, sou o Lucas.\n</conversa>"))
         #expect(request.user.contains("Agora: quarta-feira, 2 de dezembro de 2026, 09:00."))
 
         // A pendência foi consumida e o turno ficou registrado, na conta do agente.

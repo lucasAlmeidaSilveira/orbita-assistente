@@ -132,6 +132,13 @@ struct CompanyTypesTests {
         #expect(conversation.agent == AgentID("tita"))
         #expect(try OrbitaJSON.decode(Conversation.self, from: try OrbitaJSON.encode(conversation)) == conversation)
         #expect(Conversation(number: 1, kind: .lume).agent == nil)
+        // A direta sem dizer é a Geral; a de assunto leva o título, que vai e volta no JSON.
+        #expect(conversation.isGeneral && !conversation.isDirectTopic)
+        #expect(Conversation(number: 1, kind: .lume).isGeneral == false)
+        let topic = Conversation(number: 4, kind: .direct(AgentID("tita")), createdAt: Self.date, title: "Férias", isGeneral: false)
+        #expect(topic.isDirectTopic)
+        #expect(try OrbitaJSON.decode(Conversation.self, from: try OrbitaJSON.encode(topic)) == topic)
+        #expect(Conversation.normalizedTitle("  Férias\n  de\tjaneiro ") == "Férias de janeiro")
 
         let proposal = Proposal(
             conversationID: conversation.id, author: .lume,
@@ -163,6 +170,12 @@ struct CompanyTypesTests {
         #expect(throws: (any Error).self) {
             try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[]}"#)
         }
+        // Sem "titles", nenhum título; o título vazio não conta.
+        #expect(kept.titles.isEmpty)
+        let titled = try OrbitaJSON.decode(TurnOutput.self, from: """
+            {"messages":[],"titles":[{"conversation":"c2","title":"Férias"},{"conversation":"c3","title":"  "}],"memory":{"update":false,"text":""}}
+            """)
+        #expect(titled.titles == [TurnOutput.Title(conversation: "c2", title: "Férias")])
     }
 
     @Test("O turno do Lume: leitura e ações planas viram tipos")
@@ -358,7 +371,7 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequests","queries"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequests","queries","titles"]"#))
     }
 
     @Test("A proposta de código vem plana, com uma parte por repositório, e os pedidos de PR em lista; sem demanda, o pedido não vale")

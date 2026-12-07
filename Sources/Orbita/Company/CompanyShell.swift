@@ -109,7 +109,9 @@ struct CompanyShell: View {
         }
         .task { if showsPalette { openPalette() } }
         // Abre a conversa da tela no Helper: ao chegar nela e de novo quando a conexão volta.
-        .task(id: Opening(route: route, isConnected: model.isConnected)) { await openConversation() }
+        .task(id: Opening(route: route, isConnected: model.isConnected, direct: route.agent.flatMap(model.directChoice(for:)))) {
+            await openConversation()
+        }
         .onChange(of: model.agents.map(\.id)) { dropDeleted() }
         .onChange(of: model.snapshot.conversations.map(\.id), initial: true) { openWanted() }
         .onChange(of: router?.pending, initial: true) { follow() }
@@ -118,6 +120,8 @@ struct CompanyShell: View {
     private struct Opening: Hashable {
         let route: CompanyRoute
         let isConnected: Bool
+        /// Na página do agente, a conversa direta escolhida na lista.
+        let direct: CompanyModel.DirectChoice?
     }
 
     /// A janela se apresenta ao roteador, que cuida de sair do Dock quando ela fecha.
@@ -167,7 +171,13 @@ struct CompanyShell: View {
         guard let number = wantedConversation,
               let found = model.snapshot.conversations.first(where: { $0.conversation.number == number })?.conversation else { return }
         wantedConversation = nil
-        route = CompanyShell.route(to: found)
+        go(to: found)
+    }
+
+    /// Vai à tela da conversa; a direta fica escolhida na lista da página do agente.
+    private func go(to conversation: Conversation) {
+        if let agent = conversation.agent { model.choose(.conversation(conversation.id), for: agent) }
+        route = CompanyShell.route(to: conversation)
     }
 
     /// A tela de uma conversa: a do Lume, a direta na aba do agente, a de equipe.
@@ -187,7 +197,7 @@ struct CompanyShell: View {
 
     private func open(_ conversation: UUID) {
         if let known = model.snapshot.conversations.first(where: { $0.id == conversation })?.conversation {
-            route = CompanyShell.route(to: known)
+            go(to: known)
         } else {
             route = .conversation(conversation)
         }
@@ -198,7 +208,19 @@ struct CompanyShell: View {
         var conversation: UUID?
         switch route {
         case .lume: conversation = await model.openLume()
-        case .agent(let id, _): conversation = await model.openDirect(id)
+        case .agent(let id, _):
+            switch model.directChoice(for: id) {
+            case .conversation(let chosen)?:
+                // A escolha fica: a lista não troca a conversa aberta quando outra anda.
+                model.choose(.conversation(chosen), for: id)
+                await model.reload(chosen)
+                conversation = model.conversations[chosen] == nil ? nil : chosen
+            case .new?:
+                return
+            case nil:
+                // Nenhuma conversa ainda: a Geral nasce.
+                conversation = await model.openDirect(id)
+            }
         case .conversation(let id):
             await model.reload(id)
             conversation = model.conversations[id] == nil ? nil : id
@@ -369,21 +391,59 @@ struct CompanyShell: View {
             Hairline(axis: .horizontal)
             switch tab {
             case .chat:
-                ConversationView(
-                    model: model, conversation: model.directConversations[agent.id],
-                    speaker: .agent(name: agent.planet, color: agent.color),
-                    opening: .init(
-                        title: "Converse com \(agent.planet)",
-                        text: "A conversa direta responde mesmo com o expediente desligado. Para mudar como \(agent.planet) trabalha, edite a ficha ou peça ao Lume."
-                    ),
-                    draft: messageDraft(.agent(agent.id)), images: imageDraft(.agent(agent.id)), spotlight: $spotlight
-                )
-                // O campo e a rolagem são desta conversa: outra conversa, outra tela.
+                HStack(spacing: 0) {
+                    DirectConversationsList(model: model, agent: agent)
+                    Hairline(axis: .vertical)
+                    directConversation(agent)
+                }
                 .id(agent.id)
             case .ficha:
                 AgentFichaView(model: model, saved: agent, draft: ficha(agent)) { route = .lume }
                     .id(agent.id)
             }
+        }
+    }
+
+    /// A conversa escolhida na lista do agente, ou a nova, que nasce com a primeira mensagem.
+    @ViewBuilder
+    private func directConversation(_ agent: Agent) -> some View {
+        let speaker = Speaker.agent(name: agent.planet, color: agent.color)
+        switch model.directChoice(for: agent.id) {
+        case .new?:
+            ConversationView(
+                model: model, conversation: nil, speaker: speaker,
+                opening: .init(
+                    title: "Nova conversa com \(agent.planet)",
+                    text: "Uma conversa para um assunto só: \(agent.planet) lê só o que estiver nela e dá o título na primeira resposta. Responde mesmo com o expediente desligado."
+                ),
+                draft: messageDraft(.agent(agent.id)), images: imageDraft(.agent(agent.id)),
+                start: { text, images in await model.startDirect(with: agent.id, text: text, images: images) },
+                isStarting: model.startingDirect.contains(agent.id)
+            )
+            .id("nova-\(agent.id.rawValue)")
+        case .conversation(let id)?:
+            let isGeneral = model.snapshot.conversations.first { $0.id == id }?.conversation.isGeneral ?? false
+            ConversationView(
+                model: model, conversation: id, speaker: speaker,
+                opening: isGeneral
+                    ? .init(
+                        title: "Converse com \(agent.planet)",
+                        text: "A Geral recebe também os pedidos do Lume, o WhatsApp e a rotina de \(agent.planet), e responde mesmo com o expediente desligado. Para um assunto só, abra uma conversa nova."
+                    )
+                    : .init(
+                        title: "Converse com \(agent.planet)",
+                        text: "A conversa responde mesmo com o expediente desligado. Para mudar como \(agent.planet) trabalha, edite a ficha ou peça ao Lume."
+                    ),
+                draft: messageDraft(.conversation(id)), images: imageDraft(.conversation(id)), spotlight: $spotlight
+            )
+            // O campo e a rolagem são desta conversa: outra conversa, outra tela.
+            .id(id)
+        case nil:
+            ConversationView(
+                model: model, conversation: nil, speaker: speaker,
+                opening: .init(title: "Converse com \(agent.planet)", text: "Abrindo a conversa…"),
+                draft: messageDraft(.agent(agent.id)), images: imageDraft(.agent(agent.id))
+            )
         }
     }
 
