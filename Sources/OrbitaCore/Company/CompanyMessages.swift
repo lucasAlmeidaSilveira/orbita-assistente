@@ -180,8 +180,12 @@ public enum CompanyRequest: Codable, Sendable {
     case directConversation(AgentID)
     case conversation(UUID)
     /// Uma mensagem do usuário. Devolve a conversa com ela. Numa conversa de equipe, quem está no
-    /// texto com `@` acorda; sem `@`, acorda de quem a conversa é.
-    case send(conversation: UUID, text: String)
+    /// texto com `@` acorda; sem `@`, acorda de quem a conversa é. `images`: até
+    /// `OrbitaImage.perMessage` imagens, já no formato do Órbita (`ImageNormalizer`); com alguma, o
+    /// texto pode vir vazio.
+    case send(conversation: UUID, text: String, images: [Data] = [])
+    /// Os bytes (JPEG) de uma imagem de mensagem, para a tela mostrar.
+    case image(UUID)
     /// Abre uma conversa de equipe com a primeira mensagem do usuário, que chama com `@`.
     case openConversation(topic: String, text: String)
     /// Destrava uma conversa pausada ("Continuar").
@@ -266,6 +270,8 @@ public enum CompanyResponse: Codable, Sendable {
     case skills(SkillsState)
     case skillListings([SkillListing])
     case skillText(String)
+    /// Uma imagem, em JPEG.
+    case image(Data)
 }
 
 /// Helper → App: o que mudou sem o app pedir.

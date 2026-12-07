@@ -167,16 +167,20 @@ extension Company {
                 databases: databaseContext(for: agent, readings: readings, round: round), now: startedAt
             )
             do {
+                // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
+                let images = promptImages(prompt.images)
                 if hasTools {
                     // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
                     // liberação); quem tem Web, com a pesquisa.
-                    let run = try await runToolTurn(of: agent, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder))
+                    let run = try await runToolTurn(
+                        of: agent, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder), images: images
+                    )
                     uses += run.uses
                     result = .success(run.completion)
                 } else {
                     let request = CompletionRequest(
                         model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
-                        schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout
+                        schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout, images: images
                     )
                     result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
                 }

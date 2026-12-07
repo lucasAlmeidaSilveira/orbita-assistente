@@ -21,10 +21,13 @@ public struct ToolRunRequest: Sendable, Hashable {
     public var timeout: TimeInterval
     /// Teto de rodadas do modelo (cada resposta com ferramentas é uma).
     public var maxTurns: Int
+    /// As imagens que vão depois de `user`, como em `CompletionRequest.images`.
+    public var images: [PromptImage]
 
     public init(
         model: String, effort: Effort? = nil, system: String, user: String, schema: String,
-        workingDirectory: URL, access: ToolRunAccess, timeout: TimeInterval, maxTurns: Int = ToolRunRequest.defaultMaxTurns
+        workingDirectory: URL, access: ToolRunAccess, timeout: TimeInterval, maxTurns: Int = ToolRunRequest.defaultMaxTurns,
+        images: [PromptImage] = []
     ) {
         self.model = model
         self.effort = effort
@@ -35,6 +38,7 @@ public struct ToolRunRequest: Sendable, Hashable {
         self.access = access
         self.timeout = timeout
         self.maxTurns = maxTurns
+        self.images = images
     }
 
     public static let defaultMaxTurns = 40

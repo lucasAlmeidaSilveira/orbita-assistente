@@ -20,7 +20,7 @@ import {
   type WASocket,
 } from 'baileys'
 import { Agenda } from './agenda.ts'
-import { AudioShelf, saveAudio, type AudioRef } from './audio.ts'
+import { MediaShelf, saveMedia, type MediaRef } from './media.ts'
 import { drainBacklog } from './backlog.ts'
 import { convertMessage, preferPhone, type Directory } from './convert.ts'
 import { log, quietLogger } from './log.ts'
@@ -50,7 +50,8 @@ export class WhatsAppBackend implements Backend {
   private readonly key: Buffer | null
   private readonly notify: Notify
   private readonly memory = new Memory()
-  private readonly audios = new AudioShelf()
+  private readonly audios = new MediaShelf()
+  private readonly images = new MediaShelf()
   private readonly agenda: Agenda
   private readonly lidToPhone = new Map<string, string>()
 
@@ -111,6 +112,7 @@ export class WhatsAppBackend implements Backend {
       await this.vault?.wipe()
       this.memory.clear()
       this.audios.clear()
+      this.images.clear()
       this.lidToPhone.clear()
       this.lastSyncAt = null
       this.me = { pn: null, lid: null }
@@ -132,7 +134,14 @@ export class WhatsAppBackend implements Backend {
     const ref = this.audios.get(chat, id)
     if (!ref) throw new RpcError(ErrorCode.application, 'Áudio não encontrado: só os recentes podem ser baixados.')
     // Um GET na rede de mídia do WhatsApp, decifrado aqui. Nada passa pelo socket.
-    return saveAudio(ref, dir, (media) => downloadContentFromMessage(media, 'audio'))
+    return saveMedia('audio', ref, dir, (media) => downloadContentFromMessage(media, 'audio'))
+  }
+
+  image(chat: string, id: string, dir: string): Promise<string> {
+    const ref = this.images.get(chat, id)
+    if (!ref) throw new RpcError(ErrorCode.application, 'Imagem não encontrada: só as recentes podem ser baixadas.')
+    // Como no áudio: um GET na rede de mídia, decifrado aqui, sem nada passar pelo socket.
+    return saveMedia('image', ref, dir, (media) => downloadContentFromMessage(media, 'image'))
   }
 
   // MARK: Socket
@@ -257,6 +266,7 @@ export class WhatsAppBackend implements Backend {
       await this.vault?.wipe()
       this.memory.clear()
       this.audios.clear()
+      this.images.clear()
       this.me = { pn: null, lid: null }
       this.setState('disconnected')
       return
@@ -350,9 +360,11 @@ export class WhatsAppBackend implements Backend {
     }
     const isNew = this.memory.add(message)
     if (!isNew || !notifies(origin, message.sentAt, Date.now())) return
-    // Só a mensagem avisada pode ser transcrita: o histórico não guarda como baixar.
+    // Só a mensagem avisada pode ter o áudio ou a imagem baixados: o histórico não guarda como baixar.
     const audio = audioRef(raw)
     if (audio) this.audios.put(message.chat, message.id, audio)
+    const image = imageRef(raw)
+    if (image) this.images.put(message.chat, message.id, image)
     this.notify('message', message)
   }
 
@@ -473,7 +485,7 @@ function isPerson(jid: string): boolean {
 }
 
 /** O que é preciso para baixar o áudio depois, se a mensagem for um. */
-function audioRef(raw: WAMessage): AudioRef | null {
+function audioRef(raw: WAMessage): MediaRef | null {
   const audio = normalizeMessageContent(raw.message)?.audioMessage
   if (!audio?.mediaKey || (!audio.url && !audio.directPath)) return null
   return {
@@ -481,6 +493,18 @@ function audioRef(raw: WAMessage): AudioRef | null {
     mimeType: audio.mimetype ?? null,
     seconds: audio.seconds ?? null,
     size: audio.fileLength == null ? null : toNumber(audio.fileLength),
+  }
+}
+
+/** O que é preciso para baixar a imagem depois, se a mensagem for uma foto. */
+function imageRef(raw: WAMessage): MediaRef | null {
+  const image = normalizeMessageContent(raw.message)?.imageMessage
+  if (!image?.mediaKey || (!image.url && !image.directPath)) return null
+  return {
+    media: { url: image.url, directPath: image.directPath, mediaKey: image.mediaKey },
+    mimeType: image.mimetype ?? null,
+    seconds: null,
+    size: image.fileLength == null ? null : toNumber(image.fileLength),
   }
 }
 

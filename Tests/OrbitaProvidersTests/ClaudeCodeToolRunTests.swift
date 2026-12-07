@@ -30,6 +30,22 @@ struct ClaudeCodeToolRunTests {
         try ClaudeCodeInvocation.toolRun(request(access), executable: executable, systemPromptFile: systemFile, user: user)
     }
 
+    @Test("Com imagens, a execução com ferramentas recebe o pedido em stream-json, e as imagens não viram pasta liberada")
+    func images() throws {
+        let base = Self.request()
+        let photo = PromptImage(caption: "Imagem i1: anexada pelo usuário.", data: Data([0xFF, 0xD8]))
+        let request = ToolRunRequest(
+            model: base.model, effort: base.effort, system: base.system, user: base.user, schema: base.schema,
+            workingDirectory: base.workingDirectory, access: base.access, timeout: base.timeout, maxTurns: base.maxTurns, images: [photo]
+        )
+        let invocation = try ClaudeCodeInvocation.toolRun(request, executable: Self.executable, systemPromptFile: Self.systemFile, user: Self.user)
+        var expected = try Self.invocation().arguments
+        expected.insert(contentsOf: ["--input-format", "stream-json"], at: 1)
+        #expect(invocation.arguments == expected)
+        #expect(invocation.input == (try ClaudeCodeInvocation.streamInput(text: base.user, images: [photo])))
+        #expect(try Self.invocation().input == Data(base.user.utf8))
+    }
+
     @Test("Os argumentos: saída em fluxo, só as ferramentas liberadas, regras por pasta e por site, modo restrito e sem perguntar")
     func arguments() throws {
         let invocation = try Self.invocation()

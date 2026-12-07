@@ -1,4 +1,7 @@
+import AppKit
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 import OrbitaCore
 import OrbitaDesign
@@ -212,6 +215,82 @@ struct CompanyModelTests {
         #expect(model.notice == "O Claude Code não está disponível nesta cópia do Órbita.")
         model.stop()
         await company.stop()
+    }
+
+    /// Um PNG de verdade, de uma cor só.
+    private static func png(width: Int, height: Int) throws -> Data {
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.setFillColor(CGColor(srgbRed: 0.1, green: 0.6, blue: 0.3, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let output = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+        return output as Data
+    }
+
+    @Test("Pelo XPC, a imagem anexada vai ao Helper já reduzida, volta para a tela pelo id, e a mensagem só com imagem vale")
+    func imagesOverXPC() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        try await database.agents.upsert(Agent(id: AgentID("tita"), planet: "Titã", role: "Prompts", context: "Você é a Titã."))
+        let provider = ScriptedProvider(#"{"messages":[{"conversation":"c1","text":"Vi a imagem.","mentions":[]}],"memory":{"update":false,"text":""}}"#)
+        let company = Company(database: database, provider: provider)
+        try await company.start()
+        let server = RuntimeXPCServer(port: company, listener: .anonymous())
+        server.resume()
+        defer { server.invalidate() }
+
+        let model = CompanyModel(client: XPCCompanyClient(target: .endpoint(server.endpoint)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        let direct = try #require(await model.openDirect(AgentID("tita")))
+
+        // O campo reduz antes de mandar; o que não abre como imagem fica de fora, com o motivo.
+        let made = await DraftImage.make(from: [try Self.png(width: 4_000, height: 3_000), Data("não sou imagem".utf8)])
+        #expect(made.images.count == 1)
+        #expect(made.problem == "O arquivo não abre como imagem.")
+        let draft = try #require(made.images.first)
+        #expect(max(draft.thumbnail.size.width, draft.thumbnail.size.height) <= CGFloat(OrbitaImage.maxSide))
+
+        #expect(await model.send("   ", to: direct) == false)
+        #expect(await model.send("", images: [draft], to: direct))
+        await eventually { model.conversations[direct]?.messages.count == 2 && model.conversations[direct]?.isThinking == false }
+        let sent = try #require(model.conversations[direct]?.messages.first)
+        #expect(sent.text == "" && sent.images.count == 1)
+        let id = try #require(sent.images.first)
+        // O Helper confere e reduz de novo (é ele quem garante o formato): o tamanho fica o mesmo.
+        func pixels(_ data: Data?) -> [Int] {
+            guard let data, let rep = NSBitmapImageRep(data: data) else { return [] }
+            return [rep.pixelsWide, rep.pixelsHigh]
+        }
+        #expect(pixels(database.images.data(id)) == pixels(draft.data))
+        #expect(pixels(draft.data) == [1_237, 928])
+        let shown = try #require(await model.image(id))
+        #expect(shown.size.width > 0)
+        // A segunda vez vem da memória da janela, mesmo com o Helper fora.
+        server.invalidate()
+        #expect(await model.image(id) != nil)
+        #expect(await model.image(UUID()) == nil)
+        model.stop()
+        await company.stop()
+    }
+
+    @Test("Na demonstração, a mensagem com imagem fica na conversa e a imagem volta pelo id")
+    func demoImages() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        let direct = try #require(await model.openDirect(AgentID("io")))
+        let made = await DraftImage.make(from: [try Self.png(width: 200, height: 100)])
+        #expect(await model.send("Olha", images: made.images, to: direct))
+        await eventually { model.conversations[direct]?.messages.contains { !$0.images.isEmpty } == true }
+        let id = try #require(model.conversations[direct]?.messages.first { !$0.images.isEmpty }?.images.first)
+        #expect(await model.image(id) != nil)
+        model.stop()
     }
 
     @Test("Na demonstração, o Io tem o repositório na ficha, a demanda com PR mostra o estado e o Conferir lê de novo; a pasta nova entra com o nome dela")

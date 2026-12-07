@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import OrbitaCore
@@ -42,6 +43,9 @@ final class CompanyModel {
     private(set) var sending: Set<UUID> = []
     /// A última ação que não deu certo, em frase.
     var notice: String?
+    /// As imagens das mensagens que a janela já mostrou, da mais antiga para a mais nova (`imageCacheLimit`).
+    @ObservationIgnored private var imageCache: [(id: UUID, image: NSImage)] = []
+    static let imageCacheLimit = 60
 
     @ObservationIgnored let client: any CompanyClient
     @ObservationIgnored private let registerHelper: @MainActor () async -> String?
@@ -254,7 +258,7 @@ final class CompanyModel {
             case .privacy(let settings): privacy = settings
             case .transcription(let status): transcription = status
             case .skills(let state): skills = state
-            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText: break
+            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image: break
             }
             return response
         } catch {
@@ -287,16 +291,30 @@ final class CompanyModel {
         }
     }
 
-    /// Devolve se a mensagem foi aceita (o campo esvazia).
+    /// Devolve se a mensagem foi aceita (o campo esvazia). Com imagem, o texto pode ir vazio.
     @discardableResult
-    func send(_ text: String, to conversation: UUID) async -> Bool {
+    func send(_ text: String, images: [DraftImage] = [], to conversation: UUID) async -> Bool {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty, !sending.contains(conversation) else { return false }
+        guard !message.isEmpty || !images.isEmpty, !sending.contains(conversation) else { return false }
         sending.insert(conversation)
         defer { sending.remove(conversation) }
         notice = nil
-        if case .conversation? = await request(.send(conversation: conversation, text: message)) { return true }
+        if case .conversation? = await request(.send(conversation: conversation, text: message, images: images.map(\.data))) { return true }
         return false
+    }
+
+    /// Uma imagem de mensagem, pedida ao Helper na primeira vez. `nil`: ela não existe mais.
+    func image(_ id: UUID) async -> NSImage? {
+        if let index = imageCache.firstIndex(where: { $0.id == id }) {
+            let entry = imageCache.remove(at: index)
+            imageCache.append(entry)
+            return entry.image
+        }
+        guard case .image(let data)? = try? await client.send(.image(id)), let image = NSImage(data: data) else { return nil }
+        imageCache.removeAll { $0.id == id }
+        imageCache.append((id, image))
+        if imageCache.count > Self.imageCacheLimit { imageCache.removeFirst(imageCache.count - Self.imageCacheLimit) }
+        return image
     }
 
     /// Abre uma conversa de equipe com a primeira mensagem, que chama com `@`. Devolve o id dela.

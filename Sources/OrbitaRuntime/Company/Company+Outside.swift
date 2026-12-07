@@ -105,25 +105,44 @@ extension Company {
             // O telefone removeu o dispositivo: vale o mesmo que "Desconectar".
             await forgetMessages()
         case .message(let delivery):
-            await store(delivery.message, isMine: delivery.isMine)
+            await store(delivery.message, isMine: delivery.isMine, images: delivery.images)
         }
     }
 
-    /// Guarda a mensagem, se alguém ainda escuta a conversa, e (re)começa a espera dela parar.
-    func store(_ message: IncomingMessage, isMine: Bool) async {
+    /// Guarda a mensagem, se alguém ainda escuta a conversa, e (re)começa a espera dela parar. A
+    /// foto, já reduzida, é gravada junto e citada pela mensagem; sem a mensagem, ela não fica.
+    func store(_ message: IncomingMessage, isMine: Bool, images: [NormalizedImage] = []) async {
         guard !listeners(of: message.chat).isEmpty, isMine || !blocked.contains(message.sender) else { return }
+        var saved: [UUID] = []
+        for image in images {
+            do {
+                saved.append(try database.images.save(image))
+            } catch {
+                Self.log.error("Imagem não pôde ser guardada: \(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
         do {
             // `false`: o bridge repetiu uma mensagem já guardada (reconexão).
-            guard try await database.chatMessages.insert(message, isMine: isMine, arrivedAt: now()) else { return }
-            storedSinceCapCheck += 1
-            if storedSinceCapCheck >= 500 {
-                storedSinceCapCheck = 0
-                try await database.chatMessages.enforceCap()
+            guard try await database.chatMessages.insert(saved.isEmpty ? message : message.withImages(saved), isMine: isMine, arrivedAt: now()) else {
+                database.images.discard(saved)
+                return
             }
         } catch {
+            database.images.discard(saved)
             // Nunca registre o conteúdo da mensagem: só o tipo do erro.
             Self.log.error("Mensagem não pôde ser guardada: \(String(describing: type(of: error)), privacy: .public)")
             return
+        }
+        database.images.settle(saved)
+        storedSinceCapCheck += 1
+        if storedSinceCapCheck >= 500 {
+            storedSinceCapCheck = 0
+            do {
+                try await database.chatMessages.enforceCap()
+                await sweepImages()
+            } catch {
+                Self.log.error("Teto das mensagens não pôde ser conferido: \(String(describing: type(of: error)), privacy: .public)")
+            }
         }
         // A mensagem minha fica só como contexto: não acorda ninguém nem segura a espera.
         guard !isMine else { return }
@@ -182,6 +201,8 @@ extension Company {
         } catch {
             Self.log.error("Mensagens não puderam ser apagadas: \(String(describing: type(of: error)), privacy: .public)")
         }
+        // As fotos lidas saem junto com as mensagens.
+        await sweepImages()
     }
 
     // MARK: No turno
@@ -318,8 +339,9 @@ extension Company {
             try await database.settings.set(try OrbitaJSON.encodeString(list), for: Self.neverReadKey)
             let added = list.map(\.id).filter { !blocked.contains($0) }
             neverRead = list
-            // O que já tinha sido lido dessas conversas sai do banco na hora.
+            // O que já tinha sido lido dessas conversas sai do banco na hora, com as fotos.
             try await database.chatMessages.purge(chats: added)
+            await sweepImages()
             for chat in added { chatWaits.removeValue(forKey: chat)?.task.cancel() }
             await refreshListeners()
             return .neverRead(neverRead)
@@ -377,5 +399,7 @@ extension Company {
         } catch {
             Self.log.error("Retenção falhou: \(String(describing: type(of: error)), privacy: .public)")
         }
+        // As fotos das mensagens que saíram, e o que sobrou de uma gravação interrompida.
+        await sweepImages()
     }
 }

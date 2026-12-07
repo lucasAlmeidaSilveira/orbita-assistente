@@ -21,6 +21,8 @@ public final class OrbitaDatabase: Sendable {
     public let grants: CodeGrantStore
     public let chatMessages: ChatMessageStore
     public let skillPacks: SkillPackStore
+    /// Os arquivos das imagens das mensagens, na pasta `images` ao lado do banco.
+    public let images: ImageStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -30,7 +32,7 @@ public final class OrbitaDatabase: Sendable {
         )
         let queue = try DatabaseQueue(path: url.path)
         try Self.keepOldModel(of: queue, beside: url)
-        try self.init(queue: queue)
+        try self.init(queue: queue, images: Self.imagesFolder(beside: url))
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
@@ -75,18 +77,25 @@ public final class OrbitaDatabase: Sendable {
         }
     }
 
-    /// Banco em memória, para testes e prévias.
+    /// Banco em memória, para testes e prévias. As imagens vão para uma pasta temporária só dele.
     public static func inMemory() throws -> OrbitaDatabase {
-        try OrbitaDatabase(queue: DatabaseQueue())
+        let images = FileManager.default.temporaryDirectory
+            .appendingPathComponent("orbita-imagens-\(UUID().uuidString)", isDirectory: true)
+        return try OrbitaDatabase(queue: DatabaseQueue(), images: images)
     }
 
     /// Testes de migração: o banco em `url` migrado só até `version`, para gravar dados antigos
     /// antes de abrir de novo com `init(url:)`.
     convenience init(url: URL, upTo version: String) throws {
-        try self.init(queue: DatabaseQueue(path: url.path), upTo: version)
+        try self.init(queue: DatabaseQueue(path: url.path), images: Self.imagesFolder(beside: url), upTo: version)
     }
 
-    private init(queue: DatabaseQueue, upTo version: String? = nil) throws {
+    /// A pasta das imagens de um banco em disco: `images`, na mesma pasta.
+    static func imagesFolder(beside url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent("images", isDirectory: true)
+    }
+
+    private init(queue: DatabaseQueue, images: URL, upTo version: String? = nil) throws {
         self.queue = queue
         if let version {
             try Self.migrator.migrate(queue, upTo: version)
@@ -104,6 +113,7 @@ public final class OrbitaDatabase: Sendable {
         self.grants = CodeGrantStore(queue: queue)
         chatMessages = ChatMessageStore(queue: queue)
         skillPacks = SkillPackStore(queue: queue)
+        self.images = ImageStore(queue: queue, directory: images)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`

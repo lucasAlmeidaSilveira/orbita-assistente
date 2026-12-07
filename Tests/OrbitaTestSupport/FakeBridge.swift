@@ -24,6 +24,10 @@ public final class FakeBridge: @unchecked Sendable {
     private var audios: [String: Data] = [:]
     /// Caminho que o método `audio` devolve no lugar do arquivo gravado (para testar resposta errada).
     public var audioPathOverride: String?
+    /// O que o método `image` "baixa", por id de mensagem.
+    private var images: [String: Data] = [:]
+    /// Caminho que o método `image` devolve no lugar do arquivo gravado (para testar resposta errada).
+    public var imagePathOverride: String?
     /// Métodos que não respondem (para testar tempo limite).
     public var silent: Set<String> = []
     /// Erro devolvido por método.
@@ -63,18 +67,33 @@ public final class FakeBridge: @unchecked Sendable {
         lock.withLock { audios[id] = bytes }
     }
 
+    /// A foto de uma mensagem. Sem isto, `image` responde erro, como o bridge que não tem mais a imagem.
+    public func setImage(_ id: String, _ bytes: Data) {
+        lock.withLock { images[id] = bytes }
+    }
+
     /// Como o bridge de verdade: grava um arquivo novo `0600` em `dir` (`0700`) e devolve o caminho.
     private func saveAudio(_ params: [String: Any]) -> String? {
         guard let id = params["id"] as? String, let dir = params["dir"] as? String else { return nil }
         let stored: (bytes: Data?, override: String?) = lock.withLock { (audios[id], audioPathOverride) }
-        guard let bytes = stored.bytes else { return nil }
+        return Self.save(stored.bytes, in: dir, extension: "ogg", override: stored.override)
+    }
+
+    private func saveImage(_ params: [String: Any]) -> String? {
+        guard let id = params["id"] as? String, let dir = params["dir"] as? String else { return nil }
+        let stored: (bytes: Data?, override: String?) = lock.withLock { (images[id], imagePathOverride) }
+        return Self.save(stored.bytes, in: dir, extension: "jpg", override: stored.override)
+    }
+
+    private static func save(_ bytes: Data?, in dir: String, extension ext: String, override: String?) -> String? {
+        guard let bytes else { return nil }
         let folder = URL(fileURLWithPath: dir, isDirectory: true)
         let folderMode: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
         let fileMode: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: folderMode)
-        let file = folder.appendingPathComponent(UUID().uuidString + ".ogg")
+        let file = folder.appendingPathComponent(UUID().uuidString + "." + ext)
         FileManager.default.createFile(atPath: file.path, contents: bytes, attributes: fileMode)
-        return stored.override ?? file.path
+        return override ?? file.path
     }
 
     /// Abre um canal novo, como se o processo tivesse acabado de subir.
@@ -147,6 +166,15 @@ public final class FakeBridge: @unchecked Sendable {
                 error = missing
             }
         }
+        if method == "image", planned == nil {
+            if let path = saveImage(params) {
+                let saved: [String: Any] = ["path": path]
+                result = saved
+            } else {
+                let missing: (code: Int, message: String) = (-32000, "Imagem não encontrada.")
+                error = missing
+            }
+        }
         if let error {
             sink.yield(Self.line(["jsonrpc": "2.0", "id": id, "error": ["code": error.code, "message": error.message]]))
         } else {
@@ -170,6 +198,18 @@ public func wireMessage(
         "senderName": senderName, "text": text, "mentionsMe": mentionsMe, "quoted": NSNull(),
         "attachments": attachments, "audioPath": NSNull(), "sentAt": sentAt,
     ]
+}
+
+/// Uma foto como o bridge manda: a legenda no texto, com o anexo de imagem.
+public func wireImage(
+    _ id: String, chat: ContactID = ana, chatName: String = "Ana", isGroup: Bool = false,
+    sender: ContactID? = nil, senderName: String = "Ana", caption: String = "", sentAt: String = "2026-12-02T12:00:00.000Z"
+) -> [String: Any] {
+    let photo: [String: Any] = ["type": "image", "mimeType": "image/jpeg", "fileName": NSNull(), "size": 20_480]
+    return wireMessage(
+        id, chat: chat, chatName: chatName, isGroup: isGroup, sender: sender, senderName: senderName, text: caption,
+        attachments: [photo], sentAt: sentAt
+    )
 }
 
 /// Uma nota de voz como o bridge manda: sem texto, com o anexo de áudio.

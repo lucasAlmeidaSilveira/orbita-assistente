@@ -128,7 +128,8 @@ public final class ClaudeCodeProvider: LLMProvider {
         let exit = try await run(invocation, timeout: request.timeout ?? timeout)
         let latencyMs = Int((clock.now - started) / .milliseconds(1))
         do {
-            return try Self.result(of: exit).completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
+            let result = invocation.streamsOutput ? try Self.streamResult(of: exit) : try Self.result(of: exit)
+            return try result.completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
         } catch ProviderError.planExhausted(let resetsAt) {
             // O erro sai como o bloqueio ficou: uma hora de volta que já passou não vai para o texto.
             let moment = now()
@@ -253,6 +254,24 @@ public final class ClaudeCodeProvider: LLMProvider {
             .claudeCodeMissing
         default:
             .claudeCodeFailed("o processo não abriu (\(String(cString: strerror(code))))")
+        }
+    }
+
+    /// O resultado de uma chamada com a saída em fluxo (a do pedido com imagens): a última linha
+    /// `result`. Sem ela, como em `result(of:)`.
+    static func streamResult(of exit: ClaudeCodeExit) throws -> ClaudeCodeResult {
+        do {
+            return try ClaudeCodeToolStream(stdout: exit.stdout).result
+        } catch {
+            if exit.rejectedOption { throw ProviderError.claudeCodeOutdated }
+            switch exit.status {
+            case .signaled(let signal):
+                throw ProviderError.claudeCodeFailed("o processo parou com o sinal \(signal), sem resposta")
+            case .exited(let code) where code != 0:
+                throw ProviderError.claudeCodeFailed("o processo saiu com o código \(code), sem resposta")
+            case .exited:
+                throw error
+            }
         }
     }
 

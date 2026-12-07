@@ -23,6 +23,9 @@ public actor WhatsAppSource {
         public let agents: [AgentID]
         /// Mensagem enviada pelo próprio usuário numa conversa escutada: entra como contexto, nunca dispara decisão.
         public let isMine: Bool
+        /// A foto da mensagem, já reduzida, quando ela tem uma e o download deu certo. Quem guarda a
+        /// mensagem guarda a imagem junto.
+        public var images: [NormalizedImage] = []
     }
 
     public enum Event: Sendable, Hashable {
@@ -40,6 +43,8 @@ public actor WhatsAppSource {
     private let sink: AsyncStream<Event>.Continuation
     /// A fila de transcrição. `nil`: esta cópia não transcreve.
     private let audio: AudioInbox?
+    /// Quem baixa e reduz as fotos. `nil`: esta cópia não lê imagens.
+    private let photos: ImageInbox?
 
     private var listeners: [(agent: AgentID, filter: ListenFilter)] = []
     private var blocked: Set<ContactID> = []
@@ -49,9 +54,10 @@ public actor WhatsAppSource {
     private var pump: Task<Void, Never>?
     /// "Transcrever áudios" ligado, com o reconhecimento pronto.
     private var transcribes = false
-    /// Conversas com um áudio em transcrição e o que chegou depois dele: a conversa sai em ordem.
+    /// Conversas com um áudio em transcrição (ou uma foto baixando) e o que chegou depois dele: a
+    /// conversa sai em ordem.
     private var waiting: [ContactID: [IncomingMessage]] = [:]
-    /// Muda quando a sessão acaba: o áudio que estava em transcrição não é mais entregue.
+    /// Muda quando a sessão acaba: o áudio que estava em transcrição (ou a foto baixando) não é mais entregue.
     private var session = 0
     /// Quantas mensagens o filtro descartou desde que o Helper subiu. Só a contagem.
     public private(set) var discarded = 0
@@ -60,10 +66,11 @@ public actor WhatsAppSource {
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "whatsapp")
 
-    public init(supervisor: SidecarSupervisor, sessionDirectory: URL, audio: AudioInbox? = nil) {
+    public init(supervisor: SidecarSupervisor, sessionDirectory: URL, audio: AudioInbox? = nil, photos: ImageInbox? = nil) {
         self.supervisor = supervisor
         self.sessionDirectory = sessionDirectory
         self.audio = audio
+        self.photos = photos
         (events, sink) = AsyncStream.makeStream(of: Event.self, bufferingPolicy: .bufferingNewest(1000))
     }
 
@@ -81,6 +88,7 @@ public actor WhatsAppSource {
     public func start() async {
         guard pump == nil else { return }
         await audio?.sweep()
+        await photos?.sweep()
         let notifications = supervisor.notifications
         pump = Task { [weak self] in
             for await notification in notifications {
@@ -208,7 +216,7 @@ public actor WhatsAppSource {
         }
     }
 
-    /// Enquanto um áudio da conversa é transcrito, o que chega depois dele espera a vez.
+    /// Enquanto um áudio da conversa é transcrito (ou uma foto baixa), o que chega depois dele espera a vez.
     private func accept(_ message: IncomingMessage) {
         if waiting[message.chat] != nil {
             waiting[message.chat]?.append(message)
@@ -223,15 +231,18 @@ public actor WhatsAppSource {
             discarded += 1
             return
         }
-        // Só aqui, com o filtro já passado e a transcrição ligada, o áudio é pedido ao bridge.
-        guard transcribes, let audio, message.isBareAudio else {
+        // Só aqui, com o filtro já passado, o áudio (com a transcrição ligada) e a foto são pedidos
+        // ao bridge. A foto do próprio usuário fica só como o tipo: ela é contexto, e não vai a disco.
+        let hears = transcribes && audio != nil && message.isBareAudio
+        let sees = photos != nil && message.hasImage && !delivery.isMine
+        guard hears || sees else {
             emit(.message(delivery))
             return
         }
         waiting[message.chat] = []
         let started = session
         Task { [weak self] in
-            await self?.transcribe(message, with: audio, session: started)
+            await self?.prepare(message, hears: hears, sees: sees, session: started)
         }
     }
 
@@ -246,11 +257,19 @@ public actor WhatsAppSource {
         return agents.isEmpty ? nil : Delivery(message: message, agents: agents, isMine: false)
     }
 
-    private func transcribe(_ message: IncomingMessage, with audio: AudioInbox, session started: Int) async {
+    /// Transcreve o áudio ou baixa a foto da mensagem e só então a entrega. Se não der, ela segue como chegou.
+    private func prepare(_ message: IncomingMessage, hears: Bool, sees: Bool, session started: Int) async {
         var text: String?
+        var photo: NormalizedImage?
         if let client = try? await supervisor.client() {
-            text = await audio.text(chat: message.chat, id: message.id, using: client) { [weak self] in
-                await self?.stillTranscribes(message, session: started) ?? false
+            if hears, let audio {
+                text = await audio.text(chat: message.chat, id: message.id, using: client) { [weak self] in
+                    await self?.stillTranscribes(message, session: started) ?? false
+                }
+            }
+            // A foto só é baixada se, agora, a sessão é a mesma e alguém ainda escuta a conversa.
+            if sees, let photos, started == session, delivery(of: message) != nil {
+                photo = await photos.image(chat: message.chat, id: message.id, using: client)
             }
         }
         // A sessão acabou enquanto o áudio era transcrito: o que foi lido já saiu junto com ela.
@@ -258,7 +277,8 @@ public actor WhatsAppSource {
         // Desligaram a transcrição no meio: o texto não é entregue, a mensagem segue como chegou.
         let heard = (transcribes ? text : nil).map { message.replacingText(AudioInbox.prefix + $0) } ?? message
         // O filtro pode ter mudado no meio do caminho: vale o de agora.
-        if let delivery = delivery(of: heard) {
+        if var delivery = delivery(of: heard) {
+            if let photo, !delivery.isMine { delivery.images = [photo] }
             emit(.message(delivery))
         } else {
             discarded += 1

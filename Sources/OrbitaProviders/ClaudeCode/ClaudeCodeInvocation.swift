@@ -10,8 +10,11 @@ struct ClaudeCodeInvocation: Sendable, Equatable {
     var environment: [String: String]
     var workingDirectory: URL
     /// O pedido. Vai só pela entrada padrão, nunca nos argumentos: eles aparecem no `ps` para
-    /// qualquer processo do usuário e têm limite de tamanho.
+    /// qualquer processo do usuário e têm limite de tamanho. Com imagens, é uma linha de
+    /// `stream-json` (`streamInput`); sem, o texto puro.
     var input: Data
+    /// A saída vem em `stream-json` (uma linha por evento, o resultado na última), e não num JSON só.
+    var streamsOutput: Bool = false
 }
 
 extension ClaudeCodeInvocation {
@@ -37,9 +40,14 @@ extension ClaudeCodeInvocation {
         else {
             throw ProviderError.invalidOutput("o pedido não tem um JSON Schema válido")
         }
-        var arguments = [
-            "-p",
-            "--output-format", "json",
+        // Com imagem, o pedido entra em `stream-json`, que é o jeito de o `claude -p` receber uma
+        // imagem sem ferramenta nenhuma; e esse formato de entrada pede o mesmo na saída.
+        let streams = !request.images.isEmpty
+        var arguments = ["-p"]
+        arguments += streams
+            ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+            : ["--output-format", "json"]
+        arguments += [
             "--json-schema", schema,
             "--model", request.model,
         ]
@@ -65,8 +73,28 @@ extension ClaudeCodeInvocation {
             arguments: arguments,
             environment: environment(maxOutputTokens: request.maxTokens, user: user),
             workingDirectory: workingDirectory,
-            input: Data(request.user.utf8)
+            input: streams ? try streamInput(text: request.user, images: request.images) : Data(request.user.utf8),
+            streamsOutput: streams
         )
+    }
+
+    /// O pedido com imagens, em `stream-json`: uma mensagem do usuário, numa linha, com o texto e,
+    /// depois dele, cada imagem precedida da legenda. As imagens vão em base64, só pela entrada padrão.
+    static func streamInput(text: String, images: [PromptImage]) throws -> Data {
+        var content: [[String: Any]] = [["type": "text", "text": text]]
+        for image in images {
+            content.append(["type": "text", "text": image.caption])
+            content.append([
+                "type": "image",
+                "source": ["type": "base64", "media_type": image.mediaType, "data": image.data.base64EncodedString()],
+            ])
+        }
+        let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
+        guard var data = try? JSONSerialization.data(withJSONObject: message, options: [.withoutEscapingSlashes, .sortedKeys]) else {
+            throw ProviderError.claudeCodeFailed("o pedido com imagens não foi montado")
+        }
+        data.append(UInt8(ascii: "\n"))
+        return data
     }
 
     /// O ambiente, montado do zero: do Helper só vêm a pasta pessoal, o nome e a pasta temporária do

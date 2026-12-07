@@ -1,5 +1,8 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import OrbitaCore
+import UniformTypeIdentifiers
 
 /// A empresa de demonstração (`--demo=empresa`): tudo em memória, sem Helper e sem modelo. Serve
 /// para conferir as telas e para as prévias; as respostas são frases prontas.
@@ -58,6 +61,8 @@ actor DemoCompany {
     private var neverRead: [ListenedChat] = []
     private var privacy = PrivacySettings()
     private var packs: [SkillPack] = []
+    /// As imagens anexadas nas conversas, em memória.
+    private var images: [UUID: Data] = [:]
     /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
     /// O que a busca de skills devolve na demonstração.
     static let listings = [
@@ -65,6 +70,41 @@ actor DemoCompany {
         SkillListing(source: "orbita-demo/skills", name: "relatorio-semanal", installs: "3.1K", url: "https://skills.sh/orbita-demo/skills/relatorio-semanal"),
         SkillListing(source: "orbita-demo/skills", name: "revisao-de-codigo", installs: "920", url: "https://skills.sh/orbita-demo/skills/revisao-de-codigo"),
     ]
+
+    /// O "print" da ficha do Io que o usuário anexou na conversa com a Titã: desenhado aqui, no
+    /// formato do Órbita, para as telas mostrarem uma mensagem com imagem.
+    static func fichaPrint() -> Data {
+        let width = 960, height = 600
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(
+                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
+        else { return Data() }
+        func fill(_ hex: Int, _ rect: CGRect, radius: CGFloat = 10) {
+            context.setFillColor(CGColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1
+            ))
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.fillPath()
+        }
+        fill(0x0A1017, CGRect(x: 0, y: 0, width: width, height: height), radius: 0)
+        // O avatar e o nome, e as linhas do contexto.
+        fill(0x5FD4E6, CGRect(x: 48, y: 480, width: 72, height: 72), radius: 36)
+        fill(0xE6EDF3, CGRect(x: 144, y: 516, width: 260, height: 28))
+        fill(0x8796A8, CGRect(x: 144, y: 484, width: 180, height: 18))
+        for (index, length) in [820, 760, 800, 540].enumerated() {
+            fill(0x2A3A4C, CGRect(x: 48, y: 380 - index * 46, width: length, height: 22))
+        }
+        fill(0xF2B04C, CGRect(x: 48, y: 120, width: 300, height: 40))
+        fill(0x1E2A37, CGRect(x: 372, y: 120, width: 220, height: 40))
+        guard let image = context.makeImage() else { return Data() }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return Data() }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return Data() }
+        return (try? ImageNormalizer.normalize(output as Data).data) ?? Data()
+    }
 
     static let packText = """
         # Revisão de texto
@@ -260,8 +300,10 @@ actor DemoCompany {
         ]
         let tita = Conversation(number: 2, kind: .direct(AgentID("tita")), createdAt: start)
         conversations.append(tita)
+        let print = UUID()
+        images[print] = Self.fichaPrint()
         messages[tita.id] = [
-            ConversationMessage(conversationID: tita.id, author: .user, text: "O contexto do Io está bom?", createdAt: step()),
+            ConversationMessage(conversationID: tita.id, author: .user, text: "O contexto do Io está bom?", createdAt: step(), images: [print]),
             ConversationMessage(
                 conversationID: tita.id, author: .agent(AgentID("tita")),
                 text: "Está curto, e isso é bom. Falta dizer o que ele faz quando o teste falha: hoje ele não sabe se tenta de novo ou se te chama. Sugiro uma linha: \"Teste que falha duas vezes vira pergunta para o Lucas\".",
@@ -550,9 +592,14 @@ actor DemoCompany {
         case .conversation(let id):
             guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
             return .conversation(detail(conversation))
-        case .send(let id, let text):
+        case .send(let id, let text, let uploads):
             guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
-            append(ConversationMessage(conversationID: id, author: .user, text: text, createdAt: tick()))
+            let ids = uploads.map { data in
+                let id = UUID()
+                images[id] = data
+                return id
+            }
+            append(ConversationMessage(conversationID: id, author: .user, text: text, createdAt: tick(), images: ids))
             if let index = conversations.firstIndex(where: { $0.id == id }) { conversations[index].state = .open }
             thinking.insert(id)
             publish(id)
@@ -688,6 +735,9 @@ actor DemoCompany {
             broadcast(.skills(SkillsState(packs: packs)))
             broadcast(.snapshot(snapshot()))
             return .skills(SkillsState(packs: packs))
+        case .image(let id):
+            guard let data = images[id] else { return .failure(message: "Essa imagem não existe mais.") }
+            return .image(data)
         case .skillText(let name):
             guard let pack = packs.first(where: { $0.name == name }) else { return .failure(message: "Essa skill não está instalada.") }
             // Só a de revisão tem texto escrito; as outras mostram a descrição como guia.
