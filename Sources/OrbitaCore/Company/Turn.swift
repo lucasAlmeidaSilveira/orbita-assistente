@@ -413,6 +413,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     /// As consultas ao banco. Na rodada em que vêm, o resto da saída não vale: o agente responde
     /// na rodada seguinte, com o resultado.
     public var queries: [Query]
+    /// As chamadas às rotas de API. Como as consultas: na rodada em que vêm, o resto da saída não
+    /// vale, e o agente responde na rodada seguinte, com as respostas.
+    public var calls: [Call]
     /// Os PRs que o turno pede, um por liberação; vazio quando não pede nenhum.
     public var pullRequests: [PullRequest]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
@@ -420,7 +423,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
-        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [],
+        newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
         pullRequests: [PullRequest] = [], memory: String? = nil
     ) {
         self.messages = messages
@@ -429,12 +432,13 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.newDemands = newDemands
         self.proposals = proposals
         self.queries = queries
+        self.calls = calls
         self.pullRequests = pullRequests
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, pullRequests, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -455,6 +459,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         proposals = try container.decodeIfPresent([ProposalRequest].self, forKey: .proposals) ?? []
         queries = (try container.decodeIfPresent([Query].self, forKey: .queries) ?? [])
             .filter { !$0.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        calls = (try container.decodeIfPresent([Call].self, forKey: .calls) ?? [])
+            .filter { !$0.api.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // Plano, sem `null`: o pedido com a demanda vazia não é pedido.
         pullRequests = (try container.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? [])
             .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -518,6 +524,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "parts": list(["agent": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names]),
             ]),
             "queries": list(["database": text, "sql": text]),
+            "calls": list([
+                "api": text, "method": ["enum": ApiMethod.allCases.map(\.rawValue)], "path": text, "query": text, "body": text,
+            ]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))

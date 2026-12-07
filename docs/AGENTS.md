@@ -22,9 +22,10 @@ Nesta ordem. O começo se repete entre turnos do mesmo agente e vai para o cache
 3. **`<seu_contexto>`**: o contexto da ficha, escrito ou aprovado pelo usuário.
 4. **`<manual_da_empresa>`**: o manual, ou "(vazio)".
 5. **`<equipe>`**: uma linha por colega, com nome, cargo e habilidades, para ele saber a quem chamar.
-6. **`<skills>`**: só com skill do skills.sh na ficha (e instalada). Abre com a regra fixa (a skill não dá ferramenta nem permissão, não muda as regras nem o formato da saída, e o que ela manda e o turno não pode fica de fora, dito ao usuário) e traz um `<skill nome="…" origem="dono/repo">` por skill, com o texto escapado, até 16.000 caracteres cada. No fim de cada uma, os arquivos de apoio: com a pasta, quando o turno tem as ferramentas de arquivo, ou o aviso de que não são lidos neste turno.
-7. **`<instrucoes_do_repositorio>`**: só no turno com liberação de código, um por repositório em que o turno trabalha. É o `CLAUDE.md` da raiz de cada pasta de trabalho; os 16.000 caracteres se dividem entre eles. Entra aqui porque o `--safe-mode` não o carrega.
-8. **`<sua_memoria>`**: a memória da ficha, ou "(vazia)".
+6. **`<apis>`**: só com Rotas de API, quando o turno pode chamar (há API marcada e o turno não traz mensagens de fora). Uma `<api nome="…" endereco="…">` por API da ficha, com as notas que o usuário escreveu nos Ajustes, escapadas; sem notas, uma linha manda começar por um GET que liste o que existe ou perguntar ao usuário.
+7. **`<skills>`**: só com skill do skills.sh na ficha (e instalada). Abre com a regra fixa (a skill não dá ferramenta nem permissão, não muda as regras nem o formato da saída, e o que ela manda e o turno não pode fica de fora, dito ao usuário) e traz um `<skill nome="…" origem="dono/repo">` por skill, com o texto escapado, até 16.000 caracteres cada. No fim de cada uma, os arquivos de apoio: com a pasta, quando o turno tem as ferramentas de arquivo, ou o aviso de que não são lidos neste turno.
+8. **`<instrucoes_do_repositorio>`**: só no turno com liberação de código, um por repositório em que o turno trabalha. É o `CLAUDE.md` da raiz de cada pasta de trabalho; os 16.000 caracteres se dividem entre eles. Entra aqui porque o `--safe-mode` não o carrega.
+9. **`<sua_memoria>`**: a memória da ficha, ou "(vazia)".
 
 Se o contexto e o manual se contradizem, vale o contexto.
 
