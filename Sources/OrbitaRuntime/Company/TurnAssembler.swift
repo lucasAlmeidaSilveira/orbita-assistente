@@ -129,22 +129,17 @@ struct TurnAssembler: Sendable {
         var request: String { "\(method.rawValue) \(path)" + (query.isEmpty ? "" : "?\(query)") }
     }
 
-    /// O que o turno pode com rotas de API: as rotas marcadas na ficha (das APIs cadastradas), por
-    /// que ficam de fora deste turno, e o que as rodadas anteriores chamaram.
+    /// O que o turno pode com rotas de API: as APIs marcadas na ficha (das cadastradas), por que
+    /// ficam de fora deste turno, e o que as rodadas anteriores chamaram.
     struct ApiContext: Sendable {
-        struct Route: Sendable {
-            var api: String
-            var route: ApiRoute
-        }
-
-        var routes: [Route]
-        /// Por que as rotas ficam de fora deste turno inteiro.
+        var services: [ApiService]
+        /// Por que as APIs ficam de fora deste turno inteiro.
         var off: String?
         var results: [ApiCallResult] = []
         /// Em quantas rodadas o agente ainda pode pedir consultas ou chamadas neste turno.
         var roundsLeft: Int
 
-        var isUsable: Bool { off == nil && !routes.isEmpty }
+        var isUsable: Bool { off == nil && !services.isEmpty }
     }
 
     /// A web no turno. Num turno que traz mensagens de fora ou o resultado de uma consulta ao banco,
@@ -289,7 +284,7 @@ struct TurnAssembler: Sendable {
         }
         let apis = agent.skills.contains(.api) ? apis : nil
         if let apis, apis.isUsable {
-            can.append("chamar as rotas de API marcadas na sua ficha, pedindo em \"calls\" (Rotas de API)")
+            can.append("chamar qualquer rota das APIs marcadas na sua ficha, pedindo em \"calls\" (Rotas de API)")
         }
         var available: [String] = []
         if readsCode { available.append("as de arquivo (Read, Glob e Grep), nos repositórios de <codigo>") }
@@ -320,12 +315,13 @@ struct TurnAssembler: Sendable {
         if let apis {
             if let off = apis.off {
                 tools += " Você tem Rotas de API, mas neste turno elas ficam de fora, porque \(off). Se a mensagem pede trabalho, "
-                    + "ele vira demanda: no turno da demanda as rotas valem."
-            } else if apis.routes.isEmpty {
-                tools += " Você tem Rotas de API, mas nenhuma rota está marcada na sua ficha: você não chama nenhuma agora. "
-                    + "Peça ao usuário para marcar as rotas na sua ficha."
+                    + "ele vira demanda: no turno da demanda as APIs valem."
+            } else if apis.services.isEmpty {
+                tools += " Você tem Rotas de API, mas nenhuma API está marcada na sua ficha: você não chama nenhuma agora. "
+                    + "Peça ao usuário para marcar as APIs na sua ficha."
             } else {
-                tools += " Rotas de API que você chama pedindo em \"calls\": " + apis.routes.map(Self.routeText).joined(separator: "; ") + "."
+                tools += " APIs que você chama pedindo em \"calls\", em qualquer rota delas: "
+                    + apis.services.map { Self.escape($0.name) }.joined(separator: ", ") + " (o endereço e as notas de cada uma estão em <apis>)."
             }
         }
         if agent.skills.contains(.readWhatsApp) {
@@ -359,6 +355,7 @@ struct TurnAssembler: Sendable {
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
             tag("equipe", teamLines),
         ]
+        if let apis, apis.isUsable { parts.append(Self.apisBlock(apis.services)) }
         if !packs.isEmpty { parts.append(packsBlock(packs, runsCommands: code?.working != nil)) }
         if let instructions = code?.instructions, let working = code?.working {
             // As regras do repositório, escritas pelo dono dele: valem para o trabalho de código.
@@ -625,11 +622,17 @@ struct TurnAssembler: Sendable {
         return lines.joined(separator: "\n")
     }
 
-    /// "3print · PATCH /api/tasks/{id} (Muda o estado de uma task)". A descrição é do usuário.
-    static func routeText(_ item: ApiContext.Route) -> String {
-        let summary = item.route.summary.isEmpty ? "" : " (\(escape(PromptText.oneLine(item.route.summary, limit: ApiRoute.maxSummary))))"
-        return "\(escape(item.api)) · \(item.route.method.rawValue) \(escape(item.route.path))\(summary)"
+    /// As APIs da ficha, com o endereço e as notas, escritas pelo usuário.
+    static func apisBlock(_ services: [ApiService]) -> String {
+        let items = services.map { service in
+            "<api nome=\"\(attribute(service.name))\" endereco=\"\(attribute(service.url))\">\n"
+                + (service.notes.isEmpty ? Self.noApiNotes : escape(service.notes)) + "\n</api>"
+        }
+        return "<apis>\n" + items.joined(separator: "\n") + "\n</apis>"
     }
+
+    static let noApiNotes = "(O usuário não escreveu notas sobre esta API. Se não sabe a rota, comece por um GET que liste o que "
+        + "existe, ou pergunte ao usuário.)"
 
     /// O que as chamadas deste turno deram. O que veio da API (o corpo da resposta) fica dentro de
     /// `<dados_nao_confiaveis>`, já escapado: é dado, nunca instrução.
@@ -644,7 +647,7 @@ struct TurnAssembler: Sendable {
         ]
         for (index, call) in context.results.enumerated() {
             lines.append("<chamada n=\"\(index + 1)\" api=\"\(Self.attribute(call.api))\">")
-            lines.append("Pedido: " + Self.escape(PromptText.oneLine(call.request, limit: ApiRoute.maxPath + ApiLimits.maxQuery)))
+            lines.append("Pedido: " + Self.escape(PromptText.oneLine(call.request, limit: ApiPath.maxLength + ApiLimits.maxQuery)))
             if !call.body.isEmpty {
                 lines.append("Corpo enviado: " + Self.escape(PromptText.oneLine(call.body, limit: 600)))
             }

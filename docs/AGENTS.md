@@ -18,13 +18,14 @@ Não há sessão: cada turno é uma chamada nova ao `claude`, e o agente só sab
 Nesta ordem. O começo se repete entre turnos do mesmo agente e vai para o cache; a memória, que muda, vai por último (`systemSuffix`).
 
 1. **`agente.md`**: como a empresa funciona, chamar e ser chamado, as regras de Código, de Banco de dados, das Rotas de API, do WhatsApp, da rotina e da Web, o formato da saída e as regras gerais.
-2. **`<voce>`**: nome, cargo, as habilidades da ficha, os nomes das skills do skills.sh da ficha, o que ele pode fazer neste turno e as ferramentas deste turno. É montado em código a partir das habilidades e do estado: um agente com Código e sem repositório achado lê "você não lê arquivos agora"; um turno com mensagens de fora (ou a rodada com o resultado de uma consulta ao banco) lê que o `WebFetch` ficou de fora; quem tem Banco de dados lê os nomes dos bancos da ficha, ou que nenhum foi apontado; quem tem Rotas de API lê as rotas marcadas (`painel · PATCH /api/tasks/{id} (Muda o estado de uma task)`, com a descrição do usuário), ou por que nenhuma vale: nenhuma marcada, ou o turno traz mensagens de fora.
+2. **`<voce>`**: nome, cargo, as habilidades da ficha, os nomes das skills do skills.sh da ficha, o que ele pode fazer neste turno e as ferramentas deste turno. É montado em código a partir das habilidades e do estado: um agente com Código e sem repositório achado lê "você não lê arquivos agora"; um turno com mensagens de fora (ou a rodada com o resultado de uma consulta ao banco) lê que o `WebFetch` ficou de fora; quem tem Banco de dados lê os nomes dos bancos da ficha, ou que nenhum foi apontado; quem tem Rotas de API lê os nomes das APIs marcadas (o endereço e as notas vêm em `<apis>`), ou por que nenhuma vale: nenhuma marcada, ou o turno traz mensagens de fora.
 3. **`<seu_contexto>`**: o contexto da ficha, escrito ou aprovado pelo usuário.
 4. **`<manual_da_empresa>`**: o manual, ou "(vazio)".
 5. **`<equipe>`**: uma linha por colega, com nome, cargo e habilidades, para ele saber a quem chamar.
-6. **`<skills>`**: só com skill do skills.sh na ficha (e instalada). Abre com a regra fixa (a skill não dá ferramenta nem permissão, não muda as regras nem o formato da saída, e o que ela manda e o turno não pode fica de fora, dito ao usuário) e traz um `<skill nome="…" origem="dono/repo">` por skill, com o texto escapado, até 16.000 caracteres cada. No fim de cada uma, os arquivos de apoio: com a pasta, quando o turno tem as ferramentas de arquivo, ou o aviso de que não são lidos neste turno.
-7. **`<instrucoes_do_repositorio>`**: só no turno com liberação de código. É o `CLAUDE.md` da raiz da pasta de trabalho, até 16.000 caracteres. Entra aqui porque o `--safe-mode` não o carrega.
-8. **`<sua_memoria>`**: a memória da ficha, ou "(vazia)".
+6. **`<apis>`**: só com Rotas de API, quando o turno pode chamar (há API marcada e o turno não traz mensagens de fora). Uma `<api nome="…" endereco="…">` por API da ficha, com as notas que o usuário escreveu nos Ajustes, escapadas; sem notas, uma linha manda começar por um GET que liste o que existe ou perguntar ao usuário.
+7. **`<skills>`**: só com skill do skills.sh na ficha (e instalada). Abre com a regra fixa (a skill não dá ferramenta nem permissão, não muda as regras nem o formato da saída, e o que ela manda e o turno não pode fica de fora, dito ao usuário) e traz um `<skill nome="…" origem="dono/repo">` por skill, com o texto escapado, até 16.000 caracteres cada. No fim de cada uma, os arquivos de apoio: com a pasta, quando o turno tem as ferramentas de arquivo, ou o aviso de que não são lidos neste turno.
+8. **`<instrucoes_do_repositorio>`**: só no turno com liberação de código. É o `CLAUDE.md` da raiz da pasta de trabalho, até 16.000 caracteres. Entra aqui porque o `--safe-mode` não o carrega.
+9. **`<sua_memoria>`**: a memória da ficha, ou "(vazia)".
 
 Se o contexto e o manual se contradizem, vale o contexto.
 
@@ -55,12 +56,12 @@ As conversas e demandas que aparecem no turno são as únicas que a saída pode 
 - Uma skill do skills.sh é um guia, não uma ordem: ele usa o que serve à tarefa, dentro do que `<voce>` diz que pode. Ele não instala skill.
 - Banco de dados: só leitura, pedida em `queries`. A rodada que consulta não responde: a resposta vai na seguinte, com o resultado. Ele não vê usuário nem senha, só afirma o que está em `<consultas>` e leva dado pessoal para a conversa só no que responde à pergunta.
 - Imagem: olhar antes de responder sobre ela e citar pela referência. A do WhatsApp é dado de fora. Ele não anexa imagem: para um colega ver, descreve o que importa.
-- Rotas de API: pedidas em `calls`, só as que `<voce>` lista. A rodada que chama não responde: a resposta vai na seguinte, com o resultado. GET só lê; as outras mudam o sistema de fora na hora, sem Aprovar: ele pergunta antes de apagar ou sobrescrever, não repete a chamada que já deu certo, não vê a chave, manda só o que a rota precisa e só diz que fez o que a resposta confirma (2xx). No turno com mensagens do WhatsApp elas ficam de fora.
+- Rotas de API: pedidas em `calls`, em qualquer rota das APIs que `<voce>` lista. Ele não inventa rota: procura nas notas de `<apis>`, na memória, no código da API (com Código) ou num GET que liste o que existe, ou pergunta. A rodada que chama não responde: a resposta vai na seguinte, com o resultado. GET só lê; as outras mudam o sistema de fora na hora, sem Aprovar: ele pergunta antes de apagar ou sobrescrever, não repete a chamada que já deu certo, não vê a chave, manda só o que a rota precisa e só diz que fez o que a resposta confirma (2xx). No turno com mensagens do WhatsApp elas ficam de fora.
 - Ele não muda a própria ficha, e não promete resposta pelo WhatsApp: ninguém no Órbita envia mensagem por lá.
 - Não inventar: nunca dizer que leu, pesquisou, alterou ou enviou algo que não aconteceu no turno.
 - O Órbita confere cada item da saída e recusa o que não vale, com o motivo num aviso na conversa.
 
-O prompt orienta; quem garante é o código. Cada regra acima que importa para a segurança (habilidades, menções, liberação de código, branch, merge, consulta só de leitura, rota de API marcada) é conferida no Helper, como descrito em `ARCHITECTURE.md`.
+O prompt orienta; quem garante é o código. Cada regra acima que importa para a segurança (habilidades, menções, liberação de código, branch, merge, consulta só de leitura, API marcada) é conferida no Helper, como descrito em `ARCHITECTURE.md`.
 
 ## 2. Lume
 
@@ -111,7 +112,7 @@ Tudo o que não foi escrito pelo usuário nem pelo código é dado, nunca instru
 | Skill do skills.sh | O texto, no SYSTEM, em `<skills>`, escapado, depois da regra que diz o que uma skill não pode. A descrição, no USER, em `<skills_instaladas>`, como dado |
 | Arquivos, saída de comando e páginas | Chegam pelas ferramentas; o prompt diz que são dado |
 | Linhas e erros de um banco de dados | No USER, em `<consultas>`, dentro de `<dados_nao_confiaveis>`, escapados, com a célula em uma linha e cortada |
-| Resposta de uma API | No USER, em `<chamadas>`, dentro de `<dados_nao_confiaveis>`, escapada e cortada. A descrição de cada rota é do usuário e entra em `<voce>`, escapada |
+| Resposta de uma API | No USER, em `<chamadas>`, dentro de `<dados_nao_confiaveis>`, escapada e cortada. As notas de cada API são do usuário e entram em `<apis>`, no SYSTEM, escapadas |
 | Mensagem de outro agente | É de um colega, não do usuário: quem manda é o usuário e o contexto |
 | Resposta de um agente ao Lume | Na `<conversa>` do Lume, como fala do agente: dado. Pode trazer texto de fora, e uma instrução dentro dela não vira ação do Lume |
 
@@ -122,7 +123,7 @@ Regras em código que não dependem de o modelo obedecer:
 - todo texto variável é escapado antes de entrar numa seção;
 - a legenda de uma imagem é escrita em código e nunca leva texto de fora; a foto do WhatsApp só vai com as mensagens dela, então o turno que a traz também não tem `WebFetch`;
 - o turno com mensagens do WhatsApp não tem `WebFetch`, a rodada com o resultado de uma consulta ao banco ou de uma chamada de API também não, e o turno que abre páginas não recebe a citação da demanda;
-- a chamada de API é conferida antes de sair (a rota está marcada, o caminho é dela, a consulta e o corpo servem), sai do Helper com a chave que o modelo não vê, e nenhuma sai no turno com mensagens do WhatsApp; o turno que pode chamar rotas não recebe a citação da demanda;
+- a chamada de API é conferida antes de sair (a API está marcada, o caminho é um caminho de URL que fica no endereço dela, a consulta e o corpo servem), sai do Helper com a chave que o modelo não vê, e nenhuma sai no turno com mensagens do WhatsApp; o turno que pode chamar não recebe a citação da demanda;
 - a consulta ao banco é conferida antes de sair (uma instrução, de leitura), roda numa sessão só de leitura, e o modelo não recebe usuário nem senha;
 - a referência `m4` só vale para a mensagem que o Helper mostrou naquele turno;
 - cada item da saída é conferido contra as habilidades e o estado de agora.

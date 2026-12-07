@@ -196,7 +196,7 @@ extension Company {
             guard case .success(let completion) = result, round <= Self.queryRounds else { break }
             let output = completion.output
             let asksDatabase = !output.queries.isEmpty && agent.skills.contains(.database) && !agent.databases.isEmpty
-            let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apiRoutes.isEmpty
+            let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apis.isEmpty
             guard asksDatabase || asksApi else { break }
             guard isCurrent(worker, of: agent.id) else { return }
             earlier = earlier + Self.usage(of: completion)

@@ -78,7 +78,7 @@ struct AgentFichaView: View {
                             DatabaseCard(planet: saved.planet, databases: $draft.agent.databases)
                         }
                         if agent.skills.contains(.api) {
-                            ApiRoutesCard(model: model, planet: saved.planet, routes: $draft.agent.apiRoutes)
+                            ApisFichaCard(model: model, planet: saved.planet, apis: $draft.agent.apis)
                         }
                         if agent.skills.contains(.readWhatsApp) {
                             ListenCard(model: model, planet: saved.planet, listen: $draft.agent.listen)
@@ -141,7 +141,7 @@ struct AgentFichaView: View {
                             // A habilidade que sai leva junto o que só ela usa.
                             if skill == .code { draft.agent.repositories = [] }
                             if skill == .database { draft.agent.databases = [] }
-                            if skill == .api { draft.agent.apiRoutes = [] }
+                            if skill == .api { draft.agent.apis = [] }
                             if skill == .readWhatsApp { draft.agent.listen = [] }
                         } else {
                             draft.agent.skills.insert(skill)

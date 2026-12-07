@@ -35,15 +35,7 @@ struct CompanyApiTests {
     private static let io = AgentID("io")
     private static let key = "chave-que-nao-pode-vazar"
     private static let url = "https://painel.exemplo.com"
-    private static let routes = [
-        ApiRoute(method: .get, path: "/api/tasks", summary: "Lista as tasks."),
-        ApiRoute(method: .post, path: "/api/tasks", summary: "Cria uma task."),
-        ApiRoute(method: .delete, path: "/api/tasks/{id}"),
-        ApiRoute(method: .patch, path: "/api/tasks/{id}", summary: "Muda o estado de uma task."),
-    ]
-    private static let marked = [
-        AgentApiRoute(api: "painel", route: "GET /api/tasks"), AgentApiRoute(api: "painel", route: "PATCH /api/tasks/{id}"),
-    ]
+    private static let notes = "Tasks <b>da loja</b>.\nGET /api/tasks lista; PATCH /api/tasks/{id} muda o estado."
 
     private static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -51,10 +43,10 @@ struct CompanyApiTests {
         return calendar
     }
 
-    private static func agent(skills: Set<Skill> = [.api], routes: [AgentApiRoute] = []) -> Agent {
+    private static func agent(skills: Set<Skill> = [.api], apis: [String] = []) -> Agent {
         Agent(
             id: io, planet: "Io", role: "Desenvolvimento", context: "Você é o Io. Cuida das tasks do painel.", skills: skills,
-            apiRoutes: routes, createdAt: testDate
+            apis: apis, createdAt: testDate
         )
     }
 
@@ -65,7 +57,7 @@ struct CompanyApiTests {
     ) async throws -> (Company, FixtureProvider, OrbitaDatabase) {
         let database = try OrbitaDatabase.inMemory()
         if registered {
-            try await database.apiServices.upsert(ApiService(name: "painel", url: url, hasKey: true, routes: routes, createdAt: testDate))
+            try await database.apiServices.upsert(ApiService(name: "painel", url: url, hasKey: true, notes: notes, createdAt: testDate))
             try secrets.setSecret(key, for: "api.painel")
         }
         try await database.agents.upsert(agent)
@@ -110,24 +102,22 @@ struct CompanyApiTests {
 
     // MARK: Ajustes
 
-    @Test("Cadastrar: a chave vai para o Keychain, e o banco guarda a API e as rotas sem a chave; o que não serve volta com o motivo")
+    @Test("Cadastrar: a chave vai para o Keychain, e o banco guarda a API e as notas sem a chave; o que não serve volta com o motivo")
     func register() async throws {
         let secrets = InMemorySecretStore()
         let (company, _, database) = try await Self.company(secrets: secrets, registered: false)
         let state = try Self.state(await company.handle(.saveApi(ApiServiceDraft(
-            name: " Painel ", url: Self.url + "/", key: Self.key, routes: Self.routes
+            name: " Painel ", url: Self.url + "/", key: Self.key, notes: Self.notes
         ))))
         let service = try #require(state.service("painel"))
-        #expect(service.hasKey && service.url == Self.url && service.routes == Self.routes.sorted())
+        #expect(service.hasKey && service.url == Self.url && service.notes == Self.notes)
         #expect(try secrets.secret(for: "api.painel") == Self.key)
         let stored = try await database.apiServices.all()
         #expect(stored == [service])
         #expect(!(try OrbitaJSON.encodeString(stored)).contains(Self.key))
         #expect(!(try OrbitaJSON.encodeString(state)).contains(Self.key))
 
-        guard case .failure(let message) = await company.handle(.saveApi(ApiServiceDraft(
-            name: "outra", url: "http://exemplo.com", routes: Self.routes
-        ))) else {
+        guard case .failure(let message) = await company.handle(.saveApi(ApiServiceDraft(name: "outra", url: "http://exemplo.com"))) else {
             Issue.record("aceitou http fora do localhost")
             return
         }
@@ -135,68 +125,64 @@ struct CompanyApiTests {
         #expect(try await database.apiServices.all().count == 1)
     }
 
-    @Test("Editar sem chave mantém a guardada, vazia tira; a rota que sai da API sai das fichas; remover a API tira as rotas e a chave")
+    @Test("Editar sem chave mantém a guardada, vazia tira; remover a API tira ela das fichas e a chave do Keychain")
     func edit() async throws {
         let secrets = InMemorySecretStore()
-        let (company, _, _) = try await Self.company(Self.agent(routes: Self.marked), secrets: secrets)
+        let (company, _, _) = try await Self.company(Self.agent(apis: ["painel"]), secrets: secrets)
         let version = try #require(try await Self.snapshot(company).agents.first?.version)
 
-        // Sem a rota do PATCH, e sem mexer na chave.
-        var state = try Self.state(await company.handle(.saveApi(ApiServiceDraft(
-            name: "painel", url: Self.url, keyPrefix: "Token ", routes: Array(Self.routes.prefix(3))
-        ))))
+        var state = try Self.state(await company.handle(.saveApi(ApiServiceDraft(name: "painel", url: Self.url, keyPrefix: "Token "))))
         #expect(state.service("painel")?.hasKey == true && state.service("painel")?.keyPrefix == "Token ")
+        #expect(state.service("painel")?.notes == "")
         #expect(try secrets.secret(for: "api.painel") == Self.key)
-        var io = try #require(try await Self.snapshot(company).agents.first)
-        #expect(io.apiRoutes == [AgentApiRoute(api: "painel", route: "GET /api/tasks")] && io.version == version + 1)
+        #expect(try await Self.snapshot(company).agents.first?.version == version)
 
-        state = try Self.state(await company.handle(.saveApi(ApiServiceDraft(name: "painel", url: Self.url, key: "", routes: Self.routes))))
+        state = try Self.state(await company.handle(.saveApi(ApiServiceDraft(name: "painel", url: Self.url, key: ""))))
         #expect(state.service("painel")?.hasKey == false)
         #expect(try secrets.secret(for: "api.painel") == nil)
 
+        try secrets.setSecret(Self.key, for: "api.painel")
         state = try Self.state(await company.handle(.removeApi("painel")))
         #expect(state.services.isEmpty)
-        io = try #require(try await Self.snapshot(company).agents.first)
-        #expect(io.apiRoutes.isEmpty && io.version == version + 2)
+        #expect(try secrets.secret(for: "api.painel") == nil)
+        let io = try #require(try await Self.snapshot(company).agents.first)
+        #expect(io.apis.isEmpty && io.version == version + 1)
     }
 
-    @Test("A ficha só marca rota de uma API cadastrada que a tem, em ordem; tirar a habilidade tira as rotas")
+    @Test("A ficha só marca API cadastrada, em ordem; tirar a habilidade tira as APIs")
     func ficha() async throws {
         let (company, _, _) = try await Self.company()
         var io = try #require(try await Self.snapshot(company).agents.first)
-        io.apiRoutes = [AgentApiRoute(api: "painel", route: "PUT /api/tasks/{id}")]
+        io.apis = ["painel", "agenda"]
         guard case .invalid(let issues) = await company.handle(.updateAgent(io)) else {
-            Issue.record("aceitou rota que a API não tem")
+            Issue.record("aceitou API que não está cadastrada")
             return
         }
-        #expect(issues == [AgentIssue(field: "apiRoutes", message: "“painel” não tem a rota PUT /api/tasks/{id}.")])
-        io.apiRoutes = [AgentApiRoute(api: "agenda", route: "GET /x")]
-        guard case .invalid(let other) = await company.handle(.updateAgent(io)) else { throw Timeout() }
-        #expect(other.first?.message.contains("não está cadastrada") == true)
+        #expect(issues == [AgentIssue(field: "apis", message: "A API “agenda” não está cadastrada. Cadastre em Ajustes.")])
 
-        io.apiRoutes = Self.marked.reversed()
+        io.apis = ["painel"]
         _ = await company.handle(.updateAgent(io))
         io = try #require(try await Self.snapshot(company).agents.first)
-        #expect(io.apiRoutes == Self.marked)
+        #expect(io.apis == ["painel"])
 
         io.skills = []
         _ = await company.handle(.updateAgent(io))
-        #expect(try await Self.snapshot(company).agents.first?.apiRoutes == [])
+        #expect(try await Self.snapshot(company).agents.first?.apis == [])
     }
 
     // MARK: O turno
 
-    @Test("O agente pede as chamadas, o Helper confere, chama com a chave e chama de novo com a resposta como dado")
+    @Test("O agente chama qualquer rota da API da ficha: o Helper confere, chama com a chave e chama de novo com a resposta como dado")
     func callsAndAnswers() async throws {
         let api = FakeApi { request in
-            let body = request.method == .get ? #"[{"id":42,"titulo":"<b>Frete</b>","token":"\#(Self.key)"}]"# : #"{"ok":true}"#
+            let body = request.method == .get ? #"[{"id":42,"titulo":"<b>Frete</b>","token":"\#(Self.key)"}]"# : ""
             return ApiResponse(status: request.method == .get ? 200 : 204, body: Data(body.utf8))
         }
-        let (company, provider, database) = try await Self.company(Self.agent(routes: Self.marked), [
+        let (company, provider, database) = try await Self.company(Self.agent(apis: ["painel"]), [
             Self.output(message: "Vou chamar.", calls: [
                 #"{"api":"painel","method":"GET","path":"/api/tasks","query":"?estado=aberta","body":""}"#,
                 #"{"api":"Painel","method":"PATCH","path":"/api/tasks/42","query":"","body":"{\"estado\":\"feito\"}"}"#,
-                #"{"api":"painel","method":"DELETE","path":"/api/tasks/42","query":"","body":""}"#,
+                #"{"api":"painel","method":"DELETE","path":"/api/tasks/41/","query":"","body":""}"#,
                 #"{"api":"painel","method":"PATCH","path":"/api/tasks/42/../../admin","query":"","body":"{}"}"#,
                 #"{"api":"agenda","method":"GET","path":"/x","query":"","body":""}"#,
                 #"{"api":"painel","method":"PATCH","path":"/api/tasks/43","query":"","body":"{}"}"#,
@@ -205,22 +191,31 @@ struct CompanyApiTests {
         ], api: api)
         let detail = try await Self.ask(company)
 
-        // Só as duas que passaram saíram, na ordem, com a chave no cabeçalho.
+        // As três que passaram saíram, na ordem, com a chave no cabeçalho.
         let sent = api.requests
-        #expect(sent.map(\.method) == [.get, .patch])
-        #expect(sent.map(\.url.absoluteString) == [Self.url + "/api/tasks?estado=aberta", Self.url + "/api/tasks/42"])
+        #expect(sent.map(\.method) == [.get, .patch, .delete])
+        #expect(sent.map(\.url.absoluteString) == [
+            Self.url + "/api/tasks?estado=aberta", Self.url + "/api/tasks/42", Self.url + "/api/tasks/41/",
+        ])
         #expect(sent.allSatisfy { $0.headers == ["Authorization": "Bearer \(Self.key)"] })
-        #expect(sent.first?.body == nil && sent.last?.body == Data(#"{"estado":"feito"}"#.utf8))
+        #expect(sent.first?.body == nil && sent[1].body == Data(#"{"estado":"feito"}"#.utf8))
 
         let requests = provider.requests
         #expect(requests.count == 2 && provider.toolRequests.isEmpty)
         let first = try #require(requests.first)
         #expect(first.system.contains("Habilidades na ficha: Rotas de API"))
-        #expect(first.system.contains(#"chamar as rotas de API marcadas na sua ficha, pedindo em "calls" (Rotas de API)"#))
+        #expect(first.system.contains(#"chamar qualquer rota das APIs marcadas na sua ficha, pedindo em "calls" (Rotas de API)"#))
         #expect(first.system.contains(
-            #"Rotas de API que você chama pedindo em "calls": painel · GET /api/tasks (Lista as tasks.); "#
-                + "painel · PATCH /api/tasks/{id} (Muda o estado de uma task.)."
+            #"APIs que você chama pedindo em "calls", em qualquer rota delas: painel (o endereço e as notas de cada uma estão em <apis>)."#
         ))
+        #expect(first.system.contains("""
+            <apis>
+            <api nome="painel" endereco="https://painel.exemplo.com">
+            Tasks &lt;b&gt;da loja&lt;/b&gt;.
+            GET /api/tasks lista; PATCH /api/tasks/{id} muda o estado.
+            </api>
+            </apis>
+            """))
         #expect(!first.user.contains("<chamadas>"))
         #expect(first.schema?.contains(#""calls""#) == true)
 
@@ -240,9 +235,11 @@ struct CompanyApiTests {
             Pedido: PATCH /api/tasks/42
             Corpo enviado: {"estado":"feito"}
             Resposta: HTTP 204
+            <dados_nao_confiaveis>
+            (sem corpo)
+            </dados_nao_confiaveis>
             """))
-        #expect(second.user.contains("Recusada pelo Órbita: DELETE /api/tasks/42 não é de uma rota de “painel” marcada na sua ficha."))
-        #expect(second.user.contains("Recusada pelo Órbita: PATCH /api/tasks/42/../../admin não é de uma rota"))
+        #expect(second.user.contains("Recusada pelo Órbita: o caminho precisa começar por / e ter só trechos de URL"))
         #expect(second.user.contains("Recusada pelo Órbita: “agenda” não é uma API da sua ficha (painel)."))
         #expect(second.user.contains("Recusada pelo Órbita: só 5 chamadas por rodada"))
         #expect(second.user.contains("Você ainda pode pedir chamadas em mais 2 rodadas deste turno."))
@@ -257,8 +254,8 @@ struct CompanyApiTests {
             Io chamou rotas de API neste turno:
             - painel · GET /api/tasks?estado=aberta → HTTP 200
             - painel · PATCH /api/tasks/42 com {"estado":"feito"} → HTTP 204
-            - painel · DELETE /api/tasks/42 → recusada: DELETE /api/tasks/42 não é de uma rota de “painel” marcada na sua ficha.
-            - painel · PATCH /api/tasks/42/../../admin com {} → recusada: PATCH /api/tasks/42/../../admin não é de uma rota de “painel” marcada na sua ficha.
+            - painel · DELETE /api/tasks/41/ → HTTP 204
+            - painel · PATCH /api/tasks/42/../../admin com {} → recusada: o caminho precisa começar por / e ter só trechos de URL (até 500 caracteres), sem . nem .., sem # e sem ?: a consulta vai em "query".
             - agenda · GET /x → recusada: “agenda” não é uma API da sua ficha (painel).
             - painel · PATCH /api/tasks/43 com {} → recusada: só 5 chamadas por rodada: esta ficou de fora.
             """)
@@ -279,7 +276,7 @@ struct CompanyApiTests {
             if request.url.path.hasSuffix("/1") { throw ApiProblem("a API não respondeu a tempo.") }
             return ApiResponse(status: 422, body: Data(#"{"erro":"estado inválido"}"#.utf8))
         }
-        let (company, _, _) = try await Self.company(Self.agent(routes: Self.marked), api: api, secrets: secrets)
+        let (company, _, _) = try await Self.company(Self.agent(apis: ["painel"]), api: api, secrets: secrets)
         let agent = try #require(try await Self.snapshot(company).agents.first)
         let calls = [
             TurnOutput.Call(api: "painel", method: .patch, path: "/api/tasks/1", body: "{}"),
@@ -309,22 +306,22 @@ struct CompanyApiTests {
         await company.stop()
     }
 
-    @Test("Num turno com mensagem de fora, nenhuma chamada sai, e <voce> diz por quê")
+    @Test("Num turno com mensagem de fora, nenhuma chamada sai, e <apis> não entra")
     func offWithOutside() async throws {
         let api = FakeApi()
-        let (company, _, _) = try await Self.company(Self.agent(routes: Self.marked), api: api)
+        let (company, _, _) = try await Self.company(Self.agent(apis: ["painel"]), api: api)
         let agent = try #require(try await Self.snapshot(company).agents.first)
         let results = await company.runCalls(
             [TurnOutput.Call(api: "painel", method: .get, path: "/api/tasks")], of: agent, off: Company.apiOffWithOutside
         )
-        #expect(results.first?.result == .refused("neste turno as rotas ficam de fora, porque ele traz mensagens de fora (WhatsApp)."))
+        #expect(results.first?.result == .refused("neste turno as APIs ficam de fora, porque ele traz mensagens de fora (WhatsApp)."))
         #expect(api.requests.isEmpty)
         let context = try #require(await company.apiContext(for: agent, results: [], round: 1, off: Company.apiOffWithOutside))
-        #expect(!context.isUsable && context.routes.count == 2)
+        #expect(!context.isUsable && context.services.map(\.name) == ["painel"])
         await company.stop()
     }
 
-    @Test("Quem não tem a habilidade, ou não tem rota marcada, não chama: o pedido é recusado no fim do turno, sem rodada a mais")
+    @Test("Quem não tem a habilidade, ou não tem API marcada, não chama: o pedido é recusado no fim do turno, sem rodada a mais")
     func withoutSkill() async throws {
         let api = FakeApi()
         let call = #"{"api":"painel","method":"GET","path":"/api/tasks","query":"","body":""}"#
@@ -334,8 +331,15 @@ struct CompanyApiTests {
         let detail = try await Self.ask(company)
         #expect(api.requests.isEmpty && provider.requests.count == 1)
         let system = try #require(provider.requests.first?.system)
-        #expect(!system.contains("Rotas de API que você chama") && !system.contains("chamar as rotas de API marcadas"))
+        #expect(!system.contains("APIs que você chama") && !system.contains("<api nome="))
         #expect(detail.messages.contains { $0.text.contains("Chamada de API: você não tem a habilidade Rotas de API.") })
         await company.stop()
+
+        let (other, otherProvider, _) = try await Self.company(Self.agent(), [Self.output(calls: [call])], api: api)
+        let otherDetail = try await Self.ask(other)
+        #expect(api.requests.isEmpty && otherProvider.requests.count == 1)
+        #expect(otherProvider.requests.first?.system.contains("nenhuma API está marcada na sua ficha") == true)
+        #expect(otherDetail.messages.contains { $0.text.contains("Chamada de API: nenhuma API foi marcada na sua ficha.") })
+        await other.stop()
     }
 }

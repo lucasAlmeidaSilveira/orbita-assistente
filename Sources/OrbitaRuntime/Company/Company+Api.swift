@@ -4,10 +4,11 @@ import OrbitaCore
 import OrbitaProviders
 
 /// As rotas de API (`docs/ARCHITECTURE.md`, "Rotas de API, passo a passo"). O usuário cadastra a
-/// API nos Ajustes (o endereço, as rotas e a chave, que vai para o Keychain) e marca na ficha as
-/// rotas de cada agente. O agente pede as chamadas na saída do turno; o Helper confere que cada uma
-/// é de uma rota marcada, chama com a chave e chama o agente de novo, no mesmo turno, com a resposta.
-/// O modelo nunca vê a chave.
+/// API nos Ajustes (o endereço, a chave, que vai para o Keychain, e as notas para os agentes) e
+/// marca na ficha as APIs de cada agente, que chama qualquer rota delas. O agente pede as chamadas
+/// na saída do turno; o Helper confere que cada uma é de uma API da ficha e fica no endereço dela,
+/// chama com a chave e chama o agente de novo, no mesmo turno, com a resposta. O modelo nunca vê a
+/// chave.
 extension Company {
     static let unknownApi = "Essa API não está cadastrada."
     /// Chamadas por rodada. As rodadas são as mesmas das consultas ao banco (`queryRounds`).
@@ -34,8 +35,7 @@ extension Company {
 
     // MARK: Ajustes
 
-    /// Grava a API (a chave vai para o Keychain). A rota que saiu, ou mudou de caminho ou de
-    /// método, sai junto das fichas que a marcavam.
+    /// Grava a API (a chave vai para o Keychain).
     private func saveApi(_ incoming: ApiServiceDraft) async throws -> CompanyResponse {
         let draft = incoming.normalized
         if let problem = draft.problems.first { return .failure(message: problem) }
@@ -54,7 +54,7 @@ extension Company {
         }
         let service = ApiService(
             name: draft.name, url: draft.url, keyHeader: draft.keyHeader, keyPrefix: draft.keyPrefix, hasKey: hasKey,
-            routes: draft.routes, createdAt: current?.createdAt ?? now()
+            notes: draft.notes, createdAt: current?.createdAt ?? now()
         )
         await beginChange()
         defer { endChange() }
@@ -62,34 +62,26 @@ extension Company {
         apiServices.removeAll { $0.name == service.name }
         apiServices.append(service)
         apiServices.sort { $0.name < $1.name }
-        let kept = Set(service.routes.map(\.id))
-        let changed = try await dropRoutes(of: service.name) { !kept.contains($0.route) }
-        return await announceApis(fichasChanged: changed)
+        return await announceApis(fichasChanged: false)
     }
 
-    /// Tira a API: do banco, das fichas que marcavam rotas dela (a versão de cada uma sobe, como em
-    /// toda mudança do usuário) e a chave do Keychain.
+    /// Tira a API: do banco, das fichas que a marcavam (a versão de cada uma sobe, como em toda
+    /// mudança do usuário) e a chave do Keychain.
     private func removeApi(_ name: String) async throws -> CompanyResponse {
         guard apiServices.contains(where: { $0.name == name }) else { return .failure(message: Self.unknownApi) }
         await beginChange()
         defer { endChange() }
         try await database.apiServices.delete(name)
         apiServices.removeAll { $0.name == name }
-        let changed = try await dropRoutes(of: name) { _ in true }
-        try? secrets.setSecret(nil, for: ApiService.keychainAccount(name))
-        return await announceApis(fichasChanged: changed)
-    }
-
-    /// Tira das fichas as rotas da API que `drops` diz. Devolve se alguma ficha mudou.
-    private func dropRoutes(of api: String, where drops: (AgentApiRoute) -> Bool) async throws -> Bool {
         var changed = false
-        for agent in agents where agent.apiRoutes.contains(where: { $0.api == api && drops($0) }) {
+        for agent in agents where agent.apis.contains(name) {
             var edited = agent
-            edited.apiRoutes.removeAll { $0.api == api && drops($0) }
+            edited.apis.removeAll { $0 == name }
             try await store(edited, replacing: agent)
             changed = true
         }
-        return changed
+        try? secrets.setSecret(nil, for: ApiService.keychainAccount(name))
+        return await announceApis(fichasChanged: changed)
     }
 
     private func announceApis(fichasChanged: Bool) async -> CompanyResponse {
@@ -116,35 +108,26 @@ extension Company {
 
     // MARK: Ficha
 
-    /// Por que uma rota nova da ficha não serve; `nil` quando todas servem: a API precisa estar
-    /// cadastrada e ter a rota.
+    /// Por que uma API nova da ficha não serve; `nil` quando todas servem: ela precisa estar cadastrada.
     func apiProblem(in edited: Agent, from current: Agent) -> AgentIssue? {
-        for marked in edited.apiRoutes where !current.apiRoutes.contains(marked) {
-            guard let service = apiServices.first(where: { $0.name == marked.api }) else {
-                return AgentIssue(field: "apiRoutes", message: "A API “\(marked.api)” não está cadastrada. Cadastre em Ajustes.")
-            }
-            guard service.route(marked.route) != nil else {
-                return AgentIssue(field: "apiRoutes", message: "“\(marked.api)” não tem a rota \(marked.route).")
-            }
+        for name in edited.apis where !current.apis.contains(name) && !apiServices.contains(where: { $0.name == name }) {
+            return AgentIssue(field: "apis", message: "A API “\(name)” não está cadastrada. Cadastre em Ajustes.")
         }
         return nil
     }
 
     // MARK: Turno
 
-    /// O que o turno pode com as rotas: `nil` para quem não tem a habilidade. `off` diz por que
+    /// O que o turno pode com as APIs: `nil` para quem não tem a habilidade. `off` diz por que
     /// elas ficam de fora deste turno.
     func apiContext(for agent: Agent, results: [TurnAssembler.ApiCallResult], round: Int, off: String?) -> TurnAssembler.ApiContext? {
         guard agent.skills.contains(.api) else { return nil }
-        let routes = agent.apiRoutes.compactMap { marked -> TurnAssembler.ApiContext.Route? in
-            guard let route = apiServices.first(where: { $0.name == marked.api })?.route(marked.route) else { return nil }
-            return .init(api: marked.api, route: route)
-        }
-        return TurnAssembler.ApiContext(routes: routes, off: off, results: results, roundsLeft: max(0, Self.queryRounds + 1 - round))
+        let services = agent.apis.compactMap { name in apiServices.first { $0.name == name } }
+        return TurnAssembler.ApiContext(services: services, off: off, results: results, roundsLeft: max(0, Self.queryRounds + 1 - round))
     }
 
     /// Faz as chamadas de uma rodada, uma depois da outra, na ordem pedida. Cada uma é conferida
-    /// antes: a API e a rota estão na ficha, o caminho é dessa rota, e a consulta e o corpo servem.
+    /// antes: a API está na ficha, o caminho é um caminho de URL, e a consulta e o corpo servem.
     /// A que não passa volta recusada, com o motivo; as outras seguem.
     func runCalls(_ calls: [TurnOutput.Call], of agent: Agent, off: String?) async -> [TurnAssembler.ApiCallResult] {
         var results: [TurnAssembler.ApiCallResult] = []
@@ -158,7 +141,7 @@ extension Company {
             if index >= Self.callsPerRound {
                 result.result = .refused("só \(Self.callsPerRound) chamadas por rodada: esta ficou de fora.")
             } else if let off {
-                result.result = .refused("neste turno as rotas ficam de fora, porque \(off).")
+                result.result = .refused("neste turno as APIs ficam de fora, porque \(off).")
             } else {
                 switch prepared(call.method, api: api, path: path, query: query, body: body, of: agent) {
                 case .failure(let refusal):
@@ -182,16 +165,15 @@ extension Company {
     private func prepared(
         _ method: ApiMethod, api: String, path: String, query: String, body: String, of agent: Agent
     ) -> Result<ReadyCall, ApiProblem> {
-        let marked = agent.apiRoutes.filter { $0.api == api }
-        guard let service = apiServices.first(where: { $0.name == api }), !marked.isEmpty else {
-            let names = Set(agent.apiRoutes.map(\.api)).sorted().joined(separator: ", ")
+        guard agent.apis.contains(api), let service = apiServices.first(where: { $0.name == api }) else {
+            let names = agent.apis.filter { name in apiServices.contains { $0.name == name } }.joined(separator: ", ")
             return .failure(ApiProblem("“\(api)” não é uma API da sua ficha" + (names.isEmpty ? "." : " (\(names)).")))
         }
-        let route = service.routes.first { route in
-            route.method == method && route.matches(path) && marked.contains { $0.route == route.id }
-        }
-        guard route != nil else {
-            return .failure(ApiProblem("\(method.rawValue) \(path) não é de uma rota de “\(api)” marcada na sua ficha."))
+        guard ApiPath.isValid(path) else {
+            return .failure(ApiProblem(
+                "o caminho precisa começar por / e ter só trechos de URL (até \(ApiPath.maxLength) caracteres), sem . nem .., "
+                    + "sem # e sem ?: a consulta vai em \"query\"."
+            ))
         }
         guard query.count <= ApiLimits.maxQuery, query.wholeMatch(of: /[A-Za-z0-9\-._~!$&'()*+,;=:@%\/?]*/) != nil else {
             return .failure(ApiProblem("a consulta tem caractere que não vai numa URL, ou passa de \(ApiLimits.maxQuery) caracteres: use %20 e afins."))
@@ -207,7 +189,7 @@ extension Company {
                 return .failure(ApiProblem("o corpo não é um JSON válido."))
             }
         }
-        // O endereço é o da API com o caminho da rota: o host não muda.
+        // O endereço é o da API com o caminho pedido: o host não muda.
         guard let base = URL(string: service.url),
               let url = URL(string: service.url + path + (query.isEmpty ? "" : "?" + query)),
               url.scheme == base.scheme, url.host == base.host, url.port == base.port else {

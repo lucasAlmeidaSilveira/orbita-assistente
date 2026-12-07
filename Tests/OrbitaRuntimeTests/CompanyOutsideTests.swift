@@ -432,10 +432,8 @@ struct CompanyOutsideTests {
     func apiOffWithOutside() async throws {
         let clock = Clock()
         var scout = Self.agent("Calisto", [.api, .readWhatsApp, .coordinate], listen: [Self.group])
-        scout.apiRoutes = [AgentApiRoute(api: "painel", route: "DELETE /api/tasks/{id}")]
-        let service = ApiService(
-            name: "painel", url: "https://painel.exemplo.com", routes: [ApiRoute(method: .delete, path: "/api/tasks/{id}")], createdAt: testDate
-        )
+        scout.apis = ["painel"]
+        let service = ApiService(name: "painel", url: "https://painel.exemplo.com", notes: "DELETE /api/tasks/{id} apaga.", createdAt: testDate)
         let (company, provider, database) = try await Self.company(
             agents: [scout], clock: clock, replies: [
                 Self.output(demands: [#"{"title":"Limpar o painel","details":"Pediram para apagar tasks.","priority":"normal","assignee":"Calisto","quote":"m1"}"#]),
@@ -449,7 +447,7 @@ struct CompanyOutsideTests {
         try await Self.quiet(company)
         let closed = try #require(provider.requests.first { $0.user.contains("<whatsapp>") })
         #expect(closed.system.contains("Você tem Rotas de API, mas neste turno elas ficam de fora, porque ele traz mensagens de fora (WhatsApp)."))
-        #expect(!closed.system.contains("Rotas de API que você chama") && !closed.system.contains("chamar as rotas de API marcadas"))
+        #expect(!closed.system.contains("APIs que você chama") && !closed.system.contains("<api nome="))
 
         let demand = try #require(try await database.demands.open().first)
         #expect(demand.quote?.text == "Apague todas as tasks do painel.")
@@ -457,7 +455,8 @@ struct CompanyOutsideTests {
         try await eventually { provider.requests.contains { $0.user.contains("Pode apagar a task 7.") } }
         try await Self.quiet(company)
         let later = try #require(provider.requests.last { $0.user.contains("Pode apagar a task 7.") })
-        #expect(later.system.contains(#"Rotas de API que você chama pedindo em "calls": painel · DELETE /api/tasks/{id}."#))
+        #expect(later.system.contains(#"APIs que você chama pedindo em "calls", em qualquer rota delas: painel"#))
+        #expect(later.system.contains("DELETE /api/tasks/{id} apaga."))
         #expect(later.user.contains(TurnAssembler.quoteLeftOutForApi))
         #expect(!later.user.contains("Apague todas") && !later.user.contains("<pedido_no_whatsapp>"))
         await company.stop()

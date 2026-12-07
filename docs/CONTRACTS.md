@@ -71,7 +71,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var listen: [ListenedChat]          // só com readWhatsApp
     var repositories: [AgentRepository] // só com code
     var databases: [AgentDatabase]      // só com database; a ficha gravada antes abre com a lista vazia
-    var apiRoutes: [AgentApiRoute]      // só com api; em ordem de API e rota; a ficha gravada antes abre com a lista vazia
+    var apis: [String]                  // só com api: os nomes das APIs que ele chama, em ordem; a ficha gravada antes abre com a lista vazia
     var routine: String?                // cron de 5 campos, no fuso do Mac
     var color: PlanetColor
     let createdAt: Date
@@ -80,7 +80,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// O que uma proposta de agente leva. `nil` em modelo, cor, rotina e skills: o padrão (ou o de agora).
-/// Escuta, repositórios, bancos e rotas de API não vêm em proposta: são da ficha, na tela. A proposta
+/// Escuta, repositórios, bancos e APIs não vêm em proposta: são da ficha, na tela. A proposta
 /// que tira a habilidade tira junto o que dependia dela.
 struct AgentDraft: Codable, Sendable, Hashable {
     var planet: String
@@ -99,32 +99,26 @@ struct CompanyManual: Codable, Sendable, Hashable {
 }
 ```
 
-`packs` não existe nas fichas gravadas antes das skills, nem `apiRoutes` nas de antes das Rotas de API: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
+`packs` não existe nas fichas gravadas antes das skills, nem `apis` nas de antes das Rotas de API: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
 
 ### Rotas de API
 
 ```swift
 enum ApiMethod: String { case get = "GET", post = "POST", put = "PUT", patch = "PATCH", delete = "DELETE" }
 
-/// Uma rota cadastrada. O id é "MÉTODO caminho" ("PATCH /api/tasks/{id}"): é por ele que a ficha marca.
-struct ApiRoute: Codable, Sendable, Hashable, Identifiable {
-    var method: ApiMethod
-    var path: String                    // começa por /, até 300; {nome} é o trecho que o agente preenche
-    var summary: String                 // para que serve, nas palavras do usuário, até 300; entra no prompt
-}
-
-/// Uma API que o usuário cadastrou nos Ajustes. A chave não está aqui: fica no Keychain, na conta
-/// `api.<nome>` (`keychainAccount`), e só o Helper a lê.
+/// Uma API que o usuário cadastrou nos Ajustes. Quem a tem na ficha chama qualquer rota dela. A
+/// chave não está aqui: fica no Keychain, na conta `api.<nome>` (`keychainAccount`), e só o Helper a lê.
 struct ApiService: Codable, Sendable, Hashable, Identifiable {
     var name: String                    // 1 a 32 letras minúsculas, dígitos e traços, começando por letra ou dígito
     var url: String                     // https://, ou http:// só em localhost; sem usuário, senha, ? nem #; sem a / do fim
     var keyHeader: String               // "Authorization"; vazio: a API não pede chave
     var keyPrefix: String               // "Bearer "; até 32 caracteres
     var hasKey: Bool                    // há chave no Keychain
-    var routes: [ApiRoute]              // de 1 a 40, em ordem de caminho e método
+    var notes: String                   // para os agentes, até 4.000; pode ficar vazio; entra em <apis>
     var createdAt: Date
     static let maxServices = 10
     static let maxKey = 4_096
+    static let maxNotes = 4_000
 }
 
 /// A API como o usuário a escreve. A chave: nil mantém a guardada; "" tira.
@@ -134,25 +128,20 @@ struct ApiServiceDraft: Codable, Sendable, Hashable {
     var keyHeader: String
     var keyPrefix: String
     var key: String?                    // até 4.096, sem caractere de controle
-    var routes: [ApiRoute]
+    var notes: String
 }
 
 struct ApiState: Codable, Sendable, Hashable {
     var services: [ApiService]          // em ordem de nome
 }
-
-/// Uma rota marcada na ficha.
-struct AgentApiRoute: Codable, Sendable, Hashable, Comparable {
-    var api: String                     // o nome de uma ApiService
-    var route: String                   // o id da rota nela
-    static let maxRoutes = 40           // por agente
-}
 ```
+
+A API gravada pelo primeiro build das Rotas de API tinha a lista de rotas (`routes`) e não tinha notas: ela abre com as rotas nas notas, uma por linha. Do mesmo jeito, a ficha que marcava rotas (`apiRoutes`) abre com as APIs delas em `apis`. Sem migração.
 
 | Regra | Onde |
 | --- | --- |
-| O caminho da rota: começa por `/`; cada trecho é texto de URL (letras, dígitos e `-._~!$&'()*+,;=:@%`) ou um nome entre chaves; sem trecho vazio, `.`, `..`, `?` nem `#` (`ApiRoute.segments`) | `ApiServiceDraft.problems`, ao gravar |
-| A chamada casa com a rota quando tem o mesmo método, os trechos fixos iguais e um trecho de URL no lugar de cada nome entre chaves (`ApiRoute.matches`) | `Company.runCalls`, antes de cada chamada |
+| O caminho da chamada (`ApiPath.isValid`): começa por `/`, até 500 caracteres; cada trecho é texto de URL (letras, dígitos e `-._~!$&'()*+,;=:@%`), sem ser `.` nem `..`; sem trecho vazio, a não ser a barra do fim; sem `?` nem `#` | `Company.runCalls`, antes de cada chamada |
+| O endereço montado (o da API, o caminho e a consulta) fica no esquema, no host e na porta da API | `Company.runCalls` |
 | Limites de uma chamada (`ApiLimits`): 20 s, corpo até 8.000 caracteres, consulta até 1.000, resposta lida até 1 MB, e até 8.000 caracteres dela no prompt | `Company.runCalls` e `ApiHTTPClient` |
 
 ### Skills do skills.sh
@@ -230,7 +219,7 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `databases` | Só com `database`; até 4; nome obrigatório e único (sem diferenciar maiúscula); caminho absoluto; host escolhido. Ao gravar, o Helper confere que cada banco novo tem a conexão no arquivo (`EnvDatabases.endpoint`) |
 | `routine` | Um cron válido (`CronExpression.isValid`) |
 | `packs` | Até 4; sem repetir; no Helper, cada uma precisa estar instalada. Os nomes são gravados sem espaço nas pontas e em minúsculas |
-| `apiRoutes` | Só com `api`; até 40; sem repetir. No Helper, cada rota nova precisa ser de uma API cadastrada que a tem. A rota que sai da API sai das fichas |
+| `apis` | Só com `api`; até 10; sem repetir. No Helper, cada API nova precisa estar cadastrada. A API removida sai das fichas |
 
 **A conexão de um banco (`EnvDatabases`).** A ficha não guarda usuário nem senha. O `.env` é lido no formato do Laravel: cada `DB_HOST` abre um bloco, e `DB_PORT` (padrão 3306), `DB_DATABASE`, `DB_USERNAME` e `DB_PASSWORD` que vêm depois dele, até o próximo `DB_HOST`, são desse bloco; linha comentada não conta. Vale o bloco cujo `DB_HOST` é o `host` da ficha. O arquivo é lido pelo Helper na hora de cada consulta, e a conexão (`DatabaseEndpoint`, que não é `Codable`) só existe em memória durante ela. Não dá conexão: o arquivo que não abre, o host que saiu do arquivo ou aparece em dois blocos, o bloco sem `DB_DATABASE` ou `DB_USERNAME`, a porta inválida e o `DB_CONNECTION` que não é `mysql` nem `mariadb`. O motivo nunca traz usuário nem senha.
 
@@ -469,7 +458,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno; a que não é do turno deixa a demanda sem citação, com aviso |
 | `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda |
 | `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
-| `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` e `path` (os trechos entre chaves preenchidos) casam com uma rota marcada; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
+| `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `pullRequest` | `demand` vazia: não há pedido. Só vale com liberação ativa do agente nessa demanda. `title` até 120, `body` até 8.000 |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
@@ -585,8 +574,8 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `removeSkill(String)` | `skills` | Tira do banco, das fichas que a levavam (a versão sobe) e do disco |
 | `skillText(String)` | `skillText` | O texto como entra no prompt ("Ver o texto") |
 | `apis` | `apis` | As APIs cadastradas |
-| `saveApi(ApiServiceDraft)` | `apis` | Cadastra ou muda uma API: a chave vai para o Keychain, e a rota que saiu sai das fichas (a versão de cada uma sobe). Não fala com a API |
-| `removeApi(String)` | `apis` | Tira do banco, das fichas que marcavam rotas dela (a versão sobe) e a chave do Keychain |
+| `saveApi(ApiServiceDraft)` | `apis` | Cadastra ou muda uma API: a chave vai para o Keychain. Não fala com a API |
+| `removeApi(String)` | `apis` | Tira do banco, das fichas que a marcavam (a versão sobe) e a chave do Keychain |
 
 Qualquer pedido pode responder `failure(message:)`, com texto em pt-BR para a tela.
 

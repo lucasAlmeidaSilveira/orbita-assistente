@@ -4,7 +4,7 @@ import OrbitaDesign
 
 // MARK: Ajustes
 
-/// As APIs nos Ajustes: as cadastradas (com as rotas, quem chama, editar e remover) e o formulário
+/// As APIs nos Ajustes: as cadastradas (com as notas, quem chama, editar e remover) e o formulário
 /// para cadastrar. A chave vai ao Helper, que a guarda no Keychain: a tela nunca a recebe de volta.
 /// Nada aqui chama o modelo nem a API.
 struct ApisCard: View {
@@ -15,7 +15,7 @@ struct ApisCard: View {
     @State private var isBusy = false
     @State private var problem: String?
     @State private var removing: ApiService?
-    /// As APIs com a lista de rotas aberta.
+    /// As APIs com as notas abertas.
     @State private var showing: Set<String> = []
 
     private var services: [ApiService] { model.apis.services }
@@ -42,7 +42,7 @@ struct ApisCard: View {
                 }
                 .buttonStyle(.orbita(.secondary, isCompact: true))
                 .disabled(!model.isConnected || services.count >= ApiService.maxServices || isBusy)
-                .orbitaTip("O endereço da API, a chave e as rotas que os agentes podem chamar.")
+                .orbitaTip("O endereço da API, a chave e as notas para os agentes.")
             }
             if let problem {
                 Text("✕ \(problem)")
@@ -67,11 +67,11 @@ struct ApisCard: View {
         guard let service = removing else { return "" }
         let users = users(of: service)
         let base = "A API e a chave saem deste Mac"
-        return users.isEmpty ? "\(base). Dá para cadastrar de novo depois." : "\(base), e as rotas dela saem da ficha de \(users.joined(separator: ", "))."
+        return users.isEmpty ? "\(base). Dá para cadastrar de novo depois." : "\(base), e ela sai da ficha de \(users.joined(separator: ", "))."
     }
 
     private func users(of service: ApiService) -> [String] {
-        model.agents.filter { agent in agent.apiRoutes.contains { $0.api == service.name } }.map(\.planet)
+        model.agents.filter { $0.apis.contains(service.name) }.map(\.planet)
     }
 
     /// Um pedido de cada vez.
@@ -86,19 +86,11 @@ struct ApisCard: View {
     }
 
     private func save() {
-        guard let form else { return }
-        switch form.draft {
-        case .failure(let line):
-            problem = line.message
-        case .success(let draft):
-            run {
-                let problem = await model.saveApi(draft)
-                if problem == nil {
-                    self.form = nil
-                    showing.insert(draft.normalized.name)
-                }
-                return problem
-            }
+        guard let draft = form?.draft else { return }
+        run {
+            let problem = await model.saveApi(draft)
+            if problem == nil { self.form = nil }
+            return problem
         }
     }
 
@@ -124,11 +116,13 @@ struct ApisCard: View {
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: Tokens.Space.s8)
-                Button(isShowing ? "Fechar" : "Rotas") {
-                    if isShowing { showing.remove(service.name) } else { showing.insert(service.name) }
+                if !service.notes.isEmpty {
+                    Button(isShowing ? "Fechar" : "Notas") {
+                        if isShowing { showing.remove(service.name) } else { showing.insert(service.name) }
+                    }
+                    .buttonStyle(.orbita(.secondary, isCompact: true))
+                    .accessibilityLabel("\(isShowing ? "Fechar" : "Ver") as notas de \(service.name)")
                 }
-                .buttonStyle(.orbita(.secondary, isCompact: true))
-                .accessibilityLabel("\(isShowing ? "Fechar" : "Ver") as rotas de \(service.name)")
                 Button("Editar") {
                     form = ApiForm(service)
                     problem = nil
@@ -141,31 +135,18 @@ struct ApisCard: View {
                     .accessibilityLabel("Remover a API \(service.name)")
                     .disabled(!model.isConnected || isBusy)
             }
-            if isShowing {
-                VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-                    ForEach(service.routes) { route in
-                        routeLine(route)
-                    }
-                }
-                .padding(.top, Tokens.Space.s4)
+            if isShowing, !service.notes.isEmpty {
+                Text(service.notes)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textSecondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Tokens.Space.s4)
             }
         }
         .padding(.vertical, Tokens.Space.s8)
         .padding(.horizontal, Tokens.Space.s12)
         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
-    }
-
-    private func routeLine(_ route: ApiRoute) -> some View {
-        VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-            Text(route.id).font(Tokens.Fonts.mono11).foregroundStyle(route.method.isRead ? Tokens.Colors.textPrimary : Tokens.Colors.attention)
-            if !route.summary.isEmpty {
-                Text(route.summary)
-                    .font(Tokens.Fonts.caption)
-                    .foregroundStyle(Tokens.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func note(_ text: String) -> some View {
@@ -176,15 +157,14 @@ struct ApisCard: View {
     }
 }
 
-/// A API no formulário. A chave começa vazia: ao editar, vazia mantém a guardada. As rotas são
-/// escritas em texto, uma por linha.
+/// A API no formulário. A chave começa vazia: ao editar, vazia mantém a guardada.
 struct ApiForm: Equatable {
     var name = ""
     var url = ""
     var keyHeader = ApiService.defaultKeyHeader
     var keyPrefix = ApiService.defaultKeyPrefix
     var key = ""
-    var routes = ""
+    var notes = ""
     /// Ao editar: tira a chave guardada.
     var removesKey = false
     /// Há uma chave guardada (ao editar).
@@ -198,18 +178,16 @@ struct ApiForm: Equatable {
         url = service.url
         keyHeader = service.keyHeader
         keyPrefix = service.keyPrefix
-        routes = CompanyPresentation.apiRoutesText(service.routes)
+        notes = service.notes
         hasKey = service.hasKey
         isNew = false
     }
 
-    /// O que vai ao Helper, ou a linha das rotas que não serve. Ao editar, a chave vazia não muda a guardada.
-    var draft: Result<ApiServiceDraft, ApiRouteLineProblem> {
-        CompanyPresentation.apiRoutes(from: routes).map { routes in
-            let typed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            let newKey: String? = removesKey ? "" : typed.isEmpty ? (isNew ? "" : nil) : typed
-            return ApiServiceDraft(name: name, url: url, keyHeader: keyHeader, keyPrefix: keyPrefix, key: newKey, routes: routes)
-        }
+    /// O que vai ao Helper. Ao editar, a chave vazia não muda a guardada.
+    var draft: ApiServiceDraft {
+        let typed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newKey: String? = removesKey ? "" : typed.isEmpty ? (isNew ? "" : nil) : typed
+        return ApiServiceDraft(name: name, url: url, keyHeader: keyHeader, keyPrefix: keyPrefix, key: newKey, notes: notes)
     }
 }
 
@@ -253,13 +231,13 @@ private struct ApiFormView: View {
                 }
             }
             VStack(alignment: .leading, spacing: Tokens.Space.s4) {
-                Text("ROTAS")
+                Text("NOTAS PARA OS AGENTES")
                     .font(Tokens.Fonts.mono11)
                     .tracking(1)
                     .foregroundStyle(Tokens.Colors.textMuted)
-                PromptEditor(text: $form.routes, label: "Rotas da API, uma por linha")
+                PromptEditor(text: $form.notes, label: "Notas para os agentes sobre a API")
                     .frame(height: 132)
-                Text(CompanyPresentation.apiRoutesHint)
+                Text(CompanyPresentation.apiNotesHint)
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -280,7 +258,6 @@ private struct ApiFormView: View {
                     .buttonStyle(.orbita(.primary))
                     .disabled(
                         isBusy || form.name.trimmingCharacters(in: .whitespaces).isEmpty || form.url.trimmingCharacters(in: .whitespaces).isEmpty
-                            || form.routes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
             }
         }
@@ -321,55 +298,34 @@ private struct SecretField: View {
 
 // MARK: Ficha
 
-/// As rotas de API da ficha (só com a habilidade Rotas de API): uma marca por rota de cada API
-/// cadastrada. Vale ao Salvar.
-struct ApiRoutesCard: View {
+/// As APIs da ficha (só com a habilidade Rotas de API): uma marca por API cadastrada. O agente
+/// chama qualquer rota das marcadas. Vale ao Salvar.
+struct ApisFichaCard: View {
     let model: CompanyModel
     let planet: String
-    @Binding var routes: [AgentApiRoute]
+    @Binding var apis: [String]
 
     private var services: [ApiService] { model.apis.services }
-    private var isFull: Bool { routes.count >= AgentApiRoute.maxRoutes }
 
     var body: some View {
-        FichaCard("Rotas de API", caption: CompanyPresentation.apiRoutesCaption(planet: planet)) {
+        FichaCard("Rotas de API", caption: CompanyPresentation.apisFichaCaption(planet: planet)) {
             if services.isEmpty {
                 note("Nenhuma API cadastrada. Cadastre em Ajustes, no cartão APIs.")
-            }
-            ForEach(services) { service in
-                serviceRoutes(service)
-            }
-            if isFull {
-                note("\(planet) já chama \(AgentApiRoute.maxRoutes) rotas, o máximo.")
-            }
-        }
-    }
-
-    private func serviceRoutes(_ service: ApiService) -> some View {
-        let marked = routes.filter { $0.api == service.name }.count
-        return VStack(alignment: .leading, spacing: Tokens.Space.s6) {
-            HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s8) {
-                Text(service.name).font(Tokens.Fonts.mono12).foregroundStyle(Tokens.Colors.textPrimary)
-                Text(marked == 0 ? "nenhuma marcada" : marked == 1 ? "1 marcada" : "\(marked) marcadas")
-                    .font(Tokens.Fonts.small)
-                    .foregroundStyle(Tokens.Colors.textMuted)
-            }
-            FlowLayout(spacing: Tokens.Space.s8) {
-                ForEach(service.routes) { route in
-                    let item = AgentApiRoute(api: service.name, route: route.id)
-                    let isOn = routes.contains(item)
-                    let badge = CompanyPresentation.apiRouteBadge(route)
-                    ChoiceChip("\(route.id) · \(badge)", isSelected: isOn, showsCheck: true) {
-                        if isOn {
-                            routes.removeAll { $0 == item }
-                        } else if !isFull {
-                            routes.append(item)
-                            routes.sort()
+            } else {
+                FlowLayout(spacing: Tokens.Space.s8) {
+                    ForEach(services) { service in
+                        let isOn = apis.contains(service.name)
+                        ChoiceChip("\(service.name) · \(CompanyPresentation.apiHost(service))", isSelected: isOn, showsCheck: true) {
+                            if isOn {
+                                apis.removeAll { $0 == service.name }
+                            } else {
+                                apis.append(service.name)
+                                apis.sort()
+                            }
                         }
+                        .orbitaTip(service.notes.isEmpty ? "Qualquer rota de \(service.url)." : service.notes)
+                        .accessibilityLabel("API \(service.name), \(service.url)\(isOn ? ", marcada" : "")")
                     }
-                    .disabled(!isOn && isFull)
-                    .orbitaTip(route.summary.isEmpty ? "Rota \(route.id), de \(service.name)." : route.summary)
-                    .accessibilityLabel("Rota \(route.id), de \(service.name), \(badge)\(isOn ? ", marcada" : "")")
                 }
             }
         }
@@ -390,7 +346,7 @@ struct ApiViews_Previews: PreviewProvider {
         let model = CompanyModel(client: DemoCompanyClient())
         Group {
             ApisCard(model: model).previewDisplayName("Ajustes · APIs")
-            ApiRoutesCard(model: model, planet: "Io", routes: .constant([AgentApiRoute(api: "painel", route: "POST /api/tasks")]))
+            ApisFichaCard(model: model, planet: "Io", apis: .constant(["painel"]))
                 .previewDisplayName("Ficha · rotas de API")
         }
         .padding(Tokens.Space.s24)

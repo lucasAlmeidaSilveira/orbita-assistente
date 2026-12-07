@@ -492,8 +492,8 @@ public actor Company {
         if !edited.skills.contains(.readWhatsApp) { edited.listen = [] }
         if !edited.skills.contains(.code) { edited.repositories = [] }
         if !edited.skills.contains(.database) { edited.databases = [] }
-        if !edited.skills.contains(.api) { edited.apiRoutes = [] }
-        edited.apiRoutes.sort()
+        if !edited.skills.contains(.api) { edited.apis = [] }
+        edited.apis.sort()
         edited.databases = edited.databases.map {
             AgentDatabase(
                 name: $0.name.trimmingCharacters(in: .whitespacesAndNewlines), envFile: $0.envFile,
