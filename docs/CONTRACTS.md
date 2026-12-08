@@ -195,9 +195,11 @@ struct SkillsState: Codable, Sendable, Hashable {
 struct ModelRef: Codable, Sendable, Hashable {
     var provider: ProviderID            // sempre .anthropic: o Claude Code
     var model: String                   // "claude-sonnet-5-5"
-    var effort: Effort?                 // low, medium, high
+    var effort: Effort?                 // low, medium, high, xhigh, max
 }
 ```
+
+O esforço é escolhido na ficha (menu Esforço, ao lado de Modelo) e vai ao `claude` como `--effort`, no turno, no Lume e no trabalho de código. `nil` ("Padrão") roda sem `--effort`, e vale o padrão do Claude Code. Só o usuário muda o esforço: trocar o modelo, na ficha ou por proposta, mantém o que estava, e as saídas do modelo não têm campo de esforço.
 
 O catálogo (`ModelCatalog.entries`): Haiku 5.5 (`claude-haiku-5-5`), Sonnet 5.5 (`claude-sonnet-5-5`), Opus 5.5 (`claude-opus-5-5`) e Fable 5.2 (`claude-fable-5-2`). O Lume usa o Fable 5.2 (`ModelCatalog.lume`). Nas saídas do modelo, o agente é escolhido pelo apelido (`haiku`, `sonnet`, `opus`, `fable`), e `""` deixa o padrão.
 

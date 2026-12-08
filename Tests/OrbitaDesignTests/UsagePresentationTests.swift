@@ -53,7 +53,9 @@ struct UsagePresentationTests {
 
     @Test("O esforço tem nome e uma dica do que muda")
     func effort() {
-        #expect(Effort.allCases.map(\.displayName) == ["Baixo", "Médio", "Alto"])
+        #expect(Effort.allCases.map(\.displayName) == ["Baixo", "Médio", "Alto", "Muito alto", "Máximo"])
+        // Os mesmos níveis que o `claude --effort` aceita.
+        #expect(Effort.allCases.map(\.rawValue) == ["low", "medium", "high", "xhigh", "max"])
         #expect(Effort.allCases.allSatisfy { !$0.hint.isEmpty })
     }
 }

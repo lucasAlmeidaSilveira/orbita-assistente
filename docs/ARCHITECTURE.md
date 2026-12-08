@@ -59,6 +59,7 @@ Swift 6 com concorrência estrita, SwiftPM, macOS 14+, sem projeto Xcode.
 | Habilidades | Lista curta do catálogo abaixo, conferida em código |
 | Skills | Até 4 skills do skills.sh, das instaladas nos Ajustes: guias de trabalho de terceiros, que entram como texto no prompt (ver "Skills do skills.sh") |
 | Modelo | Um do `ModelCatalog` (Haiku 5.5, Sonnet 5.5, Opus 5.5 ou Fable 5.2) |
+| Esforço | Opcional: Baixo, Médio, Alto, Muito alto ou Máximo, o `--effort` do `claude`. Sem escolha, vale o padrão do Claude Code |
 | Memória | Texto que o próprio agente reescreve ao fim de um turno. O usuário lê e edita na ficha |
 | Escuta | Só com Ler WhatsApp: as conversas que ele recebe (até 30) |
 | Repositórios | Só com Código: as pastas que ele pode ler, cada uma a raiz de um repositório git |

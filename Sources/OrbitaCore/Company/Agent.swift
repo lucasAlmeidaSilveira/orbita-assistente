@@ -253,7 +253,8 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         edited.role = role.trimmingCharacters(in: .whitespacesAndNewlines)
         edited.context = context.trimmingCharacters(in: .whitespacesAndNewlines)
         edited.skills = skills
-        if let model { edited.model = model }
+        // O esforço é escolha do usuário na ficha: a proposta que troca o modelo não mexe nele.
+        if let model { edited.model = ModelRef(provider: model.provider, model: model.model, effort: agent.model.effort) }
         if let color { edited.color = color }
         if let routine { edited.routine = routine == Self.noRoutine ? nil : routine }
         if let packs { edited.packs = Self.normalized(packs) }

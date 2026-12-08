@@ -95,6 +95,7 @@ struct CompanyTypesTests {
         current.memory = "Anotação."
         current.repositories = [AgentRepository(name: "orbita", path: "/orbita")]
         current.routine = "0 9 * * 1-5"
+        current.model.effort = .xhigh
         current.version = 4
         let edited = AgentDraft(planet: "Io", role: "Dev", context: "Outro.", skills: [.web], model: ModelCatalog.model(alias: "haiku"))
             .applied(to: current)
@@ -104,6 +105,8 @@ struct CompanyTypesTests {
         #expect(edited.routine == "0 9 * * 1-5")
         #expect(edited.version == 4)
         #expect(edited.model.model == "claude-haiku-5-5")
+        // O esforço é do usuário, na ficha: a proposta que troca o modelo não mexe nele.
+        #expect(edited.model.effort == .xhigh)
         // Sem a habilidade Código, os repositórios saem junto.
         #expect(edited.repositories.isEmpty)
     }

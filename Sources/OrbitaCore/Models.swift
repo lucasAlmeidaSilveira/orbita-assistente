@@ -4,7 +4,8 @@ public struct ModelRef: Codable, Sendable, Hashable {
     public var provider: ProviderID
     /// Id do modelo no provedor, escolhido na ficha do agente.
     public var model: String
-    /// Quanto o modelo raciocina antes de responder. `nil` = o padrão do modelo.
+    /// Quanto o modelo raciocina antes de responder, escolhido na ficha. `nil`: o `claude` roda sem
+    /// `--effort` e vale o padrão dele.
     public var effort: Effort?
 
     public init(provider: ProviderID, model: String, effort: Effort? = nil) {
@@ -19,10 +20,10 @@ public struct ModelRef: Codable, Sendable, Hashable {
     }
 }
 
-/// Esforço de raciocínio de uma chamada. O que o modelo pensa é cobrado como saída: quanto menor,
-/// mais barata e mais rápida a resposta.
+/// Esforço de raciocínio de uma chamada, os níveis que o `claude --effort` aceita. O que o modelo
+/// pensa conta no limite do plano: quanto menor, mais rápida a resposta.
 public enum Effort: String, Codable, Sendable, CaseIterable {
-    case low, medium, high
+    case low, medium, high, xhigh, max
 }
 
 public enum ProviderID: String, Codable, Sendable, CaseIterable { case anthropic, openai, local, agentSDK }

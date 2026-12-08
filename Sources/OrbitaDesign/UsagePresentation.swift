@@ -55,15 +55,19 @@ extension Effort {
         case .low: "Baixo"
         case .medium: "Médio"
         case .high: "Alto"
+        case .xhigh: "Muito alto"
+        case .max: "Máximo"
         }
     }
 
     /// O que muda ao escolher, em poucas palavras, para o menu.
     public var hint: String {
         switch self {
-        case .low: "mais barato e mais rápido"
-        case .medium: "equilíbrio entre custo e cuidado"
-        case .high: "raciocina mais, custa mais"
+        case .low: "mais rápido, raciocina pouco"
+        case .medium: "equilíbrio entre rapidez e cuidado"
+        case .high: "raciocina mais antes de responder"
+        case .xhigh: "para trabalho difícil, mais lento"
+        case .max: "o máximo que o modelo pensa, o mais lento"
         }
     }
 }
