@@ -101,15 +101,27 @@ extension Company {
 
     /// As demandas que o agente vê no turno: o quadro inteiro para quem tem Coordenar; para os
     /// outros, as dele, as em que ele tem parte no código, as das pendências e as das conversas que
-    /// o trouxeram (quem é chamado na conversa de uma demanda trabalha nela).
-    private func visibleDemands(for agent: Agent, pendings: [Pending], in contexts: [TurnAssembler.ConversationContext]) async -> [Demand] {
+    /// o trouxeram (quem é chamado na conversa de uma demanda trabalha nela). Com mensagens do
+    /// WhatsApp, também as que nasceram dessas conversas, mesmo de um colega ou concluídas há pouco:
+    /// o que chega por lá pode completar o trabalho delas.
+    private func visibleDemands(
+        for agent: Agent, pendings: [Pending], in contexts: [TurnAssembler.ConversationContext],
+        outside: [ContactID: TurnAssembler.OutsideChat]
+    ) async -> [Demand] {
         let open = (try? await database.demands.open()) ?? []
-        if agent.skills.contains(.coordinate) { return open }
-        let parts = Set(((try? await database.grants.active()) ?? []).filter { $0.agentID == agent.id }.map(\.demandID))
-        var visible = open.filter { $0.assignee == agent.id || parts.contains($0.id) }
-        let wanted = Set(pendings.compactMap(\.demandID)).union(contexts.compactMap(\.conversation.demandID))
-        for id in wanted where !visible.contains(where: { $0.id == id }) {
-            if let demand = try? await database.demands.get(id) { visible.append(demand) }
+        var visible: [Demand]
+        if agent.skills.contains(.coordinate) {
+            visible = open
+        } else {
+            let parts = Set(((try? await database.grants.active()) ?? []).filter { $0.agentID == agent.id }.map(\.demandID))
+            visible = open.filter { $0.assignee == agent.id || parts.contains($0.id) }
+            let wanted = Set(pendings.compactMap(\.demandID)).union(contexts.compactMap(\.conversation.demandID))
+            for id in wanted where !visible.contains(where: { $0.id == id }) {
+                if let demand = try? await database.demands.get(id) { visible.append(demand) }
+            }
+        }
+        for demand in outside.values.flatMap(\.demands) where !visible.contains(where: { $0.id == demand.id }) {
+            visible.append(demand)
         }
         return visible.sorted(by: Demand.boardOrder)
     }
@@ -142,7 +154,7 @@ extension Company {
             let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
             contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals))
         }
-        let demands = await visibleDemands(for: agent, pendings: pendings, in: contexts)
+        let demands = await visibleDemands(for: agent, pendings: pendings, in: contexts, outside: outside)
         // As conversas das demandas entram só pela referência: o agente pode falar nelas.
         var linked: [Conversation] = []
         for demand in demands where !seen.contains(demand.conversationID) {

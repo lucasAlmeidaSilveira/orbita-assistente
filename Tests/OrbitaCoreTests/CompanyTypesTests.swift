@@ -293,12 +293,14 @@ struct CompanyTypesTests {
             .proposalAnswered(proposal: other, conversation: conversation, inDirect: true),
             .proposalAnswered(proposal: other, conversation: conversation, inDirect: false),
             .lumeRequest(conversation: conversation, message: other),
+            .whatsappContext(demand: other, conversation: conversation, message: UUID()),
         ]
         let pendings = reasons.map { Pending(agent: AgentID("io"), reason: $0, createdAt: Self.date) }
-        #expect(pendings.map(\.isDirect) == [true, false, false, false, false, false, true, false, true])
-        #expect(pendings.map(\.isLumeRequest) == [false, false, false, false, false, false, false, false, true])
+        #expect(pendings.map(\.isDirect) == [true, false, false, false, false, false, true, false, true, false])
+        #expect(pendings.map(\.isLumeRequest) == [false, false, false, false, false, false, false, false, true, false])
         #expect(pendings.allSatisfy { $0.conversationID == conversation })
-        #expect(pendings.map { $0.demandID != nil } == [false, false, false, true, true, true, false, false, false])
+        #expect(pendings.map { $0.demandID != nil } == [false, false, false, true, true, true, false, false, false, true])
+        #expect(!pendings.last!.outlivesClearing)
         for pending in pendings {
             #expect(try OrbitaJSON.decode(Pending.self, from: try OrbitaJSON.encode(pending)) == pending)
         }

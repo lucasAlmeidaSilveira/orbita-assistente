@@ -26,8 +26,8 @@ public struct ChatMessageStore: Sendable {
         )
     }
 
-    /// Grava a mensagem. `false`: o bridge repetiu uma que já estava guardada (reconexão).
-    /// A mensagem minha já entra assentada: ela é contexto, e não acorda ninguém.
+    /// Grava a mensagem, ainda sem pendência (a minha também: ela acorda quem escuta, como as
+    /// outras). `false`: o bridge repetiu uma que já estava guardada (reconexão).
     @discardableResult
     public func insert(_ message: IncomingMessage, isMine: Bool, arrivedAt: Date) async throws -> Bool {
         let kept = message.text.count > Self.maxText ? message.replacingText(String(message.text.prefix(Self.maxText)) + "…") : message
@@ -35,12 +35,12 @@ public struct ChatMessageStore: Sendable {
         return try await queue.write { db in
             try db.execute(
                 sql: """
-                    INSERT OR IGNORE INTO chat_messages (id, chat, sentAt, arrivedAt, isMine, settledAt, json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO chat_messages (id, chat, sentAt, arrivedAt, isMine, json)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
                 arguments: [
                     message.id, message.chat, message.sentAt.timeIntervalSince1970, arrivedAt.timeIntervalSince1970,
-                    isMine, isMine ? arrivedAt.timeIntervalSince1970 : nil, json,
+                    isMine, json,
                 ]
             )
             return db.changesCount > 0
