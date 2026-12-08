@@ -315,7 +315,7 @@ actor DemoCompany {
             Agent(
                 id: AgentID("io"), planet: "Io", role: "Desenvolvimento",
                 context: "Você é o Io, desenvolvedor. Lê o código antes de opinar, propõe a mudança com o plano e os testes, e só altera depois da aprovação.",
-                skills: [.code, .database, .api],
+                skills: [.code, .database, .api], model: ModelRef(provider: .anthropic, model: "claude-opus-5-5", effort: .xhigh),
                 repositories: [AgentRepository(name: "orbita-assistente", path: NSHomeDirectory() + "/Dev/orbita-assistente")],
                 databases: [AgentDatabase(
                     name: "loja", envFile: NSHomeDirectory() + "/Dev/loja/.env", host: "loja-db.cluster-ro-exemplo.us-east-1.rds.amazonaws.com"

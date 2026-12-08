@@ -48,7 +48,7 @@ struct FichaDraft: Equatable {
 }
 
 /// A ficha do agente: o contexto, que é o que o define, as habilidades, a memória, as skills do skills.sh, os repositórios,
-/// os bancos de dados, as rotas de API e a escuta (só com a habilidade), a rotina, o nome, o cargo, o modelo e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
+/// os bancos de dados, as rotas de API e a escuta (só com a habilidade), a rotina, o nome, o cargo, o modelo, o esforço e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
 struct AgentFichaView: View {
     let model: CompanyModel
     /// A ficha como o Helper a tem agora.
@@ -241,7 +241,10 @@ struct AgentFichaView: View {
                 OrbitaMenu {
                     ModelCatalog.entries.map { entry in
                         .item(entry.label, detail: entry.note, isChecked: agent.model.isSameModel(as: entry.model)) {
-                            draft.agent.model = entry.model
+                            // Trocar o modelo mantém o esforço escolhido.
+                            draft.agent.model = ModelRef(
+                                provider: entry.model.provider, model: entry.model.model, effort: agent.model.effort
+                            )
                         }
                     }
                 } label: { isOpen in
@@ -251,6 +254,24 @@ struct AgentFichaView: View {
                     )
                 }
                 .accessibilityLabel("Modelo: \(ModelCatalog.label(of: agent.model.model) ?? agent.model.model)")
+                .frame(width: Tokens.Size.fichaColumn / 4)
+                OrbitaMenu {
+                    [.item("Padrão", detail: "o do Claude Code deste Mac", isChecked: agent.model.effort == nil) {
+                        draft.agent.model.effort = nil
+                    }]
+                    + Effort.allCases.map { effort in
+                        .item(effort.displayName, detail: effort.hint, isChecked: agent.model.effort == effort) {
+                            draft.agent.model.effort = effort
+                        }
+                    }
+                } label: { isOpen in
+                    FieldCard(
+                        "Esforço", value: agent.model.effort?.displayName ?? "Padrão",
+                        detail: agent.model.effort.map { "--effort \($0.rawValue)" } ?? "Sem --effort",
+                        showsMenuIndicator: true, isOpen: isOpen
+                    )
+                }
+                .accessibilityLabel("Esforço: \(agent.model.effort?.displayName ?? "Padrão")")
                 .frame(width: Tokens.Size.fichaColumn / 4)
                 VStack(alignment: .leading, spacing: Tokens.Space.s8) {
                     HUDLabel("Cor", tracking: Tokens.Tracking.legend)
