@@ -60,6 +60,27 @@ extension Company {
         return found
     }
 
+    /// O que o turno do WhatsApp levou para a conversa de uma demanda aberta acorda o responsável,
+    /// mesmo quando é ele quem escreveu: no turno da demanda ele tem as ferramentas (web, rotas de
+    /// API) que o do WhatsApp não tem. Quem a fala já chamou com @ já acordou. A concluída não
+    /// acorda ninguém: quem decide se ela volta é o usuário.
+    private func wakeForOutside(_ notes: [UUID: (message: UUID, called: Set<AgentID>)]) async {
+        for (id, note) in notes {
+            guard let demand = try? await database.demands.get(id), demand.state.isOpen, let assignee = demand.assignee,
+                  !note.called.contains(assignee), agents.contains(where: { $0.id == assignee }) else { continue }
+            do {
+                try await database.pendings.insert(Pending(
+                    agent: assignee,
+                    reason: .whatsappContext(demand: id, conversation: demand.conversationID, message: note.message),
+                    createdAt: now()
+                ))
+                wake(assignee)
+            } catch {
+                Self.log.error("Pendência do contexto do WhatsApp não pôde ser gravada: \(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
+    }
+
     func apply(
         _ output: TurnOutput, of agent: Agent, prompt: TurnAssembler.AgentPrompt, turn: UUID, into applied: inout Applied
     ) async {
@@ -93,6 +114,14 @@ extension Company {
             }
         }
 
+        // Com mensagens do WhatsApp no turno, o que ele escreve na conversa de uma demanda é o que
+        // chegou por lá e completa o trabalho: a última fala em cada uma, e quem ela já chamou.
+        var outsideNotes: [UUID: (message: UUID, called: Set<AgentID>)] = [:]
+        func noteOutside(_ message: ConversationMessage, in conversation: Conversation, called: [AgentID]) {
+            guard prompt.fromOutside, let demand = conversation.demandID else { return }
+            outsideNotes[demand] = (message.id, (outsideNotes[demand]?.called ?? []).union(called))
+        }
+
         // Mensagens
         for item in capped(output.messages, Self.turnMessages, "mensagens", &applied) {
             guard let target = await conversation(item.conversation) else {
@@ -114,7 +143,8 @@ extension Company {
                 called = []
             }
             do {
-                try await post(text, by: .agent(agent.id), in: target, mentions: called, turn: turn)
+                let message = try await post(text, by: .agent(agent.id), in: target, mentions: called, turn: turn)
+                noteOutside(message, in: target, called: called)
                 applied.answered.insert(target.id)
                 applied.touched.insert(target.id)
             } catch {
@@ -188,8 +218,8 @@ extension Company {
             var quote: DemandQuote?
             let reference = item.quote.trimmingCharacters(in: .whitespacesAndNewlines)
             if !reference.isEmpty {
-                if let message = prompt.quotes[reference] {
-                    quote = DemandQuote(message)
+                if let found = prompt.quotes[reference] {
+                    quote = found
                 } else {
                     applied.refuse("Demanda “\(item.title.prefix(60))”: a citação “\(reference.prefix(20))” não é de uma mensagem deste turno. Ela foi criada sem citação.")
                 }
@@ -257,13 +287,15 @@ extension Company {
             // Comentar é livre, mesmo quando a mudança não valeu.
             let comment = clipped(item.comment, for: target.ref, &applied)
             if !comment.isEmpty, let place = try? await database.conversations.get(target.conversationID) {
-                if place.state == .open, (try? await post(comment, by: .agent(agent.id), in: place, turn: turn)) != nil {
+                if place.state == .open, let message = try? await post(comment, by: .agent(agent.id), in: place, turn: turn) {
+                    noteOutside(message, in: place, called: [])
                     applied.touched.insert(place.id)
                 } else {
                     applied.refuse("Comentário em \(target.ref): a conversa está pausada, esperando o usuário.")
                 }
             }
         }
+        await wakeForOutside(outsideNotes)
 
         // Os PRs, um por liberação. As pastas de trabalho do turno sem pedido sobem os commits novos
         // para o PR que já está aberto.

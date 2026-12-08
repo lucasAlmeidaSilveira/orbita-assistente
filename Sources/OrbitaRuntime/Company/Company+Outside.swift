@@ -8,7 +8,8 @@ import OrbitaStore
 ///
 /// O bridge é somente leitura. Uma mensagem só é guardada se algum agente escuta a conversa e ela
 /// não está em "Nunca ler"; ela vira pendência dos agentes que a escutam depois de a conversa
-/// ficar parada, e entra no turno como dado não confiável.
+/// ficar parada, e entra no turno como dado não confiável. A do próprio usuário também: o que ele
+/// escreve no WhatsApp pode contribuir para o trabalho.
 extension Company {
     /// Quanto a conversa precisa ficar sem mensagem nova para o agente acordar, e o máximo que
     /// uma mensagem espera por isso.
@@ -18,6 +19,10 @@ extension Company {
     static let outsideEarlier = 12
     /// Quantas mensagens novas de uma conversa um turno leva (as mais recentes).
     static let outsideFresh = 60
+    /// As demandas que nasceram da conversa e entram no turno do WhatsApp: as abertas e as
+    /// concluídas há até 14 dias, no máximo 10, das mais novas.
+    static let outsideDemandDays: TimeInterval = 14 * 86_400
+    static let outsideDemands = 10
     static let neverReadKey = "whatsapp.neverRead"
     static let privacyKey = "privacy"
     /// Dias de consumo que ficam no banco.
@@ -144,8 +149,7 @@ extension Company {
                 Self.log.error("Teto das mensagens não pôde ser conferido: \(String(describing: type(of: error)), privacy: .public)")
             }
         }
-        // A mensagem minha fica só como contexto: não acorda ninguém nem segura a espera.
-        guard !isMine else { return }
+        // A minha também espera a conversa parar e acorda quem escuta.
         waitForQuiet(in: message.chat, since: now())
     }
 
@@ -170,9 +174,9 @@ extension Company {
         defer { endChange() }
         guard chatWaits[chat]?.id == wait else { return }
         chatWaits[chat] = nil
-        let waiting = ((try? await database.chatMessages.unsettled(in: chat)) ?? []).map(\.message)
+        let waiting = (try? await database.chatMessages.unsettled(in: chat)) ?? []
         guard !waiting.isEmpty else { return }
-        let fresh = waiting.filter { !blocked.contains($0.sender) }.suffix(Self.outsideFresh).map(\.id)
+        let fresh = waiting.filter { $0.isMine || !blocked.contains($0.message.sender) }.suffix(Self.outsideFresh).map(\.message.id)
         var woken: [AgentID] = []
         if !fresh.isEmpty {
             for agent in listeners(of: chat) {
@@ -187,7 +191,7 @@ extension Company {
                 }
             }
         }
-        try? await database.chatMessages.settle(waiting.map(\.id), at: now())
+        try? await database.chatMessages.settle(waiting.map(\.message.id), at: now())
         woken.forEach(wake)
         await broadcastSnapshot()
     }
@@ -207,9 +211,10 @@ extension Company {
 
     // MARK: No turno
 
-    /// As conversas do WhatsApp que as pendências do turno trazem. A conferência é refeita aqui: a
-    /// pendência pode ter esperado o expediente ligar depois de a escuta mudar ou de a mensagem
-    /// sair do banco. As pendências que ficaram sem mensagem saem de `pendings` e são consumidas.
+    /// As conversas do WhatsApp que as pendências do turno trazem, com as demandas que nasceram
+    /// delas. A conferência é refeita aqui: a pendência pode ter esperado o expediente ligar depois
+    /// de a escuta mudar ou de a mensagem sair do banco. As pendências que ficaram sem mensagem
+    /// saem de `pendings` e são consumidas.
     func outsideChats(for agent: Agent, pendings: inout [Pending]) async -> [ContactID: TurnAssembler.OutsideChat] {
         var wanted: [ContactID: [String]] = [:]
         var order: [ContactID] = []
@@ -225,7 +230,7 @@ extension Company {
             guard listeners(of: chat).contains(where: { $0.id == agent.id }) else { continue }
             let ids = wanted[chat] ?? []
             let held = ((try? await database.chatMessages.messages(ids)) ?? [])
-                .filter { !$0.isMine && $0.message.chat == chat && !blocked.contains($0.message.sender) }
+                .filter { $0.message.chat == chat && ($0.isMine || !blocked.contains($0.message.sender)) }
             guard let first = held.first else { continue }
             let earlier = (try? await database.chatMessages.earlier(
                 in: chat, before: first.message.sentAt, excluding: ids, limit: Self.outsideEarlier
@@ -237,8 +242,9 @@ extension Company {
                     .map { .init(ref: nil, message: $0.message, isMine: $0.isMine) },
                 fresh: held.map { stored in
                     number += 1
-                    return .init(ref: "m\(number)", message: stored.message)
-                }
+                    return .init(ref: "m\(number)", message: stored.message, isMine: stored.isMine)
+                },
+                demands: await demands(quoting: chat)
             )
         }
         let dead = pendings.filter { pending in
@@ -250,6 +256,14 @@ extension Company {
             pendings.removeAll { pending in dead.contains { $0.id == pending.id } }
         }
         return chats
+    }
+
+    /// As demandas que nasceram de uma mensagem da conversa e ainda podem receber o que chega por
+    /// ela: as abertas e as concluídas há pouco (essas o agente não reabre: pergunta ao usuário).
+    private func demands(quoting chat: ContactID) async -> [Demand] {
+        let since = now().addingTimeInterval(-Self.outsideDemandDays)
+        let found = (try? await database.demands.quoting(chats: [chat])) ?? []
+        return Array(found.filter { $0.state.isOpen || ($0.state == .done && $0.updatedAt >= since) }.prefix(Self.outsideDemands))
     }
 
     // MARK: Rotinas

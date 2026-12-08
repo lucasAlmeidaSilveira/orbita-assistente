@@ -232,9 +232,9 @@ public actor WhatsAppSource {
             return
         }
         // Só aqui, com o filtro já passado, o áudio (com a transcrição ligada) e a foto são pedidos
-        // ao bridge. A foto do próprio usuário fica só como o tipo: ela é contexto, e não vai a disco.
+        // ao bridge. A foto do próprio usuário também: ela acorda quem escuta, como as outras.
         let hears = transcribes && audio != nil && message.isBareAudio
-        let sees = photos != nil && message.hasImage && !delivery.isMine
+        let sees = photos != nil && message.hasImage
         guard hears || sees else {
             emit(.message(delivery))
             return
@@ -249,7 +249,7 @@ public actor WhatsAppSource {
     /// Quem recebe a mensagem. `nil`: ninguém escuta a conversa ou o remetente.
     private func delivery(of message: IncomingMessage) -> Delivery? {
         if isMine(message) {
-            // Minha resposta numa conversa escutada é contexto para a próxima decisão.
+            // O que eu escrevo numa conversa escutada chega a quem escuta, como as outras mensagens.
             let isListened = !blocked.contains(message.chat) && listeners.contains { $0.filter.listens(to: message.chat) }
             return isListened ? Delivery(message: message, agents: [], isMine: true) : nil
         }
@@ -278,7 +278,7 @@ public actor WhatsAppSource {
         let heard = (transcribes ? text : nil).map { message.replacingText(AudioInbox.prefix + $0) } ?? message
         // O filtro pode ter mudado no meio do caminho: vale o de agora.
         if var delivery = delivery(of: heard) {
-            if let photo, !delivery.isMine { delivery.images = [photo] }
+            if let photo { delivery.images = [photo] }
             emit(.message(delivery))
         } else {
             discarded += 1

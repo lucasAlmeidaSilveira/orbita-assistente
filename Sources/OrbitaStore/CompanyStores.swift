@@ -501,6 +501,23 @@ public struct DemandStore: Sendable {
         }
     }
 
+    /// As que nasceram de uma mensagem destas conversas do WhatsApp, menos as descartadas, da mais
+    /// nova para a mais antiga.
+    public func quoting(chats: [ContactID]) async throws -> [Demand] {
+        guard !chats.isEmpty else { return [] }
+        return try await queue.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT \(Self.columns) FROM demands
+                    WHERE state != 'discarded' AND json_extract(json, '$.quote.chat') IN (\(placeholders(chats.count)))
+                    ORDER BY number DESC
+                    """,
+                arguments: StatementArguments(chats)
+            ).map(Self.demand)
+        }
+    }
+
     /// As últimas `limit`, abertas e fechadas, da mais nova para a mais antiga.
     public func recent(limit: Int) async throws -> [Demand] {
         try await queue.read { db in

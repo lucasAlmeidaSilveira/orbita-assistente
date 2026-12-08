@@ -109,9 +109,9 @@ struct CompanyOutsideTests {
         throw Timeout()
     }
 
-    private static func output(messages: [String] = [], demands: [String] = []) -> FixtureProvider.Reply {
+    private static func output(messages: [String] = [], demands: [String] = [], updates: [String] = []) -> FixtureProvider.Reply {
         .json(#"""
-            {"messages":[\#(messages.joined(separator: ","))],"newConversations":[],"demandUpdates":[],
+            {"messages":[\#(messages.joined(separator: ","))],"newConversations":[],"demandUpdates":[\#(updates.joined(separator: ","))],
              "newDemands":[\#(demands.joined(separator: ","))],"proposals":[],"memory":{"update":false,"text":""}}
             """#)
     }
@@ -159,7 +159,7 @@ struct CompanyOutsideTests {
         let block = try #require(turn.user.range(of: "<dados_nao_confiaveis>").flatMap { start in
             turn.user.range(of: "</dados_nao_confiaveis>").map { String(turn.user[start.upperBound..<$0.lowerBound]) }
         })
-        #expect(block.contains("Conversa “Grupo da obra” (grupo)"))
+        #expect(block.contains("Conversa w1: “Grupo da obra” (grupo)"))
         #expect(block.contains("- m1 · 02/12 09:00 · João: Bom dia, pessoal"))
         #expect(block.contains("- m2 · 02/12 09:00 · João: Preciso do &lt;b&gt;orçamento&lt;/b&gt; da gráfica até sexta"))
         // Nada de fora no SYSTEM: nem o nome da conversa.
@@ -196,7 +196,7 @@ struct CompanyOutsideTests {
         await company.stop()
     }
 
-    @Test("Só é guardado o que alguém escuta: conversa fora da escuta, “Nunca ler”, remetente bloqueado e repetição ficam de fora, e a mensagem minha é só contexto")
+    @Test("Só é guardado o que alguém escuta: conversa fora da escuta, “Nunca ler”, remetente bloqueado e repetição ficam de fora; a minha também espera a conversa parar")
     func filters() async throws {
         let clock = Clock()
         let (company, provider, database) = try await Self.company(clock: clock)
@@ -211,17 +211,18 @@ struct CompanyOutsideTests {
         #expect(try await database.chatMessages.count() == 0)
 
         await company.store(Self.message("B3", "Vou ver isso", from: "eu@s.whatsapp.net", name: "Lucas"), isMine: true)
-        // A minha fica guardada, já assentada, e não começa espera nenhuma.
+        // A minha fica guardada esperando a conversa parar, como as outras.
         #expect(try await database.chatMessages.count() == 1)
-        #expect(try await database.chatMessages.unsettled().isEmpty)
-        #expect(clock.waits.isEmpty)
+        #expect(try await database.chatMessages.unsettled().map(\.message.id) == ["B3"])
+        try await eventually { clock.waits.count == 1 }
 
         await company.store(Self.message("B4", "Preciso do orçamento", at: 60), isMine: false)
         await company.store(Self.message("B4", "Preciso do orçamento", at: 60), isMine: false)
         #expect(try await database.chatMessages.count() == 2)
-        try await eventually { clock.waits.count == 1 }
+        // A nova recomeça a espera; a repetida, não.
+        try await eventually { clock.waits.count == 2 }
         try await Task.sleep(for: .milliseconds(20))
-        #expect(clock.waits.count == 1)
+        #expect(clock.waits.count == 2)
 
         // A conversa entra em "Nunca ler": o que foi lido dela sai na hora, e a espera acaba.
         _ = await company.handle(.setNeverRead([Self.group]))
@@ -299,7 +300,9 @@ struct CompanyOutsideTests {
     func restartAndContext() async throws {
         let clock = Clock()
         let (company, provider, database) = try await Self.company(clock: clock, route: { _ in Self.output() }) { database in
+            // A minha, de uma vez anterior, já virou pendência.
             try await database.chatMessages.insert(Self.message("E0", "Vou ver isso", name: "Lucas", at: -400), isMine: true, arrivedAt: testDate.addingTimeInterval(-400))
+            try await database.chatMessages.settle(["E0"], at: testDate.addingTimeInterval(-200))
             try await database.chatMessages.insert(Self.message("E1", "Tem novidade?", at: -100), isMine: false, arrivedAt: testDate.addingTimeInterval(-100))
         }
         try await eventually { clock.waits.count == 1 }
@@ -310,6 +313,133 @@ struct CompanyOutsideTests {
         let turn = try #require(provider.requests.first { Self.isTurn(of: "Europa", $0) })
         #expect(turn.user.contains("Anteriores, para contexto:\n- 02/12 08:53 · o usuário: Vou ver isso\nNovas:\n- m1 · 02/12 08:58 · João: Tem novidade?"))
         #expect(try await database.chatMessages.unsettled().isEmpty)
+        await company.stop()
+    }
+
+    @Test("A mensagem do usuário acorda quem escuta e entra nas novas, na ordem, marcada como dele; a demanda que nasce dela cita o usuário")
+    func userMessagesWake() async throws {
+        let clock = Clock()
+        let me: ContactID = "eu@s.whatsapp.net"
+        let (company, provider, database) = try await Self.company(clock: clock, route: { request in
+            if Self.isTurn(of: "Europa", request), request.user.contains("Novas:\n- m1 · 02/12 09:00 · o usuário: Pessoal, vou precisar") {
+                return Self.output(demands: [
+                    #"{"title":"Revisar o contrato","details":"O usuário vai precisar do contrato revisado.","priority":"normal","assignee":"","quote":"m1"}"#,
+                ])
+            }
+            return Self.output()
+        })
+        clock.open()
+        // Só o usuário escreveu: mesmo assim quem escuta acorda.
+        await company.store(Self.message("U1", "Pessoal, vou precisar revisar o contrato", from: me, name: "Você"), isMine: true)
+        try await eventually { provider.requests.contains { Self.isTurn(of: "Europa", $0) } }
+        try await Self.quiet(company)
+        let first = try #require(provider.requests.first { Self.isTurn(of: "Europa", $0) })
+        #expect(first.user.contains("- Chegou 1 mensagem nova numa conversa do WhatsApp que você escuta: estão em <whatsapp>."))
+        #expect(first.user.contains("As marcadas \"o usuário\" foram escritas por ele no WhatsApp"))
+        let demand = try #require(try await database.demands.open().first { $0.title == "Revisar o contrato" })
+        #expect(demand.quote?.fromUser == true && demand.quote?.senderName == "Você")
+        // Quem coordena lê a citação dizendo que foi o usuário quem escreveu.
+        let coordinator = try #require(provider.requests.first { Self.isTurn(of: "Ceres", $0) })
+        #expect(coordinator.user.contains("Grupo da obra · o usuário, 02/12 09:00: Pessoal, vou precisar revisar o contrato"))
+
+        // A fala dele no meio das outras entra no lugar dela, em vez de sumir.
+        clock.close()
+        await company.store(Self.message("J1", "Qual contrato?", at: 10), isMine: false)
+        await company.store(Self.message("U2", "O da gráfica, com prazo até sexta", from: me, name: "Você", at: 20), isMine: true)
+        await company.store(Self.message("J2", "Beleza", at: 30), isMine: false)
+        clock.open()
+        try await eventually { provider.requests.filter { Self.isTurn(of: "Europa", $0) && $0.user.contains("<whatsapp>") }.count == 2 }
+        try await Self.quiet(company)
+        let second = try #require(provider.requests.last { Self.isTurn(of: "Europa", $0) && $0.user.contains("<whatsapp>") })
+        #expect(second.user.contains("""
+            Novas:
+            - m1 · 02/12 09:00 · João: Qual contrato?
+            - m2 · 02/12 09:00 · o usuário: O da gráfica, com prazo até sexta
+            - m3 · 02/12 09:00 · João: Beleza
+            """))
+        #expect(second.user.contains("- 02/12 09:00 · o usuário: Pessoal, vou precisar revisar o contrato"))
+        // A demanda que nasceu desta conversa aparece no turno, dizendo de qual conversa veio.
+        #expect(second.user.contains("nasceu no WhatsApp, na conversa w1 de <whatsapp> · “Revisar o contrato”"))
+        await company.stop()
+    }
+
+    @Test("O que chega pelo WhatsApp e completa uma demanda vai para a conversa dela e acorda o responsável (ele mesmo também); a concluída não acorda ninguém, e quem foi chamado com @ não acorda duas vezes")
+    func contextReachesTheDemand() async throws {
+        let clock = Clock()
+        let tita = Self.agent("Titã")
+        func quote(_ chat: ListenedChat = Self.group) -> DemandQuote {
+            DemandQuote(messageID: UUID().uuidString, chat: chat.id, chatName: chat.name, isGroup: true, senderName: "João", text: "Pedido", sentAt: testDate)
+        }
+        func create(
+            _ database: OrbitaDatabase, _ title: String, _ assignee: AgentID, _ state: Demand.State, quote: DemandQuote,
+            updatedAt: Date = testDate
+        ) async throws {
+            let id = UUID()
+            let conversation = Conversation(kind: .team(topic: title), participants: [assignee], demandID: id, openedBy: .agent(Self.europa), createdAt: testDate)
+            _ = try await database.demands.create(
+                Demand(
+                    id: id, title: title, details: "Detalhes de \(title).", origin: .agent(Self.europa), assignee: assignee, state: state,
+                    conversationID: conversation.id, quote: quote, createdAt: testDate, updatedAt: updatedAt
+                ),
+                conversation: conversation
+            )
+        }
+        let (company, provider, database) = try await Self.company(
+            agents: Self.team + [tita], clock: clock,
+            route: { request in
+                guard Self.isTurn(of: "Europa", request), request.user.contains("<whatsapp>") else { return Self.output() }
+                let banner = request.user.firstMatch(of: /d6 · [^\n]*?conversa (c\d+)/).map { String($0.1) } ?? "c0"
+                return Self.output(
+                    messages: [#"{"conversation":"\#(banner)","text":"@Titã, o João mudou o tamanho do banner.","mentions":["Titã"]}"#],
+                    updates: [
+                        #"{"demand":"d1","priority":"","assignee":"","state":"","comment":"Pelo WhatsApp o João corrigiu: são 1000 cartões."}"#,
+                        #"{"demand":"d2","priority":"","assignee":"","state":"","comment":"Chegou mais um pedido sobre o convite."}"#,
+                        #"{"demand":"d5","priority":"","assignee":"","state":"","comment":"O papel tem que ser couché."}"#,
+                        #"{"demand":"d6","priority":"","assignee":"","state":"","comment":"O banner agora é 2x1."}"#,
+                    ]
+                )
+            },
+            prepare: { database in
+                try await create(database, "Orçamento da gráfica", tita.id, .queued, quote: quote())
+                try await create(database, "Convite da festa", tita.id, .done, quote: quote(), updatedAt: testDate.addingTimeInterval(-2 * 86_400))
+                try await create(database, "Planilha antiga", tita.id, .done, quote: quote(), updatedAt: testDate.addingTimeInterval(-20 * 86_400))
+                try await create(database, "Ideia descartada", tita.id, .discarded, quote: quote())
+                try await create(database, "Cotação do papel", Self.europa, .inProgress, quote: quote())
+                try await create(database, "Entrega do banner", tita.id, .queued, quote: quote())
+                try await create(database, "Assunto da família", tita.id, .queued, quote: quote(Self.family))
+            }
+        )
+        clock.open()
+        await company.store(Self.message("K1", "Na verdade são 1000 cartões, e o papel tem que ser couché"), isMine: false)
+        try await eventually { provider.requests.contains { Self.isTurn(of: "Titã", $0) } }
+        try await eventually { provider.requests.filter { Self.isTurn(of: "Europa", $0) }.count == 2 }
+        try await Self.quiet(company)
+
+        // A Europa vê as demandas que nasceram da conversa, mesmo as da Titã e a concluída há pouco.
+        let listening = try #require(provider.requests.first { Self.isTurn(of: "Europa", $0) && $0.user.contains("<whatsapp>") })
+        #expect(listening.user.contains("com as que nasceram nas conversas do WhatsApp deste turno (as abertas e as concluídas há pouco):"))
+        #expect(listening.user.contains("nasceu no WhatsApp, na conversa w1 de <whatsapp> · “Orçamento da gráfica”\n  Detalhes de Orçamento da gráfica."))
+        #expect(listening.user.contains("“Convite da festa”\n  Detalhes de Convite da festa.\n  Concluída: se o que chegou pede mais trabalho nela, não a reabra"))
+        #expect(listening.user.contains("· sua · "))
+        for absent in ["Planilha antiga", "Ideia descartada", "Assunto da família"] { #expect(!listening.user.contains(absent)) }
+
+        // A Titã acorda na conversa da d1 com o que a Europa anotou, sem as mensagens de fora.
+        let titaTurns = provider.requests.filter { Self.isTurn(of: "Titã", $0) }
+        let titaText = titaTurns.map(\.user).joined(separator: "\n")
+        #expect(titaText.contains("- Chegou pelo WhatsApp contexto novo para a demanda d1: Europa anotou na conversa"))
+        #expect(titaText.contains("Pelo WhatsApp o João corrigiu: são 1000 cartões."))
+        #expect(!titaText.contains("<whatsapp>") && !titaText.contains("Na verdade são 1000"))
+        // A concluída não acorda; na d6 ela já foi chamada com @, e não acorda duas vezes.
+        #expect(!titaText.contains("contexto novo para a demanda d2") && !titaText.contains("contexto novo para a demanda d6"))
+        #expect(titaText.contains("- Você foi chamado com @ na conversa"))
+        #expect(try await database.demands.get(number: 2)?.state == .done)
+
+        // A d5 é da Europa: ela mesma acorda num turno da demanda, sem as mensagens de fora.
+        let own = try #require(provider.requests.last { Self.isTurn(of: "Europa", $0) })
+        #expect(!own.user.contains("<whatsapp>"))
+        #expect(own.user.contains("- Chegou pelo WhatsApp contexto novo para a demanda d5: você mesmo anotou na conversa"))
+        #expect(own.user.contains("O papel tem que ser couché."))
+        for agent in [Self.europa, tita.id, Self.ceres] { #expect(try await Self.waiting(database, for: agent).isEmpty) }
         await company.stop()
     }
 

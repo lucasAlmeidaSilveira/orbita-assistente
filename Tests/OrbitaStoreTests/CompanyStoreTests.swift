@@ -298,6 +298,42 @@ struct CompanyStoreTests {
         #expect(try await database.demands.recent(limit: 1).map(\.number) == [3])
     }
 
+    @Test("As demandas que nasceram de uma conversa do WhatsApp: as abertas e as concluídas, da mais nova para a mais antiga, sem as descartadas; a citação antiga lê como de outra pessoa")
+    func demandsQuotingChats() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        func quote(_ chat: ContactID, fromUser: Bool = false) -> DemandQuote {
+            DemandQuote(
+                messageID: UUID().uuidString, chat: chat, chatName: "Grupo", isGroup: true, senderName: fromUser ? "Você" : "João",
+                text: "Pedido", sentAt: Self.date, fromUser: fromUser
+            )
+        }
+        func create(_ title: String, quote: DemandQuote?, state: Demand.State? = nil) async throws -> Demand {
+            let id = UUID()
+            let conversation = Conversation(kind: .team(topic: title), demandID: id, createdAt: Self.date)
+            return try await database.demands.create(
+                Demand(
+                    id: id, title: title, origin: .user, assignee: state == nil ? nil : AgentID("io"), state: state,
+                    conversationID: conversation.id, quote: quote, createdAt: Self.date
+                ),
+                conversation: conversation
+            ).0
+        }
+        _ = try await create("Aberta", quote: quote("grupo@g.us", fromUser: true))
+        _ = try await create("Sem citação", quote: nil)
+        _ = try await create("Feita", quote: quote("grupo@g.us"), state: .done)
+        _ = try await create("Descartada", quote: quote("grupo@g.us"), state: .discarded)
+        _ = try await create("De outra conversa", quote: quote("outro@g.us"))
+        #expect(try await database.demands.quoting(chats: ["grupo@g.us"]).map(\.title) == ["Feita", "Aberta"])
+        #expect(try await database.demands.quoting(chats: ["grupo@g.us", "outro@g.us"]).map(\.title) == ["De outra conversa", "Feita", "Aberta"])
+        #expect(try await database.demands.quoting(chats: []).isEmpty)
+        #expect(try await database.demands.quoting(chats: ["grupo@g.us"]).last?.quote?.fromUser == true)
+
+        // A citação gravada antes de `fromUser` existir continua lendo, como de outra pessoa.
+        let old = #"{"messageID":"A1","chat":"grupo@g.us","chatName":"Grupo","isGroup":true,"senderName":"João","text":"Oi","sentAt":"2026-12-02T12:00:00Z"}"#
+        let decoded = try OrbitaJSON.decode(DemandQuote.self, from: old)
+        #expect(!decoded.fromUser && decoded.senderName == "João")
+    }
+
     @Test("A conversa de equipe guarda os participantes, a contagem da trava e a pausa")
     func teamConversations() async throws {
         let database = try OrbitaDatabase.inMemory()
@@ -393,7 +429,7 @@ struct CompanyStoreTests {
         #expect(try await database.demands.open().count == 1)
     }
 
-    @Test("As mensagens do WhatsApp: a repetida não entra, a minha já nasce assentada, as novas esperam até assentar, e a retenção, o teto e “Nunca ler” apagam")
+    @Test("As mensagens do WhatsApp: a repetida não entra, as novas (a minha também) esperam até assentar, e a retenção, o teto e “Nunca ler” apagam")
     func chatMessages() async throws {
         let database = try OrbitaDatabase.inMemory()
         func message(_ id: String, _ text: String, chat: ContactID = "grupo@g.us", at offset: TimeInterval) -> IncomingMessage {
@@ -408,8 +444,9 @@ struct CompanyStoreTests {
         try await database.chatMessages.insert(message("m3", String(repeating: "x", count: 9_000), at: 20), isMine: false, arrivedAt: Self.date.addingTimeInterval(20))
         try await database.chatMessages.insert(message("o1", "Outra conversa", chat: "outro@g.us", at: 5), isMine: false, arrivedAt: Self.date.addingTimeInterval(30))
 
-        #expect(try await database.chatMessages.unsettled().map(\.message.id) == ["m1", "m3", "o1"])
-        #expect(try await database.chatMessages.unsettled(in: "grupo@g.us").map(\.message.id) == ["m1", "m3"])
+        #expect(try await database.chatMessages.unsettled().map(\.message.id) == ["m1", "m2", "m3", "o1"])
+        #expect(try await database.chatMessages.unsettled(in: "grupo@g.us").map(\.message.id) == ["m1", "m2", "m3"])
+        #expect(try await database.chatMessages.unsettled(in: "grupo@g.us").map(\.isMine) == [false, true, false])
         // O texto longo é cortado ao guardar.
         let long = try #require(try await database.chatMessages.messages(["m3"]).first)
         #expect(long.message.text.count == ChatMessageStore.maxText + 1 && long.message.text.hasSuffix("…"))
@@ -421,7 +458,7 @@ struct CompanyStoreTests {
         #expect(earlier.map(\.isMine) == [false, true])
         #expect(try await database.chatMessages.earlier(in: "grupo@g.us", before: Self.date.addingTimeInterval(20), excluding: ["m3"], limit: 1).map(\.message.id) == ["m2"])
 
-        try await database.chatMessages.settle(["m1", "m3"], at: Self.date.addingTimeInterval(200))
+        try await database.chatMessages.settle(["m1", "m2", "m3"], at: Self.date.addingTimeInterval(200))
         #expect(try await database.chatMessages.unsettled().map(\.message.id) == ["o1"])
         #expect(try await database.chatMessages.messages(["m3", "m1", "nada"]).map(\.message.id) == ["m1", "m3"])
 

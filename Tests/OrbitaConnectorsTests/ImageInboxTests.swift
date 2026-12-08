@@ -80,23 +80,26 @@ struct ImageInboxTests {
         await harness.stop()
     }
 
-    @Test("foto de conversa não escutada e foto do próprio usuário não são baixadas")
-    func neverDownloadsUnlistenedOrMine() async throws {
+    @Test("foto de conversa não escutada não é baixada; a do próprio usuário numa conversa escutada é, como as outras")
+    func downloadsMineButNotUnlistened() async throws {
         let harness = PhotoHarness()
         try await harness.start()
         for id in ["X1", "X2", "M1"] { harness.bridge.setImage(id, samplePNG()) }
         harness.bridge.emit(wireImage("X1", chat: familia, chatName: "Família", isGroup: true, sender: ana))
         harness.bridge.emit(wireImage("X2", chat: "5511900000077@s.whatsapp.net", chatName: "Carlos", senderName: "Carlos"))
-        // A minha foto na conversa da Ana entra como contexto, só com o tipo.
+        // A minha foto na conversa da Ana chega a quem escuta, com a imagem.
         harness.bridge.emit(wireImage("M1", sender: me, senderName: "Eu"))
         harness.bridge.emit(wireMessage("T1", text: "para saber que as outras já passaram"))
 
         let deliveries = await harness.deliveries(2)
         #expect(deliveries.map(\.message.id) == ["M1", "T1"])
         #expect(deliveries.first?.isMine == true)
-        #expect(deliveries.allSatisfy { $0.images.isEmpty })
+        #expect(deliveries.first?.images.count == 1)
+        #expect(deliveries.last?.images.isEmpty == true)
         #expect(await harness.source.discarded == 2)
-        #expect(harness.imageRequests == 0)
+        #expect(harness.imageRequests == 1)
+        #expect(harness.bridge.params(of: "image")?["id"] as? String == "M1")
+        #expect(harness.leftovers.isEmpty)
         await harness.stop()
     }
 

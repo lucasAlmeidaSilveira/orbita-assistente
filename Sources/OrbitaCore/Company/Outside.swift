@@ -32,9 +32,13 @@ public struct DemandQuote: Codable, Sendable, Hashable {
     public var senderName: String
     public var text: String
     public var sentAt: Date
+    /// A mensagem é do próprio usuário, escrita no WhatsApp dele. A tela mostra `senderName`
+    /// ("Você"); o prompt diz "o usuário".
+    public var fromUser: Bool
 
     public init(
-        messageID: String, chat: ContactID, chatName: String, isGroup: Bool, senderName: String, text: String, sentAt: Date
+        messageID: String, chat: ContactID, chatName: String, isGroup: Bool, senderName: String, text: String, sentAt: Date,
+        fromUser: Bool = false
     ) {
         self.messageID = messageID
         self.chat = chat
@@ -43,17 +47,35 @@ public struct DemandQuote: Codable, Sendable, Hashable {
         self.senderName = senderName
         self.text = text
         self.sentAt = sentAt
+        self.fromUser = fromUser
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case messageID, chat, chatName, isGroup, senderName, text, sentAt, fromUser
+    }
+
+    /// A citação gravada antes de `fromUser` existir é sempre de outra pessoa.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        messageID = try container.decode(String.self, forKey: .messageID)
+        chat = try container.decode(ContactID.self, forKey: .chat)
+        chatName = try container.decode(String.self, forKey: .chatName)
+        isGroup = try container.decode(Bool.self, forKey: .isGroup)
+        senderName = try container.decode(String.self, forKey: .senderName)
+        text = try container.decode(String.self, forKey: .text)
+        sentAt = try container.decode(Date.self, forKey: .sentAt)
+        fromUser = try container.decodeIfPresent(Bool.self, forKey: .fromUser) ?? false
     }
 
     /// Quanto do texto da mensagem a citação guarda.
     public static let maxText = 1_000
 
-    public init(_ message: IncomingMessage) {
+    public init(_ message: IncomingMessage, fromUser: Bool = false) {
         var text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.count > Self.maxText { text = String(text.prefix(Self.maxText)) + "…" }
         self.init(
             messageID: message.id, chat: message.chat, chatName: message.chatName, isGroup: message.isGroup,
-            senderName: message.senderName, text: text, sentAt: message.sentAt
+            senderName: message.senderName, text: text, sentAt: message.sentAt, fromUser: fromUser
         )
     }
 
