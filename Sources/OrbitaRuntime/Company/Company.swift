@@ -80,7 +80,10 @@ public actor Company {
     /// A vez dos turnos com ferramentas, por ordem de chegada. O agente a pega antes de o turno ser
     /// montado: o provedor roda uma execução com ferramentas por vez, e um turno montado antes de
     /// esperar rodaria sem o que os colegas escreveram enquanto ele estava na fila.
-    let toolTurns = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+    nonisolated let toolTurns = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+    /// Quem espera a vez agora, com o bilhete dele na fila: é por ele que a fala do usuário o passa
+    /// para a frente. Aparece como "na fila", e não como trabalhando.
+    var queued: [AgentID: UUID] = [:]
     /// O motivo da falha do último turno de cada agente; sai no próximo turno que der certo.
     var failures: [AgentID: String] = [:]
     /// A resposta do Lume em andamento.
@@ -262,7 +265,7 @@ public actor Company {
         var activity: [AgentID: AgentActivity] = [:]
         for agent in agents {
             if workers[agent.id] != nil {
-                activity[agent.id] = .working
+                activity[agent.id] = queued[agent.id] == nil ? .working : .queued
             } else if let reason = failures[agent.id] {
                 activity[agent.id] = .failing(reason)
             } else if let count = held[agent.id] {

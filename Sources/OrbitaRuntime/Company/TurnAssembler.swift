@@ -1103,6 +1103,7 @@ struct TurnAssembler: Sendable {
         switch activity {
         case .idle: "em espera"
         case .working: "trabalhando"
+        case .queued: "na fila para rodar"
         case .holding(let count): count == 1 ? "1 pendência guardada" : "\(count) pendências guardadas"
         case .failing(let reason): "falhou no último turno (\(escape(PromptText.oneLine(reason, limit: 160))))"
         }

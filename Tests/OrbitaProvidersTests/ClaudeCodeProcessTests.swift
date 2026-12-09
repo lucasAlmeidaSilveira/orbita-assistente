@@ -352,6 +352,51 @@ struct ClaudeCodeSlotsTests {
         slots.release()
     }
 
+    @Test("Quem espera com prioridade passa na frente de quem espera sem, e quem já tem a vaga segue com ela")
+    func priority() async throws {
+        let slots = ClaudeCodeSlots(capacity: 1)
+        let order = Recorder()
+        // Com a vaga tomada não se pega outra sem esperar.
+        #expect(slots.tryAcquire())
+        #expect(!slots.tryAcquire())
+        func wait(_ name: String, id: UUID = UUID(), priority: Bool = false) -> Task<Void, any Error> {
+            Task {
+                try await slots.acquire(id: id, priority: priority)
+                order.add(name)
+                slots.release()
+            }
+        }
+        let late = UUID()
+        let a = wait("a")
+        try await waitUntil { slots.waitingCount == 1 }
+        let b = wait("b", id: late)
+        try await waitUntil { slots.waitingCount == 2 }
+        let c = wait("c", priority: true)
+        try await waitUntil { slots.waitingCount == 3 }
+        let d = wait("d", priority: true)
+        try await waitUntil { slots.waitingCount == 4 }
+        // Quem já esperava ganha prioridade depois: vai para trás dos que já a tinham, na frente do resto.
+        slots.prioritize(late)
+        // Com gente na fila, a vaga devolvida passa direto ao primeiro: ninguém fura com tryAcquire.
+        #expect(!slots.tryAcquire())
+        slots.release()
+        for task in [a, b, c, d] { try await task.value }
+        #expect(order.all == ["c", "d", "b", "a"])
+
+        // A prioridade dada antes de entrar na fila vale na entrada.
+        #expect(slots.tryAcquire())
+        let early = UUID()
+        slots.prioritize(early)
+        let e = wait("e")
+        try await waitUntil { slots.waitingCount == 1 }
+        let f = wait("f", id: early)
+        try await waitUntil { slots.waitingCount == 2 }
+        slots.release()
+        try await e.value
+        try await f.value
+        #expect(order.all.suffix(2) == ["f", "e"])
+    }
+
     @Test("Cancelar quem espera tira da fila sem gastar vaga; fechar dispensa todos e não deixa ninguém entrar")
     func cancelAndClose() async throws {
         let slots = ClaudeCodeSlots(capacity: 1)

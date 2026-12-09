@@ -18,6 +18,8 @@ extension Company {
         guard agents.contains(where: { $0.id == agent }) else { return }
         guard workers[agent] == nil else {
             rewake.insert(agent)
+            // Ele já espera a vez: se o que chegou é do usuário, passa para a frente da fila.
+            if queued[agent] != nil { Task { [weak self] in await self?.promoteIfUserWaits(agent) } }
             return
         }
         let id = UUID()
@@ -55,6 +57,32 @@ extension Company {
         return .turn(agent, waiting)
     }
 
+    /// O turno traz algo que o usuário fez e espera: uma fala dele (na conversa direta, na conversa
+    /// que é do agente ou chamando-o com @), um pedido dele pelo Lume ou a resposta a uma proposta.
+    /// Esse turno passa na frente dos chamados entre agentes na fila. Passar na frente é só a ordem
+    /// da espera: o turno que já roda vai até o fim.
+    func waitsForUser(_ pendings: [Pending]) async -> Bool {
+        var mentions: [UUID] = []
+        for pending in pendings {
+            switch pending.reason {
+            case .directMessage, .userMessage, .lumeRequest, .proposalAnswered: return true
+            case .mention(_, let message): mentions.append(message)
+            default: break
+            }
+        }
+        guard !mentions.isEmpty else { return false }
+        let authors = (try? await database.conversations.authors(of: mentions)) ?? [:]
+        return authors.values.contains(.user)
+    }
+
+    /// O agente espera a vez e chegou pendência nova: se ela é do usuário, ele vai para a frente.
+    private func promoteIfUserWaits(_ agent: AgentID) async {
+        guard queued[agent] != nil else { return }
+        let waiting = ((try? await database.pendings.waiting(for: agent)) ?? []).filter(isEligible)
+        guard await waitsForUser(waiting), let ticket = queued[agent] else { return }
+        toolTurns.prioritize(ticket)
+    }
+
     /// O turno do agente roda com ferramentas (as de arquivo ou a web) e, por isso, espera a vez.
     static func runsWithTools(_ agent: Agent) -> Bool {
         agent.skills.contains(.code) || agent.skills.contains(.web)
@@ -68,22 +96,39 @@ extension Company {
                 if case .again = next { continue }
                 break
             }
-            if !announced {
-                announced = true
-                await broadcastSnapshot()
-                for conversation in Set(found.map(\.conversationID)) { await broadcastConversation(conversation) }
-            }
             // A vez vem antes de o turno ser montado. Com ela na mão, as pendências e as conversas
             // são lidas de novo: o turno já vê o que os colegas escreveram enquanto ele esperava, e
             // leva junto as pendências que chegaram nesse tempo, em vez de virarem outro turno.
             var holdsTurn = false
             defer { if holdsTurn { toolTurns.release() } }
-            if Self.runsWithTools(woken) {
-                // Cancelado na fila (o agente saiu, o Helper está parando): não há vez a devolver.
-                guard (try? await toolTurns.acquire()) != nil else { break }
-                holdsTurn = true
-                next = await nextTurn(of: agentID, worker: worker)
+            let queues = Self.runsWithTools(woken)
+            var ticket: UUID?
+            if queues {
+                holdsTurn = toolTurns.tryAcquire()
+                if !holdsTurn {
+                    // Sem vaga: ele aparece como "na fila" até a vez chegar.
+                    ticket = UUID()
+                    queued[agentID] = ticket
+                }
             }
+            if !announced {
+                announced = true
+                await broadcastSnapshot()
+                for conversation in Set(found.map(\.conversationID)) { await broadcastConversation(conversation) }
+            } else if ticket != nil {
+                await broadcastSnapshot()
+            }
+            if let ticket {
+                // O que o usuário espera passa na frente dos chamados entre agentes.
+                let first = await waitsForUser(found)
+                let got = (try? await toolTurns.acquire(id: ticket, priority: first)) != nil
+                if queued[agentID] == ticket { queued[agentID] = nil }
+                // Cancelado na fila (o agente saiu, o Helper está parando): não há vez a devolver.
+                guard got else { break }
+                holdsTurn = true
+                await broadcastSnapshot()
+            }
+            if ticket != nil { next = await nextTurn(of: agentID, worker: worker) }
             guard case .turn(let agent, let waiting) = next else {
                 if case .again = next { continue }
                 break

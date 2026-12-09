@@ -71,7 +71,7 @@ struct CompanyTeamTests {
     private static func quiet(_ company: Company) async throws -> CompanySnapshot {
         for _ in 0..<2_000 {
             let snapshot = try await snapshot(company)
-            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(.working) {
+            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(where: \.isBusy) {
                 // Um pedido que muda a empresa espera o último turno terminar de gravar.
                 _ = await company.handle(.setShift(snapshot.shiftIsOn))
                 return try await Self.snapshot(company)
@@ -219,8 +219,9 @@ struct CompanyTeamTests {
         // A Titã está com a vez, parada no modelo.
         try await eventually { provider.toolRequests.count == 1 }
         _ = await company.handle(.send(conversation: opened.conversation.id, text: "@Io, confira depois dela."))
-        try await eventually { try await Self.snapshot(company).activity[Self.io] == .working }
-        // O Io espera a vez sem turno montado: o pedido dele ainda não existe.
+        // O Io espera a vez sem turno montado: o pedido dele ainda não existe, e a tela diz "na fila".
+        try await eventually { try await Self.snapshot(company).activity[Self.io] == .queued }
+        #expect(try await Self.snapshot(company).activity[Self.tita] == .working)
         #expect(provider.toolRequests.count == 1)
 
         await latch.open()
@@ -237,6 +238,64 @@ struct CompanyTeamTests {
         #expect(turns.first?.pendings.count == 2)
         let detail = try await Self.detail(company, opened.conversation.id)
         #expect(Self.texts(detail, by: .agent(Self.io)) == ["Sigo pela fonte que a Titã achou."])
+    }
+
+    /// Três agentes com ferramentas, e a Titã com a vez, parada no modelo.
+    private static func busyTeam() async throws -> (Company, FixtureProvider, Latch) {
+        let database = try OrbitaDatabase.inMemory()
+        for agent in [Self.agent("Titã", [.web]), Self.agent("Io", [.web]), Self.agent("Ceres", [.web])] { try await database.agents.upsert(agent) }
+        let latch = Latch()
+        let provider = FixtureProvider([Self.output(), Self.output(), Self.output(), Self.output()], latch: latch)
+        let company = Company(database: database, provider: provider, calendar: Self.calendar, now: { testDate })
+        try await company.start()
+        _ = await company.handle(.setShift(true))
+        _ = try await Self.open(company, "Fonte do endereço", "@Titã, de onde sai o endereço?")
+        try await eventually { provider.toolRequests.count == 1 }
+        return (company, provider, latch)
+    }
+
+    /// De quem foi cada execução com ferramentas, na ordem em que rodaram.
+    private static func order(_ provider: FixtureProvider) -> [String] {
+        provider.toolRequests.map { request in ["Titã", "Io", "Ceres"].first { request.system.contains("Contexto de \($0)") } ?? "?" }
+    }
+
+    @Test("A fala do usuário passa na frente de quem espera a vez por outro motivo, sem parar quem já roda")
+    func userGoesFirst() async throws {
+        let (company, provider, latch) = try await Self.busyTeam()
+        // O Io entra na fila por uma demanda; a Ceres, depois dele, por uma fala do usuário.
+        _ = try await Self.demand(company, "Rever o manual", assignee: Self.io)
+        try await eventually { try await Self.snapshot(company).activity[Self.io] == .queued }
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.ceres)))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Ceres, qual é o prazo?"))
+        try await eventually { try await Self.snapshot(company).activity[Self.ceres] == .queued }
+        // Ninguém foi interrompido: a Titã segue com a vez, e só ela tem pedido montado.
+        #expect(try await Self.snapshot(company).activity[Self.tita] == .working)
+        #expect(provider.toolRequests.count == 1)
+
+        await latch.open()
+        try await Self.quiet(company)
+        #expect(Self.order(provider) == ["Titã", "Ceres", "Io"])
+    }
+
+    @Test("Quem já espera a vez vai para a frente quando o usuário fala com ele")
+    func userPromotes() async throws {
+        let (company, provider, latch) = try await Self.busyTeam()
+        // Os dois entram na fila por demandas, o Io primeiro.
+        _ = try await Self.demand(company, "Rever o manual", assignee: Self.io)
+        try await eventually { try await Self.snapshot(company).activity[Self.io] == .queued }
+        _ = try await Self.demand(company, "Conferir o prazo", assignee: Self.ceres)
+        try await eventually { try await Self.snapshot(company).activity[Self.ceres] == .queued }
+        #expect(company.toolTurns.waitingCount == 2)
+        #expect(company.toolTurns.priorityCount == 0)
+
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.ceres)))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Ceres, qual é o prazo?"))
+        try await eventually { company.toolTurns.priorityCount == 1 }
+
+        await latch.open()
+        try await Self.quiet(company)
+        // A Ceres leva a demanda e a fala num turno só, antes do Io.
+        #expect(Self.order(provider) == ["Titã", "Ceres", "Io"])
     }
 
     @Test("Com o expediente desligado, o chamado fica guardado e não vira sinal")
