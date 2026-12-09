@@ -128,7 +128,7 @@ final class CompanyModel {
     /// As demandas fechadas (concluídas e descartadas), da mais nova para a mais antiga.
     var closedDemands: [Demand] { allDemands.filter { !$0.state.isOpen } }
 
-    /// Linha de estado do cabeçalho: "4 NA EQUIPE · 2 TRABALHANDO · 1 PEDE VOCÊ".
+    /// Linha de estado do cabeçalho: "4 NA EQUIPE · 1 TRABALHANDO · 2 NA FILA · 1 PEDE VOCÊ".
     var statusLine: String {
         switch connection {
         case .connecting:
@@ -140,6 +140,8 @@ final class CompanyModel {
             var parts = ["\(agents.count) NA EQUIPE"]
             let working = snapshot.activity.values.filter { $0 == .working }.count
             if working > 0 { parts.append("\(working) TRABALHANDO") }
+            let queued = snapshot.activity.values.filter { $0 == .queued }.count
+            if queued > 0 { parts.append("\(queued) NA FILA") }
             let asking = askingCount
             if asking > 0 { parts.append(asking == 1 ? "1 PEDE VOCÊ" : "\(asking) PEDEM VOCÊ") }
             if let until = snapshot.planPausedUntil {

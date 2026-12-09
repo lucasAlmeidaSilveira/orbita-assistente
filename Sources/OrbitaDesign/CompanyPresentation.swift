@@ -41,11 +41,13 @@ public enum CompanyPresentation {
         }
     }
 
-    /// "● TRABALHANDO", "○ EM ESPERA", "◐ 3 GUARDADAS", "✕ FALHOU".
+    /// "● TRABALHANDO", "◌ NA FILA", "○ EM ESPERA", "◐ 3 GUARDADAS", "✕ FALHOU". A cor de destaque
+    /// fica só para quem roda agora: quem espera a vez aparece apagado.
     public static func activity(_ activity: AgentActivity) -> (text: String, tone: Tone) {
         switch activity {
         case .idle: ("○ EM ESPERA", .quiet)
         case .working: ("● TRABALHANDO", .active)
+        case .queued: ("◌ NA FILA", .quiet)
         case .holding(let count): (count == 1 ? "◐ 1 GUARDADA" : "◐ \(count) GUARDADAS", .attention)
         case .failing: ("✕ FALHOU", .danger)
         }
@@ -62,7 +64,7 @@ public enum CompanyPresentation {
         switch activity {
         case .idle, .holding:
             needsUser ? ("◐ PEDE VOCÊ", .attention) : Self.activity(activity)
-        case .working, .failing:
+        case .working, .queued, .failing:
             Self.activity(activity)
         }
     }
@@ -466,13 +468,21 @@ public enum CompanyPresentation {
         return text[..<at] + "@" + name + " "
     }
 
-    /// "Titã está escrevendo", "Titã e Io estão escrevendo".
-    public static func writing(_ names: [String]) -> String? {
-        switch names.count {
-        case 0: nil
-        case 1: "\(names[0]) está escrevendo"
-        default: "\(names.dropLast().joined(separator: ", ")) e \(names[names.count - 1]) estão escrevendo"
+    /// "Titã está escrevendo", "Titã e Io estão escrevendo". Quem espera a vez de rodar vem à parte:
+    /// "Io está na fila", "Titã está escrevendo · Io está na fila".
+    public static func writing(_ names: [String], queued: [String] = []) -> String? {
+        func phrase(_ names: [String], one: String, many: String) -> String? {
+            switch names.count {
+            case 0: nil
+            case 1: "\(names[0]) \(one)"
+            default: "\(names.dropLast().joined(separator: ", ")) e \(names[names.count - 1]) \(many)"
+            }
         }
+        let parts = [
+            phrase(names, one: "está escrevendo", many: "estão escrevendo"),
+            phrase(queued, one: "está na fila", many: "estão na fila"),
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     // MARK: Diferença de texto

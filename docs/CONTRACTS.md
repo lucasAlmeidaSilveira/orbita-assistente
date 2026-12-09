@@ -741,6 +741,7 @@ As skills e as APIs não vêm no retrato (`CompanySnapshot`): o app pede `skills
 enum AgentActivity: Codable, Sendable, Hashable {
     case idle
     case working            // num turno
+    case queued             // com turno para rodar, esperando a vez das execuções com ferramentas
     case holding(Int)       // pendências guardadas, com o expediente desligado
     case failing(String)    // o último turno falhou, com o motivo
 }

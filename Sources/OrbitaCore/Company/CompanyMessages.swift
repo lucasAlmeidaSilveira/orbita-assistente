@@ -6,10 +6,15 @@ public enum AgentActivity: Codable, Sendable, Hashable {
     case idle
     /// Num turno.
     case working
+    /// Com turno para rodar, esperando a vez: as execuções com ferramentas rodam uma por vez.
+    case queued
     /// Com pendências guardadas, esperando o expediente ligar.
     case holding(Int)
     /// O último turno falhou, com o motivo.
     case failing(String)
+
+    /// Tem turno em andamento ou esperando a vez de rodar.
+    public var isBusy: Bool { self == .working || self == .queued }
 }
 
 /// Uma conversa na lista, com o começo da última mensagem.

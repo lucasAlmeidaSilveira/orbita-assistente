@@ -182,9 +182,9 @@ struct CompanyCodeTests {
     private static func quiet(_ company: Company) async throws -> CompanySnapshot {
         for _ in 0..<3_000 {
             guard case .snapshot(let snapshot) = await company.handle(.snapshot) else { throw Timeout() }
-            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(.working) {
+            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(where: \.isBusy) {
                 guard case .snapshot(let settled) = await company.handle(.setShift(snapshot.shiftIsOn)) else { throw Timeout() }
-                if !settled.activity.values.contains(.working) { return settled }
+                if !settled.activity.values.contains(where: \.isBusy) { return settled }
             }
             try await Task.sleep(for: .milliseconds(3))
         }

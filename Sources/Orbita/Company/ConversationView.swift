@@ -51,7 +51,13 @@ struct ConversationView: View {
 
     /// Quem está num turno por esta conversa; sem a lista, quem responde nela.
     private func writing(_ detail: ConversationDetail) -> String {
-        if let names = CompanyPresentation.writing(detail.working.compactMap { model.agent($0)?.planet }) { return names }
+        // Quem ainda espera a vez de rodar aparece como "na fila", não como quem escreve.
+        let queued = detail.working.filter { model.activity(of: $0) == .queued }
+        let running = detail.working.filter { !queued.contains($0) }
+        let names = CompanyPresentation.writing(
+            running.compactMap { model.agent($0)?.planet }, queued: queued.compactMap { model.agent($0)?.planet }
+        )
+        if let names { return names }
         if speaker == .lume { return "O Lume está escrevendo" }
         return isTeam ? "A equipe está escrevendo" : "\(speaker.name) está escrevendo"
     }

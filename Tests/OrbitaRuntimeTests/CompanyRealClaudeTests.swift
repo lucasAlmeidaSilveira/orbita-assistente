@@ -105,7 +105,7 @@ struct CompanyRealClaudeTests {
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .seconds(1))
             snapshot = await company.snapshot()
-            let isQuiet = !snapshot.activity.values.contains(.working)
+            let isQuiet = !snapshot.activity.values.contains(where: \.isBusy)
             if isQuiet, !snapshot.proposals.isEmpty { break }
             if isQuiet, snapshot.activity.values.contains(where: { if case .failing = $0 { true } else { false } }) { break }
         }
@@ -187,7 +187,7 @@ struct CompanyRealClaudeTests {
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .seconds(1))
             let snapshot = await company.snapshot()
-            let isQuiet = !snapshot.activity.values.contains(.working)
+            let isQuiet = !snapshot.activity.values.contains(where: \.isBusy)
             if isQuiet, !snapshot.demands.isEmpty, try await titaSpoke() != nil { break }
             if isQuiet, snapshot.activity.values.contains(where: { if case .failing = $0 { true } else { false } }) { break }
         }
@@ -308,7 +308,7 @@ struct CompanyRealClaudeTests {
             while ContinuousClock.now < deadline {
                 try await Task.sleep(for: .seconds(1))
                 snapshot = await company.snapshot()
-                guard !snapshot.activity.values.contains(.working) else { continue }
+                guard !snapshot.activity.values.contains(where: \.isBusy) else { continue }
                 if done(snapshot, try await database.demands.get(demandID)) { break }
                 if snapshot.activity.values.contains(where: { if case .failing = $0 { true } else { false } }) { break }
             }

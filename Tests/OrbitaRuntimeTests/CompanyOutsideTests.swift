@@ -100,7 +100,7 @@ struct CompanyOutsideTests {
     private static func quiet(_ company: Company) async throws -> CompanySnapshot {
         for _ in 0..<2_000 {
             let snapshot = try await snapshot(company)
-            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(.working) {
+            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(where: \.isBusy) {
                 _ = await company.handle(.setShift(snapshot.shiftIsOn))
                 return try await Self.snapshot(company)
             }

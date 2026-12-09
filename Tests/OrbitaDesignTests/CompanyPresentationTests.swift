@@ -9,6 +9,13 @@ struct CompanyPresentationTests {
     func activity() {
         #expect(CompanyPresentation.activity(.idle).text == "○ EM ESPERA")
         #expect(CompanyPresentation.activity(.working).text == "● TRABALHANDO")
+        // Quem espera a vez de rodar não aparece como trabalhando, nem com a cor de quem roda.
+        #expect(CompanyPresentation.activity(.queued).text == "◌ NA FILA")
+        #expect(CompanyPresentation.activity(.queued).tone == .quiet)
+        #expect(CompanyPresentation.activity(.working).tone == .active)
+        #expect(CompanyPresentation.spokenActivity(.queued) == "na fila")
+        #expect(CompanyPresentation.memberState(.queued, needsUser: true).text == "◌ NA FILA")
+        #expect(AgentActivity.queued.isBusy && AgentActivity.working.isBusy && !AgentActivity.idle.isBusy)
         #expect(CompanyPresentation.activity(.holding(1)).text == "◐ 1 GUARDADA")
         #expect(CompanyPresentation.activity(.holding(3)).text == "◐ 3 GUARDADAS")
         #expect(CompanyPresentation.activity(.failing("Sem login.")).text == "✕ FALHOU")
@@ -130,6 +137,9 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.writing([]) == nil)
         #expect(CompanyPresentation.writing(["Titã"]) == "Titã está escrevendo")
         #expect(CompanyPresentation.writing(["Titã", "Io", "Ceres"]) == "Titã, Io e Ceres estão escrevendo")
+        #expect(CompanyPresentation.writing([], queued: ["Io"]) == "Io está na fila")
+        #expect(CompanyPresentation.writing([], queued: ["Io", "Ceres"]) == "Io e Ceres estão na fila")
+        #expect(CompanyPresentation.writing(["Titã"], queued: ["Io"]) == "Titã está escrevendo · Io está na fila")
     }
 
     @Test("O cartão de código diz, por parte, quem faz, o repositório com a branch, o que muda, como testa e a rede; os PRs aparecem na demanda com o estado")

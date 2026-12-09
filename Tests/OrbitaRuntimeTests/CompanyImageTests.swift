@@ -57,7 +57,7 @@ struct CompanyImageTests {
     private static func quiet(_ company: Company) async throws -> CompanySnapshot {
         for _ in 0..<2_000 {
             guard case .snapshot(let snapshot) = await company.handle(.snapshot) else { throw Timeout() }
-            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(.working) {
+            if !snapshot.lumeIsThinking, !snapshot.activity.values.contains(where: \.isBusy) {
                 _ = await company.handle(.setShift(snapshot.shiftIsOn))
                 return snapshot
             }
