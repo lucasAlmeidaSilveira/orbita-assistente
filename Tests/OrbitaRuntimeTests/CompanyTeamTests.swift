@@ -201,6 +201,44 @@ struct CompanyTeamTests {
         #expect(seen.last?.calls.isEmpty == true)
     }
 
+    @Test("Quem espera a vez das ferramentas monta o turno só quando ela chega: vê o que o colega escreveu na espera e leva os dois chamados num turno só")
+    func freshAfterWaiting() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        for agent in [Self.agent("Titã", [.web]), Self.agent("Io", [.web])] { try await database.agents.upsert(agent) }
+        let latch = Latch()
+        let provider = FixtureProvider([], latch: latch)
+        provider.enqueue(
+            [Self.output(messages: [Self.message("@Io, a fonte é o cadastro do pedido.", in: "c1", mentions: ["io"])])], when: "Contexto de Titã"
+        )
+        provider.enqueue([Self.output(messages: [Self.message("Sigo pela fonte que a Titã achou.", in: "c1")])], when: "Contexto de Io")
+        let company = Company(database: database, provider: provider, calendar: Self.calendar, now: { testDate })
+        try await company.start()
+        _ = await company.handle(.setShift(true))
+
+        let opened = try await Self.open(company, "Fonte do endereço", "@Titã, de onde sai o endereço?")
+        // A Titã está com a vez, parada no modelo.
+        try await eventually { provider.toolRequests.count == 1 }
+        _ = await company.handle(.send(conversation: opened.conversation.id, text: "@Io, confira depois dela."))
+        try await eventually { try await Self.snapshot(company).activity[Self.io] == .working }
+        // O Io espera a vez sem turno montado: o pedido dele ainda não existe.
+        #expect(provider.toolRequests.count == 1)
+
+        await latch.open()
+        try await Self.quiet(company)
+        // Um turno de cada um. O do Io foi montado depois da fala da Titã: ele a leu, e o chamado
+        // dela entrou no mesmo turno do chamado do usuário, em vez de virar outro.
+        let requests = provider.toolRequests
+        try #require(requests.count == 2)
+        #expect(requests[0].system.contains("Contexto de Titã"))
+        #expect(requests[1].system.contains("Contexto de Io"))
+        #expect(requests[1].user.contains("Titã: @Io, a fonte é o cadastro do pedido."))
+        let turns = try await database.turns.recent(of: Self.io, limit: 5)
+        #expect(turns.count == 1)
+        #expect(turns.first?.pendings.count == 2)
+        let detail = try await Self.detail(company, opened.conversation.id)
+        #expect(Self.texts(detail, by: .agent(Self.io)) == ["Sigo pela fonte que a Titã achou."])
+    }
+
     @Test("Com o expediente desligado, o chamado fica guardado e não vira sinal")
     func callsWaitForShift() async throws {
         let (company, _, database) = try await Self.company(shift: false)

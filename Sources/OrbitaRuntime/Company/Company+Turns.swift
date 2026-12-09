@@ -28,30 +28,65 @@ extension Company {
         workers[agent]?.id == worker && !Task.isCancelled
     }
 
+    /// O que o agente tem para rodar agora.
+    private enum Next {
+        case turn(Agent, [Pending])
+        /// Chegou pendência enquanto o banco respondia: a lista lida pode ser de antes dela.
+        case again
+        case stop
+    }
+
+    private func nextTurn(of agentID: AgentID, worker: UUID) async -> Next {
+        // Espera a mudança em curso terminar: quem acordou o agente pode ainda estar gravando
+        // outras pendências dele (um turno que o chama e muda a demanda dele), e o turno leva todas.
+        await beginChange()
+        rewake.remove(agentID)
+        let waiting = ((try? await database.pendings.waiting(for: agentID)) ?? []).filter(isEligible)
+        endChange()
+        guard isCurrent(worker, of: agentID) else { return .stop }
+        guard !waiting.isEmpty, let agent = agents.first(where: { $0.id == agentID }) else {
+            return rewake.contains(agentID) ? .again : .stop
+        }
+        // O plano esgotou: nada roda até a volta, e as pendências ficam como estão.
+        if let pause = provider.pause {
+            await holdForPlan(pause, agent: agent, waiting: waiting)
+            return .stop
+        }
+        return .turn(agent, waiting)
+    }
+
+    /// O turno do agente roda com ferramentas (as de arquivo ou a web) e, por isso, espera a vez.
+    static func runsWithTools(_ agent: Agent) -> Bool {
+        agent.skills.contains(.code) || agent.skills.contains(.web)
+    }
+
     private func work(_ agentID: AgentID, worker: UUID) async {
         var announced = false
         while isCurrent(worker, of: agentID) {
-            // Espera a mudança em curso terminar: quem acordou o agente pode ainda estar gravando
-            // outras pendências dele (um turno que o chama e muda a demanda dele), e o turno leva todas.
-            await beginChange()
-            rewake.remove(agentID)
-            let waiting = ((try? await database.pendings.waiting(for: agentID)) ?? []).filter(isEligible)
-            endChange()
-            guard isCurrent(worker, of: agentID) else { return }
-            guard !waiting.isEmpty, let agent = agents.first(where: { $0.id == agentID }) else {
-                // Chegou pendência enquanto o banco respondia: a lista lida pode ser de antes dela.
-                if rewake.contains(agentID) { continue }
-                break
-            }
-            // O plano esgotou: nada roda até a volta, e as pendências ficam como estão.
-            if let pause = provider.pause {
-                await holdForPlan(pause, agent: agent, waiting: waiting)
+            var next = await nextTurn(of: agentID, worker: worker)
+            guard case .turn(let woken, let found) = next else {
+                if case .again = next { continue }
                 break
             }
             if !announced {
                 announced = true
                 await broadcastSnapshot()
-                for conversation in Set(waiting.map(\.conversationID)) { await broadcastConversation(conversation) }
+                for conversation in Set(found.map(\.conversationID)) { await broadcastConversation(conversation) }
+            }
+            // A vez vem antes de o turno ser montado. Com ela na mão, as pendências e as conversas
+            // são lidas de novo: o turno já vê o que os colegas escreveram enquanto ele esperava, e
+            // leva junto as pendências que chegaram nesse tempo, em vez de virarem outro turno.
+            var holdsTurn = false
+            defer { if holdsTurn { toolTurns.release() } }
+            if Self.runsWithTools(woken) {
+                // Cancelado na fila (o agente saiu, o Helper está parando): não há vez a devolver.
+                guard (try? await toolTurns.acquire()) != nil else { break }
+                holdsTurn = true
+                next = await nextTurn(of: agentID, worker: worker)
+            }
+            guard case .turn(let agent, let waiting) = next else {
+                if case .again = next { continue }
+                break
             }
             await runTurn(of: agent, pendings: waiting, worker: worker)
         }
@@ -200,7 +235,7 @@ extension Company {
                     result = .success(run.completion)
                 } else {
                     let request = CompletionRequest(
-                        model: agent.model.model, system: prompt.system, systemSuffix: prompt.suffix, user: prompt.user,
+                        model: agent.model.model, system: prompt.system, user: prompt.user,
                         schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout, images: images
                     )
                     result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))

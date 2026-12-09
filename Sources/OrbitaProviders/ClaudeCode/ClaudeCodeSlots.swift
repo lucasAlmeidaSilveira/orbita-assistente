@@ -2,14 +2,14 @@ import Foundation
 
 /// A fila das chamadas pelo Claude Code: no máximo `capacity` ao mesmo tempo, por ordem
 /// de chegada. Quem é cancelado enquanto espera sai da fila sem rodar; ao liberar, a vaga passa
-/// direto para o primeiro da fila.
-final class ClaudeCodeSlots: @unchecked Sendable {
+/// direto para o primeiro da fila. A empresa usa a mesma fila para a vez dos turnos com ferramentas.
+public final class ClaudeCodeSlots: @unchecked Sendable {
     private struct Waiter {
         let id: UUID
         let continuation: CheckedContinuation<Void, any Error>
     }
 
-    let capacity: Int
+    public let capacity: Int
     private let lock = NSLock()
     private var inUse = 0
     private var waiting: [Waiter] = []
@@ -17,17 +17,17 @@ final class ClaudeCodeSlots: @unchecked Sendable {
     private var abandoned: Set<UUID> = []
     private var isClosed = false
 
-    init(capacity: Int) {
+    public init(capacity: Int) {
         self.capacity = max(1, capacity)
     }
 
     /// Quantos esperam vaga.
-    var waitingCount: Int {
+    public var waitingCount: Int {
         lock.withLock { waiting.count }
     }
 
     /// Espera uma vaga. Toda vaga recebida volta por `release`.
-    func acquire() async throws {
+    public func acquire() async throws {
         let id = UUID()
         defer { _ = lock.withLock { abandoned.remove(id) } }
         try await withTaskCancellationHandler {
@@ -57,7 +57,7 @@ final class ClaudeCodeSlots: @unchecked Sendable {
         }
     }
 
-    func release() {
+    public func release() {
         let next = lock.withLock { () -> Waiter? in
             guard waiting.isEmpty else { return waiting.removeFirst() }
             inUse -= 1
@@ -67,7 +67,7 @@ final class ClaudeCodeSlots: @unchecked Sendable {
     }
 
     /// O Helper está parando: quem espera sai com `CancellationError`, e ninguém mais entra.
-    func close() {
+    public func close() {
         let waiters = lock.withLock { () -> [Waiter] in
             isClosed = true
             defer { waiting = [] }
