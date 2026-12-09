@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import OrbitaCore
 import OrbitaDesign
 
@@ -40,6 +41,9 @@ import OrbitaDesign
 ///                                        como o mouse parado ali; a captura junta o balão e o menu
 ///                                        abertos por cima da janela
 ///     Orbita --type=<texto>              digita no campo que tem o foco (painel, ⌘K), tecla por tecla
+///     Orbita --colar=<arquivo>           depois de digitar, copia a imagem desse arquivo numa área de
+///                                        transferência só da captura (a do usuário fica como está) e
+///                                        aperta ⌘V no campo com o foco; diz no stderr se o campo anexou
 ///     Orbita --key=<tecla>               depois de digitar: down, up, left, right, enter, esc, space, tab,
 ///                                        delete, cmd-k, cmd-z ou uma letra (l, t); pode repetir
 ///     Orbita --tab-tour=<n>              depois das teclas, aperta Tab n vezes e diz no stderr onde o foco
@@ -93,6 +97,8 @@ struct LaunchOptions: Sendable {
     var showsPalette = false
     /// `--type=<texto>`: o que digitar no campo com o foco.
     var typed: String?
+    /// `--colar=<arquivo>`: a imagem que o ⌘V cola no campo, depois do texto.
+    var paste: URL?
     /// `--key=<tecla>`: teclas depois do texto, na ordem.
     var keys: [String] = []
     /// `--tab-tour=<n>`: depois das teclas, aperta Tab n vezes e diz onde o foco parou a cada uma.
@@ -144,6 +150,7 @@ struct LaunchOptions: Sendable {
                 let numbers = point.split(separator: ",").compactMap { Double($0) }
                 if numbers.count == 2 { hover = CGPoint(x: numbers[0], y: numbers[1]) }
             case ("--type", let text?): typed = text
+            case ("--colar", let path?): paste = URL(fileURLWithPath: path)
             case ("--key", let name?): keys.append(name)
             case ("--tab-tour", let count?): tabTour = Int(count) ?? 0
             case ("--window", "fechada"?): startsClosed = true
@@ -227,13 +234,14 @@ enum SnapshotRunner {
                 await wait(seconds: 3) { changed() }
             }
         }
-        if options.typed != nil || !options.keys.isEmpty || options.tabTour > 0 {
+        if options.typed != nil || options.paste != nil || !options.keys.isEmpty || options.tabTour > 0 {
             // O campo ganha o foco e as tarefas abertas chegam logo depois de o painel abrir.
             try? await Task.sleep(for: .milliseconds(600))
             reportFocus("antes das teclas", in: target)
             for character in options.typed ?? "" {
                 key(String(character), code: 0, in: target)
             }
+            if let file = options.paste { paste(file, in: target) }
             for name in options.keys {
                 try? await Task.sleep(for: .milliseconds(150))
                 switch name {
@@ -359,6 +367,26 @@ enum SnapshotRunner {
         }
     }
 
+    /// `--colar`: copia a imagem do arquivo numa área de transferência só da captura e aperta ⌘V na
+    /// janela, pelo que o monitor de teclas do campo chama (`AttachmentPaste.handle`). Se o campo não
+    /// anexa, a tecla para ali: não chega ao Colar de verdade, que leria a área do usuário.
+    private static func paste(_ file: URL, in window: NSWindow?) {
+        let board = NSPasteboard(name: NSPasteboard.Name("dev.orbita.captura"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        if let data = try? Data(contentsOf: file), let type = UTType(filenameExtension: file.pathExtension) {
+            board.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
+        }
+        AttachmentPaste.pasteboard = board
+        guard let window, let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: "v",
+            charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9
+        ) else { return }
+        let attached = AttachmentPaste.handle(event)
+        FileHandle.standardError.write(Data((attached ? "o ⌘V anexou o que foi colado\n" : "o ⌘V não anexou nada\n").utf8))
+    }
+
     /// Entrega um atalho com ⌘ à janela, pelo caminho dos atalhos de teclado.
     private static func shortcut(_ characters: String, code: UInt16, in window: NSWindow?) {
         guard let window, let event = NSEvent.keyEvent(
@@ -395,8 +423,20 @@ enum SnapshotRunner {
             mouse(.leftMouseUp, at: menuPoint, in: menu)
             return
         }
+        // Um campo de texto acompanha o mouse num laço dele, que espera o soltar na fila de eventos:
+        // entregue depois, o soltar não chegaria, e a captura ficaria parada ali.
+        if let window, let up = mouseEvent(.leftMouseUp, at: point, in: window), isTextField(at: up.locationInWindow, in: window) {
+            NSApp.postEvent(up, atStart: false)
+            mouse(.leftMouseDown, at: point, in: window)
+            return
+        }
         mouse(.leftMouseDown, at: point, in: window)
         mouse(.leftMouseUp, at: point, in: window)
+    }
+
+    private static func isTextField(at location: NSPoint, in window: NSWindow) -> Bool {
+        let hit = window.contentView?.superview?.hitTest(location)
+        return hit is NSTextField || hit is NSText
     }
 
     /// Aperta em `start`, arrasta em passos curtos até `end` e, com `releases`, solta lá.
@@ -416,13 +456,16 @@ enum SnapshotRunner {
 
     /// Um evento do mouse num ponto da janela (origem no canto de cima à esquerda).
     private static func mouse(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow?) {
-        guard let window else { return }
-        let location = NSPoint(x: point.x, y: window.frame.height - point.y)
-        guard let event = NSEvent.mouseEvent(
-            with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-        ) else { return }
+        guard let window, let event = mouseEvent(type, at: point, in: window) else { return }
         window.sendEvent(event)
+    }
+
+    private static func mouseEvent(_ type: NSEvent.EventType, at point: CGPoint, in window: NSWindow) -> NSEvent? {
+        NSEvent.mouseEvent(
+            with: type, location: NSPoint(x: point.x, y: window.frame.height - point.y), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+        )
     }
 
     private static func capture(_ window: NSWindow?, to destination: URL) -> Bool {

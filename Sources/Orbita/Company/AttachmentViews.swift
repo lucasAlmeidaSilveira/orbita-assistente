@@ -26,7 +26,7 @@ struct DraftAttachments: Equatable {
         files.removeAll { sent.files.contains($0) }
     }
 
-    /// Os tipos que o campo aceita ao colar e ao arrastar.
+    /// Os tipos que o campo aceita ao arrastar.
     static let pasteTypes: [UTType] = [.image, .fileURL]
 
     /// O que foi colado, arrastado ou escolhido: as imagens ainda por reduzir, os arquivos já lidos e
@@ -61,7 +61,29 @@ struct DraftAttachments: Equatable {
         return picked
     }
 
-    /// O que foi colado ou arrastado: arquivos (imagem ou `.md`) e imagens soltas. No ator principal,
+    /// O que um ⌘V no campo anexa, em vez de colar como texto: os arquivos copiados no Finder (imagem
+    /// ou `.md`; o resto fica de fora com o motivo, como no arrasto) ou a imagem copiada (captura de
+    /// tela, Pré-Visualização, "Copiar imagem" do navegador). `nil`: o campo cola como sempre. Imagem
+    /// que vem com texto (células de uma planilha, um trecho do Pages) cola como texto, a não ser que o
+    /// texto seja só um endereço web, o da própria imagem.
+    static func pasted(from pasteboard: NSPasteboard) -> Picked? {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty { return pick(urls) }
+        // O TIFF, sem compressão, só quando não vem outro formato.
+        let imageTypes = (pasteboard.types ?? []).filter { UTType($0.rawValue)?.conforms(to: .image) == true }
+        guard let type = imageTypes.first(where: { $0 != .tiff }) ?? imageTypes.first,
+              let data = pasteboard.data(forType: type) else { return nil }
+        let text = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard text.isEmpty || isWebAddress(text) else { return nil }
+        return Picked(images: [data])
+    }
+
+    private static func isWebAddress(_ text: String) -> Bool {
+        guard !text.contains(where: \.isWhitespace), let scheme = URL(string: text)?.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    /// O que foi arrastado: arquivos (imagem ou `.md`) e imagens soltas. No ator principal,
     /// onde a colagem e o arrasto entregam os itens (`NSItemProvider` não é `Sendable`).
     @MainActor
     static func load(_ providers: [NSItemProvider]) async -> Picked {
@@ -98,6 +120,86 @@ struct DraftAttachments: Equatable {
         panel.prompt = "Anexar"
         guard panel.runModal() == .OK else { return nil }
         return pick(panel.urls)
+    }
+}
+
+/// O ⌘V que anexa no campo da conversa. O `TextField` do SwiftUI entrega a colagem ao editor de
+/// texto dele, que só lê texto: com uma imagem copiada, o Colar nem acende, e um `onPasteCommand` no
+/// campo não chega a ser chamado com ele em foco. Por isso um monitor de teclas do app vê o ⌘V antes:
+/// com o campo de uma conversa em foco na janela da tecla e algo para anexar
+/// (`DraftAttachments.pasted`), anexa ali e a tecla para; texto segue para o campo como sempre. O
+/// Colar do menu Editar e o do botão direito continuam só com texto.
+@MainActor
+enum AttachmentPaste {
+    /// De onde o ⌘V lê. A captura de tela (`--colar`) põe a imagem numa área de transferência só
+    /// dela, para não mexer na do usuário.
+    static var pasteboard = NSPasteboard.general
+    private static let targets = NSHashTable<Target>.weakObjects()
+    private static var monitor: Any?
+
+    /// Um campo que aceita a colagem: a vista dá a janela dele, e o campo diz se está em foco.
+    @MainActor
+    final class Target {
+        let view = Anchor()
+        var isActive = false
+        var attach: (DraftAttachments.Picked) -> Void = { _ in }
+    }
+
+    /// Fica atrás do campo só para saber a janela: não desenha nem recebe clique.
+    final class Anchor: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    /// Um monitor só, para todos os campos, enquanto houver algum.
+    static func register(_ target: Target) {
+        targets.add(target)
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let isConsumed = MainActor.assumeIsolated { handle(event) }
+            return isConsumed ? nil : event
+        }
+    }
+
+    static func unregister(_ target: Target) {
+        targets.remove(target)
+        guard targets.allObjects.isEmpty, let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+    }
+
+    /// Anexa no campo em foco o que o ⌘V trouxe. `false`: não é ⌘V, nenhum campo de conversa está
+    /// em foco na janela da tecla, ou é texto; a tecla segue o caminho de sempre.
+    static func handle(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, !event.isARepeat,
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "v",
+              let window = event.window,
+              let target = targets.allObjects.first(where: { $0.isActive && $0.view.window === window }),
+              let picked = DraftAttachments.pasted(from: pasteboard) else { return false }
+        target.attach(picked)
+        return true
+    }
+}
+
+/// Liga um campo ao ⌘V que anexa (`AttachmentPaste`). Vai atrás do campo, na mesma janela.
+struct AttachmentPasteTarget: NSViewRepresentable {
+    var isActive: Bool
+    var attach: (DraftAttachments.Picked) -> Void
+
+    func makeCoordinator() -> AttachmentPaste.Target { AttachmentPaste.Target() }
+
+    func makeNSView(context: Context) -> AttachmentPaste.Anchor {
+        AttachmentPaste.register(context.coordinator)
+        return context.coordinator.view
+    }
+
+    func updateNSView(_ view: AttachmentPaste.Anchor, context: Context) {
+        context.coordinator.isActive = isActive
+        context.coordinator.attach = attach
+    }
+
+    static func dismantleNSView(_ view: AttachmentPaste.Anchor, coordinator: AttachmentPaste.Target) {
+        AttachmentPaste.unregister(coordinator)
     }
 }
 

@@ -250,8 +250,9 @@ struct ConversationView: View {
                 .lineLimit(1...6)
                 .focused($isInputFocused)
                 .onSubmit { send(draft) }
-                // Colar uma imagem, um arquivo de imagem ou um .md o anexa; texto continua colando como texto.
-                .onPasteCommand(of: DraftAttachments.pasteTypes) { providers in attach(providers) }
+                // O ⌘V com uma imagem copiada, ou com imagens e .md copiados no Finder, anexa; texto
+                // continua colando como texto.
+                .background(AttachmentPasteTarget(isActive: isInputFocused && canWrite && !isReadingImages) { add($0) })
                 .padding(.vertical, Tokens.Space.s10)
                 .accessibilityLabel(isTeam ? "Mensagem para a conversa, arroba chama alguém" : "Mensagem para \(addressee)")
                 Button { chooseAttachments() } label: {
