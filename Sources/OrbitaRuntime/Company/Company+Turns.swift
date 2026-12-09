@@ -123,6 +123,8 @@ extension Company {
                 let first = await waitsForUser(found)
                 let got = (try? await toolTurns.acquire(id: ticket, priority: first)) != nil
                 if queued[agentID] == ticket { queued[agentID] = nil }
+                // Daqui em diante ninguém mais o promove: a prioridade que chegou tarde não fica guardada.
+                toolTurns.forget(ticket)
                 // Cancelado na fila (o agente saiu, o Helper está parando): não há vez a devolver.
                 guard got else { break }
                 holdsTurn = true

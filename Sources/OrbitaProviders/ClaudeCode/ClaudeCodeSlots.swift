@@ -62,6 +62,17 @@ public final class ClaudeCodeSlots: @unchecked Sendable {
         }
     }
 
+    /// Esquece a prioridade guardada para um `id` que não vai mais esperar: ela pode ter chegado
+    /// entre a vaga ser entregue e quem a pediu saber disso.
+    public func forget(_ id: UUID) {
+        lock.withLock { _ = preferred.remove(id) }
+    }
+
+    /// Quantas prioridades estão guardadas para quem ainda não entrou na fila.
+    var preferredCount: Int {
+        lock.withLock { preferred.count }
+    }
+
     /// Espera uma vaga. Toda vaga recebida volta por `release`. `id` é como `prioritize` acha quem espera.
     public func acquire(id: UUID = UUID(), priority: Bool = false) async throws {
         defer { lock.withLock { abandoned.remove(id); preferred.remove(id) } }

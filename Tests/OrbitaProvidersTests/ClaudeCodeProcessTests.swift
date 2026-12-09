@@ -395,6 +395,13 @@ struct ClaudeCodeSlotsTests {
         try await e.value
         try await f.value
         #expect(order.all.suffix(2) == ["f", "e"])
+
+        // A prioridade que chega depois de a vaga ser entregue não fica guardada.
+        let gone = UUID()
+        slots.prioritize(gone)
+        #expect(slots.preferredCount == 1)
+        slots.forget(gone)
+        #expect(slots.preferredCount == 0)
     }
 
     @Test("Cancelar quem espera tira da fila sem gastar vaga; fechar dispensa todos e não deixa ninguém entrar")
