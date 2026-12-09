@@ -403,6 +403,29 @@ struct PullRequestRef: Codable, Sendable, Hashable {
     var branch: String
     var repository: String              // o da liberação; vazio no PR gravado antes (casa pela branch)
     var checkedAt: Date                 // a última leitura com `gh pr view`
+    var deploy: Deploy?                 // só depois do merge pelo Órbita; o PR gravado antes abre sem ele
+
+    /// O que roda no GitHub no commit do merge: os workflows do Actions, os checks de outros apps e
+    /// os status do commit (a Vercel). O Helper só lê: não dispara, não refaz e não cancela deploy.
+    struct Deploy: Codable, Sendable, Hashable {
+        enum State: String { case waiting, running, passed, failed, cancelled, nothing, stopped }
+        // waiting: nada apareceu ainda · nothing: nada rodou em 3 min · stopped: passou de 1 h ou o GitHub não respondeu
+        struct Run: Codable, Sendable, Hashable {
+            enum Kind: String { case workflow, check, status }
+            enum State: String { case queued, running, passed, failed, cancelled, skipped }
+            var name: String            // o workflow, o app ou o contexto ("Deploy", "Vercel"); `label`: "Deploy (Actions)"
+            var kind: Kind
+            var state: State
+            var url: String?            // só https
+        }
+        var commit: String              // o commit do merge na base
+        var startedAt: Date             // a hora do merge
+        var state: State
+        var runs: [Run]
+        var finishedAt: Date?           // a leitura em que tudo apareceu terminado (ou a hora em que o Órbita parou)
+        var problem: String?            // por que parou, em `stopped`
+        // summary: "Deploy (Actions) falhou; Vercel passou" · link: o que falhou, senão o que roda
+    }
 }
 ```
 
@@ -626,7 +649,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `updateDemand(UUID, DemandChange)` | `snapshot` | Muda a demanda, como usuário |
 | `refreshPullRequest(UUID)` | `conversation` | Lê no GitHub como estão os PRs abertos da demanda ("Conferir") |
 | `pullRequestReview(demand:url:)` | `pullRequestReview` | Lê no GitHub um PR da demanda para o painel Revisar PR: o PR, o diff e os jeitos de merge. Só lê; o PR aceito ou fechado lá desde a última conferência é gravado como no "Conferir" |
-| `mergePullRequest(demand:PullRequestMerge)` | `conversation` | O merge pelo clique no painel, amarrado ao commit que ele mostrou. Falha se o PR não é da demanda, não está aberto, o commit não é um hash ou o GitHub recusa (com o motivo dele). Feito, o PR fica aceito, a conversa ganha o aviso e, sem PR aberto, o responsável acorda |
+| `mergePullRequest(demand:PullRequestMerge)` | `conversation` | O merge pelo clique no painel, amarrado ao commit que ele mostrou. Falha se o PR não é da demanda, não está aberto, o commit não é um hash ou o GitHub recusa (com o motivo dele). Feito, o PR fica aceito, a conversa ganha o aviso e, sem PR aberto, o responsável acorda. Com o commit do merge lido, o PR ganha o `deploy` (`waiting`) e o Helper passa a lê-lo |
 | `proposals` | `proposals` | As últimas 100, respondidas ou não |
 | `answerProposal(UUID, ProposalAnswer)` | `conversation` | Aprovar, Recusar ou Comentar. O Aprovar executa em código |
 | `updateAgent(Agent)` | `snapshot` ou `invalid` | Grava a ficha editada na tela. Criar é só por proposta |
@@ -695,11 +718,20 @@ enum CompanyUpdate: Codable, Sendable {
     case conversation(ConversationDetail)
     case proposalAdded(Proposal)             // para a notificação
     case conversationPaused(Conversation)    // para a notificação
+    case deployFinished(DeployReport)        // o deploy depois do merge terminou ou o Órbita parou: para a notificação
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
     case skills(SkillsState)                 // instalou, atualizou ou removeu
     case apis(ApiState)                      // cadastrou, mudou ou removeu uma API
+}
+
+struct DeployReport: Codable, Sendable, Hashable {
+    var demandID: UUID
+    var conversationID: UUID
+    var demandRef: String                    // "d6"
+    var demandTitle: String
+    var request: PullRequestRef              // com o deploy como terminou
 }
 ```
 

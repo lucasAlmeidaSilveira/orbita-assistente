@@ -24,7 +24,7 @@ public struct PullRequestService: Sendable {
 
     static let timeout = PullRequestTimeouts.command
 
-    private func gh(_ arguments: [String], in directory: String?) async throws -> CommandResult {
+    func gh(_ arguments: [String], in directory: String?) async throws -> CommandResult {
         guard let gh = tools.gh else {
             throw CommandFailure("O gh (GitHub CLI) não está instalado: sem ele o Órbita não abre o PR.")
         }
@@ -198,8 +198,11 @@ extension PullRequestService {
 
     /// Faz o merge do PR, amarrado ao commit que o usuário viu (`--match-head-commit`): se a branch
     /// andou depois, o GitHub recusa. Só PR de branch `orbita/…`, sem `--admin` nem `--auto`: a
-    /// proteção da branch base vale. Devolve o estado lido depois.
-    public func merge(_ request: PullRequestRef, method: MergeMethod, headCommit: String) async throws -> PullRequestRef.State {
+    /// proteção da branch base vale. Devolve o estado lido depois e, feito o merge, o commit dele
+    /// na base, de onde sai o deploy.
+    public func merge(
+        _ request: PullRequestRef, method: MergeMethod, headCommit: String
+    ) async throws -> (state: PullRequestRef.State, commit: String?) {
         guard request.branch.hasPrefix(CodeGrant.branchPrefix) else {
             throw CommandFailure("O Órbita só faz o merge dos PRs que ele abriu (branches \(CodeGrant.branchPrefix)…).")
         }
@@ -208,7 +211,9 @@ extension PullRequestService {
         let merged = try await gh(["pr", "merge", request.url, "--\(method.rawValue)", "--match-head-commit", headCommit], in: nil)
         guard merged.succeeded else { throw CommandFailure("O GitHub não fez o merge: \(merged.reason)") }
         // O gh saiu bem: o merge foi feito, ou o PR entrou na fila de merge do repositório.
-        return (try? await state(of: request)) ?? .merged
+        guard let view = try? await gh(["pr", "view", request.url, "--json", "url,number,state,mergeCommit"], in: nil), view.succeeded,
+              let read = Self.reference(in: view.output, branch: request.branch, now: Date()) else { return (.merged, nil) }
+        return (read.state, read.state == .merged ? Self.mergeCommit(in: view.output) : nil)
     }
 
     /// Apaga no GitHub a branch `orbita/…` de um PR que já teve merge. A branch do repositório

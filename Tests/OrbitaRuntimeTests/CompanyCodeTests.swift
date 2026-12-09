@@ -76,6 +76,9 @@ struct CompanyCodeTests {
                 "repo view")
                     echo '{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":"SQUASH","deleteBranchOnMerge":false}' ;;
                 "api --method") ;;
+                "api graphql")
+                    # O deploy no commit do merge: o teste escreve o que o GitHub mostra a cada leitura.
+                    if [ -f "$here/deploy.json" ]; then cat "$here/deploy.json"; else echo "HTTP 502: Bad Gateway" >&2; exit 1; fi ;;
                 *) exit 2 ;;
                 esac
                 """
@@ -151,12 +154,17 @@ struct CompanyCodeTests {
     }
 
     private static func company(
-        _ sandbox: Sandbox, agents: [Agent]? = nil, _ replies: [FixtureProvider.Reply] = []
+        _ sandbox: Sandbox, agents: [Agent]? = nil, _ replies: [FixtureProvider.Reply] = [], clock: StepClock? = nil
     ) async throws -> (Company, FixtureProvider, OrbitaDatabase) {
         let database = try OrbitaDatabase.inMemory()
         for agent in agents ?? [agent(sandbox)] { try await database.agents.upsert(agent) }
         let provider = FixtureProvider(replies)
-        let company = Company(database: database, provider: provider, calendar: calendar, codeTools: sandbox.tools, now: { testDate })
+        let now: @Sendable () -> Date = { clock?.now ?? testDate }
+        var sleep: (@Sendable (Duration) async throws -> Void)?
+        if let clock { sleep = { try await clock.sleep($0) } }
+        let company = Company(
+            database: database, provider: provider, calendar: calendar, codeTools: sandbox.tools, now: now, schedulerSleep: sleep
+        )
         try await company.start()
         _ = await company.handle(.setShift(true))
         return (company, provider, database)
@@ -644,10 +652,11 @@ struct CompanyCodeTests {
         await company.stop()
     }
 
-    /// O que o `gh pr view` devolve para o painel Revisar PR.
-    private static func reviewJSON(head: String, state: String = "OPEN") -> String {
-        #"""
-        {"number":7,"url":"https://github.com/teste/projeto/pull/7","state":"\#(state)","title":"Acrescenta a ajuda","isDraft":false,
+    /// O que o `gh pr view` devolve para o painel Revisar PR (e, depois do merge, com o commit dele).
+    private static func reviewJSON(head: String, state: String = "OPEN", mergeCommit: String? = nil) -> String {
+        let merge = mergeCommit.map { #"{"oid":"\#($0)"}"# } ?? "null"
+        return #"""
+        {"number":7,"url":"https://github.com/teste/projeto/pull/7","state":"\#(state)","title":"Acrescenta a ajuda","isDraft":false,"mergeCommit":\#(merge),
          "baseRefName":"main","headRefOid":"\#(head)","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","additions":1,"deletions":0,
          "changedFiles":1,"commits":[{"oid":"\#(head)"}],"files":[{"path":"ajuda.md","additions":1,"deletions":0}],
          "statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"},
@@ -758,6 +767,137 @@ struct CompanyCodeTests {
         #expect(sandbox.ghCalls.filter { $0.hasPrefix("pr merge") }.count == 2)
         _ = detail
         await company.stop()
+    }
+
+    /// O que a consulta do deploy devolve: os workflows do Actions e os status do commit.
+    private static func deployJSON(deploy: String, vercel: String) -> String {
+        #"""
+        {"data":{"repository":{"object":{"checkSuites":{"nodes":[
+          {"status":"QUEUED","conclusion":null,"app":{"name":"Vercel"},"workflowRun":null,"checkRuns":{"totalCount":0,"nodes":[]}},
+          \#(deploy)]},
+          "status":{"contexts":[{"context":"Vercel","state":"\#(vercel)","targetUrl":"https://vercel.com/teste/projeto/1"}]}}}}}
+        """#
+    }
+
+    private static func workflow(_ status: String, _ conclusion: String?) -> String {
+        let end = conclusion.map { "\"\($0)\"" } ?? "null"
+        return #"{"status":"\#(status)","conclusion":\#(end),"app":{"name":"GitHub Actions"},"workflowRun":{"url":"https://github.com/teste/projeto/actions/runs/9","workflow":{"name":"Deploy"}},"checkRuns":{"totalCount":1,"nodes":[]}}"#
+    }
+
+    private static func waitFor(_ condition: () async throws -> Bool) async throws {
+        for _ in 0..<2_000 {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(3))
+        }
+        throw Timeout()
+    }
+
+    /// Solta a próxima leitura do deploy (a primeira espera `firstLook`, as outras `interval`) e
+    /// espera ela voltar a esperar ou acabar.
+    private static func nextDeployRead(_ clock: StepClock, _ wait: Duration, _ company: Company) async throws {
+        try await waitFor { clock.parkedDurations.contains(wait) }
+        clock.release(wait)
+        try await waitFor { await company.deployWatches.isEmpty || clock.parkedDurations.contains(DeployTiming.interval) }
+    }
+
+    @Test("Depois do merge pelo Órbita, o Helper lê o deploy no commit do merge até terminar: a faixa, o aviso e o fim para o app")
+    func deployAfterMerge() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let clock = StepClock(testDate)
+        let (company, provider, database) = try await Self.company(sandbox, clock: clock)
+        let (_, demand, url, head) = try await Self.openedForReview(sandbox, company, provider)
+        let merge = String(repeating: "d", count: 40)
+        try Self.reviewJSON(head: head, mergeCommit: merge).write(to: sandbox.pullRequestFile, atomically: true, encoding: .utf8)
+        let finished = Reports()
+        let listening = Task {
+            for await update in await company.updates() { if case .deployFinished(let report) = update { finished.add(report) } }
+        }
+        defer { listening.cancel() }
+
+        // O merge: o commit dele vem na mesma leitura do estado, e o deploy começa esperando.
+        provider.enqueue([Self.output(updates: #"{"demand":"d1","priority":"","assignee":"","state":"done","comment":"Merge feito, concluída."}"#)])
+        let order = PullRequestMerge(url: url, method: .squash, headCommit: head, deletesBranch: false)
+        let talk = try Self.conversation(await company.handle(.mergePullRequest(demand: demand.id, order)))
+        #expect(sandbox.ghCalls.contains("pr view \(url) --json url,number,state,mergeCommit"))
+        #expect(talk.demand?.pullRequests.first?.deploy == PullRequestRef.Deploy(commit: merge, startedAt: testDate))
+        try await Self.quiet(company)
+        #expect(try await database.demands.get(demand.id)?.state == .done)
+        func deploy() async throws -> PullRequestRef.Deploy? { try await database.demands.get(demand.id)?.pullRequests.first?.deploy }
+
+        // O GitHub ainda não respondeu: a leitura falha e o deploy segue esperando.
+        try await Self.nextDeployRead(clock, DeployTiming.firstLook, company)
+        #expect(try await deploy()?.state == .waiting)
+        #expect(sandbox.ghCalls.contains { $0.hasPrefix("api graphql --raw-field query=") })
+        // A consulta tem várias linhas: os campos depois dela fecham a última linha do log.
+        #expect(sandbox.ghCalls.contains { $0.hasSuffix("} --raw-field owner=teste --raw-field name=projeto --raw-field oid=\(merge)") })
+
+        // O workflow e a Vercel rodando: a demanda concluída ainda mostra o deploy.
+        try Self.deployJSON(deploy: Self.workflow("IN_PROGRESS", nil), vercel: "PENDING")
+            .write(to: sandbox.root.appendingPathComponent("deploy.json"), atomically: true, encoding: .utf8)
+        try await Self.nextDeployRead(clock, DeployTiming.interval, company)
+        let running = try #require(try await deploy())
+        #expect(running.state == .running)
+        #expect(running.runs.map(\.label) == ["Deploy (Actions)", "Vercel"])
+        #expect(try await database.demands.get(demand.id)?.deployingPullRequests.count == 1)
+        #expect(try await database.demands.watchingDeploy().map(\.id) == [demand.id])
+
+        // O workflow falha e a Vercel termina: depois do settle, o fim, com o aviso e o evento.
+        try Self.deployJSON(deploy: Self.workflow("COMPLETED", "FAILURE"), vercel: "SUCCESS")
+            .write(to: sandbox.root.appendingPathComponent("deploy.json"), atomically: true, encoding: .utf8)
+        try await Self.nextDeployRead(clock, DeployTiming.interval, company)
+        #expect(try await deploy()?.state == .running)
+        try await Self.nextDeployRead(clock, DeployTiming.interval, company)
+        try await Self.nextDeployRead(clock, DeployTiming.interval, company)
+        let failed = try #require(try await deploy())
+        #expect(failed.state == .failed)
+        // O fim é a leitura em que tudo apareceu terminado (40 s depois do merge), não a do settle.
+        #expect(failed.finishedAt == testDate.addingTimeInterval(40))
+        #expect(await company.deployWatches.isEmpty)
+        #expect(try await database.demands.watchingDeploy().isEmpty)
+        let detail = try Self.conversation(await company.handle(.conversation(demand.conversationID)))
+        #expect(detail.messages.last?.text
+            == "Deploy do PR #7 (projeto) falhou em 40 s: Deploy (Actions) falhou; Vercel passou. Veja em https://github.com/teste/projeto/actions/runs/9")
+        #expect(detail.messages.last?.isError == true)
+        try await Self.waitFor { !finished.all.isEmpty }
+        #expect(finished.all.map(\.request.deploy?.state) == [.failed])
+        #expect(finished.all.first?.demandRef == "d1" && finished.all.first?.conversationID == demand.conversationID)
+        // Só leitura: nada além do merge do clique, da leitura do PR e das consultas do deploy.
+        #expect(!sandbox.ghCalls.contains { $0.hasPrefix("api --method") || $0.hasPrefix("run ") || $0.hasPrefix("workflow ") })
+        await company.stop()
+    }
+
+    @Test("O Helper que sobe com um deploy rodando volta a ler; sem nada no commit, o deploy acaba sem notificação")
+    func deployResumesAfterRestart() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let clock = StepClock(testDate)
+        let (company, provider, database) = try await Self.company(sandbox, clock: clock)
+        let (_, demand, url, head) = try await Self.openedForReview(sandbox, company, provider)
+        try Self.reviewJSON(head: head, mergeCommit: String(repeating: "e", count: 40))
+            .write(to: sandbox.pullRequestFile, atomically: true, encoding: .utf8)
+        provider.enqueue([Self.output(updates: #"{"demand":"d1","priority":"","assignee":"","state":"done","comment":"Concluída."}"#)])
+        _ = await company.handle(.mergePullRequest(demand: demand.id, PullRequestMerge(url: url, method: .merge, headCommit: head, deletesBranch: false)))
+        try await Self.quiet(company)
+        await company.stop()
+        #expect(try await database.demands.watchingDeploy().map(\.id) == [demand.id])
+
+        // O Helper sobe de novo, com o mesmo banco: o deploy volta a ser lido.
+        let again = Company(
+            database: database, provider: provider, calendar: Self.calendar, codeTools: sandbox.tools, now: { clock.now },
+            schedulerSleep: { try await clock.sleep($0) }
+        )
+        try await again.start()
+        #expect(await again.deployWatches.keys.sorted() == [url])
+        try """
+            {"data":{"repository":{"object":{"checkSuites":{"nodes":[]},"status":null}}}}
+            """.write(to: sandbox.root.appendingPathComponent("deploy.json"), atomically: true, encoding: .utf8)
+        clock.advance(DeployTiming.appearWindow)
+        try await Self.nextDeployRead(clock, DeployTiming.firstLook, again)
+        #expect(try await database.demands.get(demand.id)?.pullRequests.first?.deploy?.state == .nothing)
+        let detail = try Self.conversation(await again.handle(.conversation(demand.conversationID)))
+        #expect(detail.messages.last?.text == "Nada rodou no GitHub depois do merge do PR #7 (projeto): não há deploy para acompanhar.")
+        await again.stop()
     }
 
     @Test("A revisão de um PR que teve merge no GitHub grava como o Conferir e acorda o responsável")
@@ -885,6 +1025,14 @@ struct CompanyCodeTests {
 }
 
 /// Um executor que só anota o que rodaria.
+/// Os fins de deploy que o Helper avisou ao app.
+private final class Reports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reports: [DeployReport] = []
+    var all: [DeployReport] { lock.withLock { reports } }
+    func add(_ report: DeployReport) { lock.withLock { reports.append(report) } }
+}
+
 private final class RecordingRunner: CommandRunning, @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [[String]] = []

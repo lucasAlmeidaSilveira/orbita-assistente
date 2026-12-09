@@ -30,6 +30,7 @@ struct TeamConversationScreen: View {
                 header(summary)
                 if let quote = demand?.quote { DemandQuoteBlock(quote: quote) }
                 if let demand, demand.state.isOpen, !demand.openPullRequests.isEmpty { waiting(demand) }
+                if let demand, !demand.deployingPullRequests.isEmpty { deploying(demand) }
                 if summary.state == .paused { paused }
                 Hairline(axis: .horizontal)
                 ConversationView(
@@ -93,6 +94,19 @@ struct TeamConversationScreen: View {
         .padding(.bottom, Tokens.Space.s12)
     }
 
+    /// Os PRs que tiveram merge pelo Órbita e ainda fazem deploy no GitHub: cada linha abre o que
+    /// falhou ou o que roda no navegador.
+    private func deploying(_ demand: Demand) -> some View {
+        DeployBand(demand.deployingPullRequests) { link in
+            guard let url = URL(string: link), url.scheme == "https" else { return }
+            NSWorkspace.shared.open(url)
+        }
+        .frame(maxWidth: Tokens.Size.conversationColumn, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Tokens.Space.s24)
+        .padding(.bottom, Tokens.Space.s12)
+    }
+
     /// Os PRs da demanda, um por repositório: o aberto abre o painel Revisar PR (onde o merge é
     /// feito), cada um abre no GitHub, e o Conferir lê o estado de todos de novo.
     private func pullRequestMenu(_ demand: Demand) -> some View {
@@ -116,6 +130,22 @@ struct TeamConversationScreen: View {
                     guard let url = URL(string: request.url), url.scheme == "https" else { return }
                     NSWorkspace.shared.open(url)
                 })
+                if let deploy = CompanyPresentation.deployMenuItem(request) {
+                    // O deploy depois do merge: abre o que falhou ou o que roda; sem nada a abrir, só diz.
+                    let tone: OrbitaMenuEntry.Tone = switch deploy.tone {
+                    case .danger: .danger
+                    case .attention: .attention
+                    default: .normal
+                    }
+                    if let link = request.deploy?.link {
+                        entries.append(.item(deploy.text, detail: deploy.detail, tone: tone) {
+                            guard let url = URL(string: link), url.scheme == "https" else { return }
+                            NSWorkspace.shared.open(url)
+                        })
+                    } else {
+                        entries.append(.note([deploy.text, deploy.detail].compactMap { $0 }.joined(separator: " · "), tone: tone))
+                    }
+                }
                 return entries
             }
             OrbitaMenuEntry.divider

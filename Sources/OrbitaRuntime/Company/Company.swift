@@ -89,6 +89,8 @@ public actor Company {
     var planWait: (until: Date, task: Task<Void, Never>)?
     /// A conferência dos PRs abertos em andamento.
     var pullRequestCheck: Task<Void, Never>?
+    /// O deploy de cada PR que teve merge pelo Órbita e ainda roda, pelo endereço do PR.
+    var deployWatches: [String: Task<Void, Never>] = [:]
     let sleep: @Sendable (Duration) async throws -> Void
     /// As conversas em "Nunca ler": nada delas é guardado, seja quem for que escute.
     var neverRead: [ListenedChat] = []
@@ -157,6 +159,7 @@ public actor Company {
         try? await database.turns.prune(before: limit)
         await startClaudeCode()
         await startOutside()
+        await resumeDeploys()
         await wakeWaiting()
     }
 
@@ -171,6 +174,8 @@ public actor Company {
         planWait = nil
         pullRequestCheck?.cancel()
         pullRequestCheck = nil
+        deployWatches.values.forEach { $0.cancel() }
+        deployWatches.removeAll()
         await stopOutside()
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()

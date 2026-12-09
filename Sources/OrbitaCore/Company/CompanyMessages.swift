@@ -304,6 +304,8 @@ public enum CompanyUpdate: Codable, Sendable {
     case proposalAdded(Proposal)
     /// A trava pausou esta conversa, para a notificação.
     case conversationPaused(Conversation)
+    /// O deploy de um PR que teve merge pelo Órbita terminou (ou o Órbita parou de ler), para a notificação.
+    case deployFinished(DeployReport)
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
@@ -311,4 +313,23 @@ public enum CompanyUpdate: Codable, Sendable {
     case skills(SkillsState)
     /// As APIs cadastradas mudaram.
     case apis(ApiState)
+}
+
+/// O fim do deploy de um PR, para a notificação do app: a demanda, a conversa dela e o PR com o
+/// deploy como terminou.
+public struct DeployReport: Codable, Sendable, Hashable {
+    public var demandID: UUID
+    public var conversationID: UUID
+    /// "d6"
+    public var demandRef: String
+    public var demandTitle: String
+    public var request: PullRequestRef
+
+    public init(demandID: UUID, conversationID: UUID, demandRef: String, demandTitle: String, request: PullRequestRef) {
+        self.demandID = demandID
+        self.conversationID = conversationID
+        self.demandRef = demandRef
+        self.demandTitle = demandTitle
+        self.request = request
+    }
 }
