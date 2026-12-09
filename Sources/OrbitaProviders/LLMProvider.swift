@@ -17,6 +17,11 @@ public protocol LLMProvider: Sendable {
     /// toa. `nil`: pode chamar.
     var pause: ProviderPause? { get }
 
+    /// Uma leitura dos limites do plano feita em `readAt` não mostra nenhum limite esgotado: a parada
+    /// sem hora de volta (o palpite de 15 minutos de um erro que não disse a hora), se começou antes
+    /// da leitura, acaba agora. A parada com a hora que o provedor disse fica. `true` se acabou.
+    func liftGuessedPause(readAt: Date) -> Bool
+
     /// O Helper está parando: o provedor encerra o que tem em andamento (os processos do Claude Code)
     /// e não começa mais nada.
     func shutdown() async
@@ -31,6 +36,9 @@ public protocol LLMProvider: Sendable {
 extension LLMProvider {
     /// Provedor que nunca para sozinho.
     public var pause: ProviderPause? { nil }
+
+    /// Provedor que nunca para sozinho não tem parada a encerrar.
+    public func liftGuessedPause(readAt: Date) -> Bool { false }
 
     /// Provedor sem nada em andamento fora da própria chamada.
     public func shutdown() async {}

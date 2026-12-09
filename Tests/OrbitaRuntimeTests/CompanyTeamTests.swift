@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
@@ -41,12 +42,15 @@ struct CompanyTeamTests {
     private static func company(
         _ replies: [FixtureProvider.Reply] = [], agents: [Agent] = team, shift: Bool = true,
         route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil,
-        sleep: (@Sendable (Duration) async throws -> Void)? = nil
+        sleep: (@Sendable (Duration) async throws -> Void)? = nil,
+        planUsage: (any PlanUsageFetching)? = nil, now: @escaping @Sendable () -> Date = { testDate }
     ) async throws -> (Company, FixtureProvider, OrbitaDatabase) {
         let database = try OrbitaDatabase.inMemory()
         for agent in agents { try await database.agents.upsert(agent) }
         let provider = FixtureProvider(replies, route: route)
-        let company = Company(database: database, provider: provider, calendar: calendar, now: { testDate }, schedulerSleep: sleep)
+        let company = Company(
+            database: database, provider: provider, planUsage: planUsage, calendar: calendar, now: now, schedulerSleep: sleep
+        )
         try await company.start()
         if shift { _ = await company.handle(.setShift(true)) }
         return (company, provider, database)
@@ -877,5 +881,39 @@ struct CompanyTeamTests {
         #expect(detail.messages.last?.text == "Voltei.")
         #expect(try await database.pendings.waiting().isEmpty)
         #expect(provider.requests.count == 2)
+    }
+
+    @Test("Sem hora de volta, a espera é palpite: a leitura dos limites com um esgotado mantém a espera, e a seguinte, sem nenhum, acorda a equipe")
+    func readingEndsGuessedPause() async throws {
+        let clock = StepClock(testDate)
+        let guess = testDate.addingTimeInterval(15 * 60)
+        let source = FakePlanSource(clock: clock, script: [.success(FakePlanSource.reading(session: 100, at: testDate))])
+        let (company, provider, database) = try await Self.company([
+            .exhausted(ProviderPause(error: .planExhausted(resetsAt: nil), until: guess)),
+            Self.output(messages: [Self.message("Voltei.", in: "c1")]),
+        ], sleep: { try await clock.sleep($0) }, planUsage: source, now: { clock.now })
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io)))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Oi."))
+        var snapshot = try await Self.quiet(company)
+        #expect(snapshot.planPausedUntil == guess)
+        #expect(try await database.pendings.waiting().count == 1)
+
+        // A primeira leitura mostra a sessão esgotada: a espera continua.
+        _ = await company.handle(.planUsageConnect)
+        try await eventually { await source.count == 1 && clock.parkedDurations.contains(.seconds(120)) }
+        snapshot = try await Self.quiet(company)
+        #expect(snapshot.planPausedUntil == guess)
+        #expect(provider.pause != nil)
+        #expect(provider.requests.count == 1)
+
+        // A seguinte, sem limite esgotado, acaba com o palpite: Io responde sem esperar os 15 minutos.
+        clock.release(.seconds(120))
+        try await eventually { provider.requests.count == 2 }
+        snapshot = try await Self.quiet(company)
+        #expect(snapshot.planPausedUntil == nil)
+        #expect(try await Self.detail(company, direct.conversation.id).messages.last?.text == "Voltei.")
+        #expect(try await database.pendings.waiting().isEmpty)
+        #expect(clock.now < guess)
+        await company.stop()
     }
 }

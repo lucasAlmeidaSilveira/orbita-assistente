@@ -394,6 +394,73 @@ struct ClaudeCodeConnectionTests {
         #expect(changes.count == 3)
     }
 
+    @Test("Um 429 sem a hora de volta: a leitura dos limites feita depois dele acaba com o bloqueio e tira o erro; uma de antes, não")
+    func readingLiftsGuessedBlock() async throws {
+        let limit = try ClaudeCodeFixtures.failure(apiError: nil, status: 429, type: "rate_limit_error", text: "API Error: 429")
+        let fake = try await FakeClaude(response: String(decoding: limit, as: UTF8.self))
+        try fake.setAuth(loggedIn: true)
+        let clock = TestClock(today)
+        let connection = fake.connection(now: { clock.now })
+        let changes = ChangeCount()
+        connection.setOnChange { changes.add() }
+        await connection.refresh()
+        let provider = ClaudeCodeProvider(connection: connection, now: { clock.now })
+
+        await #expect(throws: ProviderError.planExhausted(resetsAt: nil)) {
+            try await provider.complete(request(), returning: Reply.self)
+        }
+        #expect(connection.status?.lastError == "Limite do plano do Claude Code atingido")
+        try await fake.waitUntil("o aviso do plano") { changes.count == 1 }
+
+        // A leitura de antes do erro não desmente nada.
+        #expect(!provider.liftGuessedPause(readAt: clock.now.addingTimeInterval(-60)))
+        #expect(provider.pause != nil)
+
+        // A de depois, sem limite esgotado, acaba com o palpite e tira o erro dos Ajustes.
+        clock.advance(120)
+        #expect(provider.liftGuessedPause(readAt: clock.now))
+        #expect(provider.pause == nil)
+        #expect(connection.status?.lastError == nil)
+        try await fake.waitUntil("o aviso da volta") { changes.count == 2 }
+        #expect(!provider.liftGuessedPause(readAt: clock.now))
+
+        try fake.set("response", ClaudeCodeFixtures.success)
+        #expect(try await provider.complete(request(), returning: Reply.self).output.resposta == "ok")
+        #expect(changes.count == 2)
+    }
+
+    @Test("Com a hora de volta dita pelo Claude Code, a leitura não acaba com o bloqueio; passada a hora, o erro sai sem precisar de chamada")
+    func knownReturnStaysUntilTime() async throws {
+        let fake = try await FakeClaude(response: String(decoding: try ClaudeCodeFixtures.failure(
+            apiError: "usage_limit_reached", status: 429, type: "rate_limit_error",
+            text: "You've hit your limit · resets 3pm", resetsAt: ClaudeCodeFixtures.resetsAt
+        ), as: UTF8.self))
+        try fake.setAuth(loggedIn: true)
+        let clock = TestClock(today)
+        let connection = fake.connection(now: { clock.now })
+        let changes = ChangeCount()
+        connection.setOnChange { changes.add() }
+        await connection.refresh()
+        let provider = ClaudeCodeProvider(connection: connection, now: { clock.now })
+        let reset = Date(timeIntervalSince1970: ClaudeCodeFixtures.resetsAt)
+
+        await #expect(throws: ProviderError.planExhausted(resetsAt: reset)) {
+            try await provider.complete(request(), returning: Reply.self)
+        }
+        try await fake.waitUntil("o aviso do plano") { changes.count == 1 }
+        clock.advance(120)
+        #expect(!provider.liftGuessedPause(readAt: clock.now))
+        #expect(provider.pause == ProviderPause(error: .planExhausted(resetsAt: reset), until: reset))
+        #expect(connection.status?.lastError == ProviderError.planExhausted(resetsAt: reset).errorDescription)
+
+        // Na hora de volta, quem confere a parada encerra o bloqueio, e o erro sai dos Ajustes.
+        clock.advance(reset.timeIntervalSince(clock.now))
+        #expect(provider.pause == nil)
+        #expect(connection.status?.lastError == nil)
+        try await fake.waitUntil("o aviso da volta") { changes.count == 2 }
+        #expect(calls(fake) == 1)
+    }
+
     @Test("Entrar no Claude Code: um .command de texto fixo na pasta de passagem, que se apaga e só roda o auth login")
     func loginScript() async throws {
         let fake = try await FakeClaude()

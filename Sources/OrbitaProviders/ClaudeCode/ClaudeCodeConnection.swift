@@ -62,6 +62,8 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     private var executablePath: String?
     private var acceptedMethod: String?
     private var refusedLogin: ClaudeCodeProbe.LoginMark?
+    /// O erro guardado é o do plano esgotado: sai quando o plano volta, sem esperar uma chamada.
+    private var lastErrorIsPlan = false
     private var onChange: (@Sendable () async -> Void)?
 
     public convenience init(workspace: ClaudeCodeWorkspace = ClaudeCodeWorkspace(), now: @escaping @Sendable () -> Date = { Date() }) {
@@ -207,7 +209,10 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
 
     /// O erro de acesso da última chamada, em uma frase; `nil` depois de uma que deu certo.
     public func setLastError(_ text: String?) {
-        lock.withLock { current?.lastError = text }
+        lock.withLock {
+            current?.lastError = text
+            lastErrorIsPlan = false
+        }
     }
 
     public func setOnChange(_ handler: @escaping @Sendable () async -> Void) {
@@ -217,6 +222,20 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     /// Uma chamada pelo `claude` deu certo: o erro de acesso guardado sai.
     func callSucceeded() {
         let cleared = lock.withLock { () -> Bool in
+            lastErrorIsPlan = false
+            guard current?.lastError != nil else { return false }
+            current?.lastError = nil
+            return true
+        }
+        if cleared { changed() }
+    }
+
+    /// O plano voltou (passou a hora de volta, ou uma leitura dos limites desmentiu o palpite): o
+    /// erro do plano esgotado sai. Outro erro guardado (modelo fora do plano, versão velha) fica.
+    func planReturned() {
+        let cleared = lock.withLock { () -> Bool in
+            guard lastErrorIsPlan else { return false }
+            lastErrorIsPlan = false
             guard current?.lastError != nil else { return false }
             current?.lastError = nil
             return true
@@ -226,7 +245,7 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
 
     /// Uma chamada pelo `claude` falhou. O login recusado marca o login e lê de novo; sem login ou
     /// sem o executável, só lê de novo; o plano esgotado, o modelo fora do plano e a versão velha
-    /// ficam como o último erro, que o estado não diz.
+    /// ficam como o último erro, que o estado não diz (o do plano sai quando ele volta).
     func callFailed(_ error: ProviderError) {
         switch error {
         case .claudeCodeLoginExpired:
@@ -237,8 +256,11 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
             readAgain()
         case .planExhausted, .modelNotInPlan, .claudeCodeOutdated:
             let text = error.errorDescription
+            let isPlan = if case .planExhausted = error { true } else { false }
             let updated = lock.withLock { () -> Bool in
-                guard current != nil, current?.lastError != text else { return false }
+                guard current != nil else { return false }
+                lastErrorIsPlan = isPlan
+                guard current?.lastError != text else { return false }
                 current?.lastError = text
                 return true
             }

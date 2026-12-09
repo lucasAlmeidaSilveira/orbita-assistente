@@ -100,6 +100,15 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         lock.withLock { currentPause = pause }
     }
 
+    /// Como o Claude Code: só a parada sem hora de volta acaba com a leitura dos limites.
+    func liftGuessedPause(readAt: Date) -> Bool {
+        lock.withLock {
+            guard case .planExhausted(resetsAt: nil)? = currentPause?.error else { return false }
+            currentPause = nil
+            return true
+        }
+    }
+
     func complete<Output: Decodable & Sendable>(_ request: CompletionRequest, returning: Output.Type) async throws -> Completion<Output> {
         if let pause { throw pause.error }
         let reply: Reply = lock.withLock {

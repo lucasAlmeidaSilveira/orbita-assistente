@@ -132,6 +132,20 @@ extension Company {
         await broadcastSnapshot()
     }
 
+    /// Cada leitura dos limites do plano. A parada que venceu acaba aqui também (e o erro do plano
+    /// sai dos Ajustes), mesmo sem ninguém esperando por ela. Sem nenhum limite esgotado na leitura,
+    /// a parada sem hora de volta era palpite: acaba, e a equipe volta sem esperar os 15 minutos.
+    func planUsageRead(_ state: PlanUsageState) async {
+        _ = provider.pause
+        guard let usage = state.usage?.resolved(at: now()), !usage.limits.isEmpty,
+              usage.limits.allSatisfy({ $0.usedPercent < 100 }),
+              provider.liftGuessedPause(readAt: usage.fetchedAt) else { return }
+        planWait?.task.cancel()
+        planWait = nil
+        await wakeWaiting()
+        await broadcastSnapshot()
+    }
+
     // MARK: Um turno
 
     /// As demandas que o agente vê no turno: o quadro inteiro para quem tem Coordenar; para os
