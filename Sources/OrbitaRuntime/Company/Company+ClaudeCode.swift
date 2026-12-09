@@ -10,7 +10,10 @@ extension Company {
     /// Ao subir: o caminho e o método aceito vêm de `settings`, as sobras das pastas de passagem
     /// saem, e o estado é lido fora do caminho da subida (a leitura leva um ou dois segundos).
     func startClaudeCode() async {
-        await plan.start { [weak self] state in await self?.broadcast(.planUsage(state)) }
+        await plan.start { [weak self] state in
+            await self?.broadcast(.planUsage(state))
+            await self?.planUsageRead(state)
+        }
         guard let claudeCode else { return }
         let saved = await ClaudeCodeSettings.load(from: database.settings)
         claudeCode.configure(savedPath: saved.claudeCodePath, acceptedAuthMethod: saved.acceptedAuthMethod)

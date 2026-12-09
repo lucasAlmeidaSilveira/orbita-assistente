@@ -211,7 +211,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 
 **Falha.** As pendências do turno são consumidas mesmo quando ele falha. O motivo aparece na conversa e no estado do agente (`✕ FALHOU`), e nada tenta de novo sozinho. Saída fora do schema é falha: nunca é consertada por heurística.
 
-**Plano esgotado.** O turno que bate no limite do plano não consome as pendências nem marca falha. A empresa espera a hora de volta (`LLMProvider.pause`), mais um segundo, e acorda todos. A conversa direta avisa uma vez que a resposta vem depois, e o estado da empresa leva `planPausedUntil`.
+**Plano esgotado.** O turno que bate no limite do plano não consome as pendências nem marca falha. A empresa espera a hora de volta (`LLMProvider.pause`), mais um segundo, e acorda todos. A conversa direta avisa uma vez que a resposta vem depois, e o estado da empresa leva `planPausedUntil`. Quando o Claude Code não diz a hora (um 429 que não diz ser o plano, ou sem `resetsAt`), a espera de 15 minutos é palpite: a primeira leitura dos limites do plano feita depois do erro que não mostra nenhum limite esgotado acaba com ela (`liftGuessedPause`) e acorda a equipe. A espera com a hora dita pelo Claude Code vai até ela. Quando a espera acaba, o erro do plano sai dos Ajustes (`ClaudeCodeStatus.lastError`) sem esperar outra chamada.
 
 **Registro.** Cada turno vira um `AgentTurn` no banco (só inserção), com as pendências, o modelo, o resultado, as recusas e o consumo. Turnos e pendências já consumidas ficam 30 dias.
 
@@ -358,6 +358,7 @@ A leitura e a matemática dos limites vieram do Orbita antigo, com a licença em
 - **Token.** Só existe dentro de `fetch()`: nunca vai para disco, log ou XPC, nada o grava nem renova, e ele não é usado para chamar o modelo.
 - **Quando lê.** O `PlanUsageMonitor` lê no intervalo escolhido (1, 2, 5 ou 15 min), sobre o `RepeatingWork`. A partir da segunda falha seguida a espera dobra, até 15 min, e respeita o `Retry-After`. Abrir o painel da barra pede `planUsageRefresh(maxAge:)`, que só lê de novo se a última leitura envelheceu. Desconectado, nada é agendado nem lido.
 - **O que guarda.** Em `settings`, a conexão e as preferências. A leitura fica só em memória e chega ao app pelo aviso `planUsage`.
+- **Plano esgotado.** Cada leitura passa pela empresa, que confere a espera do plano: sem nenhum limite esgotado, a espera sem hora de volta acaba (ver Plano esgotado, acima).
 
 ## App
 

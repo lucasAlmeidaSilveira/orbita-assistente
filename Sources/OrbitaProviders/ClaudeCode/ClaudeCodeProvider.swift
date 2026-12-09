@@ -10,7 +10,8 @@ import OrbitaCore
 /// responde `unavailable`, e não há busca na web (a de `LLMProvider`, que responde `unavailable`).
 ///
 /// Com o plano esgotado, nenhuma chamada sai antes da hora de volta (`pause`): todas respondem
-/// `planExhausted` sem subir processo. Sem a hora, o bloqueio dura 15 minutos.
+/// `planExhausted` sem subir processo. Sem a hora, o bloqueio dura 15 minutos, ou até uma leitura
+/// dos limites do plano mostrar que nenhum acabou (`liftGuessedPause`).
 public final class ClaudeCodeProvider: LLMProvider {
     public let id = ProviderID.anthropic
     /// Chamadas de modelo ao mesmo tempo; as outras esperam na fila, por ordem de chegada.
@@ -134,7 +135,7 @@ public final class ClaudeCodeProvider: LLMProvider {
             // O erro sai como o bloqueio ficou: uma hora de volta que já passou não vai para o texto.
             let moment = now()
             block.start(resetsAt: resetsAt, now: moment)
-            throw block.current(now: moment)?.error ?? ProviderError.planExhausted(resetsAt: nil)
+            throw block.current(now: moment).pause?.error ?? ProviderError.planExhausted(resetsAt: nil)
         }
     }
 
@@ -191,7 +192,7 @@ public final class ClaudeCodeProvider: LLMProvider {
         } catch ProviderError.planExhausted(let resetsAt) {
             let moment = now()
             block.start(resetsAt: resetsAt, now: moment)
-            throw block.current(now: moment)?.error ?? ProviderError.planExhausted(resetsAt: nil)
+            throw block.current(now: moment).pause?.error ?? ProviderError.planExhausted(resetsAt: nil)
         }
     }
 
@@ -215,9 +216,20 @@ public final class ClaudeCodeProvider: LLMProvider {
     }
 
     /// O plano esgotado: até a hora de volta (ou 15 minutos, sem ela), toda chamada dá o erro sem
-    /// subir processo. Passada a hora, a próxima chamada sai.
+    /// subir processo. Passada a hora, a próxima chamada sai, e o erro do plano sai dos Ajustes.
     public var pause: ProviderPause? {
-        block.current(now: now())
+        let (pause, ended) = block.current(now: now())
+        if ended { connection?.planReturned() }
+        return pause
+    }
+
+    /// Uma leitura dos limites do plano, feita depois do erro, mostra que nenhum acabou: o bloqueio
+    /// sem hora de volta era palpite (um 429 que não disse ser o plano, ou sem a hora) e acaba já. O
+    /// bloqueio com a hora que o Claude Code disse fica até ela.
+    public func liftGuessedPause(readAt: Date) -> Bool {
+        guard block.lift(readAt: readAt) else { return false }
+        connection?.planReturned()
+        return true
     }
 
     /// O Helper está parando: ninguém mais entra na fila, e os processos que rodam são encerrados
@@ -300,9 +312,12 @@ private final class PlanBlock: @unchecked Sendable {
     private let lock = NSLock()
     private var until: Date?
     private var resetsAt: Date?
+    /// O último erro de plano esgotado: uma leitura dos limites só vale se for de depois dele.
+    private var lastHit: Date?
 
     func start(resetsAt: Date?, now: Date) {
         lock.withLock {
+            lastHit = now
             // Uma hora de volta que já passou não diz nada: vale como sem hora.
             let known = resetsAt.flatMap { $0 > now ? $0 : nil }
             let end = known ?? now.addingTimeInterval(ClaudeCodeProvider.unknownReturnBlock)
@@ -312,16 +327,32 @@ private final class PlanBlock: @unchecked Sendable {
         }
     }
 
-    func current(now: Date) -> ProviderPause? {
+    /// O bloqueio em `now`. `ended`: a hora de volta passou e o bloqueio acabou nesta consulta.
+    func current(now: Date) -> (pause: ProviderPause?, ended: Bool) {
         lock.withLock {
-            guard let until else { return nil }
+            guard let until else { return (nil, false) }
             guard now < until else {
-                self.until = nil
-                resetsAt = nil
-                return nil
+                clear()
+                return (nil, true)
             }
-            return ProviderPause(error: .planExhausted(resetsAt: resetsAt), until: until)
+            return (ProviderPause(error: .planExhausted(resetsAt: resetsAt), until: until), false)
         }
+    }
+
+    /// Acaba com o bloqueio sem hora de volta, se a leitura (`readAt`) é de depois do último erro.
+    func lift(readAt: Date) -> Bool {
+        lock.withLock {
+            guard until != nil, resetsAt == nil, let lastHit, readAt > lastHit else { return false }
+            clear()
+            return true
+        }
+    }
+
+    /// Chamado com o lock tomado.
+    private func clear() {
+        until = nil
+        resetsAt = nil
+        lastHit = nil
     }
 }
 
