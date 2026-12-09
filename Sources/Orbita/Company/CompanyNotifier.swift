@@ -3,8 +3,8 @@ import Observation
 import OrbitaCore
 import OrbitaDesign
 
-/// As notificações da empresa: uma proposta nova (com Aprovar e Recusar) e uma conversa que a
-/// trava pausou. O que já esperava quando o app abriu não notifica: está na barra lateral e na
+/// As notificações da empresa: uma proposta nova (com Aprovar e Recusar), uma conversa que a
+/// trava pausou e o fim do deploy de um PR que teve merge pelo Órbita. O que já esperava quando o app abriu não notifica: está na barra lateral e na
 /// barra de menus. Aprovar e Recusar mandam a mesma resposta do cartão.
 @MainActor
 final class CompanyNotifier {
@@ -22,6 +22,7 @@ final class CompanyNotifier {
 
     static func id(of proposal: UUID) -> String { "proposta:\(proposal.uuidString)" }
     static func id(ofPaused conversation: UUID) -> String { "pausa:\(conversation.uuidString)" }
+    static func id(ofDeploy url: String) -> String { "deploy:\(url)" }
 
     init(model: CompanyModel, connectTimeout: Duration = .seconds(15), navigate: @escaping @MainActor (AppDestination) -> Void) {
         self.model = model
@@ -37,6 +38,7 @@ final class CompanyNotifier {
         Task { _ = await center.requestAuthorization() }
         model.onProposal = { [weak self] proposal in self?.raise(proposal) }
         model.onPaused = { [weak self] conversation in self?.raise(paused: conversation) }
+        model.onDeploy = { [weak self] report in self?.raise(deploy: report) }
         watch()
     }
 
@@ -44,6 +46,7 @@ final class CompanyNotifier {
         isRunning = false
         model.onProposal = nil
         model.onPaused = nil
+        model.onDeploy = nil
     }
 
     // MARK: O que notifica
@@ -67,6 +70,15 @@ final class CompanyNotifier {
             id: Self.id(ofPaused: conversation.id), category: .alert, title: "Conversa pausada",
             body: "# \(conversation.topic ?? "Conversa"): \(Conversation.streakLimit) mensagens seguidas da equipe sem proposta. Escreva nela ou continue.",
             info: ["conversa": conversation.id.uuidString]
+        ))
+    }
+
+    /// O deploy terminou (ou o Órbita parou de ler). O clique abre a conversa da demanda.
+    private func raise(deploy report: DeployReport) {
+        guard isRunning, let text = CompanyPresentation.deployNotification(report) else { return }
+        center?.post(OrbitaNotification(
+            id: Self.id(ofDeploy: report.request.url), category: .alert, title: text.title, body: text.body,
+            info: ["conversa": report.conversationID.uuidString]
         ))
     }
 
@@ -104,7 +116,7 @@ final class CompanyNotifier {
             case .open: navigate(.proposals)
             case .approve, .reject: await answer(proposal, with: action == .approve ? .approve : .reject)
             }
-        } else if id.hasPrefix("pausa:"), action == .open, let conversation {
+        } else if id.hasPrefix("pausa:") || id.hasPrefix("deploy:"), action == .open, let conversation {
             navigate(.conversation(conversation))
         }
     }

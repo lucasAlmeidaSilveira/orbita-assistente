@@ -154,7 +154,7 @@ struct CompanyModelTests {
         #expect(model.snapshot.demands.map(\.ref) == ["d2", "d1", "d3", "d6", "d4"])
         #expect(model.closedDemands.isEmpty)
         await model.loadDemands()
-        #expect(model.closedDemands.map(\.ref) == ["d5"])
+        #expect(model.closedDemands.map(\.ref) == ["d7", "d5"])
         #expect(model.snapshot.needsUser(AgentID("io")))
         #expect(model.snapshot.needsUser(AgentID("tita")))
         #expect(!model.snapshot.needsUser(AgentID("ceres")))
@@ -168,7 +168,7 @@ struct CompanyModelTests {
         #expect(model.conversations[talk]?.demand?.title == "Trocar o ícone")
         await eventually { model.snapshot.demands.contains { $0.conversationID == talk } }
         let created = try #require(model.snapshot.demands.first { $0.conversationID == talk })
-        #expect(created.ref == "d7")
+        #expect(created.ref == "d8")
         #expect(created.state == .queued)
         #expect(model.conversations[talk]?.demand?.id == created.id)
         #expect(model.snapshot.teamConversations.first?.id == talk)
@@ -183,7 +183,7 @@ struct CompanyModelTests {
         #expect(await model.updateDemand(created.id, DemandChange(state: .done)))
         await eventually { model.snapshot.demand(created.id) == nil }
         await model.loadDemands()
-        #expect(model.closedDemands.map(\.ref).contains("d7"))
+        #expect(model.closedDemands.map(\.ref).contains("d8"))
 
         // Propostas: as quatro esperam; comentar tira a de decisão da fila e guarda o comentário.
         await model.loadProposals()
@@ -427,9 +427,19 @@ struct CompanyModelTests {
         let order = PullRequestMerge(url: request.url, method: .squash, headCommit: review.headCommit, deletesBranch: true)
         #expect(await model.mergePullRequest(demand: demand.id, order) == nil)
         await eventually { model.snapshot.demand(demand.id)?.pullRequests.first?.state == .merged }
-        #expect(model.conversations[demand.conversationID]?.messages.last?.text
-            == "O PR #12 (orbita-assistente) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d6 saiu do GitHub.")
+        #expect(model.conversations[demand.conversationID]?.messages.contains {
+            $0.text == "O PR #12 (orbita-assistente) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d6 saiu do GitHub."
+        } == true)
         #expect(await model.mergePullRequest(demand: demand.id, order) == "O merge deste PR já foi feito.")
+
+        // Depois do merge, o deploy roda e termina; o fim chega à conversa e ao `onDeploy` (a notificação).
+        var finished: [DeployReport] = []
+        model.onDeploy = { finished.append($0) }
+        await eventually { model.snapshot.demand(demand.id)?.pullRequests.first?.deploy?.state == .passed }
+        await eventually { !finished.isEmpty }
+        #expect(finished.first?.request.url == request.url && finished.first?.demandRef == demand.ref)
+        #expect(model.conversations[demand.conversationID]?.messages.last?.text
+            == "Deploy do PR #12 (orbita-assistente) concluído em 1 min: CI (Actions) e Vercel passaram.")
         model.stop()
     }
 

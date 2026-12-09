@@ -393,12 +393,13 @@ actor DemoCompany {
         var opening: [UUID: [ConversationMessage]] = [:]
         func demand(
             _ number: Int, _ title: String, _ details: String, by origin: Author, _ priority: Demand.Priority,
-            _ assignee: AgentID?, _ state: Demand.State, with participants: [AgentID]
+            _ assignee: AgentID?, _ state: Demand.State, with participants: [AgentID], talk: Int? = nil
         ) -> (Demand, Conversation) {
             let created = step()
             let id = UUID()
             let conversation = Conversation(
-                number: number + 2, kind: .team(topic: title), participants: participants, demandID: id, openedBy: origin, createdAt: created
+                number: talk ?? number + 2, kind: .team(topic: title), participants: participants, demandID: id, openedBy: origin,
+                createdAt: created
             )
             let demand = Demand(
                 id: id, number: number, title: title, details: details, origin: origin, priority: priority, assignee: assignee,
@@ -520,6 +521,34 @@ actor DemoCompany {
             url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6",
             repository: "orbita-assistente", checkedAt: time
         )]
+        // Uma demanda concluída com o merge feito pelo Órbita e o deploy ainda rodando no GitHub.
+        var (pricing, pricingTalk) = demand(
+            7, "Publicar a página de preços", "", by: .user, .normal, io, .done, with: [io], talk: 10
+        )
+        let merged = step()
+        opening[pricingTalk.id]? += [
+            ConversationMessage(
+                conversationID: pricingTalk.id, author: .agent(io),
+                text: "Página pronta, com os três planos e o link do checkout. A suíte passou; pedi o PR.", createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: pricingTalk.id, author: .system,
+                text: "PR #4 aberto por Io em site: https://github.com/lucas/site/pull/4\norbita/io/d7 → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub.",
+                createdAt: step()
+            ),
+            ConversationMessage(
+                conversationID: pricingTalk.id, author: .system,
+                text: "O PR #4 (site) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d7 saiu do GitHub.", createdAt: merged
+            ),
+            ConversationMessage(conversationID: pricingTalk.id, author: .agent(io), text: "Merge feito: concluí a d7.", createdAt: step()),
+        ]
+        pricing.pullRequests = [PullRequestRef(
+            url: "https://github.com/lucas/site/pull/4", number: 4, state: .merged, branch: "orbita/io/d7", repository: "site",
+            checkedAt: merged, deploy: .init(commit: Self.demoCommit, startedAt: merged, state: .running, runs: [
+                .init(name: "Deploy", kind: .workflow, state: .running, url: "https://github.com/lucas/site/actions/runs/1"),
+                .init(name: "Vercel", kind: .status, state: .passed, url: "https://vercel.com/lucas/site"),
+            ])
+        )]
         // Uma conversa sem demanda, que a trava pausou.
         let weekly = Conversation(
             number: 9, kind: .team(topic: "Revisão semanal dos contextos"), state: .paused, participants: [titan, europa],
@@ -540,8 +569,8 @@ actor DemoCompany {
                 createdAt: step()
             ),
         ]
-        demands = [vague, budget, review, repositories, tone, shortcut]
-        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk, weekly, shortcutTalk]
+        demands = [vague, budget, review, repositories, tone, shortcut, pricing]
+        conversations += [vagueTalk, budgetTalk, reviewTalk, repositoriesTalk, toneTalk, weekly, shortcutTalk, pricingTalk]
         messages.merge(opening) { _, new in new }
         for index in conversations.indices {
             if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
@@ -635,6 +664,31 @@ actor DemoCompany {
     }
 
     // MARK: Revisar PR
+
+    /// O commit do merge nos PRs da demonstração.
+    static let demoCommit = String(repeating: "c0ffee", count: 7).prefix(40).description
+
+    /// Na demonstração, o deploy depois do merge termina bem pouco depois: o aviso na conversa e a notificação.
+    private func finishDeploy(of url: String, in id: UUID) async {
+        try? await Task.sleep(for: replyDelay * 16)
+        guard let index = demands.firstIndex(where: { $0.id == id }),
+              var request = demands[index].pullRequests.first(where: { $0.url == url }), var deploy = request.deploy else { return }
+        deploy.runs = deploy.runs.map { var run = $0; run.state = .passed; return run }
+        deploy.state = .passed
+        deploy.finishedAt = tick()
+        request.deploy = deploy
+        demands[index].store(request)
+        let place = request.repository.isEmpty ? "" : " (\(request.repository))"
+        append(ConversationMessage(
+            conversationID: demands[index].conversationID, author: .system,
+            text: "Deploy do \(request.title)\(place) concluído em 1 min: \(deploy.summary).", createdAt: clock
+        ))
+        broadcast(.deployFinished(DeployReport(
+            demandID: id, conversationID: demands[index].conversationID, demandRef: demands[index].ref,
+            demandTitle: demands[index].title, request: request
+        )))
+        publish(demands[index].conversationID)
+    }
 
     /// O PR #12 da d6 como o painel mostra na demonstração: o atalho que passa da lista para a
     /// janela e o teste novo, com os checks verdes.
@@ -828,7 +882,14 @@ actor DemoCompany {
             guard request.state == .open else { return .failure(message: "O merge deste PR já foi feito.") }
             request.state = .merged
             request.checkedAt = tick()
+            // O deploy roda um pouco e termina bem, como no GitHub.
+            request.deploy = .init(commit: Self.demoCommit, startedAt: clock, state: .running, runs: [
+                .init(name: "CI", kind: .workflow, state: .running, url: "https://github.com/lucas/orbita-assistente/actions/runs/2"),
+                .init(name: "Vercel", kind: .status, state: .running, url: "https://vercel.com/lucas/orbita-assistente"),
+            ])
             demands[index].store(request)
+            let demandID = id
+            Task { await self.finishDeploy(of: request.url, in: demandID) }
             let place = request.repository.isEmpty ? "" : " (\(request.repository))"
             let branch = order.deletesBranch ? " A branch \(request.branch) saiu do GitHub." : ""
             append(ConversationMessage(

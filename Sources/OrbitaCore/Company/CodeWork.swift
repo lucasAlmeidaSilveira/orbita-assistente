@@ -229,9 +229,13 @@ public struct PullRequestRef: Codable, Sendable, Hashable {
     public var repository: String
     /// Quando o estado foi lido pela última vez.
     public var checkedAt: Date
+    /// O deploy depois do merge feito pelo Órbita; `nil` no PR aberto, no fechado e no que teve
+    /// merge no GitHub.
+    public var deploy: Deploy?
 
     public init(
-        url: String, number: Int? = nil, state: State = .open, branch: String, repository: String = "", checkedAt: Date = Date()
+        url: String, number: Int? = nil, state: State = .open, branch: String, repository: String = "", checkedAt: Date = Date(),
+        deploy: Deploy? = nil
     ) {
         self.url = url
         self.number = number
@@ -239,9 +243,10 @@ public struct PullRequestRef: Codable, Sendable, Hashable {
         self.branch = branch
         self.repository = repository
         self.checkedAt = checkedAt
+        self.deploy = deploy
     }
 
-    private enum CodingKeys: String, CodingKey { case url, number, state, branch, repository, checkedAt }
+    private enum CodingKeys: String, CodingKey { case url, number, state, branch, repository, checkedAt, deploy }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -251,6 +256,7 @@ public struct PullRequestRef: Codable, Sendable, Hashable {
         branch = try container.decode(String.self, forKey: .branch)
         repository = try container.decodeIfPresent(String.self, forKey: .repository) ?? ""
         checkedAt = try container.decode(Date.self, forKey: .checkedAt)
+        deploy = try container.decodeIfPresent(Deploy.self, forKey: .deploy)
     }
 
     /// Se o PR é o da liberação: a mesma branch no mesmo repositório (o PR antigo, sem
@@ -261,6 +267,97 @@ public struct PullRequestRef: Codable, Sendable, Hashable {
 
     /// "PR #12" (ou só "PR", sem o número).
     public var title: String { number.map { "PR #\($0)" } ?? "PR" }
+
+    /// O que rodou no GitHub no commit do merge feito pelo Órbita (os workflows do Actions e os
+    /// status do commit, como o da Vercel), lido pelo Helper até tudo terminar. Só lê: o Órbita
+    /// não dispara, não refaz e não cancela deploy.
+    public struct Deploy: Codable, Sendable, Hashable {
+        public enum State: String, Codable, Sendable {
+            /// O merge saiu e nada apareceu no commit ainda.
+            case waiting
+            case running
+            case passed
+            case failed
+            /// Terminou sem falha, mas algum foi cancelado (outro merge passou na frente, por exemplo).
+            case cancelled
+            /// Nada rodou no commit do merge: o repositório não tem deploy.
+            case nothing
+            /// O Órbita parou de ler sem ver o fim: passou do prazo ou o GitHub não respondeu.
+            case stopped
+
+            public var isWatching: Bool { self == .waiting || self == .running }
+        }
+
+        /// Um workflow do Actions, os checks de outro app ou um status do commit.
+        public struct Run: Codable, Sendable, Hashable {
+            public enum Kind: String, Codable, Sendable { case workflow, check, status }
+            public enum State: String, Codable, Sendable {
+                case queued, running, passed, failed, cancelled, skipped
+
+                public var isDone: Bool { self != .queued && self != .running }
+            }
+
+            /// O nome do workflow, do app ou o contexto do status ("Deploy", "Vercel").
+            public var name: String
+            public var kind: Kind
+            public var state: State
+            /// Onde ver no GitHub ou no serviço; `nil` quando não veio.
+            public var url: String?
+
+            public init(name: String, kind: Kind, state: State, url: String? = nil) {
+                self.name = name
+                self.kind = kind
+                self.state = state
+                self.url = url
+            }
+
+            /// "Deploy (Actions)", "Vercel".
+            public var label: String { kind == .workflow ? "\(name) (Actions)" : name }
+        }
+
+        /// O commit do merge na branch base.
+        public var commit: String
+        /// A hora do merge.
+        public var startedAt: Date
+        public var state: State
+        public var runs: [Run]
+        /// Quando terminou (ou o Órbita parou).
+        public var finishedAt: Date?
+        /// Por que o Órbita parou, em `stopped`.
+        public var problem: String?
+
+        public init(
+            commit: String, startedAt: Date, state: State = .waiting, runs: [Run] = [], finishedAt: Date? = nil, problem: String? = nil
+        ) {
+            self.commit = commit
+            self.startedAt = startedAt
+            self.state = state
+            self.runs = runs
+            self.finishedAt = finishedAt
+            self.problem = problem
+        }
+
+        /// "Deploy (Actions) falhou; Vercel passou": um grupo por estado, o que falhou primeiro.
+        public var summary: String {
+            let order: [(Run.State, String, String)] = [
+                (.failed, "falhou", "falharam"), (.cancelled, "foi cancelado", "foram cancelados"), (.running, "ainda roda", "ainda rodam"),
+                (.queued, "está na fila", "estão na fila"), (.passed, "passou", "passaram"), (.skipped, "foi pulado", "foram pulados"),
+            ]
+            return order.compactMap { state, one, many -> String? in
+                let names = runs.filter { $0.state == state }.map(\.label)
+                guard let last = names.last else { return nil }
+                let listed = names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " e " + last
+                return "\(listed) \(names.count == 1 ? one : many)"
+            }.joined(separator: "; ")
+        }
+
+        /// O que manda abrir: o primeiro que falhou, senão o primeiro que roda, senão o primeiro.
+        public var link: String? {
+            let order: [Run.State] = [.failed, .cancelled, .running, .queued]
+            for state in order { if let url = runs.first(where: { $0.state == state && $0.url != nil })?.url { return url } }
+            return runs.first { $0.url != nil }?.url
+        }
+    }
 
     /// O número no fim do endereço: `https://github.com/dono/repo/pull/12`.
     public static func number(in url: String) -> Int? {

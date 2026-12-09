@@ -135,6 +135,8 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
 
     /// Os PRs que esperam o merge do usuário.
     public var openPullRequests: [PullRequestRef] { pullRequests.filter { $0.state == .open } }
+    /// Os PRs com deploy sendo acompanhado depois do merge.
+    public var deployingPullRequests: [PullRequestRef] { pullRequests.filter { $0.deploy?.state.isWatching == true } }
 
     /// O PR de uma liberação, se ela já abriu um.
     public func pullRequest(of grant: CodeGrant) -> PullRequestRef? {

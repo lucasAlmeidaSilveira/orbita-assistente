@@ -46,6 +46,23 @@ final class StepClock: @unchecked Sendable {
         }
     }
 
+    /// As esperas paradas agora, na ordem.
+    var parkedDurations: [Duration] { lock.withLock { parked.map(\.duration) } }
+
+    /// Solta a espera mais antiga com esta duração (as outras ficam paradas) e avança a hora por
+    /// ela. Devolve se havia uma.
+    @discardableResult
+    func release(_ duration: Duration) -> Bool {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, any Error>? in
+            guard let index = parked.firstIndex(where: { $0.duration == duration }) else { return nil }
+            let found = parked.remove(at: index)
+            current += Double(found.duration.components.seconds) + Double(found.duration.components.attoseconds) / 1e18
+            return found.continuation
+        }
+        continuation?.resume()
+        return continuation != nil
+    }
+
     /// Solta a espera mais antiga e avança a hora por ela.
     func release() {
         let continuation = lock.withLock { () -> CheckedContinuation<Void, any Error>? in

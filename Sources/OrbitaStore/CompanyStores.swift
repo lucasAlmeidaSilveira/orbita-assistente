@@ -518,6 +518,20 @@ public struct DemandStore: Sendable {
         }
     }
 
+    /// As que têm deploy de PR sendo acompanhado, abertas ou já concluídas.
+    public func watchingDeploy() async throws -> [Demand] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT \(Self.columns) FROM demands
+                    WHERE EXISTS (SELECT 1 FROM json_each(demands.json, '$.pullRequests')
+                                  WHERE json_extract(value, '$.deploy.state') IN ('waiting', 'running'))
+                    """
+            ).map(Self.demand)
+        }
+    }
+
     /// As últimas `limit`, abertas e fechadas, da mais nova para a mais antiga.
     public func recent(limit: Int) async throws -> [Demand] {
         try await queue.read { db in

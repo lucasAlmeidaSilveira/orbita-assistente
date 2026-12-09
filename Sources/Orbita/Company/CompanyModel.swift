@@ -65,6 +65,7 @@ final class CompanyModel {
     /// Chamado a cada proposta nova e a cada conversa que a trava pausa, para as notificações.
     @ObservationIgnored var onProposal: (@MainActor (Proposal) -> Void)?
     @ObservationIgnored var onPaused: (@MainActor (Conversation) -> Void)?
+    @ObservationIgnored var onDeploy: (@MainActor (DeployReport) -> Void)?
 
     init(
         client: any CompanyClient,
@@ -237,6 +238,8 @@ final class CompanyModel {
             onProposal?(proposal)
         case .conversationPaused(let conversation):
             onPaused?(conversation)
+        case .deployFinished(let report):
+            onDeploy?(report)
         case .claudeCode(let status):
             claudeCode = .some(status)
         case .planUsage(let state):

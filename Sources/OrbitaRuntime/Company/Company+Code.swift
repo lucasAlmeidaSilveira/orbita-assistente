@@ -497,14 +497,17 @@ extension Company {
             return .failure(message: request.state == .merged ? "O merge deste PR já foi feito." : "Este PR foi fechado sem merge.")
         }
         var merged = request
+        var commit: String?
         do {
-            merged.state = try await pullRequests.merge(request, method: order.method, headCommit: order.headCommit)
+            (merged.state, commit) = try await pullRequests.merge(request, method: order.method, headCommit: order.headCommit)
         } catch {
             return .failure(message: Self.text(of: error))
         }
         merged.checkedAt = now()
         let place = request.repository.isEmpty ? "" : " (\(request.repository))"
         if merged.state == .merged {
+            // O deploy sai do commit do merge: o Helper lê o que roda nele até terminar.
+            if let commit { merged.deploy = PullRequestRef.Deploy(commit: commit, startedAt: now()) }
             var branch = ""
             if order.deletesBranch {
                 do {
@@ -518,6 +521,7 @@ extension Company {
             _ = try await record([merged], of: demand, telling: true) { _ in
                 "O \(request.title)\(place) foi aceito: merge feito pelo Órbita, com \(how).\(branch)"
             }
+            if merged.deploy != nil { watchDeploy(demand: demand.id, url: request.url) }
         } else {
             // O repositório tem fila de merge: o GitHub faz quando a vez chegar, e o "Conferir" vê.
             _ = try await record([merged], of: demand, telling: false)

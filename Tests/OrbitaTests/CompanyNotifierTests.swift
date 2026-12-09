@@ -23,7 +23,7 @@ private final class RecordingCenter: NotificationCenterClient {
 }
 
 @MainActor
-@Suite("Empresa: notificações de proposta e de conversa pausada")
+@Suite("Empresa: notificações de proposta, de conversa pausada e do fim do deploy")
 struct CompanyNotifierTests {
     private final class Trace {
         var destinations: [AppDestination] = []
@@ -123,12 +123,42 @@ struct CompanyNotifierTests {
         setup.model.stop()
     }
 
+    @Test("O fim do deploy depois do merge notifica o resultado; o clique abre a conversa da demanda; sem deploy, não notifica")
+    func deploy() async throws {
+        let setup = await setup()
+        let demand = try #require(setup.model.snapshot.demands.first { !$0.openPullRequests.isEmpty })
+        let request = try #require(demand.openPullRequests.first)
+        let review = try #require(await setup.model.reviewPullRequest(demand: demand.id, url: request.url).review)
+        let order = PullRequestMerge(url: request.url, method: .squash, headCommit: review.headCommit, deletesBranch: true)
+        #expect(await setup.model.mergePullRequest(demand: demand.id, order) == nil)
+
+        // A demonstração termina o deploy pouco depois do merge, como o Helper avisa no fim.
+        await eventually { setup.center.posted.contains { $0.id == CompanyNotifier.id(ofDeploy: request.url) } }
+        let notice = try #require(setup.center.posted.last)
+        #expect(notice.category == .alert)
+        #expect(notice.title == "Deploy concluído")
+        #expect(notice.body == "PR #12 (orbita-assistente) · d6 Corrigir o atalho da busca: CI (Actions) e Vercel passaram.")
+        await setup.notifier.respond(to: notice.id, action: .open, info: notice.info)
+        #expect(setup.trace.destinations == [.conversation(demand.conversationID)])
+
+        // Nada rodou no commit do merge: o aviso na conversa basta.
+        var quiet = request
+        quiet.deploy = PullRequestRef.Deploy(commit: String(repeating: "a", count: 40), startedAt: Date(), state: .nothing)
+        let count = setup.center.posted.count
+        setup.model.onDeploy?(DeployReport(
+            demandID: demand.id, conversationID: demand.conversationID, demandRef: demand.ref, demandTitle: demand.title, request: quiet
+        ))
+        #expect(setup.center.posted.count == count)
+        setup.model.stop()
+    }
+
     @Test("Parado, o notificador não publica mais")
     func stopped() async throws {
         let setup = await setup()
         setup.notifier.stop()
         #expect(setup.model.onProposal == nil)
         #expect(setup.model.onPaused == nil)
+        #expect(setup.model.onDeploy == nil)
         setup.model.stop()
     }
 }
