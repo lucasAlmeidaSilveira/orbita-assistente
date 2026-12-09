@@ -120,7 +120,7 @@ extension Company {
         // As pastas das skills da ficha: só leitura, como os repositórios.
         access.readFolders += folders.filter { !access.readFolders.contains($0) }
         let request = ToolRunRequest(
-            model: agent.model.model, effort: agent.model.effort, system: prompt.system + "\n\n" + prompt.suffix,
+            model: agent.model.model, effort: agent.model.effort, system: prompt.system,
             user: prompt.user, schema: TurnOutput.jsonSchema, workingDirectory: folder,
             access: access,
             timeout: writes ? Self.codeTimeout : Self.turnTimeout,

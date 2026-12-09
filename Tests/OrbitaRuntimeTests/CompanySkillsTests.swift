@@ -345,8 +345,8 @@ struct CompanySkillsTests {
         #expect(request.system.components(separatedBy: "</skill>").count == 2)
         // Sem Prompts, o agente não recebe a lista das instaladas.
         #expect(!request.user.contains("<skills_instaladas>"))
-        // A memória segue por último, fora da parte que se repete.
-        #expect(request.systemSuffix?.contains("<sua_memoria>") == true)
+        // A memória vai no USER, fora da parte que se repete.
+        #expect(request.user.hasPrefix("<sua_memoria>\n"))
 
         // Remover tira a skill do banco, da ficha (a versão sobe) e do turno seguinte.
         let version = try #require(try await Self.snapshot(company).agents.first?.version)

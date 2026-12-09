@@ -161,10 +161,12 @@ struct TurnAssembler: Sendable {
     }
 
     struct AgentPrompt: Sendable {
-        /// A parte que se repete entre os turnos do agente.
+        /// A parte que se repete entre os turnos do agente. O Claude Code põe o SYSTEM inteiro num
+        /// bloco só do cache de prompt: um caractere que mude aqui faz o turno regravar o bloco todo,
+        /// pelo preço de gravação, em vez de ler do cache. O que muda de um turno para o outro (a
+        /// memória, a hora, as pendências, as conversas) vai no USER.
         var system: String
-        /// A memória, que muda: vai depois.
-        var suffix: String
+        /// Começa pela memória do agente, que ele reescreve quase todo turno.
         var user: String
         /// A referência curta de cada conversa em que o agente pode falar neste turno (`c3`) e o id dela.
         var conversations: [String: UUID]
@@ -440,8 +442,6 @@ struct TurnAssembler: Sendable {
         }
         let system = parts.joined(separator: "\n\n")
 
-        let suffix = tag("sua_memoria", agent.memory.isEmpty ? "(vazia)" : Self.escape(agent.memory))
-
         var refs: [String: UUID] = [:]
         for context in conversations { refs[context.conversation.ref] = context.conversation.id }
         for conversation in linked { refs[conversation.ref] = conversation.id }
@@ -499,6 +499,8 @@ struct TurnAssembler: Sendable {
         }
 
         var user = [
+            // A memória fica fora do SYSTEM: ela muda quase todo turno, e ali derrubaria o cache dele.
+            tag("sua_memoria", agent.memory.isEmpty ? "(vazia)" : Self.escape(agent.memory)),
             "Agora: \(longDate(now)).",
             shiftIsOn
                 ? "Expediente: ligado."
@@ -575,7 +577,7 @@ struct TurnAssembler: Sendable {
             user.append(callsBlock(apis))
         }
         return AgentPrompt(
-            system: system, suffix: suffix, user: user.joined(separator: "\n\n"), conversations: refs, demands: demandRefs,
+            system: system, user: user.joined(separator: "\n\n"), conversations: refs, demands: demandRefs,
             grants: code?.working.map(\.grant) ?? [], quotes: quotes, fromOutside: !outside.isEmpty, images: images.images,
             files: files.files
         )

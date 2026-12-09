@@ -77,6 +77,10 @@ public actor Company {
     var workers: [AgentID: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Quem recebeu pendência enquanto trabalhava: olha de novo antes de parar.
     var rewake: Set<AgentID> = []
+    /// A vez dos turnos com ferramentas, por ordem de chegada. O agente a pega antes de o turno ser
+    /// montado: o provedor roda uma execução com ferramentas por vez, e um turno montado antes de
+    /// esperar rodaria sem o que os colegas escreveram enquanto ele estava na fila.
+    let toolTurns = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
     /// O motivo da falha do último turno de cada agente; sai no próximo turno que der certo.
     var failures: [AgentID: String] = [:]
     /// A resposta do Lume em andamento.
