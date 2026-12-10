@@ -68,4 +68,28 @@ struct AccessPresentationTests {
         #expect(status(.notInstalled).versionLine(now: now, calendar: calendar) == nil)
     }
 
+    @Test("A reserva diz se está pronta, em uso (até a volta do plano), parada ou sem login no perfil, com o comando do ant")
+    func reserveLines() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Sao_Paulo")!
+        let back = now.addingTimeInterval(2 * 3600)
+        let inUse = ClaudeCodeReserve(isLoggedIn: true, inUseUntil: back, planReturnsAt: back).stateLine(now: now, calendar: calendar)
+        #expect(inUse?.tone == .inUse)
+        #expect(inUse?.text == "● Em uso: o plano acabou, e as chamadas saem pelo crédito do Console até \(DayLabel.time(back, calendar: calendar)).")
+        let guessed = ClaudeCodeReserve(isLoggedIn: true, inUseUntil: back).stateLine(now: now, calendar: calendar)
+        #expect(guessed?.text.hasSuffix("até o plano voltar.") == true)
+        // Passado o fim do bloqueio, mesmo sem chamada, a reserva já não aparece em uso.
+        #expect(ClaudeCodeReserve(isLoggedIn: true, inUseUntil: back).stateLine(now: back, calendar: calendar)?.tone == .ready)
+
+        let refused = ClaudeCodeReserve(isLoggedIn: true, inUseUntil: back, refusal: "a organização do Console está sem crédito")
+        #expect(refused.stateLine(now: now, calendar: calendar)?.text
+            == "✕ Parada neste limite: a organização do Console está sem crédito. As chamadas esperam o plano voltar.")
+        #expect(refused.stateLine(now: now, calendar: calendar)?.tone == .refused)
+
+        #expect(ClaudeCodeReserve(isLoggedIn: true).stateLine(now: now)?.text == "● Pronta: o claude acha o login do perfil default do ant.")
+        #expect(ClaudeCodeReserve(isLoggedIn: false).stateLine(now: now)?.text
+            == "◐ O claude não acha login no perfil default do ant. Rode ant auth login no Terminal e toque em Verificar de novo.")
+        #expect(ClaudeCodeReserve(profile: "trabalho", isLoggedIn: false).loginCommand == "ant auth login --profile trabalho")
+        #expect(ClaudeCodeReserve().stateLine(now: now) == nil)
+    }
 }

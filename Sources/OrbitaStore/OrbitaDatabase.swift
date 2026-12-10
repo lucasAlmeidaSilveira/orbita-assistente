@@ -480,6 +480,22 @@ public final class OrbitaDatabase: Sendable {
                     WHERE kind = 'lume' OR (kind = 'direct' AND general = 1);
                 """)
         }
+        migrator.registerMigration("empresa-9") { db in
+            try db.execute(sql: """
+                -- O que saiu pela reserva (o login do `ant`, com o plano esgotado), cobrado no crédito
+                -- do Console: uma linha por dia e modelo. As mesmas chamadas também estão em `usage`.
+                CREATE TABLE usage_reserve (
+                    day TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    calls INTEGER NOT NULL DEFAULT 0,
+                    inputTokens INTEGER NOT NULL DEFAULT 0,
+                    cacheReadTokens INTEGER NOT NULL DEFAULT 0,
+                    cacheWriteTokens INTEGER NOT NULL DEFAULT 0,
+                    outputTokens INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (day, model)
+                ) WITHOUT ROWID;
+                """)
+        }
         return migrator
     }
 }

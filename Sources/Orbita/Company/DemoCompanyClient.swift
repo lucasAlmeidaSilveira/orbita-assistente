@@ -160,14 +160,16 @@ actor DemoCompany {
 
     /// Os estados do Claude Code que as prévias e as capturas mostram.
     enum ClaudeCodeSample: String, CaseIterable, Sendable {
-        case connected, signedOut, loginExpired, notInstalled, otherCredential, accepted, planLimit
+        case connected, signedOut, loginExpired, notInstalled, otherCredential, accepted, planLimit, reserve, reserveRefused
 
         /// O nome em `--claude-code=`: "conectado", "sem-login", "vencido", "nao-instalado",
-        /// "outra-credencial", "aceita", "limite".
+        /// "outra-credencial", "aceita", "limite", "reserva" (no limite, saindo pelo perfil do `ant`),
+        /// "reserva-recusada" (no limite, com a organização do Console sem crédito).
         init?(option: String) {
             let names: [String: ClaudeCodeSample] = [
                 "conectado": .connected, "sem-login": .signedOut, "vencido": .loginExpired, "nao-instalado": .notInstalled,
                 "outra-credencial": .otherCredential, "aceita": .accepted, "limite": .planLimit,
+                "reserva": .reserve, "reserva-recusada": .reserveRefused,
             ]
             guard let sample = names[option] else { return nil }
             self = sample
@@ -203,6 +205,13 @@ actor DemoCompany {
             let when = calendar.isDate(back, inSameDayAs: now)
                 ? time : "\(DayLabel.text(for: back, relativeTo: now, calendar: calendar)) às \(time)"
             status.lastError = "Limite do plano do Claude Code até \(when)"
+            return status
+        case .reserve, .reserveRefused:
+            var status = claudeCode(.planLimit, now: now, calendar: calendar)
+            let back = now.addingTimeInterval(2 * 3600 + 14 * 60)
+            status.reserve = sample == .reserve
+                ? ClaudeCodeReserve(isLoggedIn: true, inUseUntil: back, planReturnsAt: back)
+                : ClaudeCodeReserve(isLoggedIn: true, refusal: "a organização do Console está sem crédito")
             return status
         }
     }
@@ -1022,8 +1031,13 @@ actor DemoCompany {
         case .usage:
             let lines = [UsageReport.Line(account: .lume, tokens: 18_400, calls: 3, costUSD: nil)]
                 + agents.enumerated().map { UsageReport.Line(account: $1.id, tokens: 6_200 * ($0 + 1), calls: $0 + 1, costUSD: nil) }
-            return .usage(UsageReport(lines: lines))
+            // Com a reserva em uso, uma parte das chamadas saiu por ela.
+            let reserve = claudeCode?.reserve?.inUseUntil == nil ? nil : UsageReport.Reserve(tokens: 42_300, calls: 6, costUSD: 0.84)
+            return .usage(UsageReport(lines: lines, reserve: reserve))
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth:
+            return .claudeCode(claudeCode)
+        case .setClaudeCodeReserve(let profile):
+            claudeCode?.reserve = profile.map { ClaudeCodeReserve(profile: $0, isLoggedIn: true) }
             return .claudeCode(claudeCode)
         case .claudeCodeLogin:
             return .ok

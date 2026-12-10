@@ -2,8 +2,9 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), os limites do plano, o WhatsApp (conexão, Nunca
-/// ler, retenção e transcrição), as skills do skills.sh, as APIs, o manual que todo agente lê e o consumo de hoje.
+/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), a reserva para quando o plano acaba (o login do
+/// ant), os limites do plano, o WhatsApp (conexão, Nunca ler, retenção e transcrição), as skills do skills.sh, as
+/// APIs, o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
     let model: CompanyModel
     /// Os limites do plano; `nil` numa prévia que não os mostra.
@@ -27,6 +28,7 @@ struct CompanySettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 claudeCode
+                if status != nil { ReserveCard(model: model) }
                 if let plan { PlanLimitsCard(plan: plan).disabled(!model.isConnected) }
                 WhatsAppCard(model: model)
                 SkillsCard(model: model).id(Self.skillsID)
@@ -171,11 +173,22 @@ struct CompanySettingsView: View {
     // MARK: Consumo
 
     private var usage: some View {
-        FichaCard("Consumo de hoje", caption: "Quanto cada um chamou o modelo hoje. Pelo Claude Code não há custo por token: conta no limite do plano.") {
+        FichaCard("Consumo de hoje", caption: "Quanto cada um chamou o modelo hoje. Pelo plano não há custo por token: conta no limite dele. O que saiu pela reserva foi cobrado no crédito do Console.") {
             if model.usage.lines.isEmpty {
                 Text("Nenhuma chamada hoje.").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textMuted)
             } else {
                 VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+                    if let reserve = model.usage.reserve {
+                        HStack(spacing: Tokens.Space.s10) {
+                            Text("Pelo crédito do Console").font(Tokens.Fonts.bodyMedium)
+                            Spacer(minLength: Tokens.Space.s8)
+                            Text(UsagePresentation.summary(reserve))
+                                .font(Tokens.Fonts.mono11)
+                                .foregroundStyle(Tokens.Colors.attention)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .orbitaTip("O que saiu pela reserva hoje, com o plano esgotado. O custo é estimado pelo preço de tabela; o saldo de verdade está no Console.")
+                    }
                     ForEach(model.usage.lines) { line in
                         HStack(spacing: Tokens.Space.s10) {
                             if line.account == .lume {
@@ -199,6 +212,88 @@ struct CompanySettingsView: View {
 
     private func name(of account: AgentID) -> String {
         account == .lume ? "Lume" : model.agent(account)?.planet ?? "\(account.rawValue) (saiu da equipe)"
+    }
+}
+
+/// A reserva para quando o limite do plano acaba: ligar e desligar, o perfil do `ant` e o estado (pronta, em uso,
+/// parada). Vale ao ligar, ao trocar o perfil e em Verificar de novo, no cartão do Claude Code.
+struct ReserveCard: View {
+    let model: CompanyModel
+    @State private var profileDraft: String?
+    @State private var isSaving = false
+
+    private var reserve: ClaudeCodeReserve? { model.claudeCode??.reserve }
+
+    private var profile: Binding<String> {
+        Binding(
+            get: { profileDraft ?? reserve?.profile ?? ClaudeCodeReserve.defaultProfile },
+            set: { profileDraft = $0 == (reserve?.profile ?? ClaudeCodeReserve.defaultProfile) ? nil : $0 }
+        )
+    }
+
+    private var isOn: Binding<Bool> {
+        Binding(
+            get: { reserve != nil },
+            set: { on in save(on ? profile.wrappedValue : nil) }
+        )
+    }
+
+    var body: some View {
+        FichaCard("Reserva quando o plano acabar", caption: AccessTexts.reserveCaption) {
+            SettingRow(title: "Usar o login do ant", detail: "Cobrado no crédito da organização do Console, só com o plano esgotado.") {
+                OrbitaToggle(isOn: isOn, label: "Usar o login do ant quando o plano acabar")
+                    .disabled(isSaving)
+            }
+            if let reserve {
+                HStack(alignment: .bottom, spacing: Tokens.Space.s12) {
+                    FichaField("PERFIL DO ANT") {
+                        PromptField("Perfil do ant", text: profile, prompt: ClaudeCodeReserve.defaultProfile)
+                            .onSubmit { saveDraft() }
+                    }
+                    .frame(width: Tokens.Size.fichaColumn / 3)
+                    if profileDraft != nil {
+                        Button(isSaving ? "Salvando…" : "Salvar perfil") { saveDraft() }
+                            .buttonStyle(.orbita(.primary))
+                            .disabled(isSaving)
+                    }
+                    Spacer(minLength: 0)
+                }
+                if let line = reserve.stateLine() {
+                    Text(line.text)
+                        .font(Tokens.Fonts.caption)
+                        .foregroundStyle(color(line.tone))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(AccessTexts.reserveNote)
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(!model.isConnected)
+    }
+
+    private func color(_ tone: ClaudeCodeReserve.Tone) -> Color {
+        switch tone {
+        case .ready: Tokens.Colors.accent
+        case .inUse, .attention: Tokens.Colors.attention
+        case .refused: Tokens.Colors.danger
+        }
+    }
+
+    private func saveDraft() {
+        guard let draft = profileDraft else { return }
+        save(draft.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func save(_ profile: String?) {
+        isSaving = true
+        Task {
+            await model.setClaudeCodeReserve(profile: profile)
+            // O perfil gravado é o que o Helper devolveu; o rascunho só fica se ele recusou.
+            if model.notice == nil { profileDraft = nil }
+            isSaving = false
+        }
     }
 }
 

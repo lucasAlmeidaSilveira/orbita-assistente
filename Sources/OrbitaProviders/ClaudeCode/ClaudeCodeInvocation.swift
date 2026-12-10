@@ -31,9 +31,11 @@ extension ClaudeCodeInvocation {
     /// Uma chamada de modelo com saída estruturada. O SYSTEM inteiro (`fullSystem`) vai no arquivo
     /// `systemPromptFile`, que quem roda o processo grava e apaga. `cachesSystem` não entra: o
     /// Claude Code grava no cache sozinho.
+    ///
+    /// `reserveProfile`: com o plano esgotado, o perfil do `ant` por onde a chamada sai (a reserva).
     static func completion(
         _ request: CompletionRequest, executable: URL, systemPromptFile: URL, workingDirectory: URL,
-        user: ClaudeCodeUser = .current
+        user: ClaudeCodeUser = .current, reserveProfile: String? = nil
     ) throws -> ClaudeCodeInvocation {
         guard let schema = request.schema,
               (try? JSONSerialization.jsonObject(with: Data(schema.utf8))) is [String: Any]
@@ -71,7 +73,7 @@ extension ClaudeCodeInvocation {
         return ClaudeCodeInvocation(
             executable: executable,
             arguments: arguments,
-            environment: environment(maxOutputTokens: request.maxTokens, user: user),
+            environment: environment(maxOutputTokens: request.maxTokens, user: user, reserveProfile: reserveProfile),
             workingDirectory: workingDirectory,
             input: streams ? try streamInput(text: request.user, images: request.images) : Data(request.user.utf8),
             streamsOutput: streams
@@ -100,7 +102,13 @@ extension ClaudeCodeInvocation {
     /// O ambiente, montado do zero: do Helper só vêm a pasta pessoal, o nome e a pasta temporária do
     /// usuário (`ClaudeCodeUser`). Uma chave de API, um token ou um endereço no ambiente faria o
     /// `claude -p` cobrar neles em vez do plano. `maxOutputTokens` só nas chamadas de modelo.
-    static func environment(maxOutputTokens: Int?, user: ClaudeCodeUser) -> [String: String] {
+    ///
+    /// A única exceção é a reserva, que o usuário liga nos Ajustes: com o plano esgotado,
+    /// `reserveProfile` põe o nome do perfil do `ant` em `ANTHROPIC_PROFILE`, e o `claude` usa o login
+    /// desse perfil, que o `ant` guarda e o Órbita nunca lê. Vai só o nome, nunca uma credencial. Pela
+    /// reserva, o `claude` repete um erro só duas vezes: um login recusado ou o limite da organização
+    /// voltam em segundos, e não nos três minutos das dez tentativas de sempre (medido na 2.1.341).
+    static func environment(maxOutputTokens: Int?, user: ClaudeCodeUser, reserveProfile: String? = nil) -> [String: String] {
         var environment = [
             "HOME": user.home,
             // Sem ele o `claude` não acha o próprio login.
@@ -115,8 +123,15 @@ extension ClaudeCodeInvocation {
         if let maxOutputTokens {
             environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = String(maxOutputTokens)
         }
+        if let reserveProfile, ClaudeCodeReserve.isValidProfile(reserveProfile) {
+            environment["ANTHROPIC_PROFILE"] = reserveProfile
+            environment["CLAUDE_CODE_MAX_RETRIES"] = String(reserveRetries)
+        }
         return environment
     }
+
+    /// Quantas vezes o `claude` repete um erro numa chamada pela reserva.
+    static let reserveRetries = 2
 }
 
 /// O usuário do Mac que roda o `claude`: a pasta pessoal, o nome e a pasta temporária dele. É tudo o

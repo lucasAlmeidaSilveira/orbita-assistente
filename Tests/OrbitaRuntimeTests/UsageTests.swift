@@ -98,6 +98,36 @@ struct UsageMeterTests {
         #expect(UsageMeter.dayKey(late.addingTimeInterval(1800), calendar: saoPaulo) == "2026-12-03")
     }
 
+    @Test("O que sai pela reserva entra na conta de quem chamou e também à parte, com o custo estimado, e sobrevive a reabrir")
+    func reserveUsage() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let hands = Hands()
+        let meter = makeMeter(database, hands)
+        #expect(await meter.reserveLine() == nil)
+
+        struct Reply: Decodable, Sendable { let ok: Bool }
+        let request = CompletionRequest(model: haiku, system: "", user: "oi")
+        let plan = MeteredProvider(base: FixtureProvider([.json(#"{"ok":true}"#)]), meter: meter, account: proxima, purpose: .chat)
+        _ = try await plan.complete(request, returning: Reply.self)
+        #expect(await meter.reserveLine() == nil)
+
+        let reserved = MeteredProvider(base: ReserveProvider(), meter: meter, account: proxima, purpose: .chat)
+        _ = try await reserved.complete(request, returning: Reply.self)
+        let line = try #require(await meter.reserveLine())
+        #expect(line.tokens == 576 && line.calls == 1)
+        let price = try #require(ModelCatalog.price(of: haiku))
+        #expect(line.costUSD == price.cost(of: UsageTotals(calls: 1, inputTokens: 512, outputTokens: 64)))
+        #expect(await meter.line(for: proxima).calls == 2)
+
+        // Outro medidor no mesmo banco (o Helper reaberto) lê o dia de novo.
+        #expect(await makeMeter(database, hands).reserveLine() == line)
+        // No outro dia, começa do zero, e a faxina leva os dias velhos da reserva também.
+        hands.advance(untilTomorrow)
+        #expect(await meter.reserveLine() == nil)
+        try await database.usage.purge(before: UsageMeter.dayKey(hands.now, calendar: saoPaulo))
+        #expect(try await database.usage.reserveRows(day: UsageMeter.dayKey(testDate, calendar: saoPaulo)).isEmpty)
+    }
+
     @Test("Toda chamada passa pelo medidor: a resposta boa e a cortada entram na conta; a falha sem resposta, não; a execução com ferramentas conta uma chamada")
     func meteredProvider() async throws {
         let meter = makeMeter(try OrbitaDatabase.inMemory(), Hands())
@@ -123,5 +153,16 @@ struct UsageMeterTests {
         _ = try await metered.runTools(tools, returning: Reply.self)
         let after = await meter.line(for: proxima)
         #expect(after.tokens == 1_152 + 2_304 && after.calls == 3)
+    }
+}
+
+/// Um provedor que responde como o Claude Code pela reserva: marca a chamada e devolve 512 + 64 tokens.
+private struct ReserveProvider: LLMProvider {
+    let id = ProviderID.anthropic
+
+    func complete<Output: Decodable & Sendable>(_ request: CompletionRequest, returning: Output.Type) async throws -> Completion<Output> {
+        BilledUsage.current?.markReserve()
+        let output = try OrbitaJSON.decode(Output.self, from: #"{"ok":true}"#)
+        return Completion(output: output, model: request.model, inputTokens: 512, outputTokens: 64, latencyMs: 10)
     }
 }

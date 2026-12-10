@@ -23,6 +23,9 @@ public protocol ClaudeCodeAccessing: AnyObject, Sendable {
     var path: String? { get }
     /// O que está gravado em `settings`, antes da primeira leitura.
     func configure(savedPath: String?, acceptedAuthMethod: String?)
+    /// A reserva para quando o plano acaba: o perfil do `ant`, ou `nil` com ela desligada. O runtime
+    /// chama ao subir, com o que está em `settings`, e quando o usuário muda a reserva.
+    func configureReserve(profile: String?)
     /// Acha o `claude` e lê a versão e o login.
     @discardableResult func refresh() async -> ClaudeCodeReading
     /// "Usar assim mesmo": o método aceito, para gravar; `nil` se não há o que aceitar.
@@ -64,6 +67,8 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     private var refusedLogin: ClaudeCodeProbe.LoginMark?
     /// O erro guardado é o do plano esgotado: sai quando o plano volta, sem esperar uma chamada.
     private var lastErrorIsPlan = false
+    /// A reserva: o perfil do `ant` (`nil`, desligada) e o que se sabe dela agora.
+    private var reserve: ClaudeCodeReserve?
     private var onChange: (@Sendable () async -> Void)?
 
     public convenience init(workspace: ClaudeCodeWorkspace = ClaudeCodeWorkspace(), now: @escaping @Sendable () -> Date = { Date() }) {
@@ -99,9 +104,74 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
         }
     }
 
-    /// O estado lido por último; `nil` antes da primeira leitura.
+    /// O estado lido por último, com a reserva; `nil` antes da primeira leitura.
     public var status: ClaudeCodeStatus? {
-        lock.withLock { current }
+        lock.withLock {
+            guard var status = current else { return nil }
+            status.reserve = reserve
+            return status
+        }
+    }
+
+    // MARK: Reserva
+
+    /// Liga a reserva no perfil do `ant` dado, ou desliga (`nil`). O que se sabia da anterior (o login
+    /// lido, o uso, a recusa) sai: o perfil é lido de novo na próxima leitura.
+    public func configureReserve(profile: String?) {
+        lock.withLock {
+            reserve = profile.flatMap { ClaudeCodeReserve.isValidProfile($0) ? ClaudeCodeReserve(profile: $0) : nil }
+        }
+    }
+
+    /// Para o `ClaudeCodeProvider`: o perfil por onde uma chamada sai com o plano esgotado; `nil` com a
+    /// reserva desligada ou recusada neste bloqueio do plano. A leitura que não achou o login não
+    /// impede: o usuário pode ter entrado no `ant` depois dela, e a chamada diz.
+    func reserveProfile() -> String? {
+        lock.withLock {
+            guard let reserve, reserve.refusal == nil else { return nil }
+            return reserve.profile
+        }
+    }
+
+    /// Uma chamada saiu pela reserva e deu certo: as chamadas vão por ela até `until`, o fim do
+    /// bloqueio do plano. `returnsAt`: a hora de volta, se o Claude Code disse.
+    func reserveUsed(until: Date, returnsAt: Date?) {
+        let changed = lock.withLock { () -> Bool in
+            guard var updated = reserve, updated.refusal == nil else { return false }
+            updated.inUseUntil = until
+            updated.planReturnsAt = returnsAt
+            updated.isLoggedIn = true
+            guard updated != reserve else { return false }
+            reserve = updated
+            return true
+        }
+        if changed { self.changed() }
+    }
+
+    /// A reserva não serve neste bloqueio do plano (o login do perfil, o crédito): até o plano voltar,
+    /// ou até Verificar de novo, as chamadas esperam o plano, como sem ela.
+    func reserveRefused(_ reason: String) {
+        let changed = lock.withLock { () -> Bool in
+            guard var updated = reserve else { return false }
+            updated.refusal = reason
+            updated.inUseUntil = nil
+            guard updated != reserve else { return false }
+            reserve = updated
+            return true
+        }
+        if changed { self.changed() }
+    }
+
+    /// O plano voltou, ou o usuário pediu para ler de novo: a reserva deixa de estar em uso e a recusa
+    /// sai (no próximo bloqueio, ela é tentada de novo). Chamado com o lock tomado; `true` se mudou.
+    private func resetReserveUse() -> Bool {
+        guard var updated = reserve else { return false }
+        updated.inUseUntil = nil
+        updated.planReturnsAt = nil
+        updated.refusal = nil
+        guard updated != reserve else { return false }
+        reserve = updated
+        return true
     }
 
     /// O caminho do `claude` que a conexão conhece: o gravado ou o que uma leitura achou depois.
@@ -143,6 +213,19 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
         // Com e sem login a saída é o JSON (o código de saída é 0 com login e 1 sem): vale o JSON.
         let authExit = try await probe(ClaudeCodeProbe.authStatusInvocation(executable: executable, workingDirectory: folder, user: user))
         let auth = authExit.flatMap { ClaudeCodeProbe.authStatus(from: $0.stdout) }
+        // Com a reserva ligada, o mesmo `auth status` com o perfil dela: diz se o `claude` acha o login.
+        if let profile = lock.withLock({ reserve?.profile }) {
+            let reserveExit = try await probe(ClaudeCodeProbe.authStatusInvocation(
+                executable: executable, workingDirectory: folder, user: user, reserveProfile: profile
+            ))
+            let loggedIn = reserveExit.flatMap { ClaudeCodeProbe.reserveLoggedIn(from: $0.stdout) }
+            lock.withLock {
+                guard reserve?.profile == profile else { return }
+                reserve?.isLoggedIn = loggedIn
+                // Ler de novo é tentar de novo: a recusa deste bloqueio sai.
+                reserve?.refusal = nil
+            }
+        }
         return install(version: version, auth: auth, path: executable.path)
     }
 
@@ -176,6 +259,7 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
             status.lastError = current?.lastError
             current = status
             if let found { executablePath = found }
+            status.reserve = reserve
             return Reading(status: status, path: found)
         }
     }
@@ -234,9 +318,10 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
     /// erro do plano esgotado sai. Outro erro guardado (modelo fora do plano, versão velha) fica.
     func planReturned() {
         let cleared = lock.withLock { () -> Bool in
-            guard lastErrorIsPlan else { return false }
+            let reserveChanged = resetReserveUse()
+            guard lastErrorIsPlan else { return reserveChanged }
             lastErrorIsPlan = false
-            guard current?.lastError != nil else { return false }
+            guard current?.lastError != nil else { return reserveChanged }
             current?.lastError = nil
             return true
         }

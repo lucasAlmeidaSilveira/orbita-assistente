@@ -54,10 +54,48 @@ extension ClaudeCodeStatus {
     }
 }
 
+extension ClaudeCodeReserve {
+    public enum Tone: Sendable, Equatable {
+        case ready, inUse, attention, refused
+    }
+
+    /// O comando que entra no perfil: `ant auth login`, com `--profile` fora do `default`.
+    public var loginCommand: String {
+        profile == Self.defaultProfile ? "ant auth login" : "ant auth login --profile \(profile)"
+    }
+
+    /// A linha de estado da reserva nos Ajustes; `nil` antes da primeira leitura do perfil.
+    public func stateLine(now: Date = Date(), calendar: Calendar = .current) -> (text: String, tone: Tone)? {
+        if let refusal {
+            return ("✕ Parada neste limite: \(refusal). As chamadas esperam o plano voltar.", .refused)
+        }
+        if isInUse(now: now) {
+            let until = planReturnsAt.map { moment -> String in
+                let time = DayLabel.time(moment, calendar: calendar)
+                guard !calendar.isDate(moment, inSameDayAs: now) else { return time }
+                return "\(DayLabel.text(for: moment, relativeTo: now, calendar: calendar)) às \(time)"
+            } ?? "o plano voltar"
+            return ("● Em uso: o plano acabou, e as chamadas saem pelo crédito do Console até \(until).", .inUse)
+        }
+        switch isLoggedIn {
+        case true?:
+            return ("● Pronta: o claude acha o login do perfil \(profile) do ant.", .ready)
+        case false?:
+            return ("◐ O claude não acha login no perfil \(profile) do ant. Rode \(loginCommand) no Terminal e toque em Verificar de novo.", .attention)
+        case nil:
+            return nil
+        }
+    }
+}
+
 /// Os textos fixos do Claude Code nos Ajustes.
 public enum AccessTexts {
     /// O aviso de sempre no cartão do Claude Code: a cota é a mesma do seu uso.
     public static let sharedLimit = "As chamadas dos agentes e do Lume contam no mesmo limite do seu uso do Claude Code (sessão de 5 h e semanal)."
     /// Depois de "Entrar no Claude Code".
     public static let loginOpened = "O Terminal abriu com o login do Claude Code. Quando terminar, toque em Verificar de novo."
+    /// O que a reserva faz, no cartão dela.
+    public static let reserveCaption = "Quando o limite do plano acabar, as chamadas saem pelo login do ant e são cobradas no crédito da organização do Console. Quando o plano volta, tudo volta para ele."
+    /// O que o Órbita guarda da reserva e o que acontece quando ela não serve.
+    public static let reserveNote = "O Órbita guarda só o nome do perfil: o login fica com o ant. Sem crédito ou com o login vencido, as chamadas esperam o plano, como sem a reserva. O teto do gasto é o saldo do Console."
 }

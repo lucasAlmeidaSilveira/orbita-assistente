@@ -9,17 +9,23 @@ enum ClaudeCodeProbe {
         invocation(["--version"], executable: executable, workingDirectory: workingDirectory, user: user)
     }
 
-    static func authStatusInvocation(executable: URL, workingDirectory: URL, user: ClaudeCodeUser) -> ClaudeCodeInvocation {
-        invocation(["auth", "status", "--json"], executable: executable, workingDirectory: workingDirectory, user: user)
+    /// `reserveProfile`: lê o login que o `claude` acha com o perfil do `ant` da reserva.
+    static func authStatusInvocation(
+        executable: URL, workingDirectory: URL, user: ClaudeCodeUser, reserveProfile: String? = nil
+    ) -> ClaudeCodeInvocation {
+        invocation(
+            ["auth", "status", "--json"], executable: executable, workingDirectory: workingDirectory, user: user,
+            reserveProfile: reserveProfile
+        )
     }
 
     private static func invocation(
-        _ arguments: [String], executable: URL, workingDirectory: URL, user: ClaudeCodeUser
+        _ arguments: [String], executable: URL, workingDirectory: URL, user: ClaudeCodeUser, reserveProfile: String? = nil
     ) -> ClaudeCodeInvocation {
         ClaudeCodeInvocation(
             executable: executable,
             arguments: arguments,
-            environment: ClaudeCodeInvocation.environment(maxOutputTokens: nil, user: user),
+            environment: ClaudeCodeInvocation.environment(maxOutputTokens: nil, user: user, reserveProfile: reserveProfile),
             workingDirectory: workingDirectory,
             input: Data()
         )
@@ -64,6 +70,15 @@ enum ClaudeCodeProbe {
             loginExpiresAt = (try? container.decodeIfPresent(String.self, forKey: .loginExpiresAt))
                 .flatMap(ClaudeCodeProbe.date(from:))
         }
+    }
+
+    /// O `auth status` lido com o perfil da reserva diz se o `claude` achou o login dele. Com um perfil
+    /// que não existe ou não tem login, o `claude` cai no login do plano (`claude.ai`) sem avisar
+    /// (medido na 2.1.341): só outro método é o perfil. `nil` se a saída não dá para ler.
+    static func reserveLoggedIn(from stdout: Data) -> Bool? {
+        guard let auth = authStatus(from: stdout) else { return nil }
+        guard auth.loggedIn, let method = auth.authMethod, !method.isEmpty, method != "none" else { return false }
+        return method != ClaudeCodeStatus.planAuthMethod
     }
 
     static func authStatus(from stdout: Data) -> AuthStatus? {

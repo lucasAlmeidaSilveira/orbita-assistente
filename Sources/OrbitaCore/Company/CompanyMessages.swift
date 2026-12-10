@@ -232,6 +232,8 @@ public enum CompanyRequest: Codable, Sendable {
     case refreshClaudeCode
     case confirmClaudeCodeAuth
     case claudeCodeLogin
+    /// Liga a reserva no perfil do `ant` dado, ou desliga (`nil`), e lê se o perfil tem login.
+    case setClaudeCodeReserve(profile: String?)
     case planUsageStatus
     case planUsageConnect
     case planUsageDisconnect

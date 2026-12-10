@@ -58,7 +58,7 @@ struct XPCRoundTripTests {
             let patience = try #require(XPCCompanyClient.patience(for: .planUsageRefresh(maxAge: maxAge)))
             #expect(patience > .seconds(PlanUsageTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
         }
-        for request in [CompanyRequest.refreshClaudeCode, .claudeCodeLogin] {
+        for request in [CompanyRequest.refreshClaudeCode, .claudeCodeLogin, .setClaudeCodeReserve(profile: "default")] {
             let patience = try #require(XPCCompanyClient.patience(for: request))
             #expect(patience > .seconds(ClaudeCodeTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
         }

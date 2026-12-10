@@ -22,6 +22,8 @@ public actor UsageMeter {
     /// O dia que está na memória. Ao virar, o consumo é lido de novo (e começa do zero).
     private var day: String?
     private var rows: [Key: UsageTotals] = [:]
+    /// O que saiu pela reserva no dia, por modelo (também está em `rows`).
+    private var reserveRows: [String: UsageTotals] = [:]
 
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "consumo")
 
@@ -42,12 +44,13 @@ public actor UsageMeter {
     private func loadDay() async {
         let today = Self.dayKey(now(), calendar: calendar)
         guard day != today else { return }
-        let stored: [UsageStore.Row]
+        var stored: [UsageStore.Row] = []
+        var reserve: [String: UsageTotals] = [:]
         do {
             stored = try await store.rows(day: today)
+            reserve = try await store.reserveRows(day: today)
         } catch {
             Self.log.error("Consumo do dia não pôde ser lido: \(String(describing: type(of: error)), privacy: .public)")
-            stored = []
         }
         // Outra chamada pode ter carregado o dia enquanto esta esperava o banco.
         guard day != today else { return }
@@ -56,6 +59,7 @@ public actor UsageMeter {
         for row in stored {
             rows[Key(account: row.account, purpose: row.purpose, model: row.model)] = row.totals
         }
+        reserveRows = reserve
     }
 
     // MARK: Depois da chamada
@@ -73,7 +77,37 @@ public actor UsageMeter {
         }
     }
 
+    /// A chamada saiu pela reserva (o login do `ant`, com o plano esgotado): soma também à parte, porque
+    /// foi cobrada no crédito do Console. `record` já somou à conta de quem chamou.
+    public func recordReserve(_ totals: UsageTotals, model: String) async {
+        await loadDay()
+        guard let day else { return }
+        reserveRows[model] = (reserveRows[model] ?? UsageTotals()) + totals
+        do {
+            try await store.addReserve(totals, day: day, model: model)
+        } catch {
+            Self.log.error("Consumo da reserva não pôde ser gravado: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
     // MARK: Relatório
+
+    /// O que saiu pela reserva hoje, com a estimativa de custo; `nil` sem nenhuma chamada por ela.
+    public func reserveLine() async -> UsageReport.Reserve? {
+        await loadDay()
+        var total = UsageTotals()
+        var cost: Double? = 0
+        for (model, totals) in reserveRows {
+            total = total + totals
+            if let price = ModelCatalog.price(of: model), let sum = cost {
+                cost = sum + price.cost(of: totals)
+            } else {
+                cost = nil
+            }
+        }
+        guard total.calls > 0 else { return nil }
+        return UsageReport.Reserve(tokens: total.tokens, calls: total.calls, costUSD: cost)
+    }
 
     /// A linha de uma conta no relatório de consumo de hoje.
     public func line(for account: AgentID) async -> UsageReport.Line {
@@ -115,12 +149,12 @@ struct MeteredProvider: LLMProvider {
             let completion = try await BilledUsage.$current.withValue(billed) {
                 try await base.complete(request, returning: returning)
             }
-            await meter.record(
+            await record(
                 UsageTotals(
                     calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
                     cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
                 ),
-                account: account, purpose: purpose, model: request.model
+                model: request.model, reserve: billed.isReserve
             )
             return completion
         } catch {
@@ -134,7 +168,13 @@ struct MeteredProvider: LLMProvider {
     private func recordFailed(_ billed: BilledUsage, model: String) async {
         let spent = billed.totals
         guard spent.tokens > 0 else { return }
-        await meter.record(spent, account: account, purpose: purpose, model: model)
+        await record(spent, model: model, reserve: billed.isReserve)
+    }
+
+    /// Soma à conta de quem chamou e, se a chamada saiu pela reserva, também à parte.
+    private func record(_ totals: UsageTotals, model: String, reserve: Bool) async {
+        await meter.record(totals, account: account, purpose: purpose, model: model)
+        if reserve { await meter.recordReserve(totals, model: model) }
     }
 
     var pause: ProviderPause? { base.pause }
@@ -152,12 +192,12 @@ struct MeteredProvider: LLMProvider {
                 try await base.runTools(request, returning: returning)
             }
             let completion = run.completion
-            await meter.record(
+            await record(
                 UsageTotals(
                     calls: 1, inputTokens: completion.inputTokens, cacheReadTokens: completion.cacheReadTokens,
                     cacheWriteTokens: completion.cacheWriteTokens, outputTokens: completion.outputTokens
                 ),
-                account: account, purpose: purpose, model: request.model
+                model: request.model, reserve: billed.isReserve
             )
             return run
         } catch {

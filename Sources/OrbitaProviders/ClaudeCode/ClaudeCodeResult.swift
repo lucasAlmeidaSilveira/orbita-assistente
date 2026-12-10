@@ -74,11 +74,13 @@ extension ClaudeCodeResult {
     /// A resposta decodificada para `Output` pelo `OrbitaJSON.decode`, sem conserto. Um erro do
     /// resultado vira `ProviderError`; se a resposta chegou e gastou tokens mesmo assim, o consumo
     /// vai para `BilledUsage.current`, como no `AnthropicProvider`.
+    ///
+    /// `viaReserve`: a chamada saiu pela reserva, e os erros de login e de cobrança são dela.
     func completion<Output: Decodable & Sendable>(
-        model: String, latencyMs: Int, returning: Output.Type
+        model: String, latencyMs: Int, returning: Output.Type, viaReserve: Bool = false
     ) throws -> Completion<Output> {
         do {
-            if let failure = failure(model: model) { throw failure }
+            if let failure = failure(model: model, viaReserve: viaReserve) { throw failure }
             guard let structuredOutput else {
                 throw ProviderError.invalidOutput("a resposta do Claude Code veio sem a saída estruturada")
             }
@@ -109,17 +111,22 @@ extension ClaudeCodeResult {
 
     /// O erro que o resultado diz, no vocabulário do Órbita; `nil` se a chamada deu certo. Vale o
     /// `api_error`; sem um que esta versão conheça, o código HTTP; sem código, o texto.
-    func failure(model: String) -> ProviderError? {
+    ///
+    /// Pela reserva (`viaReserve`), o login recusado, a falta de crédito e o plano esgotado (o `claude`
+    /// não achou o perfil e caiu no login do plano) dizem que a reserva não serve agora; o 429 é o
+    /// limite da organização no Console, que passa sozinho, e não o plano.
+    func failure(model: String, viaReserve: Bool = false) -> ProviderError? {
         guard isError else { return nil }
+        if viaReserve, let refusal = reserveRefusal { return .reserveRefused(refusal) }
         if let apiError, let known = Self.failure(apiError: apiError, model: model, resetsAt: resetsAt) {
             return known
         }
         if let status = apiErrorStatus {
             switch status {
             case 401: return .claudeCodeLoginExpired
-            case 404 where (text ?? "").lowercased().contains("model"): return .modelNotInPlan(model)
+            case 404 where !viaReserve && (text ?? "").lowercased().contains("model"): return .modelNotInPlan(model)
             // Um 429 que não diz ser o plano também para: insistir só gasta o que sobrou.
-            case 429: return .planExhausted(resetsAt: resetsAt)
+            case 429 where !viaReserve: return .planExhausted(resetsAt: resetsAt)
             default: return .http(status: status, type: apiErrorType, message: detail)
             }
         }
@@ -133,6 +140,31 @@ extension ClaudeCodeResult {
         }
         if lowered.contains("hit your limit") { return .planExhausted(resetsAt: resetsAt) }
         return .claudeCodeFailed(detail)
+    }
+
+    /// Pela reserva, o motivo de ela não servir agora, se o erro diz isso; `nil` para os outros erros.
+    /// Os textos dos erros são os que o `claude` 2.1.341 deu com a API respondendo cada caso.
+    var reserveRefusal: String? {
+        let lowered = (text ?? "").lowercased()
+        let login = "o login do perfil do ant venceu ou foi recusado (rode ant auth login)"
+        let fellBack = "o claude não achou o login do perfil do ant e caiu no plano esgotado (rode ant auth login)"
+        if lowered.contains("credit balance") { return "a organização do Console está sem crédito" }
+        switch apiError {
+        case "no_credential", "token_revoked", "stored_login_refused": return login
+        case "usage_limit_reached", "model_requires_usage_credits": return fellBack
+        default: break
+        }
+        switch apiErrorStatus {
+        case 401: return login
+        case 403: return "a organização do Console recusou o pedido (\(detail))"
+        default: break
+        }
+        if lowered.contains("not logged in") || lowered.contains("oauth session expired")
+            || lowered.contains("token has expired") || lowered.contains("token revoked") {
+            return login
+        }
+        if lowered.contains("hit your limit") { return fellBack }
+        return nil
     }
 
     private static func failure(apiError: String, model: String, resetsAt: Date?) -> ProviderError? {

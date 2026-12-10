@@ -31,6 +31,14 @@ public enum UsagePresentation {
         return "≈ US$ " + dollars.formatted(.number.locale(locale).precision(.fractionLength(2)))
     }
 
+    /// "42.300 tokens hoje · ≈ US$ 0,84 · 6 chamadas": o que saiu pela reserva, com o custo estimado.
+    public static func summary(_ reserve: UsageReport.Reserve) -> String {
+        var parts = [consumption(tokens: reserve.tokens)]
+        if let cost = cost(reserve.costUSD) { parts.append(cost) }
+        parts.append(calls(reserve.calls))
+        return parts.joined(separator: " · ")
+    }
+
     /// "34.200 tokens hoje · ≈ US$ 0,09 · 12 chamadas"
     public static func summary(_ line: UsageReport.Line) -> String {
         var parts = [consumption(tokens: line.tokens)]

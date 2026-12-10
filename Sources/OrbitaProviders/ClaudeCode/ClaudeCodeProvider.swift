@@ -9,9 +9,14 @@ import OrbitaCore
 /// Não repete chamadas: o Claude Code já repete sozinho os erros da API. `stream` não tem uso e
 /// responde `unavailable`, e não há busca na web (a de `LLMProvider`, que responde `unavailable`).
 ///
-/// Com o plano esgotado, nenhuma chamada sai antes da hora de volta (`pause`): todas respondem
-/// `planExhausted` sem subir processo. Sem a hora, o bloqueio dura 15 minutos, ou até uma leitura
-/// dos limites do plano mostrar que nenhum acabou (`liftGuessedPause`).
+/// Com o plano esgotado, nenhuma chamada sai pelo plano antes da hora de volta: sem a reserva, todas
+/// respondem `planExhausted` sem subir processo (`pause`). Sem a hora, o bloqueio dura 15 minutos, ou
+/// até uma leitura dos limites do plano mostrar que nenhum acabou (`liftGuessedPause`).
+///
+/// Com a reserva ligada nos Ajustes (o login do `ant` num perfil), o bloqueio não para nada: as
+/// chamadas saem pelo perfil, cobradas no crédito do Console, e a que bateu no limite sai de novo por
+/// ele na hora. Quando o bloqueio acaba, tudo volta ao plano. A reserva que não serve (o login do
+/// perfil, o crédito) fica de lado até o plano voltar, e as chamadas esperam o plano, como sem ela.
 public final class ClaudeCodeProvider: LLMProvider {
     public let id = ProviderID.anthropic
     /// Chamadas de modelo ao mesmo tempo; as outras esperam na fila, por ordem de chegada.
@@ -37,13 +42,16 @@ public final class ClaudeCodeProvider: LLMProvider {
     /// Quem guarda o estado do Claude Code e ouve o resultado de cada chamada; `nil` nos testes que
     /// dão o caminho direto.
     private let connection: ClaudeCodeConnection?
+    /// O perfil do `ant` por onde as chamadas saem com o plano esgotado; `nil` sem reserva.
+    private let reserve: @Sendable () -> String?
 
     /// Pelo Claude Code do Mac: a conexão diz a cada chamada se ela pode sair e por qual caminho, e
     /// os processos são os mesmos da leitura do estado (parar o Helper encerra todos).
     public convenience init(connection: ClaudeCodeConnection, now: @escaping @Sendable () -> Date = { Date() }) {
         self.init(
             workspace: connection.workspace, executable: { try await connection.readyExecutable() },
-            user: { .current }, processes: connection.processes, connection: connection, now: now
+            user: { .current }, processes: connection.processes, connection: connection,
+            reserve: { connection.reserveProfile() }, now: now
         )
     }
 
@@ -67,10 +75,12 @@ public final class ClaudeCodeProvider: LLMProvider {
         outputLimit: Int = ClaudeCodeProcesses.outputLimit,
         processes: ClaudeCodeProcesses? = nil,
         connection: ClaudeCodeConnection? = nil,
+        reserve: @escaping @Sendable () -> String? = { nil },
         now: @escaping @Sendable () -> Date = { Date() },
         didSpawn: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) {
         self.connection = connection
+        self.reserve = reserve
         self.workspace = workspace
         self.executable = executable
         self.user = user
@@ -88,27 +98,20 @@ public final class ClaudeCodeProvider: LLMProvider {
         returning: Output.Type
     ) async throws -> Completion<Output> {
         // O plano e o acesso antes da fila: ninguém espera vaga para ouvir que não vai rodar.
-        if let pause { throw pause.error }
+        _ = try route()
         let executable = try await executable()
         try await slots.acquire()
         defer { slots.release() }
         try Task.checkCancellation()
         // Outra chamada pode ter batido no limite enquanto esta esperava a vez.
-        if let pause { throw pause.error }
-        // Daqui em diante o erro é desta chamada, não do estado já sabido: a conexão ouve cada um
-        // (o login recusado faz ler de novo; o plano e o modelo ficam como o último erro).
-        do {
-            let completion = try await call(request, executable: executable, returning: Output.self)
-            connection?.callSucceeded()
-            return completion
-        } catch let error as ProviderError {
-            connection?.callFailed(error)
-            throw error
+        let profile = try route()
+        return try await routed(from: profile) { profile in
+            try await call(request, executable: executable, profile: profile, returning: Output.self)
         }
     }
 
     private func call<Output: Decodable & Sendable>(
-        _ request: CompletionRequest, executable: URL, returning: Output.Type
+        _ request: CompletionRequest, executable: URL, profile: String?, returning: Output.Type
     ) async throws -> Completion<Output> {
         // O caminho é conferido de novo na hora: o Claude Code pode ter saído do Mac.
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
@@ -122,7 +125,8 @@ public final class ClaudeCodeProvider: LLMProvider {
         }
         defer { workspace.remove(systemFile) }
         let invocation = try ClaudeCodeInvocation.completion(
-            request, executable: executable, systemPromptFile: systemFile, workingDirectory: workspace.folder, user: user()
+            request, executable: executable, systemPromptFile: systemFile, workingDirectory: workspace.folder, user: user(),
+            reserveProfile: profile
         )
         let clock = ContinuousClock()
         let started = clock.now
@@ -130,7 +134,7 @@ public final class ClaudeCodeProvider: LLMProvider {
         let latencyMs = Int((clock.now - started) / .milliseconds(1))
         do {
             let result = invocation.streamsOutput ? try Self.streamResult(of: exit) : try Self.result(of: exit)
-            return try result.completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
+            return try result.completion(model: request.model, latencyMs: latencyMs, returning: Output.self, viaReserve: profile != nil)
         } catch ProviderError.planExhausted(let resetsAt) {
             // O erro sai como o bloqueio ficou: uma hora de volta que já passou não vai para o texto.
             let moment = now()
@@ -144,24 +148,19 @@ public final class ClaudeCodeProvider: LLMProvider {
     public func runTools<Output: Decodable & Sendable>(
         _ request: ToolRunRequest, returning: Output.Type
     ) async throws -> ToolRun<Output> {
-        if let pause { throw pause.error }
+        _ = try route()
         let executable = try await executable()
         try await toolSlots.acquire()
         defer { toolSlots.release() }
         try Task.checkCancellation()
-        if let pause { throw pause.error }
-        do {
-            let run = try await toolRun(request, executable: executable, returning: Output.self)
-            connection?.callSucceeded()
-            return run
-        } catch let error as ProviderError {
-            connection?.callFailed(error)
-            throw error
+        let profile = try route()
+        return try await routed(from: profile) { profile in
+            try await toolRun(request, executable: executable, profile: profile, returning: Output.self)
         }
     }
 
     private func toolRun<Output: Decodable & Sendable>(
-        _ request: ToolRunRequest, executable: URL, returning: Output.Type
+        _ request: ToolRunRequest, executable: URL, profile: String?, returning: Output.Type
     ) async throws -> ToolRun<Output> {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ProviderError.claudeCodeMissing
@@ -174,7 +173,7 @@ public final class ClaudeCodeProvider: LLMProvider {
         }
         defer { workspace.remove(systemFile) }
         let invocation = try ClaudeCodeInvocation.toolRun(
-            request, executable: executable, systemPromptFile: systemFile, user: user()
+            request, executable: executable, systemPromptFile: systemFile, user: user(), reserveProfile: profile
         )
         let clock = ContinuousClock()
         let started = clock.now
@@ -187,7 +186,9 @@ public final class ClaudeCodeProvider: LLMProvider {
                 if let usage = stream.result.usage, usage.tokens > 0 { BilledUsage.current?.add(usage) }
                 throw ProviderError.claudeCodeFailed("a execução usou as \(request.maxTurns) rodadas sem terminar")
             }
-            let completion = try stream.result.completion(model: request.model, latencyMs: latencyMs, returning: Output.self)
+            let completion = try stream.result.completion(
+                model: request.model, latencyMs: latencyMs, returning: Output.self, viaReserve: profile != nil
+            )
             return ToolRun(completion: completion, uses: stream.uses, turns: stream.turns)
         } catch ProviderError.planExhausted(let resetsAt) {
             let moment = now()
@@ -215,12 +216,68 @@ public final class ClaudeCodeProvider: LLMProvider {
         }
     }
 
-    /// O plano esgotado: até a hora de volta (ou 15 minutos, sem ela), toda chamada dá o erro sem
-    /// subir processo. Passada a hora, a próxima chamada sai, e o erro do plano sai dos Ajustes.
+    /// O plano esgotado e sem reserva que sirva: até a hora de volta (ou 15 minutos, sem ela), toda
+    /// chamada dá o erro sem subir processo. Passada a hora, a próxima chamada sai, e o erro do plano
+    /// sai dos Ajustes. Com a reserva, `nil`: as chamadas saem por ela.
     public var pause: ProviderPause? {
+        guard let pause = planPause else { return nil }
+        return reserve() == nil ? pause : nil
+    }
+
+    /// O bloqueio do plano, com ou sem reserva.
+    private var planPause: ProviderPause? {
         let (pause, ended) = block.current(now: now())
         if ended { connection?.planReturned() }
         return pause
+    }
+
+    /// Por onde uma chamada sai agora: pelo plano (`nil`) ou, com ele esgotado, pelo perfil da
+    /// reserva. Sem reserva, o erro do plano, sem subir processo.
+    private func route() throws -> String? {
+        guard let pause = planPause else { return nil }
+        guard let profile = reserve() else { throw pause.error }
+        return profile
+    }
+
+    /// Roda a chamada pelo caminho dado e conta o resultado à conexão. A que sai pelo plano e bate no
+    /// limite sai de novo pela reserva, se houver. Pela reserva, o sucesso marca a reserva em uso até o
+    /// fim do bloqueio (o erro do plano fica nos Ajustes), e a recusa (o login do perfil, o crédito)
+    /// tira a reserva deste bloqueio e devolve o erro do plano: quem chama espera o plano voltar.
+    private func routed<Value>(from first: String?, _ body: (String?) async throws -> Value) async throws -> Value {
+        var profile = first
+        while true {
+            if profile != nil { BilledUsage.current?.markReserve() }
+            do {
+                let value = try await body(profile)
+                if profile == nil {
+                    connection?.callSucceeded()
+                } else if let pause = planPause {
+                    connection?.reserveUsed(until: pause.until, returnsAt: Self.returnsAt(of: pause))
+                }
+                return value
+            } catch ProviderError.planExhausted(let resetsAt) where profile == nil {
+                // O plano acabou nesta chamada (o bloqueio já começou): ela sai de novo pela reserva.
+                connection?.callFailed(.planExhausted(resetsAt: resetsAt))
+                guard let reserved = reserve() else { throw ProviderError.planExhausted(resetsAt: resetsAt) }
+                profile = reserved
+            } catch ProviderError.reserveRefused(let reason) where profile != nil {
+                connection?.reserveRefused(reason)
+                let error = planPause?.error ?? ProviderError.planExhausted(resetsAt: nil)
+                connection?.callFailed(error)
+                throw error
+            } catch let error as ProviderError {
+                // Daqui em diante o erro é desta chamada, não do estado já sabido: a conexão ouve cada
+                // um (o login recusado faz ler de novo; o plano e o modelo ficam como o último erro).
+                connection?.callFailed(error)
+                throw error
+            }
+        }
+    }
+
+    /// A hora de volta que o Claude Code disse, guardada no erro do bloqueio.
+    private static func returnsAt(of pause: ProviderPause) -> Date? {
+        if case .planExhausted(let resetsAt) = pause.error { return resetsAt }
+        return nil
     }
 
     /// Uma leitura dos limites do plano, feita depois do erro, mostra que nenhum acabou: o bloqueio

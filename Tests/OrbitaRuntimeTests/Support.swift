@@ -238,6 +238,8 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
     /// O caminho que a conexão conhece: o gravado, depois o que uma leitura achou.
     private var known: String?
     private var configurations: [Configuration] = []
+    private var reserveProfiles: [String?] = []
+    private var reserve: ClaudeCodeReserve?
     private var readCount = 0
     private var cleanupCount = 0
     private var handler: (@Sendable () async -> Void)?
@@ -258,6 +260,8 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
     var reads: Int { lock.withLock { readCount } }
     var cleanups: Int { lock.withLock { cleanupCount } }
     var configured: [Configuration] { lock.withLock { configurations } }
+    /// Cada perfil da reserva que o runtime configurou, na ordem (`nil`: desligada).
+    var configuredReserves: [String?] { lock.withLock { reserveProfiles } }
 
     /// O que a próxima leitura acha.
     func set(_ status: ClaudeCodeStatus) {
@@ -273,7 +277,20 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
         await handler?()
     }
 
-    var status: ClaudeCodeStatus? { lock.withLock { current } }
+    var status: ClaudeCodeStatus? {
+        lock.withLock {
+            guard var status = current else { return nil }
+            status.reserve = reserve
+            return status
+        }
+    }
+
+    func configureReserve(profile: String?) {
+        lock.withLock {
+            reserveProfiles.append(profile)
+            reserve = profile.map { ClaudeCodeReserve(profile: $0) }
+        }
+    }
 
     var path: String? { lock.withLock { known } }
 

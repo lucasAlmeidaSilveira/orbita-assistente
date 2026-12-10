@@ -59,10 +59,50 @@ public struct UsageStore: Sendable {
         }
     }
 
-    /// Apaga os dias anteriores a `day`. Os dias são texto "aaaa-mm-dd", então a ordem é a do calendário.
+    // MARK: Reserva
+
+    /// Soma `totals` ao que saiu pela reserva no dia, com o modelo.
+    public func addReserve(_ totals: UsageTotals, day: String, model: String) async throws {
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO usage_reserve (day, model, calls, inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(day, model) DO UPDATE SET
+                        calls = calls + excluded.calls,
+                        inputTokens = inputTokens + excluded.inputTokens,
+                        cacheReadTokens = cacheReadTokens + excluded.cacheReadTokens,
+                        cacheWriteTokens = cacheWriteTokens + excluded.cacheWriteTokens,
+                        outputTokens = outputTokens + excluded.outputTokens
+                    """,
+                arguments: [
+                    day, model, totals.calls, totals.inputTokens, totals.cacheReadTokens, totals.cacheWriteTokens,
+                    totals.outputTokens,
+                ]
+            )
+        }
+    }
+
+    /// O que saiu pela reserva no dia, por modelo.
+    public func reserveRows(day: String) async throws -> [String: UsageTotals] {
+        try await queue.read { db in
+            var rows: [String: UsageTotals] = [:]
+            for row in try GRDB.Row.fetchAll(db, sql: "SELECT * FROM usage_reserve WHERE day = ?", arguments: [day]) {
+                rows[row["model"]] = UsageTotals(
+                    calls: row["calls"], inputTokens: row["inputTokens"], cacheReadTokens: row["cacheReadTokens"],
+                    cacheWriteTokens: row["cacheWriteTokens"], outputTokens: row["outputTokens"]
+                )
+            }
+            return rows
+        }
+    }
+
+    /// Apaga os dias anteriores a `day`, também os da reserva. Os dias são texto "aaaa-mm-dd", então a
+    /// ordem é a do calendário.
     public func purge(before day: String) async throws {
         try await queue.write { db in
             try db.execute(sql: "DELETE FROM usage WHERE day < ?", arguments: [day])
+            try db.execute(sql: "DELETE FROM usage_reserve WHERE day < ?", arguments: [day])
         }
     }
 }

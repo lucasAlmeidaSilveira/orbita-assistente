@@ -136,7 +136,7 @@ flowchart LR
 - **O modelo só escreve e propõe.** A saída é um JSON validado contra o schema; o Helper confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou. Saída fora do schema é falha, nunca é consertada por heurística.
 - **Rodadas.** Quem tem Banco de dados ou Rotas de API pede as consultas e chamadas na saída; o Helper as faz e chama o agente de novo com o resultado, até 3 rodadas por turno.
 - **Travas contra círculo.** Uma conversa de equipe pausa depois de 20 falas de agentes sem proposta nem mudança de demanda; o Lume para de acionar a equipe depois de 6 respostas seguidas sem você escrever. Não são limites de consumo: seguram uma conversa que anda sozinha em círculo.
-- **Plano esgotado.** O turno que bate no limite do plano espera a hora de volta, sem perder as pendências.
+- **Plano esgotado.** O turno que bate no limite do plano espera a hora de volta, sem perder as pendências. Com a reserva ligada nos Ajustes, a equipe segue pelo login do `ant` (`ant auth login`), cobrada no crédito da organização do Console, e volta ao plano sozinha.
 
 ### Do pedido ao PR
 
@@ -188,7 +188,7 @@ flowchart LR
 - **O modelo só escreve e propõe.** O que muda a empresa é executado em código, no Helper, depois de conferido.
 - **Permissões em código.** Cada habilidade é checada no runtime, item por item da saída do turno.
 - **Texto de fora é dado não confiável.** WhatsApp, páginas, arquivos, linhas de banco e respostas de API entram no prompt delimitados, nunca no SYSTEM (a única exceção é o texto das skills que você instala e marca na ficha). O turno que traz mensagens do WhatsApp não abre páginas nem chama APIs.
-- **Sem chave de API.** As chamadas saem pelo `claude`. O Órbita nunca lê, copia ou renova a credencial do Claude Code para chamar a API, e um teste confere isso.
+- **Sem chave de API.** As chamadas saem pelo `claude`. O Órbita nunca lê, copia ou renova a credencial do Claude Code para chamar a API, e um teste confere isso. A reserva passa ao `claude` só o nome do perfil do `ant`; o login fica com o `ant`.
 - **Segredos fora do modelo.** As chaves das APIs ficam no Keychain e só o Helper as lê, na hora da chamada. A senha do banco fica no seu `.env` e vai ao conector pela entrada padrão, nunca para prompt, log ou banco do Órbita. A sessão do WhatsApp fica cifrada em disco (AES-256-GCM), com a chave no Keychain.
 - **Código isolado.** Clone por demanda, sandbox do macOS, branch `orbita/…`, merge só pelo seu clique, sem push forçado e sem pular ganchos.
 - **Nada chama o modelo por efeito de tela.** Abrir, digitar ou buscar não gasta plano; só enviar uma mensagem ou clicar num botão que diz isso.
