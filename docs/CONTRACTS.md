@@ -155,8 +155,9 @@ struct SkillPack: Codable, Sendable, Hashable, Identifiable {
     var source: String                  // dono/repo do GitHub
     var commit: String?                 // o commit instalado, do skills-lock.json
     var audit: SkillAudit?              // nil: o skills.sh não auditou
-    var characters: Int                 // quanto do texto entra no prompt
-    var isCut: Bool                     // o SKILL.md passa de 16.000 (maxText): entra o começo
+    var characters: Int                 // o tamanho do texto que os turnos usam
+    var isCut: Bool                     // o SKILL.md passa de 16.000 (maxText): fica o começo
+    var isInline: Bool                  // até 2.500 (inlineText): vai inteira no SYSTEM; a maior, só a descrição
     var files: [String]                 // os arquivos de apoio, pelo caminho na pasta (até 40)
     var installedAt: Date
     static let maxInstalled = 30
@@ -540,6 +541,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "calls": [{ "api": "painel", "method": "PATCH", "path": "/api/tasks/42", "query": "", "body": "{\"estado\":\"feito\"}" }],
   "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
   "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
+  "open": { "skills": [], "files": [] },
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -555,6 +557,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
+| `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas e 3 títulos. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
@@ -564,7 +567,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 ```json
 {
   "reply": "…",
-  "read": { "kind": "none", "agent": "", "demand": "" },
+  "read": { "kind": "none", "agent": "", "demand": "", "file": "" },
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
     "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
@@ -573,13 +576,13 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 }
 ```
 
-- `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória) ou `demand` (a demanda com as últimas mensagens da conversa dela). O resultado volta na rodada seguinte, em `<leituras>`. Até 3 rodadas por resposta; a última não lê.
+- `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória), `demand` (a demanda com as últimas mensagens da conversa dela) ou `file` (o texto de um arquivo `.md` da conversa marcado "texto fora deste turno", pela referência em `file`). A ficha e a demanda voltam na rodada seguinte, em `<leituras>`; o arquivo, em `<arquivos>`. Até 3 rodadas por resposta; a última não lê.
 - `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
 - `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta Geral do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
-- `askAgent.files`: o mesmo com os arquivos (`a1`, `a2`…). A mensagem do Lume leva uma cópia de cada arquivo, com o texto; a referência que não é deste turno vira aviso.
+- `askAgent.files`: o mesmo com os arquivos (`a1`, `a2`…), inclusive os que o turno mostrou só pelo nome. A mensagem do Lume leva uma cópia de cada arquivo, com o texto; a referência que não é deste turno vira aviso.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
 ## 5. Consumo
@@ -872,7 +875,7 @@ Chaves em `settings`:
 | `empresa-3` | `code_grants` |
 | `empresa-4` | `chat_messages` (as mensagens do WhatsApp das conversas escutadas) |
 | `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` e, onde existir, `exchanges` (de uma branch que não entrou no `main`). Apaga também as preferências que só ele lia (`anthropic.access`, `lumeBudget`, `planUsage.lastSamples`, `planUsage.migrated`, `seedRevision`, `seeded`) |
-| `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que entra no prompt) |
+| `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que os turnos usam) |
 | `empresa-7` | `api_services` (`name`, `json` com a `ApiService`, sem a chave) |
 | `empresa-8` | `conversations.general`: a direta que já existia vira a Geral, e o índice único passa a valer só para a do Lume e a Geral de cada agente, para caberem as diretas de assunto |
 | `empresa-9` | `usage_reserve` (`day`, `model` e os tokens): o que saiu pela reserva, cobrado no crédito do Console |

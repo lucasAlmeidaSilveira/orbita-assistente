@@ -376,7 +376,15 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequests","queries","titles"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","titles"]"#))
+        // Abrir o texto de uma skill ou de um arquivo: vazio quando não vem, sem espaço nas pontas.
+        #expect(TurnOutput.jsonSchema.contains(#""open":{"additionalProperties":false,"properties":{"files":{"items":{"type":"string"},"type":"array"},"skills":"#))
+        let opening = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"open":{"skills":[" guia ",""],"files":["a2"]},"memory":{"update":false,"text":""}}"#)
+        #expect(opening.open == TurnOutput.Open(skills: ["guia"], files: ["a2"]) && !opening.open.isEmpty)
+        #expect(try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"memory":{"update":false,"text":""}}"#).open.isEmpty)
+        let reading = try OrbitaJSON.decode(ReceptionTurn.self, from: #"{"reply":"","read":{"kind":"file","agent":"","demand":"","file":"a2"},"actions":[]}"#)
+        #expect(reading.read == .file("a2"))
+        #expect(ReceptionTurn.jsonSchema.contains(#""enum":["none","agent","demand","file"]"#))
     }
 
     @Test("A proposta de código vem plana, com uma parte por repositório, e os pedidos de PR em lista; sem demanda, o pedido não vale")

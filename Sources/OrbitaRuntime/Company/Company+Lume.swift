@@ -32,6 +32,8 @@ extension Company {
         // As imagens e os arquivos que a rodada mostrou: é deles que o `askAgent` escolhe o que passa adiante.
         var shown: [TurnAssembler.TurnImage] = []
         var shownFiles: [TurnAssembler.TurnFile] = []
+        // Os arquivos de mensagens antigas que ele pediu para abrir: o texto volta na rodada seguinte.
+        var openedFiles: Set<TurnAssembler.FileKey> = []
 
         for round in 1...Self.lumeRounds {
             let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.lumeHistoryLimit)) ?? []
@@ -43,7 +45,7 @@ extension Company {
                 team: agents, activity: snapshot.activity, manual: manual, shiftIsOn: shiftIsOn,
                 pending: snapshot.proposals, demands: snapshot.demands, installed: packs,
                 conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
-                readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, now: now()
+                readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, openedFiles: openedFiles, now: now()
             )
             shown = prompt.images
             shownFiles = prompt.files
@@ -68,6 +70,12 @@ extension Company {
                     case .demand(let ref):
                         if read.insert("demanda:" + ref.lowercased()).inserted {
                             readings.append(await reading(ofDemand: ref))
+                            continue
+                        }
+                    case .file(let ref):
+                        // O arquivo que já está no turno, ou que não é desta conversa, não abre nada: vale a resposta.
+                        if let file = shownFiles.first(where: { $0.ref == ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }),
+                           !file.inTurn, openedFiles.insert(file.key).inserted {
                             continue
                         }
                     }

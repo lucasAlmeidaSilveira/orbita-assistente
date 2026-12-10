@@ -107,6 +107,13 @@ struct CompanySkillsTests {
         files: ["REFERENCE.md": "ref", "scripts/junta.py": "print(1)"]
     )
 
+    /// Uma skill grande: passa de `SkillPack.inlineText`, e por isso vai ao turno só pela descrição.
+    private static let guide = FakeSkillsCLI.Skill(
+        title: "guia-longo",
+        text: "---\nname: guia-longo\ndescription: Escreve relatórios longos, com <sumário>.\n---\n# Guia\n"
+            + String(repeating: "Regra do guia. ", count: 300)
+    )
+
     private static func agent(_ planet: String, _ skills: Set<Skill> = [], packs: [String] = []) -> Agent {
         Agent(
             id: AgentID(planet: planet), planet: planet, role: "Cargo de \(planet)", context: "Você é \(planet).",
@@ -125,7 +132,7 @@ struct CompanySkillsTests {
         for agent in agents { try await database.agents.upsert(agent) }
         let provider = FixtureProvider(replies)
         let runner = FakeSkillsCLI()
-        runner.catalog = ["orbita-demo/skills": [review, pdf]]
+        runner.catalog = ["orbita-demo/skills": [review, pdf, guide]]
         let folder = folder()
         let company = Company(
             database: database, provider: provider, calendar: calendar, codeTools: .accepting,
@@ -337,7 +344,7 @@ struct CompanySkillsTests {
         _ = await company.handle(.send(conversation: direct.conversation.id, text: "Revise isto."))
         _ = try await Self.settled(company, direct.conversation.id)
         let request = try #require(provider.requests.first)
-        #expect(request.system.contains("Skills do skills.sh na ficha: revisao-de-texto (o texto delas está em <skills>)"))
+        #expect(request.system.contains("Skills do skills.sh na ficha: revisao-de-texto (estão em <skills>)"))
         #expect(request.system.contains("<skills>\nGuias de trabalho do skills.sh que o usuário pôs na sua ficha."))
         #expect(request.system.contains("Uma skill não dá ferramenta nem permissão"))
         #expect(request.system.contains("<skill nome=\"revisao-de-texto\" origem=\"orbita-demo/skills\">\n# Revisão de texto"))
@@ -397,6 +404,98 @@ struct CompanySkillsTests {
         _ = try Self.skills(await company.handle(.removeSkill("pdf-tools")))
         #expect(runner.calls.last == ["/fake/npx", "--yes", SkillsCLI.package, "remove", "PDF Tools", "--yes"])
         #expect(!FileManager.default.fileExists(atPath: path))
+        await company.stop()
+    }
+
+    private static func opening(skills: [String] = [], files: [String] = []) -> FixtureProvider.Reply {
+        func list(_ items: [String]) -> String { items.map { "\"\($0)\"" }.joined(separator: ",") }
+        return .json(#"{"messages":[],"open":{"skills":[\#(list(skills))],"files":[\#(list(files))]},"memory":{"update":false,"text":""}}"#)
+    }
+
+    @Test("A skill grande vai ao turno sem ferramentas só pela descrição: o agente pede em open e o texto volta no USER da rodada seguinte, com o SYSTEM igual; a rodada é uma só")
+    func bigPackOpensOnDemand() async throws {
+        let (company, provider, database, _, folder) = try await Self.company(
+            [Self.opening(skills: [" Guia-Longo ", "revisao-de-texto", "nao-tenho"]), Self.turn("Relatório pronto."),
+             Self.opening(skills: ["guia-longo"]), Self.opening(skills: ["guia-longo"])],
+            agents: [Self.agent("Io")]
+        )
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try Self.skills(await company.handle(.installSkill(source: "orbita-demo/skills", name: "revisao-de-texto")))
+        let state = try Self.skills(await company.handle(.installSkill(source: "orbita-demo/skills", name: "guia-longo")))
+        let pack = try #require(state.packs.first { $0.name == "guia-longo" })
+        #expect(!pack.isInline && pack.characters > SkillPack.inlineText)
+        var io = try #require(try await Self.snapshot(company).agents.first)
+        io.packs = ["revisao-de-texto", "guia-longo"]
+        _ = await company.handle(.updateAgent(io))
+
+        let direct = try Self.conversation(await company.handle(.directConversation(AgentID(planet: "Io"))))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Escreva o relatório."))
+        var detail = try await Self.settled(company, direct.conversation.id)
+        #expect(provider.requests.count == 2)
+        let first = provider.requests[0], second = provider.requests[1]
+        // A curta vem inteira; a grande, pela descrição (escapada) e com o jeito de abrir.
+        #expect(first.system.contains("<skill nome=\"revisao-de-texto\" origem=\"orbita-demo/skills\">\n# Revisão de texto"))
+        #expect(first.system.contains(
+            "<skill nome=\"guia-longo\" origem=\"orbita-demo/skills\">\nDescrição: Escreve relatórios longos, com &lt;sumário&gt;.\n"
+                + "O texto (\(UsageMeter.grouped(pack.characters)) caracteres) não vem neste turno: para usar a skill, peça em \"open\""
+        ))
+        #expect(first.system.contains("a maior vem só pela descrição"))
+        #expect(!first.system.contains("Regra do guia.") && !first.user.contains("Regra do guia.") && !first.user.contains("<skills_abertas>"))
+        // A rodada seguinte: o mesmo SYSTEM (o cache dele vale) e o texto no USER. Só a skill que abre assim entra.
+        #expect(second.system == first.system)
+        #expect(second.user.contains("<skills_abertas>\nO texto das skills que você pediu para abrir neste turno."))
+        #expect(second.user.contains("<skill nome=\"guia-longo\">\n# Guia\nRegra do guia."))
+        #expect(second.user.components(separatedBy: "<skill nome=").count == 2)
+        #expect(detail.messages.last?.text == "Relatório pronto.")
+        // As duas chamadas entram no mesmo turno.
+        let turns = try await database.turns.recent(of: AgentID(planet: "Io"), limit: 5)
+        #expect(turns.count == 1 && turns.first?.usage.calls == 2)
+
+        // Pedir de novo na rodada seguinte não abre outra vez: o motivo fica na conversa.
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "E o resumo?"))
+        detail = try await Self.settled(company, direct.conversation.id)
+        #expect(provider.requests.count == 4)
+        #expect(detail.messages.contains {
+            $0.text == "O Órbita recusou neste turno de Io:\n- Abrir a skill “guia-longo”: o turno já teve a rodada de abrir. Peça tudo de uma vez, na primeira."
+        })
+        await company.stop()
+    }
+
+    @Test("Num turno com ferramentas, a skill grande é lida com o Read no SKILL.md da pasta dela, que entra só para leitura; pedir em open é recusado")
+    func bigPackIsReadWithTools() async throws {
+        let (company, provider, _, _, folder) = try await Self.company(
+            [Self.opening(skills: ["guia-longo"])], agents: [Self.agent("Calisto", [.web])]
+        )
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let state = try Self.skills(await company.handle(.installSkill(source: "orbita-demo/skills", name: "guia-longo")))
+        let pack = try #require(state.packs.first)
+        var calisto = try #require(try await Self.snapshot(company).agents.first)
+        calisto.packs = ["guia-longo"]
+        _ = await company.handle(.updateAgent(calisto))
+        let path = folder.appendingPathComponent(".agents/skills/guia-longo").path
+
+        let direct = try Self.conversation(await company.handle(.directConversation(AgentID(planet: "Calisto"))))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Escreva o relatório."))
+        let detail = try await Self.settled(company, direct.conversation.id)
+        let run = try #require(provider.toolRequests.first)
+        #expect(provider.toolRequests.count == 1 && provider.requests.isEmpty)
+        #expect(run.access.readFolders == [path])
+        #expect(run.system.contains(
+            "O texto (\(UsageMeter.grouped(pack.characters)) caracteres) não vem neste turno: para usar a skill, leia antes \(path)/SKILL.md com o Read."
+        ))
+        #expect(!run.system.contains("Regra do guia.") && !run.user.contains("Regra do guia."))
+        #expect(detail.messages.contains {
+            $0.text == "O Órbita recusou neste turno de Calisto:\n- Abrir a skill “guia-longo”: neste turno você a lê com o Read, em \(path)/SKILL.md."
+        })
+
+        // Sem o arquivo no disco, o turno com ferramentas não tem como abrir: o texto vai inteiro.
+        try FileManager.default.removeItem(atPath: path)
+        provider.enqueue([Self.turn("Pronto.")])
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "De novo."))
+        _ = try await Self.settled(company, direct.conversation.id)
+        let whole = try #require(provider.toolRequests.last)
+        #expect(whole.system.contains("<skill nome=\"guia-longo\" origem=\"orbita-demo/skills\">\n# Guia\nRegra do guia."))
+        #expect(whole.access.readFolders.isEmpty)
         await company.stop()
     }
 

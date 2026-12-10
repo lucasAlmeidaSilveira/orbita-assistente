@@ -33,9 +33,14 @@ struct SkillsPresentationTests {
         #expect(CompanyPresentation.packUsers(["Titã"]) == "Em uso por Titã")
         #expect(CompanyPresentation.packUsers(["Titã", "Io", "Ceres"]) == "Em uso por Titã, Io e Ceres")
         #expect(CompanyPresentation.packsCost([]) == nil)
+        // A curta vai inteira em todo turno; da maior vai a descrição, e o texto só quando o agente abre.
         #expect(CompanyPresentation.packsCost([
-            SkillPack(name: "a", source: "x/y", characters: 8_000), SkillPack(name: "b", source: "x/y", characters: 4_300),
-        ]) == "+ 12.300 caracteres no prompt de todo turno")
+            SkillPack(name: "a", source: "x/y", characters: 1_000), SkillPack(name: "b", source: "x/y", characters: 2_300),
+        ]) == "+ 3.300 caracteres no prompt de todo turno")
+        #expect(CompanyPresentation.packsCost([
+            SkillPack(name: "a", summary: String(repeating: "d", count: 200), source: "x/y", characters: 8_000),
+            SkillPack(name: "b", source: "x/y", characters: 1_100),
+        ]) == "+ 1.300 caracteres no prompt de todo turno, e mais 8.000 quando abre o texto das maiores")
 
         #expect(CompanyPresentation.directSkill(" anthropics/skills@pdf ") == SkillListing(source: "anthropics/skills", name: "pdf"))
         #expect(CompanyPresentation.directSkill("a/b@PDF OCR Extraction")?.name == "PDF OCR Extraction")

@@ -272,6 +272,11 @@ extension Company {
         var prompt: TurnAssembler.AgentPrompt
         var result: Result<Completion<TurnOutput>, any Error>
         var round = 1
+        // O que o agente pediu para abrir (o texto de uma skill ou de um arquivo antigo): uma rodada
+        // só por turno, fora da conta das consultas.
+        var openedPacks: [String] = []
+        var openedFiles: Set<TurnAssembler.FileKey> = []
+        var hasOpened = false
         while true {
             // Com o resultado de uma consulta ou de uma chamada na rodada, a web só pesquisa, como no
             // turno com mensagem de fora.
@@ -281,7 +286,8 @@ extension Company {
                 demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
                 installed: agent.skills.contains(.prompts) ? self.packs : [],
                 databases: databaseContext(for: agent, readings: readings, round: round),
-                apis: apiContext(for: agent, results: calls, round: round, off: apiOff), now: startedAt
+                apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
+                openedPacks: openedPacks, openedFiles: openedFiles, now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
@@ -304,9 +310,22 @@ extension Company {
             } catch {
                 result = .failure(error)
             }
-            // A rodada que pede consulta ou chamada não vale como resposta: o resto da saída dela é deixado de lado.
-            guard case .success(let completion) = result, round <= Self.queryRounds else { break }
+            // A rodada que pede para abrir, consultar ou chamar não vale como resposta: o resto da
+            // saída dela é deixado de lado.
+            guard case .success(let completion) = result else { break }
             let output = completion.output
+            if !hasOpened, !output.open.isEmpty {
+                let wanted = Self.opening(output.open, packs: packs, files: prompt.files)
+                if !wanted.packs.isEmpty || !wanted.files.isEmpty {
+                    guard isCurrent(worker, of: agent.id) else { return }
+                    hasOpened = true
+                    openedPacks = wanted.packs
+                    openedFiles = wanted.files
+                    earlier = earlier + Self.usage(of: completion)
+                    continue
+                }
+            }
+            guard round <= Self.queryRounds else { break }
             let asksDatabase = !output.queries.isEmpty && agent.skills.contains(.database) && !agent.databases.isEmpty
             let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apis.isEmpty
             guard asksDatabase || asksApi else { break }
@@ -325,9 +344,14 @@ extension Company {
         if case .failure(let error) = result, error is CancellationError { return }
         // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.
         if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
+        // O pedido de abrir que sobrou na saída final não valeu: o motivo vai para o agente e para o usuário.
+        var refusals: [String] = []
+        if case .success(let completion) = result, !completion.output.open.isEmpty {
+            refusals = Self.openRefusals(completion.output.open, packs: packs, files: prompt.files, alreadyOpened: hasOpened)
+        }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
-            uses: uses, readings: readings, calls: calls, earlier: earlier
+            uses: uses, readings: readings, calls: calls, earlier: earlier, refusals: refusals
         )
     }
 
@@ -344,11 +368,12 @@ extension Company {
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
         result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
         readings: [TurnAssembler.QueryReading] = [], calls: [TurnAssembler.ApiCallResult] = [],
-        earlier: UsageTotals = UsageTotals()
+        earlier: UsageTotals = UsageTotals(), refusals early: [String] = []
     ) async {
         let turnID = UUID()
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
         var applied = Applied(touched: Set(pendings.map(\.conversationID)))
+        early.forEach { applied.refuse($0) }
         var outcome = AgentTurn.Outcome.ok
         // As rodadas de consulta deste turno já foram cobradas: entram no registro dele.
         var usage = earlier

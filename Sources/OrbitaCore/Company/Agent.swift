@@ -168,7 +168,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public static let maxRole = 80
     public static let maxContext = 8_000
     public static let maxMemory = 4_000
-    /// Quantas skills do skills.sh um agente leva: cada uma entra inteira no SYSTEM de todo turno.
+    /// Quantas skills do skills.sh um agente leva: a descrição de cada uma entra no SYSTEM de todo turno.
     public static let maxPacks = 4
 
     /// Como o nome é comparado numa menção: sem acento, sem caixa ("Titã" e "tita" são o mesmo).

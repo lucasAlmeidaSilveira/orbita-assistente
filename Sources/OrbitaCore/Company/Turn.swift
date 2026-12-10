@@ -430,6 +430,35 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
     }
 
+    /// O que o agente pede para abrir antes de responder: o texto de uma skill da ficha que veio só
+    /// pela descrição, ou de um arquivo `.md` da conversa cujo texto ficou fora do turno. O Helper
+    /// chama de novo, no mesmo turno, com o texto; é uma rodada só por turno.
+    public struct Open: Sendable, Hashable, Decodable {
+        /// Os nomes das skills.
+        public var skills: [String]
+        /// As referências dos arquivos (`a2`).
+        public var files: [String]
+
+        public init(skills: [String] = [], files: [String] = []) {
+            self.skills = skills
+            self.files = files
+        }
+
+        private enum CodingKeys: String, CodingKey { case skills, files }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            func names(_ key: CodingKeys) throws -> [String] {
+                (try container.decodeIfPresent([String].self, forKey: key) ?? [])
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
+            skills = try names(.skills)
+            files = try names(.files)
+        }
+
+        public var isEmpty: Bool { skills.isEmpty && files.isEmpty }
+    }
+
     public var messages: [Message]
     public var newConversations: [NewConversation]
     public var demandUpdates: [DemandUpdate]
@@ -445,13 +474,16 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     public var pullRequests: [PullRequest]
     /// Os títulos das conversas diretas de assunto que ainda não têm um.
     public var titles: [Title]
+    /// O que ele pede para abrir. Como as consultas: na rodada em que vem, o resto da saída não
+    /// vale, e o agente responde na rodada seguinte, com o texto.
+    public var open: Open
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
-        pullRequests: [PullRequest] = [], titles: [Title] = [], memory: String? = nil
+        pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -462,11 +494,12 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.calls = calls
         self.pullRequests = pullRequests
         self.titles = titles
+        self.open = open
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -494,6 +527,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         titles = (try container.decodeIfPresent([Title].self, forKey: .titles) ?? [])
             .filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        open = try container.decodeIfPresent(Open.self, forKey: .open) ?? Open()
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -559,6 +593,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             ]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "titles": list(["conversation": text, "title": text]),
+            "open": object(["skills": names, "files": names]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()
@@ -574,6 +609,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         case agent(String)
         /// Uma demanda com as últimas mensagens da conversa dela, pela referência (`d12`).
         case demand(String)
+        /// O texto de um arquivo `.md` da conversa que ficou fora do turno, pela referência (`a2`).
+        case file(String)
     }
 
     public enum Action: Sendable, Hashable {
@@ -607,6 +644,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let kind: String
         let agent: String
         let demand: String?
+        let file: String?
     }
 
     /// Uma ação plana, sem `null`: os campos que a ação não usa vêm vazios.
@@ -643,6 +681,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         case "none": read = .none
         case "agent": read = .agent(flatRead.agent)
         case "demand": read = .demand(flatRead.demand ?? "")
+        case "file": read = .file(flatRead.file ?? "")
         default:
             throw DecodingError.dataCorruptedError(forKey: .read, in: container, debugDescription: "leitura desconhecida: \(flatRead.kind)")
         }
@@ -702,7 +741,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let aliases = ModelCatalog.entries.compactMap { ModelCatalog.alias(of: $0.model.model) }
         return SchemaText.encode(TurnOutput.object([
             "reply": text,
-            "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand"]], "agent": text, "demand": text]),
+            "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand", "file"]], "agent": text, "demand": text, "file": text]),
             "actions": TurnOutput.list([
                 "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand", "askAgent"]],
                 "agent": text, "planet": text, "role": text, "context": text,
