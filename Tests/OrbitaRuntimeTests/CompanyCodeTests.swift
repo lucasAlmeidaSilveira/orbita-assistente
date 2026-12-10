@@ -652,6 +652,64 @@ struct CompanyCodeTests {
         await company.stop()
     }
 
+    @Test("A base que andou no GitHub chega ao turno com o conflito e o comando; o agente traz e resolve sozinho, e o merge sobe no PR")
+    func baseConflictResolvedByAgent() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, _) = try await Self.company(sandbox)
+        let detail = try await Self.granted(company, provider)
+
+        // O primeiro turno na pasta: a base está em dia.
+        #expect(provider.toolRequests.last?.user.contains("Base de projeto: a branch está em dia com origin/main (lida do GitHub agora).") == true)
+
+        // O agente muda o README na branch e abre o PR.
+        try "# Projeto\nAjuda na branch.\n".write(toFile: sandbox.folder + "/README.md", atomically: true, encoding: .utf8)
+        try await sandbox.run(["commit", "-am", "Liga a ajuda no README"], in: sandbox.folder)
+        provider.enqueue([Self.output(message: "Pedi o PR.", pullRequest: Self.pullRequest())])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "Pode abrir o PR."))
+        try await Self.quiet(company)
+
+        // Outro PR entra na main do GitHub mexendo na mesma linha, com outra pessoa como autora.
+        let other = sandbox.root.appendingPathComponent("outra").path
+        try await sandbox.run(["clone", "--quiet", sandbox.origin, other])
+        try await sandbox.run(["config", "user.name", "Outra Pessoa"], in: other)
+        try await sandbox.run(["config", "user.email", "outra@exemplo.com"], in: other)
+        try await sandbox.run(["config", "commit.gpgsign", "false"], in: other)
+        try "# Projeto\nNovidade da main.\n".write(toFile: other + "/README.md", atomically: true, encoding: .utf8)
+        try await sandbox.run(["commit", "-am", "Muda o README na main"], in: other)
+        try await sandbox.run(["push", "--quiet", "origin", "main"], in: other)
+
+        // O turno seguinte vê a base do GitHub, o conflito e o comando para trazer.
+        provider.enqueue([Self.output(message: "Vou trazer a main.")])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "O PR está com conflito."))
+        try await Self.quiet(company)
+        let user = try #require(provider.toolRequests.last?.user)
+        #expect(user.contains(
+            "Base de projeto: origin/main (lida do GitHub agora) tem 1 commit que a branch não tem, e o merge dela na branch dá conflito em: README.md."
+        ))
+        #expect(user.contains("git fetch --no-tags origin refs/remotes/origin/main:refs/remotes/origin/main e depois git merge origin/main."))
+
+        // O que o agente roda na pasta, sem rede: a base vem do repositório do usuário.
+        try await sandbox.run(["fetch", "--no-tags", "origin", "refs/remotes/origin/main:refs/remotes/origin/main"], in: sandbox.folder)
+        let merge = try await SystemCommandRunner().run(Self.git, ["-C", sandbox.folder, "merge", "origin/main"], in: nil, timeout: 30)
+        #expect(!merge.succeeded && merge.output.contains("CONFLICT"))
+        try "# Projeto\nNovidade da main.\nAjuda na branch.\n".write(toFile: sandbox.folder + "/README.md", atomically: true, encoding: .utf8)
+        try await sandbox.run(["add", "README.md"], in: sandbox.folder)
+        try await sandbox.run(["commit", "--no-edit"], in: sandbox.folder)
+
+        // O commit do merge sobe sozinho no PR aberto; o commit da outra pessoa não barra a conferência.
+        provider.enqueue([Self.output(message: "Juntei as duas mudanças no README.")])
+        _ = await company.handle(.send(conversation: detail.conversation.id, text: "Conseguiu?"))
+        try await Self.quiet(company)
+        #expect(try await sandbox.run(["rev-parse", "refs/heads/orbita/io/d1"], in: sandbox.origin)
+            == sandbox.run(["rev-parse", "HEAD"], in: sandbox.folder))
+        #expect(provider.toolRequests.last?.user.contains("Base de projeto: a branch está em dia com origin/main") == true)
+        let talk = try Self.conversation(await company.handle(.conversation(detail.conversation.id)))
+        #expect(talk.messages.contains { $0.text == "Io subiu 2 commits novos para o PR #7: https://github.com/teste/projeto/pull/7" })
+        #expect(!talk.messages.contains { $0.text.contains("não subiram") })
+        await company.stop()
+    }
+
     /// O que o `gh pr view` devolve para o painel Revisar PR (e, depois do merge, com o commit dele).
     private static func reviewJSON(head: String, state: String = "OPEN", mergeCommit: String? = nil) -> String {
         let merge = mergeCommit.map { #"{"oid":"\#($0)"}"# } ?? "null"

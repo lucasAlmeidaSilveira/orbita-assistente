@@ -188,6 +188,52 @@ public struct CodeWorkspace: Sendable {
         _ = try await git(repository, ["update-ref", "-d", incoming])
     }
 
+    /// Como a branch da liberação está diante da base do GitHub.
+    public struct BaseStatus: Sendable, Hashable {
+        /// A base veio do GitHub agora (`false`: vale a última cópia do repositório).
+        public var fetched: Bool
+        /// Quantos commits da base a branch ainda não tem.
+        public var behind: Int
+        /// Os arquivos em que o merge da base na branch dá conflito; `nil` quando não deu para saber.
+        public var conflicts: [String]?
+    }
+
+    /// Antes de um turno na pasta de trabalho: traz os commits do clone, atualiza a base do GitHub
+    /// no repositório do usuário (`refs/remotes/origin/<base>`, a mesma referência que o `git fetch`
+    /// de sempre atualiza) e vê se o merge dela na branch dá conflito, sem mexer em nada
+    /// (`git merge-tree`). O agente traz a base para o clone a partir dessa referência: o `origin` do
+    /// clone é o repositório do usuário, e o turno não tem rede para o GitHub. `nil` quando a branch
+    /// não foi lida.
+    public func baseStatus(_ grant: CodeGrant) async -> BaseStatus? {
+        guard grant.branch.hasPrefix(CodeGrant.branchPrefix), grant.branch != grant.baseBranch,
+              FileManager.default.fileExists(atPath: grant.folder) else { return nil }
+        let repository = grant.repositoryPath
+        try? await collect(grant)
+        let base = "refs/remotes/origin/\(grant.baseBranch)"
+        // Com o nome da branch, o git atualiza `origin/<base>` pela configuração do remoto, como o `git fetch` de sempre.
+        let fetch = try? await git(repository, ["fetch", "--no-tags", "origin", grant.baseBranch], timeout: Self.network)
+        let branch = "refs/heads/\(grant.branch)"
+        guard let counted = try? await git(repository, ["rev-list", "--count", "\(branch)..\(base)"]), counted.succeeded,
+              let behind = Int(counted.text) else { return nil }
+        var status = BaseStatus(fetched: fetch?.succeeded == true, behind: behind, conflicts: [])
+        guard behind > 0 else { return status }
+        // Sai com 0 sem conflito e com 1 com conflito: a primeira linha é a árvore, depois um arquivo por linha.
+        guard let merged = try? await git(repository, ["merge-tree", "--write-tree", "--name-only", "--no-messages", branch, base]),
+              merged.status == 0 || merged.status == 1 else {
+            status.conflicts = nil
+            return status
+        }
+        if merged.status == 1 {
+            var files: [String] = []
+            for line in merged.output.split(separator: "\n", omittingEmptySubsequences: false).dropFirst() {
+                if line.isEmpty { break }
+                if !files.contains(String(line)) { files.append(String(line)) }
+            }
+            status.conflicts = files
+        }
+        return status
+    }
+
     /// Traz o que falta e tira a pasta de trabalho (para o Lixo). A branch fica no repositório.
     /// Devolve por que a pasta ficou, quando ficou.
     public func remove(_ grant: CodeGrant) async -> String? {

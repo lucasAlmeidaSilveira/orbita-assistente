@@ -58,6 +58,11 @@ extension Company {
             missing: agent.repositories.filter { repository in !repositories.contains(repository) }.map(\.name),
             grants: grants, working: grants.filter { $0.demand.id == demand }
         )
+        // A base de cada pasta de trabalho, lida do GitHub agora: o agente vê se ela andou e se dá
+        // conflito, e traz para a branch sem esperar o usuário.
+        for index in context.working.indices {
+            context.working[index].base = await workspaces.baseStatus(context.working[index].grant)
+        }
         // O `CLAUDE.md` de cada pasta de trabalho, dividindo o espaço entre elas.
         let room = Self.repositoryInstructionsLimit / max(context.working.count, 1)
         for item in context.working {
