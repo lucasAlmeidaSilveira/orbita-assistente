@@ -124,7 +124,18 @@ struct ClaudeCodeToolRunTests {
     func environment() throws {
         let environment = try Self.invocation().environment
         #expect(environment["PATH"] == ClaudeCodeInvocation.commandPath)
-        #expect(Set(environment.keys) == ["HOME", "USER", "PATH", "LANG", "TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER"])
+        #expect(Set(environment.keys) == [
+            "HOME", "USER", "PATH", "LANG", "TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
+            "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS",
+        ])
+    }
+
+    @Test("O Read devolve arquivo grande em páginas, com ou sem liberação: o teto vai no ambiente, abaixo do padrão do Claude Code")
+    func readPages() throws {
+        #expect(ClaudeCodeInvocation.readPageTokens < 25000)
+        let expected = String(ClaudeCodeInvocation.readPageTokens)
+        #expect(try Self.invocation().environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] == expected)
+        #expect(try Self.invocation(ToolRunAccess()).environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] == expected)
     }
 
     @Test("Da saída em fluxo saem as ferramentas usadas, com o que deu certo, falhou ou foi negado, e o resultado")

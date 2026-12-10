@@ -6,6 +6,14 @@ extension ClaudeCodeInvocation {
     /// `git` novo e afins. Sem comandos, só as do sistema, como numa chamada comum.
     static let commandPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+    /// Quanto o Read devolve de um arquivo por vez, em tokens (`CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS`;
+    /// o padrão do Claude Code é 25.000). O que uma ferramenta devolve fica na execução e é relido a
+    /// cada rodada seguinte, então um arquivo grande lido inteiro pesa em todas elas. Acima do teto o
+    /// Read não falha: devolve a primeira página e um aviso com o total de linhas, como pedir a
+    /// página seguinte (`offset` e `limit`) e como pedir o arquivo inteiro quando ele é mesmo
+    /// necessário (testado na versão 2.1.341).
+    static let readPageTokens = 6000
+
     /// Uma execução de planeta com ferramentas. O que pode ser feito é decidido aqui, em argumentos
     /// fixos, e aplicado pelo próprio Claude Code (testado na versão 2.1.337):
     /// - `--tools` lista só as ferramentas liberadas; `--restricted` prende ler e editar arquivos à
@@ -14,7 +22,8 @@ extension ClaudeCodeInvocation {
     ///   pastas com escrita, abrir página só nos sites liberados;
     /// - o Bash roda no sandbox do macOS (`--settings`): escreve só nas pastas com escrita, não lê as
     ///   pastas protegidas, só alcança os sites liberados, não sai do sandbox e, sem ele, a execução
-    ///   nem começa.
+    ///   nem começa;
+    /// - o Read devolve arquivo grande em páginas (`readPageTokens`).
     ///
     /// `reserveProfile`: com o plano esgotado, o perfil do `ant` por onde a execução sai (a reserva).
     static func toolRun(
@@ -60,6 +69,7 @@ extension ClaudeCodeInvocation {
         ]
         var environment = environment(maxOutputTokens: nil, user: user, reserveProfile: reserveProfile)
         if access.commands { environment["PATH"] = commandPath }
+        environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = String(readPageTokens)
         return ClaudeCodeInvocation(
             executable: executable,
             arguments: arguments,
