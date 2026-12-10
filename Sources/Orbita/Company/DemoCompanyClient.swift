@@ -1033,7 +1033,13 @@ actor DemoCompany {
                 + agents.enumerated().map { UsageReport.Line(account: $1.id, tokens: 6_200 * ($0 + 1), calls: $0 + 1, costUSD: nil) }
             // Com a reserva em uso, uma parte das chamadas saiu por ela.
             let reserve = claudeCode?.reserve?.inUseUntil == nil ? nil : UsageReport.Reserve(tokens: 42_300, calls: 6, costUSD: 0.84)
-            return .usage(UsageReport(lines: lines, reserve: reserve))
+            let spent = demands.prefix(4).enumerated().map { index, demand in
+                UsageReport.DemandLine(
+                    demand: demand.id, number: demand.number, title: demand.title, state: demand.state,
+                    tokens: 184_000 / (index + 1), calls: 12 / (index + 1), turns: 9 / (index + 1)
+                )
+            }
+            return .usage(UsageReport(lines: lines, reserve: reserve, demands: spent))
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth:
             return .claudeCode(claudeCode)
         case .setClaudeCodeReserve(let profile):

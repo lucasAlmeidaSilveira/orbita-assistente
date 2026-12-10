@@ -109,10 +109,13 @@ public struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
     /// O que a saída pediu e o Helper recusou, com o motivo.
     public let rejections: [String]
     public let usage: UsageTotals
+    /// As demandas de que o turno tratou: as das conversas das pendências dele ou, sem nenhuma,
+    /// as que ele criou. É por elas que o consumo do turno entra na conta de cada demanda.
+    public let demands: [UUID]
 
     public init(
         id: UUID = UUID(), agent: AgentID, pendings: [UUID], model: String, startedAt: Date, endedAt: Date,
-        outcome: Outcome, rejections: [String] = [], usage: UsageTotals = UsageTotals()
+        outcome: Outcome, rejections: [String] = [], usage: UsageTotals = UsageTotals(), demands: [UUID] = []
     ) {
         self.id = id
         self.agent = agent
@@ -123,6 +126,26 @@ public struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
         self.outcome = outcome
         self.rejections = rejections
         self.usage = usage
+        self.demands = demands
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, agent, pendings, model, startedAt, endedAt, outcome, rejections, usage, demands
+    }
+
+    /// Os turnos gravados antes do consumo por demanda não têm `demands`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        agent = try container.decode(AgentID.self, forKey: .agent)
+        pendings = try container.decode([UUID].self, forKey: .pendings)
+        model = try container.decode(String.self, forKey: .model)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        endedAt = try container.decode(Date.self, forKey: .endedAt)
+        outcome = try container.decode(Outcome.self, forKey: .outcome)
+        rejections = try container.decode([String].self, forKey: .rejections)
+        usage = try container.decode(UsageTotals.self, forKey: .usage)
+        demands = try container.decodeIfPresent([UUID].self, forKey: .demands) ?? []
     }
 }
 

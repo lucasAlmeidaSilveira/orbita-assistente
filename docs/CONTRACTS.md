@@ -527,6 +527,7 @@ struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
     let outcome: Outcome
     let rejections: [String]            // o que o Helper recusou da saída, com o motivo
     let usage: UsageTotals
+    let demands: [UUID]                 // as demandas de que o turno tratou; sem a chave no JSON, nenhuma
 }
 ```
 
@@ -623,10 +624,15 @@ struct UsageTotals: Codable, Sendable, Hashable {
 struct UsageReport: Codable, Sendable, Hashable {     // o consumo de hoje, para os Ajustes
     struct Line { let account: AgentID; let tokens: Int; let calls: Int; let costUSD: Double? }
     struct Reserve { let tokens: Int; let calls: Int; let costUSD: Double? }
+    struct DemandLine { let demand: UUID; let number: Int; let title: String; let state: Demand.State
+                        let tokens: Int; let calls: Int; let turns: Int }
     let lines: [Line]
     let reserve: Reserve?               // o que saiu pela reserva hoje; nil sem chamada por ela
+    let demands: [DemandLine]           // as 12 demandas que mais gastaram (maxDemands), da maior para a menor
 }
 ```
+
+- **Por demanda.** Cada `AgentTurn` guarda em `demands` as demandas de que tratou: as das pendências e as das conversas delas ou, sem nenhuma, as que o turno criou. `TurnStore.spending` soma o `usage` dos turnos registrados (30 dias) por demanda; o turno de mais de uma divide os tokens por igual entre elas. A conversa com o Lume não tem turno registrado e não entra, e a demanda apagada fica de fora. É medida: nada lê esse número para segurar um turno.
 
 - **Tokens.** Conta o `usage` do resultado do Claude Code, por dia do fuso do Mac, inclusive o de uma resposta que terminou em erro. A falha sem resposta não conta. Um turno com ferramentas conta como uma chamada.
 - **Onde fica.** Tabela `usage`: uma linha por conta, dia, finalidade e modelo. Dias com mais de 30 são apagados. Linhas com finalidade que o app não conhece mais são puladas ao ler. O que saiu pela reserva (o provedor marca a chamada em `BilledUsage.markReserve`) também vai para `usage_reserve`, uma linha por dia e modelo, apagada junto.

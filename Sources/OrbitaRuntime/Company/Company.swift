@@ -769,6 +769,24 @@ public actor Company {
         for agent in agents {
             lines.append(await meter.line(for: agent.id))
         }
-        return UsageReport(lines: lines, reserve: await meter.reserveLine())
+        return UsageReport(lines: lines, reserve: await meter.reserveLine(), demands: await demandSpending())
+    }
+
+    /// As demandas que mais gastaram nos turnos registrados (30 dias), da maior para a menor. Só
+    /// medida: nada segura um turno por causa dela.
+    private func demandSpending() async -> [UsageReport.DemandLine] {
+        let spent = (try? await database.turns.spending()) ?? [:]
+        var lines: [UsageReport.DemandLine] = []
+        for (id, line) in spent.sorted(by: { ($0.value.tokens, $0.key.uuidString) > ($1.value.tokens, $1.key.uuidString) })
+            .prefix(UsageReport.maxDemands * 2) {
+            // A demanda apagada (ou a de um banco de antes) fica de fora.
+            guard let demand = try? await database.demands.get(id) else { continue }
+            lines.append(UsageReport.DemandLine(
+                demand: id, number: demand.number, title: demand.title, state: demand.state,
+                tokens: line.tokens, calls: line.calls, turns: line.turns
+            ))
+            if lines.count == UsageReport.maxDemands { break }
+        }
+        return lines
     }
 }

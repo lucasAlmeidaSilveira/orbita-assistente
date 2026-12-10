@@ -362,6 +362,21 @@ extension Company {
 
     /// Confere e aplica cada item da saída. O que não vale é recusado com o motivo, que fica no
     /// registro do turno e num aviso na conversa; o resto segue.
+    /// As demandas de que um turno tratou, para a conta do consumo: as das pendências e as das
+    /// conversas delas; sem nenhuma, as que o turno criou.
+    private func demands(of pendings: [Pending], created: [Demand]) async -> [UUID] {
+        var found: [UUID] = []
+        var seen: Set<UUID> = []
+        for pending in pendings {
+            guard seen.insert(pending.conversationID).inserted else { continue }
+            let demand: UUID? = if let id = pending.demandID { id } else {
+                (try? await database.conversations.get(pending.conversationID))?.demandID
+            }
+            if let demand, !found.contains(demand) { found.append(demand) }
+        }
+        return found.isEmpty ? created.map(\.id) : found
+    }
+
     private func finishTurn(
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
         result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
@@ -432,7 +447,8 @@ extension Company {
             try await database.pendings.consume(pendings.map(\.id), by: turnID)
             try await database.turns.insert(AgentTurn(
                 id: turnID, agent: agentID, pendings: pendings.map(\.id), model: model, startedAt: startedAt,
-                endedAt: now(), outcome: outcome, rejections: applied.rejections.map(\.text), usage: usage
+                endedAt: now(), outcome: outcome, rejections: applied.rejections.map(\.text), usage: usage,
+                demands: await demands(of: pendings, created: applied.created)
             ))
         } catch {
             Self.log.error("Turno não pôde ser registrado: \(String(describing: type(of: error)), privacy: .public)")

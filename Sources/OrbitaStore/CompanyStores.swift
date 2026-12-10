@@ -460,6 +460,27 @@ public struct TurnStore: Sendable {
         }
     }
 
+    /// O que os turnos registrados gastaram com cada demanda: os tokens, as chamadas e quantos
+    /// turnos. O turno de mais de uma demanda divide o consumo por igual entre elas.
+    public func spending() async throws -> [UUID: (tokens: Int, calls: Int, turns: Int)] {
+        try await queue.read { db in
+            let turns = try Row.fetchAll(db, sql: "SELECT json FROM turns WHERE json_array_length(json, '$.demands') > 0")
+                .map { try $0.decoded(AgentTurn.self) }
+            var spent: [UUID: (tokens: Int, calls: Int, turns: Int)] = [:]
+            for turn in turns {
+                let demands = Set(turn.demands)
+                for demand in demands {
+                    var line = spent[demand] ?? (0, 0, 0)
+                    line.tokens += turn.usage.tokens / demands.count
+                    line.calls += turn.usage.calls
+                    line.turns += 1
+                    spent[demand] = line
+                }
+            }
+            return spent
+        }
+    }
+
     /// Apaga os turnos de antes de `date`.
     public func prune(before date: Date) async throws {
         try await queue.write { db in

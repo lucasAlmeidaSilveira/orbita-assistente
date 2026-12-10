@@ -35,6 +35,7 @@ struct CompanySettingsView: View {
                 ApisCard(model: model).id(Self.apisID)
                 manual
                 usage
+                demandUsage
                 Color.clear.frame(height: 0).id(Self.endID)
             }
             .frame(maxWidth: Tokens.Size.fichaColumn, alignment: .leading)
@@ -202,6 +203,29 @@ struct CompanySettingsView: View {
                             Text("\(UsagePresentation.consumption(tokens: line.tokens)) · \(UsagePresentation.calls(line.calls))")
                                 .font(Tokens.Fonts.mono11)
                                 .foregroundStyle(Tokens.Colors.textTertiary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+
+    private var demandUsage: some View {
+        FichaCard("Consumo por demanda", caption: "Quanto os turnos dos agentes gastaram com cada demanda nos últimos 30 dias, da que mais gastou para a que menos. É só medida: nada para por causa dela. A conversa com o Lume não entra.") {
+            if model.usage.demands.isEmpty {
+                Text("Nenhum turno de demanda registrado.").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textMuted)
+            } else {
+                VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+                    ForEach(model.usage.demands) { line in
+                        HStack(spacing: Tokens.Space.s10) {
+                            Text(UsagePresentation.title(line)).font(Tokens.Fonts.bodyMedium).lineLimit(1).truncationMode(.tail)
+                            Text(line.state.label).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+                            Spacer(minLength: Tokens.Space.s8)
+                            Text(UsagePresentation.summary(line))
+                                .font(Tokens.Fonts.mono11)
+                                .foregroundStyle(Tokens.Colors.textTertiary)
+                                .fixedSize()
                         }
                         .accessibilityElement(children: .combine)
                     }
