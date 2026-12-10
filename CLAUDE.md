@@ -17,6 +17,7 @@ O app está pronto. Não há fases: o trabalho são ajustes e implementações p
 - Build: `swift build`
 - Testes: `Scripts/test.sh` (um arquivo: `Scripts/test.sh --filter <NomeDoTeste>`). Só com Command Line Tools, `swift test` puro compila mas não executa nenhum teste e sai com 0
 - Testes com o `claude` de verdade: `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests`. Contam no limite do plano: só a pedido do usuário
+- Avaliação com nota (20 pedidos fixos, com juiz): `ORBITA_EVAL=1 Scripts/test.sh --filter CompanyEvalTests/evaluation` (as opções estão em `Tests/OrbitaRuntimeTests/CompanyEvalTests.swift`). Conta no limite do plano: só a pedido do usuário
 - Conferir uma tela: `.build/debug/Orbita --demo --still --snapshot=<arquivo.png> --screen=<tela>` (as opções estão em `Sources/Orbita/LaunchOptions.swift`)
 - App empacotado: `Scripts/build-app.sh` (só Command Line Tools, sem Xcode)
 - Ícone do app: `swift Scripts/make-icon.swift` grava `Resources/AppIcon.icns` (o build só copia; rode de novo se a marca mudar)
