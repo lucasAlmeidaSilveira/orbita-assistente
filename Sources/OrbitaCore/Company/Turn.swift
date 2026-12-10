@@ -643,8 +643,9 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         /// Muda uma demanda, pela referência.
         case updateDemand(TurnOutput.DemandUpdate)
         /// Pede algo a um agente, pelo nome: ele atende num turno dele, com as habilidades dele, e a
-        /// resposta volta para a conversa com o Lume. `images`: as referências (`i1`) das imagens da
-        /// conversa que vão junto com o pedido; `files`, as dos arquivos (`a1`).
+        /// resposta volta para a conversa com o Lume. `request` é o pedido como o agente o lê, já
+        /// com o que devolver e os limites (`ReceptionTurn.brief`). `images`: as referências (`i1`)
+        /// das imagens da conversa que vão junto com o pedido; `files`, as dos arquivos (`a1`).
         case askAgent(name: String, request: String, images: [String] = [], files: [String] = [])
     }
 
@@ -691,6 +692,10 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let priority: String?
         let state: String?
         let request: String?
+        /// O que o agente devolve (o formato, o tamanho, as fontes) e o que fica de fora do pedido.
+        /// O schema pede sempre; sem os campos, o pedido vai só com o `request`.
+        let deliver: String?
+        let limits: String?
         /// As imagens que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhuma.
         let images: [String]?
         /// Os arquivos que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhum.
@@ -746,11 +751,28 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                     assignee: TurnOutput.assignee(flat.agent), state: try choice(flat.state, Demand.State.self)
                 ))
             case "askAgent":
-                return .askAgent(name: flat.agent, request: flat.request ?? "", images: flat.images ?? [], files: flat.files ?? [])
+                return .askAgent(
+                    name: flat.agent, request: Self.brief(request: flat.request ?? "", deliver: flat.deliver ?? "", limits: flat.limits ?? ""),
+                    images: flat.images ?? [], files: flat.files ?? []
+                )
             default:
                 throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "ação desconhecida: \(flat.kind)")
             }
         }
+    }
+
+    /// O pedido a um agente como ele o lê: o que fazer e para quê, o que devolver e os limites,
+    /// cada parte no seu parágrafo. O agente não lê a conversa com o Lume: é tudo o que ele sabe.
+    /// Sem o que fazer, não há pedido.
+    public static func brief(request: String, deliver: String, limits: String) -> String {
+        let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty else { return "" }
+        var parts = [request]
+        let deliver = deliver.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !deliver.isEmpty { parts.append("O que devolver: \(deliver)") }
+        let limits = limits.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !limits.isEmpty { parts.append("Limites: \(limits)") }
+        return parts.joined(separator: "\n\n")
     }
 
     /// As ações que viram cartão. As de demanda e o pedido a um agente valem na hora.
@@ -775,7 +797,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 "packs": ["type": "array", "items": text],
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
-                "request": text, "images": ["type": "array", "items": text], "files": ["type": "array", "items": text],
+                "request": text, "deliver": text, "limits": text,
+                "images": ["type": "array", "items": text], "files": ["type": "array", "items": text],
             ]),
         ]))
     }()

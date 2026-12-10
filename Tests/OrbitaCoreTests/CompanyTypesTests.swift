@@ -370,6 +370,17 @@ struct CompanyTypesTests {
             """#)
         #expect(asking.actions == [.askAgent(name: "Io", request: "Pesquise o preço.")])
         #expect(asking.actions.map(ReceptionTurn.needsApproval) == [false])
+        // O pedido tem formato fixo: o que fazer, o que devolver e os limites viram o texto que o agente lê.
+        let briefed = try OrbitaJSON.decode(ReceptionTurn.self, from: #"""
+            {"reply":"Pedi à Io.","read":{"kind":"none","agent":"","demand":""},
+             "actions":[{"kind":"askAgent","agent":"Io","planet":"","role":"","context":"","skills":[],"model":"","manual":"","routine":"","demand":"","title":"","details":"","priority":"","state":"","request":" Pesquise o preço do frete. ","deliver":"Só o valor e a fonte.","limits":" Não compare transportadoras. ","images":[],"files":[]}]}
+            """#)
+        #expect(briefed.actions == [.askAgent(
+            name: "Io", request: "Pesquise o preço do frete.\n\nO que devolver: Só o valor e a fonte.\n\nLimites: Não compare transportadoras."
+        )])
+        #expect(ReceptionTurn.brief(request: "Faça.", deliver: "", limits: " ") == "Faça.")
+        #expect(ReceptionTurn.brief(request: " ", deliver: "Uma linha.", limits: "") == "")
+        #expect(ReceptionTurn.jsonSchema.contains(#""deliver":{"type":"string"}"#) && ReceptionTurn.jsonSchema.contains(#""limits":{"type":"string"}"#))
         #expect(ReceptionTurn.jsonSchema.contains(#""askAgent""#) && ReceptionTurn.jsonSchema.contains(#""request":{"type":"string"}"#))
 
         for text in [TurnOutput.jsonSchema, ReceptionTurn.jsonSchema] {

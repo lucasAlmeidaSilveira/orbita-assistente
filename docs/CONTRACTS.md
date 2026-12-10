@@ -585,14 +585,15 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
     "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
-    "state": "", "request": "", "images": [], "files": []
+    "state": "", "request": "", "deliver": "", "limits": "", "images": [], "files": []
   }]
 }
 ```
 
 - `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória), `demand` (a demanda com as últimas mensagens da conversa dela) ou `file` (o texto de um arquivo `.md` da conversa marcado "texto fora deste turno", pela referência em `file`). A ficha e a demanda voltam na rodada seguinte, em `<leituras>`; o arquivo, em `<arquivos>`. Até 3 rodadas por resposta; a última não lê.
 - `digest`: `""` quase sempre. Quando a rodada mostrou as mensagens que saem da janela da conversa com o Lume, é o resumo novo dela (até 2.000), gravado antes de a resposta entrar.
-- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
+- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o que fazer e para quê, `deliver`, o que devolver, e `limits`, o que fica de fora; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
+- `askAgent` tem formato fixo: o Helper junta os três campos no texto que o agente lê (`ReceptionTurn.brief`), cada parte no seu parágrafo: o `request`, "O que devolver: …" e "Limites: …"; a parte vazia não entra, e sem `request` não há pedido. O texto junto tem até 8.000 caracteres.
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
