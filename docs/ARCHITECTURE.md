@@ -434,6 +434,7 @@ Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com 
 - **Testes que leem o código:** o merge existe num lugar só e só o pedido do painel o chama, e nada força o push (`MergeSourceTests`), nada encerra processo pelo nome (`ProcessByNameSourceTests`), nada lê a credencial do Claude Code para chamar a API, a superfície do bridge não ganha método, e o código do `db-query` não escreve instrução que grave nem abre a sessão para escrita.
 - **App:** os modelos com clientes de mentira; cada View tem prévia (`PreviewProvider`: a macro `#Preview` não compila sem o Xcode).
 - **Skills:** o CLI é um `CommandRunning` de mentira que grava a pasta como o de verdade. `ORBITA_REAL_SKILLS=1 Scripts/test.sh --filter SkillsRealCLITests` roda o CLI de verdade numa pasta temporária (rede, sem modelo): é o teste a rodar ao trocar a versão do pacote.
+- **Avaliação com nota:** `ORBITA_EVAL=1 Scripts/test.sh --filter CompanyEvalTests/evaluation` roda 20 pedidos fixos e dá uma nota a cada um, por conferências em código e por um juiz (ver `docs/AGENTS.md`, seção 5). Conta no limite do plano: só a pedido.
 - **Com o `claude` de verdade:** `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` roda os roteiros de ponta a ponta num banco em memória. Conta no limite do plano: só a pedido.
 
 ## Riscos e limites conhecidos

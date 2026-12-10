@@ -80,6 +80,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **Quadro de demandas.** Prioridade, responsável e estado (nova, na fila, em andamento, pede você, concluída, descartada). Cada demanda tem uma conversa só, onde tudo dela acontece.
 - **Propostas com Aprovar, Recusar e Comentar.** Criar ou mudar agente, mudar o manual da empresa, mudar o contexto de um colega, uma decisão ("posso seguir assim?") e alteração de código.
 - **Código só com a sua permissão.** O agente lê os repositórios da ficha à vontade. Para alterar, propõe; aprovado, trabalha numa branch `orbita/<planeta>/<demanda>`, num clone isolado e no sandbox do macOS, faz commit e abre o PR com o `gh`. O merge é sempre seu: no painel Revisar PR você vê os checks, os conflitos e o diff e faz o merge (ou pede mudanças ao agente) sem sair do Órbita, ou faz no GitHub. Depois do merge pelo Órbita, a conversa da demanda mostra o deploy rodando no GitHub (os workflows do Actions e os status, como o da Vercel), e o fim vira aviso e notificação.
+- **Revisão por outro agente.** Com a habilidade Revisar na ficha de alguém, o PR pronto passa antes por esse colega, que não fez o trabalho: ele confere o diff com o que foi pedido e aprova ou pede mudanças a quem fez (até 2 vezes). Só depois a demanda pede você. A revisão não aprova nada no GitHub, e o merge continua seu.
 - **WhatsApp só para ler.** Cada agente escuta as conversas que você escolher. Há uma lista "Nunca ler", prazo de retenção, transcrição de áudio no próprio Mac e leitura de fotos. Um pedido no WhatsApp pode virar demanda, com a citação da mensagem, e o que chega depois (as suas mensagens também) completa a demanda que já existe: vai para a conversa dela e acorda o responsável. Ninguém envia nada por lá.
 - **Banco de dados só para ler.** O agente consulta MySQL apontando o `.env` do projeto. Usuário e senha são lidos na hora de cada consulta e nunca são guardados pelo Órbita.
 - **Rotas de API.** Você cadastra uma API (endereço e chave, que fica no Keychain) e marca na ficha; o agente chama as rotas dela, e cada chamada aparece na conversa.
@@ -115,6 +116,7 @@ Cada habilidade é conferida em código, no runtime, e não só pedida no prompt
 | Ler WhatsApp | Recebe as mensagens das conversas que escuta |
 | Web | Pesquisar e ler páginas |
 | Código | Ler os repositórios da ficha; alterar só com proposta aprovada |
+| Revisar | Conferir o código que um colega fez com o que foi pedido, antes de o PR chegar a você |
 | Banco de dados | Consultar, só para ler, os bancos MySQL apontados na ficha |
 | Rotas de API | Chamar as rotas das APIs marcadas na ficha |
 | Prompts | Ler o contexto e a memória dos colegas; propor contexto novo e agente novo |
@@ -134,6 +136,7 @@ flowchart LR
 
 - **Sem sessão.** Cada turno é um `claude -p` novo, com o contexto montado em código: o prompt da empresa, a ficha, o manual, a equipe, as skills e a memória no SYSTEM; as pendências, as demandas, as últimas mensagens e o texto de fora no USER. O que precisa durar o agente grava na memória.
 - **O modelo só escreve e propõe.** A saída é um JSON validado contra o schema; o Helper confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou. Saída fora do schema é falha, nunca é consertada por heurística.
+- **Contexto enxuto.** O turno leva as últimas 30 mensagens de cada conversa; do que sai dessa janela fica um resumo, escrito por quem responde. Skill grande e arquivo antigo entram só pelo nome, e o texto vem quando o agente pede. O pedido de um agente a outro diz o que fazer, o que devolver e o que fica de fora.
 - **Rodadas.** Quem tem Banco de dados ou Rotas de API pede as consultas e chamadas na saída; o Helper as faz e chama o agente de novo com o resultado, até 3 rodadas por turno.
 - **Travas contra círculo.** Uma conversa de equipe pausa depois de 20 falas de agentes sem proposta nem mudança de demanda; o Lume para de acionar a equipe depois de 6 respostas seguidas sem você escrever. Não são limites de consumo: seguram uma conversa que anda sozinha em círculo.
 - **Plano esgotado.** O turno que bate no limite do plano espera a hora de volta, sem perder as pendências. Com a reserva ligada nos Ajustes, a equipe segue pelo login do `ant` (`ant auth login`), cobrada no crédito da organização do Console, e volta ao plano sozinha.
@@ -251,6 +254,7 @@ O app é assinado ad hoc e roda no Mac que o compilou. Na primeira abertura ele 
 | `swift build` | Compila |
 | `Scripts/test.sh` | Roda os testes (um arquivo: `Scripts/test.sh --filter <NomeDoTeste>`) |
 | `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` | Testes de ponta a ponta com o `claude` de verdade. Contam no limite do plano |
+| `ORBITA_EVAL=1 Scripts/test.sh --filter CompanyEvalTests/evaluation` | Avaliação com nota: 20 pedidos fixos, julgados por conferências em código e por um juiz. Conta no limite do plano |
 | `.build/debug/Orbita --demo --still --snapshot=<arquivo.png> --screen=<tela>` | Grava a captura de uma tela e sai |
 | `Scripts/build-app.sh` | Monta `build/Orbita.app` |
 | `Scripts/run.sh -- <opções do app>` | Monta e abre, passando opções ao app (ex.: `-- --demo`) |
