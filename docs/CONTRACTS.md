@@ -32,6 +32,7 @@ enum Skill: String, Codable, Sendable, CaseIterable {
     case readWhatsApp    // Ler WhatsApp
     case web             // Web
     case code            // Código
+    case review          // Revisar: confere o código de um colega antes de o PR chegar ao usuário
     case database        // Banco de dados
     case api             // Rotas de API
     case prompts         // Prompts
@@ -279,6 +280,31 @@ struct MessageFile: Codable, Sendable, Hashable {
 
 Há uma conversa `lume` e, por agente, uma `direct` Geral (`isGeneral`, índice único no banco) e quantas `direct` de assunto o usuário abrir. A Geral é a de antes das conversas de assunto, e é para ela que vão os pedidos do Lume (`lumeRequest`), as pendências do WhatsApp e a rotina; `open(.direct)` e o pedido `directConversation` falam dela. A de assunto nasce com a primeira mensagem do usuário (`openDirectConversation`) e ganha o título que o agente dá na primeira resposta (`TurnOutput.titles`); o usuário troca o título quando quiser (`renameConversation`), e o dele vale sobre o do agente. As mensagens são só de inserção.
 
+**A revisão por outro agente (`DemandReview`).**
+
+```swift
+struct DemandReview: Codable, Sendable, Hashable {
+    enum State: String { case waiting, approved, changes, skipped }
+    var reviewer: AgentID
+    var state: State
+    var rounds: Int                     // quantas vezes o trabalho já foi para a revisão; até 2 (maxRounds)
+    var note: String                    // o que o revisor disse, ou por que a revisão não saiu
+    var updatedAt: Date
+}
+```
+
+Quando cada liberação ativa da demanda tem o seu PR, a demanda não vai direto a "pede você" se há quem revise: um agente com `review` que não é o responsável nem tem liberação nela (o primeiro, pela ordem do nome), com o expediente ligado e menos de 2 revisões feitas. O Helper grava `review` como `waiting`, dá ao revisor a pendência `review` e avisa na conversa. Sem quem revise, tudo segue como antes.
+
+| O que acontece | Como fica |
+| --- | --- |
+| O revisor aprova (`reviews`, `approved`) | `approved`; aviso "✓ Revisão de …"; a demanda passa a "pede você" |
+| O revisor pede mudanças (`changes`) | `changes`; a fala dele vai para a conversa da demanda chamando quem tem liberação nela (ou o responsável) |
+| Quem fez sobe commits depois do pedido de mudança | Volta para a revisão (`waiting`, `rounds` + 1); na terceira vez, aviso e "pede você" |
+| Quem fez responde sem subir nada | Aviso, e "pede você": a decisão é do usuário |
+| O PR não pôde ser lido, o turno do revisor falhou ou terminou sem veredito, o revisor perdeu a habilidade ou saiu da equipe | `skipped`, com o motivo num aviso; "pede você" |
+
+Toda saída termina em "pede você". O revisor só escreve o veredito: não muda a demanda, não aprova nada no GitHub e não faz merge, que segue só no clique do usuário (`mergePullRequest`).
+
 **O resumo (`digest`).** Um turno leva as últimas 30 mensagens de cada conversa (40 na do Lume). Quando há 10 ou mais (`Company.digestStep`) fora dessa janela que o resumo ainda não cobre, o turno as mostra também (até 30, `digestBatch`: as mais próximas da janela), acima de uma linha que pede o resumo novo, e quem responde o escreve (`TurnOutput.digests`, ou `ReceptionTurn.digest`). O Helper grava com `covered` igual a quantas mensagens ficaram fora da janela naquela leitura (`ConversationStore.setDigest`, na mesma transação da leitura, e só se cobre mais do que o de agora). Nos turnos seguintes, a conversa abre com ele, em `<resumo_do_que_veio_antes>`. A conversa gravada antes do resumo não tem a chave e abre sem ele; limpar a conversa (a Geral, ou a do Lume) apaga o resumo com as mensagens.
 
 Imagem só entra numa mensagem por dois caminhos: o usuário anexa (até 4 por mensagem; o texto pode ir vazio) e o Lume passa as do pedido dele no `askAgent` (seção 4). Agente nenhum anexa imagem. A mensagem gravada antes das imagens não tem a chave `images` no JSON e abre com a lista vazia.
@@ -307,6 +333,7 @@ struct Demand: Codable, Sendable, Hashable, Identifiable {
     let conversationID: UUID            // uma conversa por demanda: a que nasce com ela, ou a de equipe que ela adota
     var pullRequests: [PullRequestRef]  // um por repositório liberado; a gravada antes, com `pullRequest`, abre com ele na lista
     var quote: DemandQuote?             // o pedido do WhatsApp de onde ela veio
+    var review: DemandReview?           // a revisão do código por outro agente; nil enquanto não houve
     let createdAt: Date
     var updatedAt: Date
 }
@@ -501,6 +528,7 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
         case whatsapp(conversation: UUID, chat: ContactID, messages: [String])   // até 60 ids, as do usuário também
         case whatsappContext(demand: UUID, conversation: UUID, message: UUID)    // um turno do WhatsApp escreveu na conversa da demanda aberta dele
         case routine(conversation: UUID, at: Date)
+        case review(demand: UUID, conversation: UUID)            // para quem tem Revisar: o código da demanda ficou pronto
         case lumeRequest(conversation: UUID, message: UUID)      // o Lume, pelo usuário; a conversa é a Geral do agente
     }
     let id: UUID
@@ -557,6 +585,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
   "open": { "skills": [], "files": [] },
   "digests": [{ "conversation": "c3", "text": "…" }],
+  "reviews": [{ "demand": "d12", "verdict": "approved", "comment": "…" }],
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -573,6 +602,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
 | `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso |
+| `reviews` | O veredito de uma revisão: `verdict` é `approved` ou `changes`; `comment` até 2.000 (o resto é cortado), obrigatório em `changes`. Pede Revisar, e só vale para a demanda que este turno pediu para revisar (`<revisao>`) e que ainda espera por ele. O Helper é quem muda a demanda (ver "A revisão por outro agente"). Até 3 por turno |
 | `digests` | O resumo novo de uma conversa longa (`ConversationDigest`), que troca o de antes. Só vale o da conversa em que este turno mostrou as mensagens que saem da janela (a linha "As mensagens acima desta linha não vêm mais a partir do próximo turno"); o de outra fica só em `AgentTurn.rejections`, sem aviso. `text` até 2.000 (o resto é cortado); vazio é ignorado. Se outro turno já resumiu até o mesmo ponto, vale o que chegou primeiro. Até 6 por turno |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 

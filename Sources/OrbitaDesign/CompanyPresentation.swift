@@ -101,12 +101,28 @@ public enum CompanyPresentation {
         }
     }
 
-    /// "d4 · aberta 09:12"
-    public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
+    /// "d4 · aberta 09:12", com os PRs e a revisão do colega, quando há.
+    public static func demandLine(
+        _ demand: Demand, now: Date = Date(), calendar: Calendar = .current, name: (AgentID) -> String? = { _ in nil }
+    ) -> String {
         var line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
         if let quote = demand.quote { line += " · do WhatsApp (\(quote.place))" }
-        guard let requests = pullRequests(demand.pullRequests) else { return line }
-        return "\(line) · \(requests)"
+        if let requests = pullRequests(demand.pullRequests) { line += " · \(requests)" }
+        if let review = review(demand.review, name: name) { line += " · \(review)" }
+        return line
+    }
+
+    /// A revisão do colega numa frase: "em revisão por Titã", "revisada por Titã" ou "Titã pediu
+    /// mudanças". `nil` sem revisão, ou quando ela não saiu.
+    public static func review(_ review: DemandReview?, name: (AgentID) -> String?) -> String? {
+        guard let review else { return nil }
+        let reviewer = name(review.reviewer) ?? review.reviewer.rawValue
+        switch review.state {
+        case .waiting: return "em revisão por \(reviewer)"
+        case .approved: return "revisada por \(reviewer)"
+        case .changes: return "\(reviewer) pediu mudanças"
+        case .skipped: return nil
+        }
     }
 
     /// Os PRs de uma demanda numa frase: "PR #12 aberto", "PRs #12 e #13 abertos", "3 PRs: 2 abertos,
@@ -219,7 +235,7 @@ public enum CompanyPresentation {
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Coordenar e Prompts valem nas demandas e nas propostas."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Revisar confere o código que um colega fez com o que foi pedido, antes de o PR chegar a você: vale com o expediente ligado, para o trabalho de outro agente, e o merge segue seu. Coordenar e Prompts valem nas demandas e nas propostas."
 
     // MARK: Rotas de API
 

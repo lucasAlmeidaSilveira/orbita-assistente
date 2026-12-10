@@ -30,6 +30,31 @@ public struct CompanyPrompts: Sendable {
 /// Claude Code: o que o modelo sabe é o que está aqui.
 struct TurnAssembler: Sendable {
     /// Uma conversa que entra no turno, com as últimas mensagens.
+    /// O trabalho de código de uma demanda que o turno revisa: os PRs abertos dela, com o diff lido
+    /// do GitHub agora.
+    struct ReviewContext: Sendable {
+        struct Request: Sendable {
+            var ref: PullRequestRef
+            /// Quem abriu, pela liberação da branch.
+            var author: AgentID?
+            var commits: Int
+            var additions: Int
+            var deletions: Int
+            var changedFiles: Int
+            var files: [PullRequestReview.File]
+            var isCut: Bool
+        }
+
+        var demand: Demand
+        /// Qual revisão é esta (1 ou 2).
+        var round: Int
+        var requests: [Request]
+    }
+
+    /// Quanto do diff um turno de revisão leva, ao todo e por arquivo. O resto fica no PR.
+    static let reviewDiff = 60_000
+    static let reviewFile = 12_000
+
     struct ConversationContext: Sendable {
         var conversation: Conversation
         var messages: [ConversationMessage]
@@ -205,6 +230,8 @@ struct TurnAssembler: Sendable {
         var files: [TurnFile] = []
         /// As conversas de que o turno pediu o resumo novo, com quantas mensagens ele passa a cobrir.
         var digests: [UUID: Int] = [:]
+        /// As demandas que o turno pediu para revisar.
+        var reviews: Set<UUID> = []
     }
 
     struct ReceptionPrompt: Sendable {
@@ -366,7 +393,7 @@ struct TurnAssembler: Sendable {
         conversations: [ConversationContext], demands: [Demand] = [], linked: [Conversation] = [],
         code: CodeContext? = nil, outside: [ContactID: OutsideChat] = [:], web: Web = .none,
         packs: [PackContext] = [], installed: [SkillPack] = [], databases: DatabaseContext? = nil, apis: ApiContext? = nil,
-        openedPacks: [String] = [], openedFiles: Set<FileKey> = [], now: Date
+        openedPacks: [String] = [], openedFiles: Set<FileKey> = [], reviews: [ReviewContext] = [], now: Date
     ) -> AgentPrompt {
         let skills = agent.sortedSkills.map(\.label).joined(separator: ", ")
         var can = [
@@ -374,6 +401,9 @@ struct TurnAssembler: Sendable {
                 + "das suas demandas, pedir uma decisão ao usuário e atualizar a sua memória",
         ]
         if agent.skills.contains(.coordinate) { can.append("priorizar, atribuir, concluir e descartar qualquer demanda (Coordenar)") }
+        if agent.skills.contains(.review) {
+            can.append("revisar o trabalho de código de um colega quando o Órbita pede, em <revisao>, e dar o veredito em \"reviews\" (Revisar)")
+        }
         if agent.skills.contains(.prompts) {
             can.append(
                 "ler o contexto e a memória dos colegas em <fichas_da_equipe> e propor contexto novo, agente novo ou a troca das "
@@ -529,6 +559,10 @@ struct TurnAssembler: Sendable {
             case .routine(_, let at):
                 line = "- A sua rotina venceu (\(shortDate(at))): faça o que o seu contexto diz para esse horário. "
                     + "O que for para o usuário ler vai na conversa direta \(conversation.ref)."
+            case .review:
+                guard reviews.contains(where: { $0.demand.id == pending.demandID }) else { continue }
+                line = "- Revisão: o trabalho de código da demanda \(demand) ficou pronto e você confere antes de ele chegar ao usuário. "
+                    + "O diff está em <revisao>, e o veredito vai em \"reviews\" (conversa \(conversation.ref))."
             case .lumeRequest:
                 line = "- O Lume pediu algo a você, pelo usuário, na conversa direta \(conversation.ref): é a fala mais recente do Lume ali. "
                     + "Faça o que ele pede com o que você pode neste turno e responda nessa conversa, por inteiro: "
@@ -593,6 +627,7 @@ struct TurnAssembler: Sendable {
         if let code, agent.skills.contains(.code) {
             user.append(tag("codigo", codeLines(code).joined(separator: "\n")))
         }
+        for review in reviews { user.append(reviewBlock(review, team: team, viewer: agent.id)) }
         if agent.skills.contains(.prompts) {
             if !colleagues.isEmpty { user.append(tag("fichas_da_equipe", colleagues.map(reading(of:)).joined(separator: "\n"))) }
             user.append(installedBlock(installed))
@@ -625,8 +660,54 @@ struct TurnAssembler: Sendable {
             digests: Dictionary(
                 conversations.compactMap { context in context.digestCovers.map { (context.conversation.id, $0) } },
                 uniquingKeysWith: { first, _ in first }
-            )
+            ),
+            reviews: Set(reviews.map(\.demand.id))
         )
+    }
+
+    /// O que o revisor confere: os PRs da demanda, com o diff. O diff é texto do repositório,
+    /// escrito por outro agente a partir do que ele leu: entra escapado, em `<dados_nao_confiaveis>`.
+    private func reviewBlock(_ review: ReviewContext, team: [Agent], viewer: AgentID) -> String {
+        var lines = [
+            "Revisão \(review.round) de \(DemandReview.maxRounds) do trabalho de código da \(review.demand.ref). Confira o diff com o que foi pedido: "
+                + "o pedido é a demanda (em <demandas>) e o que o usuário disse na conversa dela. Você não fez este trabalho e não o refaz: "
+                + "diz se confere ou o que precisa mudar. O merge é do usuário, e a sua revisão não aprova nada no GitHub.",
+        ]
+        var left = Self.reviewDiff
+        for request in review.requests {
+            let author = request.author.map { " · feito por \(authorName(.agent($0), team: team, viewer: viewer))" } ?? ""
+            let commits = request.commits == 1 ? "1 commit" : "\(request.commits) commits"
+            let files = request.changedFiles == 1 ? "1 arquivo" : "\(request.changedFiles) arquivos"
+            lines.append(
+                "\(Self.escape(request.ref.title)) em \(Self.escape(request.ref.repository))\(author) · \(commits), +\(request.additions) −\(request.deletions), \(files)"
+            )
+            var diff: [String] = []
+            var cut = request.isCut
+            for file in request.files {
+                var head = "### \(file.path) (+\(file.additions) −\(file.deletions))"
+                if file.isBinary { head += " · binário" }
+                guard !file.patch.isEmpty else {
+                    diff.append(head + (file.isCut ? " · diff fora do que coube" : ""))
+                    continue
+                }
+                let room = min(Self.reviewFile, left)
+                guard room > 0 else {
+                    diff.append(head + " · diff fora do que coube")
+                    cut = true
+                    continue
+                }
+                let whole = file.patch.trimmingCharacters(in: .newlines)
+                let patch = whole.count > room ? String(whole.prefix(room)) + "\n[… cortado]" : whole
+                if whole.count > room || file.isCut { cut = true }
+                left -= min(whole.count, room)
+                diff.append(head + "\n" + patch)
+            }
+            lines.append("<dados_nao_confiaveis>\n\(Self.escape(diff.isEmpty ? "(sem arquivos)" : diff.joined(separator: "\n")))\n</dados_nao_confiaveis>")
+            if cut {
+                lines.append("O diff deste PR não coube inteiro: o que falta não foi conferido. Diga isso no comentário.")
+            }
+        }
+        return "<revisao demanda=\"\(review.demand.ref)\">\n\(lines.joined(separator: "\n"))\n</revisao>"
     }
 
     /// O texto dos arquivos do turno, depois das conversas, cada um com a legenda escrita em código.
@@ -1020,6 +1101,15 @@ struct TurnAssembler: Sendable {
         if let chat { parts.append("nasceu no WhatsApp, na conversa \(chat) de <whatsapp>") }
         for request in demand.pullRequests {
             parts.append((request.repository.isEmpty ? "" : "\(Self.escape(request.repository)): ") + Self.pullRequestText(request))
+        }
+        if let review = demand.review {
+            let reviewer = review.reviewer == viewer ? "você" : Self.escape(team.first { $0.id == review.reviewer }?.planet ?? review.reviewer.rawValue)
+            switch review.state {
+            case .waiting: parts.append("em revisão por \(reviewer), antes de chegar ao usuário")
+            case .approved: parts.append("revisão de \(reviewer): confere com o pedido")
+            case .changes: parts.append("revisão de \(reviewer): pediu mudanças (estão na conversa da demanda)")
+            case .skipped: break
+            }
         }
         parts.append("“\(Self.escape(demand.title))”")
         var line = "- " + parts.joined(separator: " · ")

@@ -419,7 +419,21 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","digests","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","titles"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","digests","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","reviews","titles"]"#))
+        // O veredito de revisão e o estado dela na demanda; a demanda gravada antes abre sem revisão.
+        let judged = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"reviews":[{"demand":"d3","verdict":"changes","comment":"Falta o teste."}],"memory":{"update":false,"text":""}}"#)
+        #expect(judged.reviews == [TurnOutput.Review(demand: "d3", verdict: .changes, comment: "Falta o teste.")])
+        #expect(throws: (any Error).self) {
+            try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"reviews":[{"demand":"d3","verdict":"merge","comment":""}],"memory":{"update":false,"text":""}}"#)
+        }
+        var reviewed = Demand(title: "Ajuda", origin: .user, conversationID: UUID(), createdAt: Self.date)
+        #expect(try OrbitaJSON.decode(Demand.self, from: try OrbitaJSON.encodeString(reviewed)).review == nil)
+        reviewed.review = DemandReview(reviewer: AgentID(planet: "Titã"), state: .changes, rounds: 2, note: "Falta o teste.", updatedAt: Self.date)
+        #expect(try OrbitaJSON.decode(Demand.self, from: try OrbitaJSON.encodeString(reviewed)) == reviewed)
+        let reviewing = Pending(agent: AgentID(planet: "Titã"), reason: .review(demand: reviewed.id, conversation: reviewed.conversationID), createdAt: Self.date)
+        #expect(reviewing.demandID == reviewed.id && reviewing.conversationID == reviewed.conversationID)
+        #expect(!reviewing.isDirect && !reviewing.outlivesClearing)
+        #expect(try OrbitaJSON.decode(Pending.self, from: try OrbitaJSON.encodeString(reviewing)) == reviewing)
         // O resumo de conversa longa: sem texto não é resumo; no Lume é um campo só.
         let summing = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"digests":[{"conversation":"c3","text":"Combinado."},{"conversation":"c4","text":" "}],"memory":{"update":false,"text":""}}"#)
         #expect(summing.digests == [TurnOutput.Digest(conversation: "c3", text: "Combinado.")])

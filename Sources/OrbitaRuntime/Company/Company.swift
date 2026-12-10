@@ -569,6 +569,7 @@ public actor Company {
             proposal.author == .agent(id) || Self.changesAgent(proposal.kind) == id
         }
         await endGrants(of: agent)
+        await releaseReviews(of: agent)
         await releaseDemands(of: agent)
         if owedLume { await lumeLost("\(agent.planet) saiu da equipe antes de responder ao pedido do Lume.") }
         let snapshot = await snapshot()

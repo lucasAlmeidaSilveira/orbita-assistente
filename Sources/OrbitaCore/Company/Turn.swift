@@ -27,6 +27,9 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         case whatsappContext(demand: UUID, conversation: UUID, message: UUID)
         /// A rotina dele venceu.
         case routine(conversation: UUID, at: Date)
+        /// O trabalho de código de uma demanda ficou pronto (cada liberação abriu o PR) e ele, que
+        /// tem a habilidade Revisar e não fez parte, confere antes de a demanda pedir o usuário.
+        case review(demand: UUID, conversation: UUID)
         /// O Lume, pelo usuário, pediu algo a ele. A `conversation` é a direta dele, onde o pedido
         /// fica escrito e onde ele responde. Roda mesmo com o expediente desligado.
         case lumeRequest(conversation: UUID, message: UUID)
@@ -52,7 +55,8 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .directMessage, .lumeRequest: true
         case .proposalAnswered(_, _, let inDirect): inDirect
-        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .whatsappContext, .routine: false
+        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .whatsappContext, .routine,
+             .review: false
         }
     }
 
@@ -62,7 +66,8 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         case .directMessage(let conversation, _), .mention(let conversation, _), .userMessage(let conversation, _),
              .demandAssigned(_, let conversation), .demandChanged(_, let conversation), .newDemand(_, let conversation),
              .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _),
-             .whatsappContext(_, let conversation, _), .routine(let conversation, _), .lumeRequest(let conversation, _):
+             .whatsappContext(_, let conversation, _), .routine(let conversation, _), .lumeRequest(let conversation, _),
+             .review(_, let conversation):
             conversation
         }
     }
@@ -71,7 +76,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
     public var demandID: UUID? {
         switch reason {
         case .demandAssigned(let demand, _), .demandChanged(let demand, _), .newDemand(let demand, _),
-             .whatsappContext(let demand, _, _): demand
+             .whatsappContext(let demand, _, _), .review(let demand, _): demand
         case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine, .lumeRequest: nil
         }
     }
@@ -86,7 +91,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .whatsapp, .routine: true
         case .directMessage, .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .proposalAnswered,
-             .whatsappContext, .lumeRequest: false
+             .whatsappContext, .lumeRequest, .review: false
         }
     }
 }
@@ -453,6 +458,30 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
     }
 
+    /// O veredito de uma revisão que o turno pediu (`<revisao>`): o trabalho de código de uma
+    /// demanda confere com o pedido, ou precisa mudar antes de chegar ao usuário.
+    public struct Review: Sendable, Hashable, Decodable {
+        public enum Verdict: String, Sendable, Decodable {
+            case approved
+            case changes
+        }
+
+        /// A referência da demanda (`d12`).
+        public var demand: String
+        public var verdict: Verdict
+        /// Aprovado: o que foi conferido, em uma ou duas linhas. Mudanças: o que falta ou está
+        /// errado, com o arquivo, para quem fez corrigir.
+        public var comment: String
+
+        public init(demand: String, verdict: Verdict, comment: String = "") {
+            self.demand = demand
+            self.verdict = verdict
+            self.comment = comment
+        }
+
+        public static let maxComment = 2_000
+    }
+
     /// O resumo novo de uma conversa longa, quando o turno mostrou as mensagens que vão sair da
     /// janela e pediu por ele.
     public struct Digest: Sendable, Hashable, Decodable {
@@ -515,6 +544,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     public var open: Open
     /// Os resumos das conversas longas que o turno pediu; vazio nas outras vezes.
     public var digests: [Digest]
+    /// Os vereditos das revisões que o turno pediu; vazio nas outras vezes.
+    public var reviews: [Review]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
@@ -522,7 +553,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
         pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), digests: [Digest] = [],
-        memory: String? = nil
+        reviews: [Review] = [], memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -535,11 +566,12 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.titles = titles
         self.open = open
         self.digests = digests
+        self.reviews = reviews
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, reviews, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -570,6 +602,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         open = try container.decodeIfPresent(Open.self, forKey: .open) ?? Open()
         digests = (try container.decodeIfPresent([Digest].self, forKey: .digests) ?? [])
             .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        reviews = try container.decodeIfPresent([Review].self, forKey: .reviews) ?? []
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -637,6 +670,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             "titles": list(["conversation": text, "title": text]),
             "open": object(["skills": names, "files": names]),
             "digests": list(["conversation": text, "text": text]),
+            "reviews": list(["demand": text, "verdict": ["enum": ["approved", "changes"]], "comment": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()

@@ -230,8 +230,12 @@ extension Company {
         let outside = await outsideChats(for: agent, pendings: &pendings)
         guard !pendings.isEmpty else { return }
         let code = await codeContext(for: agent, pendings: &pendings)
-        // Com mensagem de fora no turno, a web só pesquisa: abrir página fica para os outros turnos.
-        let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty ? .open : .search)
+        // O que o turno revisa, com o diff lido agora; a revisão que não vale mais sai aqui.
+        let reviews = await reviewContexts(for: agent, pendings: &pendings)
+        guard isCurrent(worker, of: agent.id), !pendings.isEmpty else { return }
+        // Com mensagem de fora no turno (o WhatsApp, ou o diff de uma revisão), a web só pesquisa:
+        // abrir página fica para os outros turnos.
+        let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty && reviews.isEmpty ? .open : .search)
         if code != nil {
             // Os PRs abertos das demandas do agente, como estão agora no GitHub: é assim que ele sabe do merge.
             await beginChange()
@@ -262,7 +266,7 @@ extension Company {
         // Quem tem Banco de dados pode pedir consultas, e quem tem Rotas de API, chamadas: o Helper
         // roda e chama de novo, com o resultado, até `queryRounds` vezes. A última rodada não pede.
         // Num turno com mensagem de fora, as rotas ficam de fora.
-        let apiOff = outside.isEmpty ? nil : Self.apiOffWithOutside
+        let apiOff = !outside.isEmpty ? Self.apiOffWithOutside : reviews.isEmpty ? nil : Self.apiOffWithReview
         var readings: [TurnAssembler.QueryReading] = []
         var calls: [TurnAssembler.ApiCallResult] = []
         var earlier = UsageTotals()
@@ -289,7 +293,7 @@ extension Company {
                 installed: agent.skills.contains(.prompts) ? self.packs : [],
                 databases: databaseContext(for: agent, readings: readings, round: round),
                 apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
-                openedPacks: openedPacks, openedFiles: openedFiles, now: startedAt
+                openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews, now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
@@ -438,6 +442,11 @@ extension Company {
             }
             Self.log.error("Turno falhou: \(String(describing: type(of: error)), privacy: .public)")
         }
+
+        // A revisão que este turno deixou em aberto se resolve aqui: nenhuma demanda fica presa nela.
+        var broken: String?
+        if case .failed(let reason) = outcome { broken = reason }
+        await settleReviews(after: pendings, of: agentID, turn: turnID, failure: broken)
 
         // O que o Lume pediu volta para a conversa com ele, que conclui. Antes de as pendências
         // saírem: a conversa com o Lume segue "respondendo" do pedido até a conclusão, sem intervalo.

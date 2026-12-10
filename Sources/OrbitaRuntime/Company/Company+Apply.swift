@@ -314,6 +314,20 @@ extension Company {
             await pushReview(of: grant, by: agent, turn: turn, into: &applied)
         }
 
+        // Os vereditos de revisão: só de quem tem Revisar, e só da demanda que este turno pediu para revisar.
+        for item in capped(output.reviews, Self.turnReviews, "revisões", &applied) {
+            let name = PromptText.oneLine(item.demand, limit: 20)
+            guard agent.skills.contains(.review) else {
+                applied.refuse("Revisão de “\(name)”: você não tem a habilidade Revisar.")
+                continue
+            }
+            guard let target = await demand(item.demand), prompt.reviews.contains(target.id) else {
+                applied.refuse("Revisão de “\(name)”: este turno não pediu a revisão dessa demanda.")
+                continue
+            }
+            await concludeReview(item, on: target, by: agent, turn: turn, into: &applied)
+        }
+
         // Propostas
         for item in capped(output.proposals, Self.turnProposals, "propostas", &applied) {
             let proposal: Proposal
