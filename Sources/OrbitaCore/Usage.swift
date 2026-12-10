@@ -83,10 +83,28 @@ public struct UsageReport: Codable, Sendable, Hashable {
         }
     }
 
-    public let lines: [Line]
+    /// O que saiu pela reserva hoje (o login do `ant`, com o plano esgotado), cobrado no crédito da
+    /// organização do Console. As mesmas chamadas também estão nas linhas de cada um.
+    public struct Reserve: Codable, Sendable, Hashable {
+        public let tokens: Int
+        public let calls: Int
+        /// Estimativa pelo preço de tabela de cada modelo usado. `nil` se algum modelo não tem preço conhecido.
+        public let costUSD: Double?
 
-    public init(lines: [Line]) {
+        public init(tokens: Int, calls: Int, costUSD: Double?) {
+            self.tokens = tokens
+            self.calls = calls
+            self.costUSD = costUSD
+        }
+    }
+
+    public let lines: [Line]
+    /// `nil` sem nenhuma chamada pela reserva hoje.
+    public let reserve: Reserve?
+
+    public init(lines: [Line], reserve: Reserve? = nil) {
         self.lines = lines
+        self.reserve = reserve
     }
 
     public static let empty = UsageReport(lines: [])

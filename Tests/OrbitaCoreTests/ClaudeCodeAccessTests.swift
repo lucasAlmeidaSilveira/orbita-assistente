@@ -55,7 +55,7 @@ struct ClaudeCodeAccessTests {
 
     @Test("Ler o estado cabe no prazo que o app espera, e o Lume tem mais tempo que as decisões")
     func timeouts() {
-        #expect(ClaudeCodeTimeouts.read == ClaudeCodeTimeouts.shellLookup + 2 * ClaudeCodeTimeouts.probe)
+        #expect(ClaudeCodeTimeouts.read == ClaudeCodeTimeouts.shellLookup + 3 * ClaudeCodeTimeouts.probe)
         #expect(ClaudeCodeTimeouts.call == 120)
         #expect(ClaudeCodeTimeouts.lume == 180)
         #expect(ClaudeCodeTimeouts.terminateGrace == 3)

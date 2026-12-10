@@ -421,7 +421,7 @@ public actor Company {
             return try await updateManual(text)
         case .usage:
             return .usage(await usageReport())
-        case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin,
+        case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin, .setClaudeCodeReserve,
              .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
             return try await respondToClaudeCode(request)
         case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .neverRead, .setNeverRead,
@@ -730,12 +730,13 @@ public actor Company {
         MeteredProvider(base: provider, meter: meter, account: account, purpose: purpose)
     }
 
-    /// O consumo de hoje: o Lume primeiro, depois os agentes na ordem da equipe.
+    /// O consumo de hoje: o Lume primeiro, depois os agentes na ordem da equipe, e o que saiu pela
+    /// reserva, à parte.
     private func usageReport() async -> UsageReport {
         var lines = [await meter.line(for: .lume)]
         for agent in agents {
             lines.append(await meter.line(for: agent.id))
         }
-        return UsageReport(lines: lines)
+        return UsageReport(lines: lines, reserve: await meter.reserveLine())
     }
 }

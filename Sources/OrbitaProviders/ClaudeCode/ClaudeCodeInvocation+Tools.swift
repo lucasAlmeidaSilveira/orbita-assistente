@@ -15,8 +15,11 @@ extension ClaudeCodeInvocation {
     /// - o Bash roda no sandbox do macOS (`--settings`): escreve só nas pastas com escrita, não lê as
     ///   pastas protegidas, só alcança os sites liberados, não sai do sandbox e, sem ele, a execução
     ///   nem começa.
+    ///
+    /// `reserveProfile`: com o plano esgotado, o perfil do `ant` por onde a execução sai (a reserva).
     static func toolRun(
-        _ request: ToolRunRequest, executable: URL, systemPromptFile: URL, user: ClaudeCodeUser = .current
+        _ request: ToolRunRequest, executable: URL, systemPromptFile: URL, user: ClaudeCodeUser = .current,
+        reserveProfile: String? = nil
     ) throws -> ClaudeCodeInvocation {
         guard (try? JSONSerialization.jsonObject(with: Data(request.schema.utf8))) is [String: Any] else {
             throw ProviderError.invalidOutput("o pedido não tem um JSON Schema válido")
@@ -55,7 +58,7 @@ extension ClaudeCodeInvocation {
             "--max-turns", String(request.maxTurns),
             "--settings", try settings(access),
         ]
-        var environment = environment(maxOutputTokens: nil, user: user)
+        var environment = environment(maxOutputTokens: nil, user: user, reserveProfile: reserveProfile)
         if access.commands { environment["PATH"] = commandPath }
         return ClaudeCodeInvocation(
             executable: executable,

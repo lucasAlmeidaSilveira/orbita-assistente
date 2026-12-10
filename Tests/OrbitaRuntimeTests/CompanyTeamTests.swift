@@ -43,13 +43,15 @@ struct CompanyTeamTests {
         _ replies: [FixtureProvider.Reply] = [], agents: [Agent] = team, shift: Bool = true,
         route: (@Sendable (CompletionRequest) -> FixtureProvider.Reply?)? = nil,
         sleep: (@Sendable (Duration) async throws -> Void)? = nil,
-        planUsage: (any PlanUsageFetching)? = nil, now: @escaping @Sendable () -> Date = { testDate }
+        planUsage: (any PlanUsageFetching)? = nil, claudeCode: (any ClaudeCodeAccessing)? = nil,
+        now: @escaping @Sendable () -> Date = { testDate }
     ) async throws -> (Company, FixtureProvider, OrbitaDatabase) {
         let database = try OrbitaDatabase.inMemory()
         for agent in agents { try await database.agents.upsert(agent) }
         let provider = FixtureProvider(replies, route: route)
         let company = Company(
-            database: database, provider: provider, planUsage: planUsage, calendar: calendar, now: now, schedulerSleep: sleep
+            database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage, calendar: calendar, now: now,
+            schedulerSleep: sleep
         )
         try await company.start()
         if shift { _ = await company.handle(.setShift(true)) }
@@ -940,6 +942,32 @@ struct CompanyTeamTests {
         #expect(detail.messages.last?.text == "Voltei.")
         #expect(try await database.pendings.waiting().isEmpty)
         #expect(provider.requests.count == 2)
+    }
+
+    @Test("Ligar a reserva durante a espera do plano acorda a equipe, que segue pela reserva sem esperar a volta")
+    func reserveEndsPlanWait() async throws {
+        let back = testDate.addingTimeInterval(3_600)
+        let access = FakeClaudeCodeAccess(.connectedMax)
+        let (company, provider, database) = try await Self.company([
+            .exhausted(ProviderPause(error: .planExhausted(resetsAt: back), until: back)),
+            Self.output(messages: [Self.message("Voltei.", in: "c1")]),
+        ], sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }, claudeCode: access)
+        try await eventually { access.reads == 1 }
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io)))
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "Oi."))
+        var snapshot = try await Self.quiet(company)
+        #expect(snapshot.planPausedUntil == back)
+        #expect(try await database.pendings.waiting().count == 1)
+
+        // Com a reserva, o provedor deixa de parar (o `ClaudeCodeProvider` sai pelo perfil do ant).
+        provider.setPause(nil)
+        _ = await company.handle(.setClaudeCodeReserve(profile: "default"))
+        try await eventually { provider.requests.count == 2 }
+        snapshot = try await Self.quiet(company)
+        #expect(snapshot.planPausedUntil == nil)
+        #expect(try await Self.detail(company, direct.conversation.id).messages.last?.text == "Voltei.")
+        #expect(try await database.pendings.waiting().isEmpty)
+        await company.stop()
     }
 
     @Test("Sem hora de volta, a espera é palpite: a leitura dos limites com um esgotado mantém a espera, e a seguinte, sem nenhum, acorda a equipe")

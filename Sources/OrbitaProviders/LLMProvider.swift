@@ -163,6 +163,7 @@ public final class BilledUsage: @unchecked Sendable {
 
     private let lock = NSLock()
     private var total = UsageTotals()
+    private var reserve = false
 
     public init() {}
 
@@ -172,6 +173,16 @@ public final class BilledUsage: @unchecked Sendable {
 
     public var totals: UsageTotals {
         lock.withLock { total }
+    }
+
+    /// O provedor marca a chamada que saiu pela reserva (o login do `ant`, com o plano esgotado): o
+    /// que ela gastou foi cobrado no crédito do Console, e o medidor soma à parte também.
+    public func markReserve() {
+        lock.withLock { reserve = true }
+    }
+
+    public var isReserve: Bool {
+        lock.withLock { reserve }
     }
 }
 
@@ -205,6 +216,9 @@ public enum ProviderError: Error, Sendable, Equatable {
     case claudeCodeTimeout(seconds: Int)
     /// O Claude Code terminou com um erro sem código HTTP e de um tipo que o Órbita não conhece.
     case claudeCodeFailed(String)
+    /// A reserva (o login do `ant`, com o plano esgotado) não serve agora: o login do perfil venceu,
+    /// a organização ficou sem crédito. O motivo em poucas palavras.
+    case reserveRefused(String)
 
     /// Erros que valem nova tentativa: rede, 408, 409, 429 e 5xx. Nenhum erro de acesso do Claude
     /// Code é transitório: sem login, plano esgotado ou modelo fora do plano não melhoram sozinhos.
@@ -214,7 +228,7 @@ public enum ProviderError: Error, Sendable, Equatable {
         case .http(let status, _, _): status == 408 || status == 409 || status == 429 || status >= 500
         case .unavailable, .refused, .truncated, .invalidOutput,
              .claudeCodeMissing, .claudeCodeSignedOut, .claudeCodeLoginExpired, .claudeCodeOtherCredential,
-             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout, .claudeCodeFailed:
+             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout, .claudeCodeFailed, .reserveRefused:
             false
         }
     }
@@ -283,6 +297,8 @@ extension ProviderError: LocalizedError {
             "O Claude Code não respondeu em \(seconds) s."
         case .claudeCodeFailed(let detail):
             "O Claude Code falhou: \(detail)"
+        case .reserveRefused(let detail):
+            "A reserva pelo crédito do Console parou: \(detail)."
         }
     }
 }

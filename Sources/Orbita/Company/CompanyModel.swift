@@ -626,6 +626,12 @@ final class CompanyModel {
         notice = nil
         await request(.confirmClaudeCodeAuth)
     }
+
+    /// Liga a reserva no perfil do `ant` (`nil` desliga) e lê se o perfil tem login.
+    func setClaudeCodeReserve(profile: String?) async {
+        notice = nil
+        await request(.setClaudeCodeReserve(profile: profile))
+    }
 }
 
 /// Os limites do plano do Claude Code passam por aqui: o `PlanUsageModel` guarda o estado.

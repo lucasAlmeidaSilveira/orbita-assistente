@@ -96,6 +96,43 @@ struct CompanyClaudeCodeTests {
         #expect(message == Company.claudeCodeUnavailable)
     }
 
+    @Test("A reserva guarda só o nome do perfil do ant: ligar grava e lê o perfil, um nome inválido é recusado, desligar grava vazio, e ao subir vale o gravado")
+    func reserveProfile() async throws {
+        let database = try OrbitaDatabase.inMemory()
+        let access = FakeClaudeCodeAccess(.connectedMax)
+        let company = Company(database: database, provider: FixtureProvider([]), claudeCode: access, now: { testDate })
+        try await company.start()
+        try await eventually { access.reads == 1 }
+        #expect(access.configuredReserves == [nil])
+
+        let on = await company.handle(.setClaudeCodeReserve(profile: " default "))
+        #expect(on.claudeCode??.reserve?.profile == "default")
+        #expect(try await database.settings.value(for: ClaudeCodeSettings.reserveProfileKey) == "default")
+        #expect(access.reads == 2)
+
+        guard case .failure(let message) = await company.handle(.setClaudeCodeReserve(profile: "perfil; rm -rf ~")) else {
+            Issue.record("um nome inválido foi aceito")
+            return
+        }
+        #expect(message == Company.invalidReserveProfile)
+        #expect(try await database.settings.value(for: ClaudeCodeSettings.reserveProfileKey) == "default")
+
+        let off = await company.handle(.setClaudeCodeReserve(profile: nil))
+        #expect(off.claudeCode??.reserve == nil)
+        #expect(try await database.settings.value(for: ClaudeCodeSettings.reserveProfileKey) == "")
+        #expect(access.configuredReserves == [nil, "default", nil])
+        await company.stop()
+
+        // Outra subida, com um perfil gravado: a conexão já começa com ele.
+        try await database.settings.set("trabalho", for: ClaudeCodeSettings.reserveProfileKey)
+        let again = FakeClaudeCodeAccess(.connectedMax)
+        let restarted = Company(database: database, provider: FixtureProvider([]), claudeCode: again, now: { testDate })
+        try await restarted.start()
+        try await eventually { again.reads == 1 }
+        #expect(again.configuredReserves == ["trabalho"])
+        await restarted.stop()
+    }
+
     @Test("Os limites do plano: conectar lê na hora, a leitura boa chega às telas e desconectar para tudo")
     func planUsage() async throws {
         let database = try OrbitaDatabase.inMemory()

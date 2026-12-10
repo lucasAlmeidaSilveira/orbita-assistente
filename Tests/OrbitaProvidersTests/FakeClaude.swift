@@ -47,13 +47,21 @@ final class FakeClaude: Sendable {
       exit "$(/bin/cat "$dir/version-exit-code" 2>/dev/null || echo 0)"
     fi
     if [ "$1" = "auth" ]; then
-      /bin/cat "$dir/auth-status" 2>/dev/null
+      if [ -n "$ANTHROPIC_PROFILE" ] && [ -f "$dir/reserve-auth-status" ]; then
+        /bin/cat "$dir/reserve-auth-status"
+      else
+        /bin/cat "$dir/auth-status" 2>/dev/null
+      fi
       echo "end $$" >> "$dir/log"
       exit "$(/bin/cat "$dir/auth-exit-code" 2>/dev/null || echo 0)"
     fi
     if [ -f "$dir/stderr" ]; then /bin/cat "$dir/stderr" >&2; fi
     if [ -f "$dir/late-stderr" ]; then (exec 1>&-; /bin/sleep 0.3; /bin/cat "$dir/late-stderr" >&2) & fi
-    if [ -f "$dir/response" ]; then /bin/cat "$dir/response"; fi
+    if [ -n "$ANTHROPIC_PROFILE" ] && [ -f "$dir/reserve-response" ]; then
+      /bin/cat "$dir/reserve-response"
+    elif [ -f "$dir/response" ]; then
+      /bin/cat "$dir/response"
+    fi
     echo "end $$" >> "$dir/log"
     exit "$(/bin/cat "$dir/exit-code" 2>/dev/null || echo 0)"
     """#
@@ -96,7 +104,8 @@ final class FakeClaude: Sendable {
 
     /// Grava (ou, com `nil`, apaga) um dos arquivos de controle: `hold`, `ignore-term`, `response`,
     /// `stderr`, `late-stderr`, `exit-code`, `version`, `version-exit-code`, `auth-status`,
-    /// `auth-exit-code`, `shell-output`, `shell-hold`.
+    /// `auth-exit-code`, `shell-output`, `shell-hold`. Com `ANTHROPIC_PROFILE` no ambiente (a reserva),
+    /// `reserve-response` e `reserve-auth-status` valem no lugar de `response` e `auth-status`.
     func set(_ name: String, _ content: String?) throws {
         let file = folder.appendingPathComponent(name)
         if let content {

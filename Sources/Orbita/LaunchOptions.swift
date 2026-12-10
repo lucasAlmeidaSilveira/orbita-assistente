@@ -13,7 +13,8 @@ import OrbitaDesign
 ///     Orbita --plano=<estado>            na demonstração, os limites do Claude Code nesse estado: normal,
 ///                                        elevado, critico, erro-numeros, erro, carregando ou desconectado
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
-///                                        vencido, nao-instalado, outra-credencial, aceita ou limite
+///                                        vencido, nao-instalado, outra-credencial, aceita, limite, reserva
+///                                        ou reserva-recusada
 ///     Orbita --screen=<tela>             onde a janela abre: orbitas, demandas, propostas, nova-conversa, ajustes,
 ///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>,
 ///                                        pr:<número da demanda> (a conversa dela com o painel Revisar PR

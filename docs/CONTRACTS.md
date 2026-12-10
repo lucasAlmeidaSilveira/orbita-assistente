@@ -603,13 +603,15 @@ struct UsageTotals: Codable, Sendable, Hashable {
 
 struct UsageReport: Codable, Sendable, Hashable {     // o consumo de hoje, para os Ajustes
     struct Line { let account: AgentID; let tokens: Int; let calls: Int; let costUSD: Double? }
+    struct Reserve { let tokens: Int; let calls: Int; let costUSD: Double? }
     let lines: [Line]
+    let reserve: Reserve?               // o que saiu pela reserva hoje; nil sem chamada por ela
 }
 ```
 
 - **Tokens.** Conta o `usage` do resultado do Claude Code, por dia do fuso do Mac, inclusive o de uma resposta que terminou em erro. A falha sem resposta não conta. Um turno com ferramentas conta como uma chamada.
-- **Onde fica.** Tabela `usage`: uma linha por conta, dia, finalidade e modelo. Dias com mais de 30 são apagados. Linhas com finalidade que o app não conhece mais são puladas ao ler.
-- **Custo.** Estimativa pelo preço de tabela (`ModelCatalog.Entry.price`, lido em 02/12/2026), do que as chamadas custariam pela API: Haiku 5.5 US$ 0,10 / 0,50; Sonnet 5.5 US$ 2 / 10; Opus 5.5 US$ 4 / 20 (lido em 05/12/2026); Fable 5.2 US$ 8 / 40 por milhão (entrada / saída). Pelo plano, nada disso é cobrado: o que conta é o limite do plano.
+- **Onde fica.** Tabela `usage`: uma linha por conta, dia, finalidade e modelo. Dias com mais de 30 são apagados. Linhas com finalidade que o app não conhece mais são puladas ao ler. O que saiu pela reserva (o provedor marca a chamada em `BilledUsage.markReserve`) também vai para `usage_reserve`, uma linha por dia e modelo, apagada junto.
+- **Custo.** Estimativa pelo preço de tabela (`ModelCatalog.Entry.price`, lido em 02/12/2026), do que as chamadas custariam pela API: Haiku 5.5 US$ 0,10 / 0,50; Sonnet 5.5 US$ 2 / 10; Opus 5.5 US$ 4 / 20 (lido em 05/12/2026); Fable 5.2 US$ 8 / 40 por milhão (entrada / saída). Pelo plano, nada disso é cobrado: o que conta é o limite do plano. Pela reserva, é cobrado no crédito do Console, e a estimativa é a mesma.
 
 ## 6. XPC entre app e Helper
 
@@ -659,6 +661,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `claudeCodeStatus` / `refreshClaudeCode` | `claudeCode` | O estado do Claude Code; o segundo lê de novo ("Verificar de novo") |
 | `confirmClaudeCodeAuth` | `claudeCode` | Aceita o método de login que não é o do plano ("Usar assim mesmo") |
 | `claudeCodeLogin` | `ok` | Abre o Terminal com `claude auth login`; o estado se lê depois |
+| `setClaudeCodeReserve(profile: String?)` | `claudeCode` ou `failure` | Liga a reserva no perfil do `ant` (`nil` desliga), grava o nome e lê o estado de novo, com o `auth status` do perfil. Nome com algo além de letras sem acento, dígitos, `_`, `.` e `-`, ou com mais de 64, é recusado |
 | `planUsageStatus` / `planUsageConnect` / `planUsageDisconnect` | `planUsage` | Os limites do plano |
 | `planUsageRefresh(maxAge:)` | `planUsage` | Lê de novo se a última leitura passou de `maxAge` segundos |
 | `setPlanUsagePreferences(PlanUsagePreferences)` | `planUsage` | De quanto em quanto lê, o que o anel segue, a porcentagem na barra |
@@ -793,10 +796,19 @@ struct ClaudeCodeStatus: Codable, Sendable, Hashable {
     var loginExpiresAt: Date?
     var isOtherCredentialAccepted: Bool
     var lastError: String?
+    var reserve: ClaudeCodeReserve?     // nil com a reserva desligada
+}
+
+struct ClaudeCodeReserve: Codable, Sendable, Hashable {   // a reserva para quando o plano acaba
+    var profile: String                 // o perfil do `ant`; "default" por padrão
+    var isLoggedIn: Bool?               // o `auth status` com o perfil achou login nele (método que não é claude.ai)
+    var inUseUntil: Date?               // as chamadas saem pela reserva até aqui (o fim do bloqueio do plano)
+    var planReturnsAt: Date?            // a hora de volta do plano, quando o Claude Code disse
+    var refusal: String?                // por que ela parou neste bloqueio (login do perfil, crédito)
 }
 ```
 
-`isReady`: `connected`, ou `otherCredential` aceita. Nenhum tipo leva e-mail, organização nem token.
+`isReady`: `connected`, ou `otherCredential` aceita. Nenhum tipo leva e-mail, organização nem token. `ProviderError.reserveRefused(String)` é a reserva que não serve agora: o provedor tira a reserva do bloqueio e devolve o erro do plano.
 
 ```swift
 struct PlanLimit { let id: String; let kind: Kind; let usedPercent: Double; let resetsAt: Date? }
@@ -845,6 +857,7 @@ Chaves em `settings`:
 | `privacy` | `PrivacySettings` |
 | `claudeCode.path` | O caminho do executável `claude` |
 | `claudeCode.acceptedAuthMethod` | O método de login aceito nos Ajustes, como `api_key` |
+| `claudeCode.reserveProfile` | O perfil do `ant` da reserva; vazio, desligada |
 | `planUsage.connected` | `"1"` ou `"0"` |
 | `planUsage.preferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}` |
 
@@ -862,6 +875,7 @@ Chaves em `settings`:
 | `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que entra no prompt) |
 | `empresa-7` | `api_services` (`name`, `json` com a `ApiService`, sem a chave) |
 | `empresa-8` | `conversations.general`: a direta que já existia vira a Geral, e o índice único passa a valer só para a do Lume e a Geral de cada agente, para caberem as diretas de assunto |
+| `empresa-9` | `usage_reserve` (`day`, `model` e os tokens): o que saiu pela reserva, cobrado no crédito do Console |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, "Nova conversa" com o Lume, a conversa direta excluída ou a Geral limpa) e na limpeza de turnos antigos (30 dias).

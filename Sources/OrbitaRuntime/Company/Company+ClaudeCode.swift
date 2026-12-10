@@ -3,9 +3,11 @@ import OrbitaCore
 import OrbitaProviders
 
 /// O Claude Code do Mac, por onde sai toda chamada da empresa: o estado dele (instalado, com login,
-/// o plano) e os limites do plano. O Órbita só roda o `claude`; nunca lê o token dele para chamar a API.
+/// o plano), os limites do plano e a reserva para quando ele acaba (o perfil do `ant`). O Órbita só
+/// roda o `claude`; nunca lê o token dele, nem o do `ant`, para chamar a API.
 extension Company {
     static let claudeCodeUnavailable = "O Claude Code não está disponível nesta cópia do Órbita."
+    static let invalidReserveProfile = "O nome do perfil do ant tem só letras sem acento, números, “_”, “.” e “-”, até \(ClaudeCodeReserve.maxProfile)."
 
     /// Ao subir: o caminho e o método aceito vêm de `settings`, as sobras das pastas de passagem
     /// saem, e o estado é lido fora do caminho da subida (a leitura leva um ou dois segundos).
@@ -17,6 +19,7 @@ extension Company {
         guard let claudeCode else { return }
         let saved = await ClaudeCodeSettings.load(from: database.settings)
         claudeCode.configure(savedPath: saved.claudeCodePath, acceptedAuthMethod: saved.acceptedAuthMethod)
+        claudeCode.configureReserve(profile: saved.reserveProfile)
         claudeCode.removeLeftovers(now: now())
         ToolRunSetup.removeLeftovers(root: ToolRunSetup.root(), now: now())
         claudeCode.setOnChange { [weak self] in await self?.claudeCodeChanged() }
@@ -49,6 +52,7 @@ extension Company {
             await claudeCode.refresh()
             await saveClaudeCodePath()
             await claudeCodeReady()
+            await resumeOnReserve()
         case .confirmClaudeCodeAuth:
             // "Usar assim mesmo": o login por outra credencial, que não é o plano, passa a valer.
             if let method = claudeCode.acceptCurrentMethod() {
@@ -59,11 +63,32 @@ extension Company {
             // O login acontece no Claude Code, no Terminal; o estado se lê depois, em "Verificar de novo".
             try terminal.open(script: try await claudeCode.writeLoginScript())
             return .ok
+        case .setClaudeCodeReserve(let profile):
+            // A reserva guarda só o nome do perfil do `ant`; a leitura diz se o `claude` acha o login.
+            let name = profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let name, !ClaudeCodeReserve.isValidProfile(name) {
+                return .failure(message: Self.invalidReserveProfile)
+            }
+            try await ClaudeCodeSettings.save(reserveProfile: name, to: database.settings)
+            claudeCode.configureReserve(profile: name)
+            await claudeCode.refresh()
+            await saveClaudeCodePath()
+            await resumeOnReserve()
         default:
             return .failure(message: Self.claudeCodeUnavailable)
         }
         broadcast(.claudeCode(claudeCode.status))
         return .claudeCode(claudeCode.status)
+    }
+
+    /// A reserva passou a servir durante um bloqueio do plano (ligada agora, ou lida de novo depois de
+    /// uma recusa): quem esperava o plano roda por ela, sem esperar a volta.
+    private func resumeOnReserve() async {
+        guard planWait != nil, provider.pause == nil else { return }
+        planWait?.task.cancel()
+        planWait = nil
+        await wakeWaiting()
+        await broadcastSnapshot()
     }
 
     /// Grava em `settings` o caminho que a conexão conhece, se mudou.
