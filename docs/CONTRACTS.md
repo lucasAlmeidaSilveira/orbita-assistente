@@ -69,6 +69,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var model: ModelRef                 // um do ModelCatalog
     var memory: String                  // até 4.000; o agente reescreve
     var listen: [ListenedChat]          // só com readWhatsApp
+    var triageModel: String?            // só com readWhatsApp: o modelo do turno que só traz mensagens novas do WhatsApp; nil é o da ficha
     var repositories: [AgentRepository] // só com code
     var databases: [AgentDatabase]      // só com database; a ficha gravada antes abre com a lista vazia
     var apis: [String]                  // só com api: os nomes das APIs que ele chama, em ordem; a ficha gravada antes abre com a lista vazia
@@ -218,6 +219,7 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `memory` | Até 4.000 |
 | `model` | Um do catálogo |
 | `listen` | Só com `readWhatsApp`; até 30; sem conversa repetida |
+| `triageModel` | Só com `readWhatsApp`; um modelo do `ModelCatalog` (o id). Sai da ficha com a habilidade. `Agent.model(for:)` o escolhe quando todas as pendências do turno são `whatsapp` (mensagens novas de uma conversa escutada); `whatsappContext`, que completa uma demanda, e qualquer outra pendência junto mantêm o modelo da ficha. O turno da triagem roda sem `--effort` e fica registrado com o modelo dela (`AgentTurn.model`) |
 | `repositories` | Só com `code`; nome obrigatório e único; caminho absoluto. Ao gravar, o Helper confere que cada pasta nova é a raiz de um repositório git |
 | `databases` | Só com `database`; até 4; nome obrigatório e único (sem diferenciar maiúscula); caminho absoluto; host escolhido. Ao gravar, o Helper confere que cada banco novo tem a conexão no arquivo (`EnvDatabases.endpoint`) |
 | `routine` | Um cron válido (`CronExpression.isValid`) |

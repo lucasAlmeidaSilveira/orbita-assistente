@@ -83,6 +83,10 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public var memory: String
     /// Só com `readWhatsApp`: as conversas que ele recebe.
     public var listen: [ListenedChat]
+    /// Só com `readWhatsApp`: o modelo (o id, do catálogo) do turno que só traz mensagens novas do
+    /// WhatsApp, a triagem. `nil`: o da ficha. Ler o que chegou e separar o que é pedido pede menos
+    /// do que o trabalho do cargo, e é o turno que mais se repete.
+    public var triageModel: String?
     /// Só com `code`: as pastas que ele pode ler.
     public var repositories: [AgentRepository]
     /// Só com `database`: os bancos que ele consulta, só para ler.
@@ -105,7 +109,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         model: ModelRef = ModelCatalog.agentDefault, memory: String = "", listen: [ListenedChat] = [],
         repositories: [AgentRepository] = [], databases: [AgentDatabase] = [], apis: [String] = [],
         routine: String? = nil, packs: [String] = [],
-        color: PlanetColor = .cyan, createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1
+        color: PlanetColor = .cyan, createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1,
+        triageModel: String? = nil
     ) {
         self.id = id
         self.planet = planet
@@ -115,6 +120,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.model = model
         self.memory = memory
         self.listen = listen
+        self.triageModel = triageModel
         self.repositories = repositories
         self.databases = databases
         self.apis = apis
@@ -139,6 +145,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         model = try container.decode(ModelRef.self, forKey: .model)
         memory = try container.decode(String.self, forKey: .memory)
         listen = try container.decode([ListenedChat].self, forKey: .listen)
+        triageModel = try container.decodeIfPresent(String.self, forKey: .triageModel)
         repositories = try container.decode([AgentRepository].self, forKey: .repositories)
         databases = try container.decodeIfPresent([AgentDatabase].self, forKey: .databases) ?? []
         if let apis = try container.decodeIfPresent([String].self, forKey: .apis) {
@@ -170,6 +177,16 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     public static let maxMemory = 4_000
     /// Quantas skills do skills.sh um agente leva: a descrição de cada uma entra no SYSTEM de todo turno.
     public static let maxPacks = 4
+
+    /// O modelo de um turno com estas pendências: o da triagem quando a ficha tem um e o turno só
+    /// traz mensagens novas do WhatsApp; o da ficha em todos os outros. O da triagem roda sem
+    /// `--effort`: o esforço da ficha foi escolhido para o modelo dela.
+    public func model(for pendings: [Pending]) -> ModelRef {
+        guard let triageModel, skills.contains(.readWhatsApp), !pendings.isEmpty,
+              pendings.allSatisfy({ if case .whatsapp = $0.reason { true } else { false } })
+        else { return model }
+        return ModelRef(provider: model.provider, model: triageModel)
+    }
 
     /// Como o nome é comparado numa menção: sem acento, sem caixa ("Titã" e "tita" são o mesmo).
     public var handle: String { AgentID(planet: planet).rawValue }
@@ -258,7 +275,10 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         if let color { edited.color = color }
         if let routine { edited.routine = routine == Self.noRoutine ? nil : routine }
         if let packs { edited.packs = Self.normalized(packs) }
-        if !skills.contains(.readWhatsApp) { edited.listen = [] }
+        if !skills.contains(.readWhatsApp) {
+            edited.listen = []
+            edited.triageModel = nil
+        }
         if !skills.contains(.code) { edited.repositories = [] }
         if !skills.contains(.database) { edited.databases = [] }
         if !skills.contains(.api) { edited.apis = [] }
@@ -339,6 +359,14 @@ public struct AgentValidator: Sendable {
 
         if agent.model.provider != .anthropic || ModelCatalog.label(of: agent.model.model) == nil {
             issues.append(AgentIssue(field: "model", message: "Escolha um modelo do Claude Code."))
+        }
+
+        if let triage = agent.triageModel {
+            if !agent.skills.contains(.readWhatsApp) {
+                issues.append(AgentIssue(field: "triageModel", message: "Só quem tem a habilidade Ler WhatsApp tem modelo de triagem."))
+            } else if ModelCatalog.label(of: triage) == nil {
+                issues.append(AgentIssue(field: "triageModel", message: "Escolha um modelo do Claude Code para a triagem."))
+            }
         }
 
         if !agent.listen.isEmpty, !agent.skills.contains(.readWhatsApp) {

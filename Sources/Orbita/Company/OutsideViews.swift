@@ -92,8 +92,37 @@ struct ListenCard: View {
     let model: CompanyModel
     let planet: String
     @Binding var listen: [ListenedChat]
+    /// O modelo da triagem (`Agent.triageModel`); `nil` é o da ficha.
+    @Binding var triageModel: String?
+    /// O modelo da ficha, para dizer qual é "o da ficha".
+    let fichaModel: String
 
     @State private var isAdding = false
+
+    private var triageLabel: String {
+        triageModel.map { ModelCatalog.label(of: $0) ?? $0 } ?? "O da ficha"
+    }
+
+    private var triageMenu: some View {
+        OrbitaMenu {
+            [.item("O da ficha", detail: ModelCatalog.label(of: fichaModel) ?? fichaModel, isChecked: triageModel == nil) {
+                triageModel = nil
+            }]
+            + ModelCatalog.entries.map { entry in
+                .item(entry.label, detail: entry.note, isChecked: triageModel == entry.model.model) {
+                    triageModel = entry.model.model
+                }
+            }
+        } label: { isOpen in
+            FieldCard(
+                "Modelo da triagem", value: triageLabel,
+                detail: "No turno que só lê mensagem nova", showsMenuIndicator: true, isOpen: isOpen
+            )
+        }
+        .accessibilityLabel("Modelo da triagem: \(triageLabel)")
+        .frame(width: Tokens.Size.fichaColumn / 3)
+        .orbitaTip("O turno que só traz mensagens novas do WhatsApp roda com este modelo: ler o que chegou e separar o que é pedido pede menos do que o trabalho do cargo. Os outros turnos seguem com o modelo da ficha.")
+    }
 
     private var blocked: Set<ContactID> { Set(model.neverRead.map(\.id)) }
     private var isFull: Bool { listen.count >= ListenedChat.maxListened }
@@ -142,6 +171,7 @@ struct ListenCard: View {
                     .buttonStyle(.orbita(.secondary, isCompact: true))
                     .orbitaTip("Busca um grupo ou um contato no seu WhatsApp. Vale ao Salvar.")
             }
+            triageMenu
         }
     }
 }
@@ -465,13 +495,14 @@ struct OutsideViews_Previews: PreviewProvider {
     private struct Ficha: View {
         let model: CompanyModel
         @State var listen = [ListenedChat(DemoCompany.chats[0]), ListenedChat(DemoCompany.chats[3])]
+        @State var triageModel: String? = "claude-haiku-5-5"
         @State var routine: String? = "0 17 * * 5"
         @State var odd: String? = "0 9,18 * * *"
         @State var none: String?
 
         var body: some View {
             VStack(spacing: Tokens.Space.s16) {
-                ListenCard(model: model, planet: "Europa", listen: $listen)
+                ListenCard(model: model, planet: "Europa", listen: $listen, triageModel: $triageModel, fichaModel: ModelCatalog.agentDefault.model)
                 RoutineCard(planet: "Titã", routine: $routine)
                 RoutineCard(planet: "Io", routine: $odd)
                 RoutineCard(planet: "Ceres", routine: $none)

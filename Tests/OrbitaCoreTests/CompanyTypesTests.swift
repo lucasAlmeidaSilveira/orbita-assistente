@@ -27,6 +27,38 @@ struct CompanyTypesTests {
         #expect(agent.sortedSkills == [.readWhatsApp, .code, .prompts])
     }
 
+    @Test("O modelo da triagem vale só no turno que só traz mensagens novas do WhatsApp, pede Ler WhatsApp e um modelo do catálogo, e sai com a habilidade")
+    func triageModel() throws {
+        var agent = Self.agent("Europa", skills: [.readWhatsApp])
+        agent.model = ModelRef(provider: .anthropic, model: "claude-opus-5-5", effort: .high)
+        let conversation = UUID()
+        let whatsapp = Pending(agent: agent.id, reason: .whatsapp(conversation: conversation, chat: "1@g.us", messages: ["A"]), createdAt: Self.date)
+        let direct = Pending(agent: agent.id, reason: .directMessage(conversation: conversation, message: UUID()), createdAt: Self.date)
+        // Sem modelo de triagem, tudo roda com o da ficha.
+        #expect(agent.model(for: [whatsapp]) == agent.model)
+        agent.triageModel = "claude-haiku-5-5"
+        #expect(AgentValidator().validate(agent, existing: [], mode: .create).isEmpty)
+        #expect(agent.model(for: [whatsapp, whatsapp]) == ModelRef(provider: .anthropic, model: "claude-haiku-5-5"))
+        #expect(agent.model(for: [whatsapp, direct]) == agent.model)
+        #expect(agent.model(for: [direct]) == agent.model)
+        #expect(agent.model(for: []) == agent.model)
+        #expect(try OrbitaJSON.decode(Agent.self, from: try OrbitaJSON.encode(agent)) == agent)
+
+        var odd = agent
+        odd.triageModel = "gpt-9"
+        #expect(AgentValidator().validate(odd, existing: [], mode: .create).map(\.field) == ["triageModel"])
+        odd = agent
+        odd.skills = []
+        #expect(AgentValidator().validate(odd, existing: [], mode: .create).map(\.field) == ["triageModel"])
+        #expect(odd.model(for: [whatsapp]) == odd.model)
+        // A proposta que tira a habilidade leva o modelo da triagem junto; a que mantém, não mexe nele.
+        let draft = AgentDraft(planet: "Europa", role: agent.role, context: agent.context, skills: [.coordinate])
+        #expect(draft.applied(to: agent).triageModel == nil)
+        var keeping = draft
+        keeping.skills = [.readWhatsApp]
+        #expect(keeping.applied(to: agent).triageModel == "claude-haiku-5-5")
+    }
+
     @Test("O nome é único sem acento e sem caixa, e não pode ser de quem já fala nas conversas")
     func names() {
         let validator = AgentValidator()

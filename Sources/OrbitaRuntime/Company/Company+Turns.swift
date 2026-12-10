@@ -275,6 +275,10 @@ extension Company {
         var openedPacks: [String] = []
         var openedFiles: Set<TurnAssembler.FileKey> = []
         var hasOpened = false
+        // O modelo deste turno: o da ficha, ou o da triagem quando só há mensagem nova do WhatsApp.
+        // O prompt é o mesmo; só muda quem responde.
+        var caller = agent
+        caller.model = agent.model(for: pendings)
         while true {
             // Com o resultado de uma consulta ou de uma chamada na rodada, a web só pesquisa, como no
             // turno com mensagem de fora.
@@ -294,14 +298,14 @@ extension Company {
                     // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
                     // liberação); quem tem Web, com a pesquisa.
                     let run = try await runToolTurn(
-                        of: agent, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder), images: images
+                        of: caller, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder), images: images
                     )
                     uses += run.uses
                     result = .success(run.completion)
                 } else {
                     let request = CompletionRequest(
-                        model: agent.model.model, system: prompt.system, user: prompt.user,
-                        schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout, images: images
+                        model: caller.model.model, system: prompt.system, user: prompt.user,
+                        schema: TurnOutput.jsonSchema, effort: caller.model.effort, timeout: Self.turnTimeout, images: images
                     )
                     result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
                 }
@@ -348,7 +352,7 @@ extension Company {
             refusals = Self.openRefusals(completion.output.open, packs: packs, files: prompt.files, alreadyOpened: hasOpened)
         }
         await finishTurn(
-            of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
+            of: agent.id, pendings: pendings, prompt: prompt, model: caller.model.model, startedAt: startedAt, result: result,
             uses: uses, readings: readings, calls: calls, earlier: earlier, refusals: refusals
         )
     }
