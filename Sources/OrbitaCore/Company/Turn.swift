@@ -430,6 +430,19 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
     }
 
+    /// O resumo novo de uma conversa longa, quando o turno mostrou as mensagens que vão sair da
+    /// janela e pediu por ele.
+    public struct Digest: Sendable, Hashable, Decodable {
+        /// A referência da conversa (`c3`).
+        public var conversation: String
+        public var text: String
+
+        public init(conversation: String, text: String) {
+            self.conversation = conversation
+            self.text = text
+        }
+    }
+
     /// O que o agente pede para abrir antes de responder: o texto de uma skill da ficha que veio só
     /// pela descrição, ou de um arquivo `.md` da conversa cujo texto ficou fora do turno. O Helper
     /// chama de novo, no mesmo turno, com o texto; é uma rodada só por turno.
@@ -477,13 +490,16 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     /// O que ele pede para abrir. Como as consultas: na rodada em que vem, o resto da saída não
     /// vale, e o agente responde na rodada seguinte, com o texto.
     public var open: Open
+    /// Os resumos das conversas longas que o turno pediu; vazio nas outras vezes.
+    public var digests: [Digest]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
-        pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), memory: String? = nil
+        pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), digests: [Digest] = [],
+        memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -495,11 +511,12 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.pullRequests = pullRequests
         self.titles = titles
         self.open = open
+        self.digests = digests
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -528,6 +545,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         titles = (try container.decodeIfPresent([Title].self, forKey: .titles) ?? [])
             .filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         open = try container.decodeIfPresent(Open.self, forKey: .open) ?? Open()
+        digests = (try container.decodeIfPresent([Digest].self, forKey: .digests) ?? [])
+            .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -594,6 +613,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "titles": list(["conversation": text, "title": text]),
             "open": object(["skills": names, "files": names]),
+            "digests": list(["conversation": text, "text": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()
@@ -631,14 +651,18 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
     public var reply: String
     public var read: Read
     public var actions: [Action]
+    /// O resumo novo da conversa com o usuário, quando a rodada mostrou as mensagens que vão sair
+    /// da janela e pediu por ele; vazio nas outras vezes.
+    public var digest: String
 
-    public init(reply: String, read: Read = .none, actions: [Action] = []) {
+    public init(reply: String, read: Read = .none, actions: [Action] = [], digest: String = "") {
         self.reply = reply
         self.read = read
         self.actions = actions
+        self.digest = digest
     }
 
-    private enum CodingKeys: String, CodingKey { case reply, read, actions }
+    private enum CodingKeys: String, CodingKey { case reply, read, actions, digest }
 
     private struct FlatRead: Decodable {
         let kind: String
@@ -676,6 +700,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         reply = try container.decode(String.self, forKey: .reply)
+        digest = try container.decodeIfPresent(String.self, forKey: .digest) ?? ""
         let flatRead = try container.decode(FlatRead.self, forKey: .read)
         switch flatRead.kind {
         case "none": read = .none
@@ -740,7 +765,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let text: [String: Any] = ["type": "string"]
         let aliases = ModelCatalog.entries.compactMap { ModelCatalog.alias(of: $0.model.model) }
         return SchemaText.encode(TurnOutput.object([
-            "reply": text,
+            "reply": text, "digest": text,
             "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand", "file"]], "agent": text, "demand": text, "file": text]),
             "actions": TurnOutput.list([
                 "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand", "askAgent"]],

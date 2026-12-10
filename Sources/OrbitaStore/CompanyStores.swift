@@ -148,6 +148,38 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    /// Grava o resumo da conversa, se ele cobre mais do que o de agora (dois turnos podem resumir a
+    /// mesma conversa ao mesmo tempo: vale o que foi mais longe). Lê e grava na mesma transação,
+    /// como o título. Devolve a conversa como ficou; `nil` se nada mudou.
+    @discardableResult
+    public func setDigest(_ digest: ConversationDigest, of id: UUID) async throws -> Conversation? {
+        try await queue.write { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM conversations WHERE id = ?", arguments: [id.uuidString])
+            else { return nil }
+            var conversation = try Self.conversation(row)
+            guard digest.covered > (conversation.digest?.covered ?? 0) else { return nil }
+            conversation.digest = digest
+            try db.execute(
+                sql: "UPDATE conversations SET json = ? WHERE id = ?",
+                arguments: [try OrbitaJSON.encodeString(conversation), id.uuidString]
+            )
+            return conversation
+        }
+    }
+
+    /// Sem as mensagens, o resumo delas não vale mais.
+    private static func dropDigest(of id: UUID, in db: Database) throws {
+        guard let row = try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM conversations WHERE id = ?", arguments: [id.uuidString])
+        else { return }
+        var conversation = try Self.conversation(row)
+        guard conversation.digest != nil else { return }
+        conversation.digest = nil
+        try db.execute(
+            sql: "UPDATE conversations SET json = ? WHERE id = ?",
+            arguments: [try OrbitaJSON.encodeString(conversation), id.uuidString]
+        )
+    }
+
     /// Tira as mensagens, as propostas e as pendências que ainda esperavam por uma conversa, na
     /// mesma transação. Com `keeping`, a conversa fica, vazia, e as pendências que não citam nada
     /// dela (`Pending.outlivesClearing`) continuam; sem, ela sai inteira. Devolve as pendências tiradas.
@@ -161,7 +193,9 @@ public struct ConversationStore: Sendable {
             }
             try db.execute(sql: "DELETE FROM conversation_messages WHERE conversation = ?", arguments: [id.uuidString])
             try db.execute(sql: "DELETE FROM proposals WHERE conversation = ?", arguments: [id.uuidString])
-            if !keeping {
+            if keeping {
+                try Self.dropDigest(of: id, in: db)
+            } else {
                 try db.execute(sql: "DELETE FROM conversations WHERE id = ?", arguments: [id.uuidString])
             }
             return waiting
@@ -206,6 +240,30 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    /// As últimas `limit` mensagens e quantas a conversa tem ao todo, lidas no mesmo instante.
+    public func tail(of conversation: UUID, limit: Int) async throws -> (messages: [ConversationMessage], total: Int) {
+        try await queue.read { db in
+            let messages = try Row.fetchAll(
+                db, sql: "SELECT json FROM conversation_messages WHERE conversation = ? ORDER BY rowid DESC LIMIT ?",
+                arguments: [conversation.uuidString, limit]
+            ).map { try $0.decoded(ConversationMessage.self) }
+            let total = try Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM conversation_messages WHERE conversation = ?", arguments: [conversation.uuidString]
+            ) ?? messages.count
+            return (messages.reversed(), total)
+        }
+    }
+
+    /// `limit` mensagens a partir da de posição `offset` (a primeira da conversa é a 0), em ordem.
+    public func messages(of conversation: UUID, from offset: Int, limit: Int) async throws -> [ConversationMessage] {
+        try await queue.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT json FROM conversation_messages WHERE conversation = ? ORDER BY rowid ASC LIMIT ? OFFSET ?",
+                arguments: [conversation.uuidString, limit, max(0, offset)]
+            ).map { try $0.decoded(ConversationMessage.self) }
+        }
+    }
+
     /// A última mensagem de cada conversa, para a lista.
     public func lastMessages() async throws -> [UUID: ConversationMessage] {
         try await queue.read { db in
@@ -245,6 +303,7 @@ public struct ConversationStore: Sendable {
         try await queue.write { db in
             try db.execute(sql: "DELETE FROM conversation_messages WHERE conversation = ?", arguments: [id.uuidString])
             try db.execute(sql: "DELETE FROM proposals WHERE conversation = ?", arguments: [id.uuidString])
+            try Self.dropDigest(of: id, in: db)
         }
     }
 }

@@ -244,6 +244,15 @@ struct Conversation: Codable, Sendable, Hashable, Identifiable {
     var updatedAt: Date
     var title: String?                  // na direta de assunto: até 60, numa linha; nil até alguém dar
     var isGeneral: Bool                 // a direta Geral do agente; sem a chave no JSON, a direta é a Geral
+    var digest: ConversationDigest?     // o resumo do que saiu da janela dos turnos; nil enquanto ela cabe
+}
+
+/// O resumo de uma conversa longa, escrito por quem responde quando as mensagens vão sair da janela.
+struct ConversationDigest: Codable, Sendable, Hashable {
+    var text: String                    // até 2.000 (maxText)
+    var covered: Int                    // quantas mensagens, do começo da conversa, ele cobre
+    var by: Author                      // um agente ou o Lume
+    var updatedAt: Date
 }
 
 struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
@@ -267,6 +276,8 @@ struct MessageFile: Codable, Sendable, Hashable {
 ```
 
 Há uma conversa `lume` e, por agente, uma `direct` Geral (`isGeneral`, índice único no banco) e quantas `direct` de assunto o usuário abrir. A Geral é a de antes das conversas de assunto, e é para ela que vão os pedidos do Lume (`lumeRequest`), as pendências do WhatsApp e a rotina; `open(.direct)` e o pedido `directConversation` falam dela. A de assunto nasce com a primeira mensagem do usuário (`openDirectConversation`) e ganha o título que o agente dá na primeira resposta (`TurnOutput.titles`); o usuário troca o título quando quiser (`renameConversation`), e o dele vale sobre o do agente. As mensagens são só de inserção.
+
+**O resumo (`digest`).** Um turno leva as últimas 30 mensagens de cada conversa (40 na do Lume). Quando há 10 ou mais (`Company.digestStep`) fora dessa janela que o resumo ainda não cobre, o turno as mostra também (até 30, `digestBatch`: as mais próximas da janela), acima de uma linha que pede o resumo novo, e quem responde o escreve (`TurnOutput.digests`, ou `ReceptionTurn.digest`). O Helper grava com `covered` igual a quantas mensagens ficaram fora da janela naquela leitura (`ConversationStore.setDigest`, na mesma transação da leitura, e só se cobre mais do que o de agora). Nos turnos seguintes, a conversa abre com ele, em `<resumo_do_que_veio_antes>`. A conversa gravada antes do resumo não tem a chave e abre sem ele; limpar a conversa (a Geral, ou a do Lume) apaga o resumo com as mensagens.
 
 Imagem só entra numa mensagem por dois caminhos: o usuário anexa (até 4 por mensagem; o texto pode ir vazio) e o Lume passa as do pedido dele no `askAgent` (seção 4). Agente nenhum anexa imagem. A mensagem gravada antes das imagens não tem a chave `images` no JSON e abre com a lista vazia.
 
@@ -542,6 +553,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
   "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
   "open": { "skills": [], "files": [] },
+  "digests": [{ "conversation": "c3", "text": "…" }],
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -558,6 +570,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
 | `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso |
+| `digests` | O resumo novo de uma conversa longa (`ConversationDigest`), que troca o de antes. Só vale o da conversa em que este turno mostrou as mensagens que saem da janela (a linha "As mensagens acima desta linha não vêm mais a partir do próximo turno"); o de outra fica só em `AgentTurn.rejections`, sem aviso. `text` até 2.000 (o resto é cortado); vazio é ignorado. Se outro turno já resumiu até o mesmo ponto, vale o que chegou primeiro. Até 6 por turno |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas e 3 títulos. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
@@ -567,6 +580,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 ```json
 {
   "reply": "…",
+  "digest": "",
   "read": { "kind": "none", "agent": "", "demand": "", "file": "" },
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
@@ -577,6 +591,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 ```
 
 - `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória), `demand` (a demanda com as últimas mensagens da conversa dela) ou `file` (o texto de um arquivo `.md` da conversa marcado "texto fora deste turno", pela referência em `file`). A ficha e a demanda voltam na rodada seguinte, em `<leituras>`; o arquivo, em `<arquivos>`. Até 3 rodadas por resposta; a última não lê.
+- `digest`: `""` quase sempre. Quando a rodada mostrou as mensagens que saem da janela da conversa com o Lume, é o resumo novo dela (até 2.000), gravado antes de a resposta entrar.
 - `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.

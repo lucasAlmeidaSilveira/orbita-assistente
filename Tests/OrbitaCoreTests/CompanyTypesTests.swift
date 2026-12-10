@@ -376,7 +376,16 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","titles"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","digests","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","titles"]"#))
+        // O resumo de conversa longa: sem texto não é resumo; no Lume é um campo só.
+        let summing = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"digests":[{"conversation":"c3","text":"Combinado."},{"conversation":"c4","text":" "}],"memory":{"update":false,"text":""}}"#)
+        #expect(summing.digests == [TurnOutput.Digest(conversation: "c3", text: "Combinado.")])
+        #expect(try OrbitaJSON.decode(ReceptionTurn.self, from: #"{"reply":"","digest":"Resumo.","read":{"kind":"none","agent":""},"actions":[]}"#).digest == "Resumo.")
+        #expect(try OrbitaJSON.decode(ReceptionTurn.self, from: #"{"reply":"","read":{"kind":"none","agent":""},"actions":[]}"#).digest == "")
+        #expect(ReceptionTurn.jsonSchema.contains(#""required":["actions","digest","read","reply"]"#))
+        // A conversa gravada antes do resumo abre sem ele, e a com resumo volta igual.
+        let summed = Conversation(kind: .lume, createdAt: Self.date, digest: ConversationDigest(text: "Antes.", covered: 12, by: .lume, updatedAt: Self.date))
+        #expect(try OrbitaJSON.decode(Conversation.self, from: try OrbitaJSON.encodeString(summed)) == summed)
         // Abrir o texto de uma skill ou de um arquivo: vazio quando não vem, sem espaço nas pontas.
         #expect(TurnOutput.jsonSchema.contains(#""open":{"additionalProperties":false,"properties":{"files":{"items":{"type":"string"},"type":"array"},"skills":"#))
         let opening = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"open":{"skills":[" guia ",""],"files":["a2"]},"memory":{"update":false,"text":""}}"#)

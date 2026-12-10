@@ -20,6 +20,10 @@ public actor Company {
     static let historyLimit = 30
     /// Quantas mensagens da conversa com o Lume entram numa rodada dele.
     static let lumeHistoryLimit = 40
+    /// Com quantas mensagens fora da janela, e ainda fora do resumo, o turno pede o resumo novo.
+    static let digestStep = 10
+    /// Quantas dessas mensagens o turno mostra para resumir: as mais próximas da janela.
+    static let digestBatch = 30
     /// Rodadas do Lume por resposta: a última não lê mais nada.
     static let lumeRounds = 3
     /// Ações que uma resposta do Lume pode propor.
@@ -710,6 +714,34 @@ public actor Company {
         broadcast(.conversation(detail))
         await broadcastSnapshot()
         return .conversation(detail)
+    }
+
+    /// A conversa como um turno a vê: as últimas `limit` mensagens e as propostas. Quando já há
+    /// `digestStep` mensagens fora dessa janela que o resumo não cobre, vêm também elas (até
+    /// `digestBatch`), para quem responde escrever o resumo novo antes de elas sumirem.
+    func context(of conversation: Conversation, limit: Int) async -> TurnAssembler.ConversationContext {
+        let tail = try? await database.conversations.tail(of: conversation.id, limit: limit)
+        let messages = tail?.messages ?? []
+        let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
+        var context = TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals)
+        let outside = (tail?.total ?? messages.count) - messages.count
+        let uncovered = outside - min(conversation.digest?.covered ?? 0, outside)
+        guard uncovered >= Self.digestStep else { return context }
+        let take = Swift.min(uncovered, Self.digestBatch)
+        context.leaving = (try? await database.conversations.messages(of: conversation.id, from: outside - take, limit: take)) ?? []
+        if !context.leaving.isEmpty { context.digestCovers = outside }
+        return context
+    }
+
+    /// Grava o resumo que um turno escreveu para uma conversa que o pediu. O texto que passa do
+    /// teto é cortado. `false`: outro turno já tinha resumido até ali, ou a conversa não existe mais.
+    @discardableResult
+    func storeDigest(_ text: String, covering covered: Int, of conversation: UUID, by author: Author) async -> Bool {
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return false }
+        if text.count > ConversationDigest.maxText { text = String(text.prefix(ConversationDigest.maxText - 1)) + "…" }
+        let digest = ConversationDigest(text: text, covered: covered, by: author, updatedAt: now())
+        return ((try? await database.conversations.setDigest(digest, of: conversation)) ?? nil) != nil
     }
 
     /// Uma mensagem escrita pelo próprio Órbita na conversa (um aviso ou uma falha).

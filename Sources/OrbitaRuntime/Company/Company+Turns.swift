@@ -246,9 +246,7 @@ extension Company {
         var seen: Set<UUID> = []
         for pending in pendings where seen.insert(pending.conversationID).inserted {
             guard let conversation = try? await database.conversations.get(pending.conversationID) else { continue }
-            let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.historyLimit)) ?? []
-            let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
-            contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals))
+            contexts.append(await context(of: conversation, limit: Self.historyLimit))
         }
         let demands = await visibleDemands(for: agent, pendings: pendings, in: contexts, outside: outside)
         // As conversas das demandas entram só pela referência: o agente pode falar nelas.

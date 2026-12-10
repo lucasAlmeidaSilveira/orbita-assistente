@@ -34,21 +34,25 @@ extension Company {
         var shownFiles: [TurnAssembler.TurnFile] = []
         // Os arquivos de mensagens antigas que ele pediu para abrir: o texto volta na rodada seguinte.
         var openedFiles: Set<TurnAssembler.FileKey> = []
+        // Quantas mensagens o resumo da conversa passa a cobrir, se a rodada que valeu o pediu.
+        var digestCovers: Int?
 
         for round in 1...Self.lumeRounds {
-            let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.lumeHistoryLimit)) ?? []
-            let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
+            // A conversa é lida de novo a cada rodada: o resumo pode ter mudado (outra resposta o gravou).
+            let current = (try? await database.conversations.get(conversation.id)) ?? conversation
+            let context = await context(of: current, limit: Self.lumeHistoryLimit)
             let snapshot = await snapshot()
             let asked = await askedByLume()
             guard isCurrentLume(id) else { return }
             let prompt = assembler.reception(
                 team: agents, activity: snapshot.activity, manual: manual, shiftIsOn: shiftIsOn,
                 pending: snapshot.proposals, demands: snapshot.demands, installed: packs,
-                conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
+                conversation: context,
                 readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, openedFiles: openedFiles, now: now()
             )
             shown = prompt.images
             shownFiles = prompt.files
+            digestCovers = prompt.digestCovers
             let request = CompletionRequest(
                 model: model.model, system: prompt.system, user: prompt.user, schema: ReceptionTurn.jsonSchema,
                 effort: model.effort, timeout: ClaudeCodeTimeouts.lume, images: promptImages(prompt.images)
@@ -91,7 +95,7 @@ extension Company {
         defer { endChange() }
         // "Nova conversa" ou outra mensagem chegou enquanto ele respondia.
         guard isCurrentLume(id) else { return }
-        await finishLume(in: conversation.id, result: result, images: shown, files: shownFiles)
+        await finishLume(in: conversation.id, result: result, images: shown, files: shownFiles, digestCovers: digestCovers)
     }
 
     /// A demanda com as últimas mensagens da conversa dela. Não usa o modelo.
@@ -282,11 +286,13 @@ extension Company {
 
     private func finishLume(
         in conversation: UUID, result: Result<ReceptionTurn, any Error>, images: [TurnAssembler.TurnImage] = [],
-        files: [TurnAssembler.TurnFile] = []
+        files: [TurnAssembler.TurnFile] = [], digestCovers: Int? = nil
     ) async {
         let turnID = UUID()
         switch result {
         case .success(let turn):
+            // O resumo da conversa, quando a rodada o pediu: vale antes de a resposta entrar nela.
+            if let digestCovers { await storeDigest(turn.digest, covering: digestCovers, of: conversation, by: .lume) }
             var actions = Array(turn.actions.prefix(Self.lumeActions))
             // A trava do Lume: sem o usuário escrever, ele não vai à equipe para sempre.
             var heldBack = false
