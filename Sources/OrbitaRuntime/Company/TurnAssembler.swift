@@ -41,6 +41,8 @@ struct TurnAssembler: Sendable {
         struct Grant: Sendable {
             var grant: CodeGrant
             var demand: Demand
+            /// Como a branch está diante da base do GitHub: só nas liberações em que o turno trabalha.
+            var base: CodeWorkspace.BaseStatus? = nil
         }
 
         /// O `CLAUDE.md` da raiz de uma pasta de trabalho, que o modo seguro do Claude Code não carrega.
@@ -842,6 +844,7 @@ struct TurnAssembler: Sendable {
                         + "quando os commits de um repositório estiverem prontos, peça o PR dele em \"pullRequests\", com o repositório."
                 )
             }
+            lines += code.working.compactMap(Self.baseLine)
             if code.grants.contains(where: { $0.demand.id != first.demand.id }) {
                 lines.append("As outras liberações ficam para o turno da conversa de cada demanda.")
             }
@@ -858,6 +861,36 @@ struct TurnAssembler: Sendable {
         }
         return lines
     }
+
+    /// Como a branch de uma pasta de trabalho está diante da base do GitHub e, quando a base andou,
+    /// como trazê-la: o `origin` do clone é o repositório do usuário, onde o Helper acabou de
+    /// atualizar a base.
+    static func baseLine(_ item: CodeContext.Grant) -> String? {
+        guard let status = item.base else { return nil }
+        let base = item.grant.baseBranch
+        let name = escape(item.grant.repository)
+        let read = status.fetched ? "lida do GitHub agora" : "o GitHub não respondeu agora: vale a última cópia"
+        guard status.behind > 0 else { return "Base de \(name): a branch está em dia com origin/\(base) (\(read))." }
+        let commits = status.behind == 1 ? "1 commit" : "\(status.behind) commits"
+        var line = "Base de \(name): origin/\(base) (\(read)) tem \(commits) que a branch não tem"
+        if let conflicts = status.conflicts {
+            if conflicts.isEmpty {
+                line += ", sem conflito com ela."
+            } else {
+                let shown = conflicts.prefix(conflictListLimit).map(escape).joined(separator: ", ")
+                let more = conflicts.count > conflictListLimit ? " e mais \(conflicts.count - conflictListLimit)" : ""
+                line += ", e o merge dela na branch dá conflito em: \(shown)\(more). Traga a base e resolva neste turno, "
+                    + "antes de pedir ou atualizar o PR."
+            }
+        } else {
+            line += "."
+        }
+        return line + " Para trazer, na pasta de trabalho de \(name): git fetch --no-tags origin "
+            + "refs/remotes/origin/\(base):refs/remotes/origin/\(base) e depois git merge origin/\(base)."
+    }
+
+    /// Quantos arquivos com conflito entram no prompt.
+    static let conflictListLimit = 20
 
     /// "PR #12 aberto (https://…)"
     static func pullRequestText(_ request: PullRequestRef) -> String {
