@@ -710,6 +710,11 @@ public enum CompanyPresentation {
         return held == 0 ? "EXPEDIENTE DESLIGADO" : "EXPEDIENTE DESLIGADO · \(held) \(held == 1 ? "GUARDADA" : "GUARDADAS")"
     }
 
+    /// O que os Ajustes dizem do horário: "Dias úteis às 08:00" ou "Não liga sozinho".
+    public static func shiftStart(_ cron: String?) -> String {
+        cron == nil ? "Não liga sozinho" : routine(cron)
+    }
+
     /// "09:14" hoje, "03/12 09:14" em outro dia.
     public static func time(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let formatter = DateFormatter()

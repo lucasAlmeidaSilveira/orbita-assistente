@@ -201,7 +201,7 @@ struct RoutineCard: View {
                     .foregroundStyle(routine == nil ? Tokens.Colors.textMuted : Tokens.Colors.textPrimary)
                 Spacer(minLength: Tokens.Space.s8)
                 if let simple {
-                    menus(simple)
+                    RoutineMenus(routine: simple, owner: "da rotina") { routine = $0.cron }
                 } else if routine != nil {
                     Button("Trocar por dias e hora") { routine = Routine().cron }
                         .buttonStyle(.orbita(.secondary, isCompact: true))
@@ -221,41 +221,49 @@ struct RoutineCard: View {
             .foregroundStyle(Tokens.Colors.textMuted)
             .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private func set(_ change: (inout Routine) -> Void) {
-        var edited = simple ?? Routine()
-        change(&edited)
-        routine = edited.cron
+/// Os três menus de um horário simples: os dias, a hora e o minuto. Servem à rotina de um agente e
+/// ao horário do expediente; `owner` diz de quem é o horário, para o VoiceOver.
+struct RoutineMenus: View {
+    let routine: Routine
+    let owner: String
+    let change: (Routine) -> Void
+
+    private func set(_ edit: (inout Routine) -> Void) {
+        var edited = routine
+        edit(&edited)
+        change(edited)
     }
 
-    @ViewBuilder private func menus(_ simple: Routine) -> some View {
+    var body: some View {
         OrbitaMenu {
             Routine.Days.allCases.map { days in
-                .item(days.label, isChecked: simple.days == days) { set { $0.days = days } }
+                .item(days.label, isChecked: routine.days == days) { set { $0.days = days } }
             }
         } label: { isOpen in
-            MenuLabel(title: simple.days.label, isOpen: isOpen)
+            MenuLabel(title: routine.days.label, isOpen: isOpen)
         }
         .fixedSize()
-        .accessibilityLabel("Dias da rotina: \(simple.days.label)")
+        .accessibilityLabel("Dias \(owner): \(routine.days.label)")
         OrbitaMenu {
             (0..<24).map { hour in
-                .item("\(CompanyPresentation.twoDigits(hour)) h", isChecked: simple.hour == hour) { set { $0.hour = hour } }
+                .item("\(CompanyPresentation.twoDigits(hour)) h", isChecked: routine.hour == hour) { set { $0.hour = hour } }
             }
         } label: { isOpen in
-            MenuLabel(title: "\(CompanyPresentation.twoDigits(simple.hour)) h", isOpen: isOpen)
+            MenuLabel(title: "\(CompanyPresentation.twoDigits(routine.hour)) h", isOpen: isOpen)
         }
         .fixedSize()
-        .accessibilityLabel("Hora da rotina: \(simple.hour)")
+        .accessibilityLabel("Hora \(owner): \(routine.hour)")
         OrbitaMenu {
-            CompanyPresentation.minuteChoices(including: simple.minute).map { minute in
-                .item("\(CompanyPresentation.twoDigits(minute)) min", isChecked: simple.minute == minute) { set { $0.minute = minute } }
+            CompanyPresentation.minuteChoices(including: routine.minute).map { minute in
+                .item("\(CompanyPresentation.twoDigits(minute)) min", isChecked: routine.minute == minute) { set { $0.minute = minute } }
             }
         } label: { isOpen in
-            MenuLabel(title: "\(CompanyPresentation.twoDigits(simple.minute)) min", isOpen: isOpen)
+            MenuLabel(title: "\(CompanyPresentation.twoDigits(routine.minute)) min", isOpen: isOpen)
         }
         .fixedSize()
-        .accessibilityLabel("Minuto da rotina: \(simple.minute)")
+        .accessibilityLabel("Minuto \(owner): \(routine.minute)")
     }
 }
 

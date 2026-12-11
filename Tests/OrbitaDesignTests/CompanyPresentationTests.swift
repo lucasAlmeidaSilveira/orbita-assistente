@@ -273,6 +273,8 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.routine(nil) == "Sem rotina")
         #expect(CompanyPresentation.routine("0 9 * * 1-5") == "Dias úteis às 09:00")
         #expect(CompanyPresentation.routine("0 9,18 * * *") == "No horário 0 9,18 * * *")
+        #expect(CompanyPresentation.shiftStart(nil) == "Não liga sozinho")
+        #expect(CompanyPresentation.shiftStart("0 8 * * 1-5") == "Dias úteis às 08:00")
         #expect(CompanyPresentation.minuteChoices(including: 30).count == 12)
         #expect(CompanyPresentation.minuteChoices(including: 17) == [0, 5, 10, 15, 17, 20, 25, 30, 35, 40, 45, 50, 55])
         #expect(CompanyPresentation.twoDigits(7) == "07" && CompanyPresentation.twoDigits(17) == "17")

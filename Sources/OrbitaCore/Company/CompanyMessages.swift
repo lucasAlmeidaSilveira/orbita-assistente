@@ -39,6 +39,8 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
     public var activity: [AgentID: AgentActivity]
     /// A chave geral: desligada, os agentes só recebem e guardam.
     public var shiftIsOn: Bool
+    /// O horário em que o expediente liga sozinho, como `Routine.cron`; `nil`, só pela chave.
+    public var shiftStart: String?
     /// Da mais recente para a mais antiga.
     public var conversations: [ConversationSummary]
     /// As propostas que esperam o usuário, da mais antiga para a mais nova.
@@ -53,12 +55,13 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
 
     public init(
         agents: [Agent] = [], activity: [AgentID: AgentActivity] = [:], shiftIsOn: Bool = false,
-        conversations: [ConversationSummary] = [], proposals: [Proposal] = [], demands: [Demand] = [],
+        shiftStart: String? = nil, conversations: [ConversationSummary] = [], proposals: [Proposal] = [], demands: [Demand] = [],
         lumeIsThinking: Bool = false, planPausedUntil: Date? = nil, calls: [AgentCall] = []
     ) {
         self.agents = agents
         self.activity = activity
         self.shiftIsOn = shiftIsOn
+        self.shiftStart = shiftStart
         self.conversations = conversations
         self.proposals = proposals
         self.demands = demands
@@ -179,6 +182,8 @@ public enum CompanyRequest: Codable, Sendable {
     case snapshot
     /// Liga ou desliga o expediente.
     case setShift(Bool)
+    /// O horário em que o expediente liga sozinho (`Routine.cron`); `nil` tira. Devolve o retrato.
+    case setShiftStart(String?)
     /// A conversa com o Lume, criada na primeira vez.
     case lumeConversation
     /// A conversa direta Geral de um agente, criada na primeira vez.
