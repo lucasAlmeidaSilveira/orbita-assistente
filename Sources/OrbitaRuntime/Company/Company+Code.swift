@@ -347,8 +347,9 @@ extension Company {
             // Pede você quando não falta PR: cada liberação ativa da demanda já abriu o dela.
             let active = (try? await database.grants.active(of: demand.id)) ?? []
             let complete = active.allSatisfy { current.pullRequest(of: $0) != nil }
+            // Com quem revise, o trabalho passa antes pela revisão (`handOver`).
             if complete, current.state != .needsYou, let owner = current.assignee {
-                _ = try? await changeDemand(current, DemandChange(state: .needsYou), by: .agent(owner), turn: turn)
+                await handOver(current, by: owner, turn: turn)
             }
             applied.touched.insert(demand.conversationID)
         } catch {
@@ -371,6 +372,12 @@ extension Company {
                 in: demand.conversationID, turn: turn
             )
             applied.touched.insert(demand.conversationID)
+            // As mudanças que a revisão pediu subiram: o trabalho volta para ela, ou vai ao usuário.
+            if let fresh = try? await database.demands.get(demand.id), fresh.review?.state == .changes, fresh.state != .needsYou,
+               let owner = fresh.assignee {
+                let active = (try? await database.grants.active(of: fresh.id)) ?? []
+                if active.allSatisfy({ fresh.pullRequest(of: $0) != nil }) { await handOver(fresh, by: owner, turn: turn) }
+            }
         } catch {
             applied.refuse("Os commits novos da \(demand.ref) (\(grant.repository)) não subiram: \(Self.text(of: error))")
         }

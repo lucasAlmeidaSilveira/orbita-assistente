@@ -32,6 +32,7 @@ extension Company {
     static let turnDemandUpdates = 20
     static let turnProposals = 3
     static let turnTitles = 3
+    static let turnDigests = 6
 
     private func capped<Item>(_ items: [Item], _ limit: Int, _ what: String, _ applied: inout Applied) -> [Item] {
         if items.count > limit { applied.refuse("Só \(limit) \(what) por turno: o resto ficou de fora.") }
@@ -313,6 +314,20 @@ extension Company {
             await pushReview(of: grant, by: agent, turn: turn, into: &applied)
         }
 
+        // Os vereditos de revisão: só de quem tem Revisar, e só da demanda que este turno pediu para revisar.
+        for item in capped(output.reviews, Self.turnReviews, "revisões", &applied) {
+            let name = PromptText.oneLine(item.demand, limit: 20)
+            guard agent.skills.contains(.review) else {
+                applied.refuse("Revisão de “\(name)”: você não tem a habilidade Revisar.")
+                continue
+            }
+            guard let target = await demand(item.demand), prompt.reviews.contains(target.id) else {
+                applied.refuse("Revisão de “\(name)”: este turno não pediu a revisão dessa demanda.")
+                continue
+            }
+            await concludeReview(item, on: target, by: agent, turn: turn, into: &applied)
+        }
+
         // Propostas
         for item in capped(output.proposals, Self.turnProposals, "propostas", &applied) {
             let proposal: Proposal
@@ -348,6 +363,24 @@ extension Company {
             } catch {
                 applied.refuse("Proposta “\(proposal.title)” não pôde ser gravada.")
             }
+        }
+
+        // Os resumos das conversas longas, por último: nada acima regrava a conversa por cima deles.
+        // Só vale o da conversa de que este turno mostrou as mensagens que saem; o resto fica só no registro.
+        for item in capped(output.digests, Self.turnDigests, "resumos", &applied) {
+            guard let target = await conversation(item.conversation), let covered = prompt.digests[target.id] else {
+                applied.rejections.append(Rejection(
+                    text: "Resumo de “\(PromptText.oneLine(item.conversation, limit: 20))”: este turno não pediu o resumo dessa conversa.",
+                    isRefusal: false
+                ))
+                continue
+            }
+            if item.text.trimmingCharacters(in: .whitespacesAndNewlines).count > ConversationDigest.maxText {
+                applied.rejections.append(Rejection(
+                    text: "Resumo de \(target.ref) cortado em \(UsageMeter.grouped(ConversationDigest.maxText)) caracteres.", isRefusal: false
+                ))
+            }
+            await storeDigest(item.text, covering: covered, of: target.id, by: .agent(agent.id))
         }
 
         // Memória

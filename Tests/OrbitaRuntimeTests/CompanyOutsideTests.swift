@@ -236,6 +236,35 @@ struct CompanyOutsideTests {
         await company.stop()
     }
 
+    @Test("O turno que só traz mensagens novas do WhatsApp roda com o modelo da triagem, sem --effort, e fica registrado com ele; os outros turnos seguem com o modelo e o esforço da ficha")
+    func triageModel() async throws {
+        let clock = Clock()
+        var europa = Self.agent("Europa", [.readWhatsApp], listen: [Self.group])
+        europa.model = ModelRef(provider: .anthropic, model: "claude-opus-5-5", effort: .high)
+        europa.triageModel = "claude-haiku-5-5"
+        let (company, provider, database) = try await Self.company(agents: [europa], clock: clock, route: { _ in Self.output() })
+        clock.open()
+        await company.store(Self.message("T1", "Alguém viu o orçamento?"), isMine: false)
+        try await eventually { provider.requests.count == 1 }
+        try await Self.quiet(company)
+        let triage = try #require(provider.requests.first)
+        #expect(triage.model == "claude-haiku-5-5" && triage.effort == nil)
+        #expect(triage.user.contains("Alguém viu o orçamento?"))
+        #expect(try await database.turns.recent(of: Self.europa, limit: 1).first?.model == "claude-haiku-5-5")
+
+        // A mensagem do usuário na conversa direta é trabalho do cargo: o modelo da ficha.
+        guard case .conversation(let direct) = await company.handle(.directConversation(Self.europa)) else { throw Timeout() }
+        _ = await company.handle(.send(conversation: direct.conversation.id, text: "E o que você acha?"))
+        try await eventually { provider.requests.count == 2 }
+        try await Self.quiet(company)
+        let work = try #require(provider.requests.last)
+        #expect(work.model == "claude-opus-5-5" && work.effort == .high)
+        #expect(try await database.turns.recent(of: Self.europa, limit: 1).first?.model == "claude-opus-5-5")
+        // O prompt é o mesmo nos dois: só muda quem responde.
+        #expect(triage.system == work.system)
+        await company.stop()
+    }
+
     @Test("A espera é de 3 minutos sem mensagem nova e de no máximo 30 desde a primeira; com o expediente desligado a pendência fica guardada")
     func waitsAndHolds() async throws {
         let clock = Clock()

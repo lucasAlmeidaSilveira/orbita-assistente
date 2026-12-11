@@ -18,8 +18,9 @@ public struct SkillAudit: Codable, Sendable, Hashable {
 }
 
 /// Uma skill do skills.sh instalada neste Mac: um guia de trabalho (`SKILL.md`) escrito por
-/// terceiros, que o usuário instala nos Ajustes e põe na ficha de um agente. O texto entra no
-/// SYSTEM do turno. Não é uma habilidade (`Skill`): não dá ferramenta nem permissão.
+/// terceiros, que o usuário instala nos Ajustes e põe na ficha de um agente. A descrição entra no
+/// SYSTEM do turno; o texto, inteiro se é curto (`inlineText`) ou quando o agente o abre. Não é uma
+/// habilidade (`Skill`): não dá ferramenta nem permissão.
 public struct SkillPack: Codable, Sendable, Hashable, Identifiable {
     /// O nome da pasta da skill: é por ele que a ficha, o Lume e a tela a chamam.
     public var name: String
@@ -32,7 +33,7 @@ public struct SkillPack: Codable, Sendable, Hashable, Identifiable {
     /// O commit instalado. A skill só muda com o Atualizar do usuário.
     public var commit: String?
     public var audit: SkillAudit?
-    /// Quantos caracteres do texto entram no prompt.
+    /// Quantos caracteres tem o texto que os turnos usam.
     public var characters: Int
     /// O `SKILL.md` passa de `maxText`: o que entra no prompt é o começo.
     public var isCut: Bool
@@ -59,8 +60,14 @@ public struct SkillPack: Codable, Sendable, Hashable, Identifiable {
         self.installedAt = installedAt
     }
 
-    /// Quanto do texto de uma skill entra no SYSTEM de um turno.
+    /// Quanto do texto de uma skill fica guardado para os turnos.
     public static let maxText = 16_000
+    /// Até este tamanho, o texto vai inteiro no SYSTEM de todo turno: abrir custaria mais do que
+    /// carregar. A skill maior vai só pela descrição, e o agente abre o texto quando a tarefa pede.
+    public static let inlineText = 2_500
+
+    /// O texto vai inteiro no SYSTEM, em vez de ser aberto sob demanda.
+    public var isInline: Bool { characters <= Self.inlineText }
     /// Quanto da descrição fica guardado.
     public static let maxSummary = 600
     /// Quantos arquivos de apoio a ficha da skill lista.

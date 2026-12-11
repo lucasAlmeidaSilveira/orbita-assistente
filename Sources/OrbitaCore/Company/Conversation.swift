@@ -89,12 +89,16 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
     /// A conversa direta Geral do agente: é para ela que vão os pedidos do Lume, o WhatsApp e a
     /// rotina. Há uma por agente (índice único no banco); as outras diretas são de assunto.
     public var isGeneral: Bool
+    /// O resumo do que já saiu da janela dos turnos, escrito por quem trabalha na conversa. `nil`
+    /// enquanto ela cabe inteira num turno.
+    public var digest: ConversationDigest?
 
     /// `isGeneral` vazio: a direta é a Geral, como era antes das conversas de assunto.
     public init(
         id: UUID = UUID(), number: Int = 0, kind: Kind, state: State = .open, participants: [AgentID] = [],
         demandID: UUID? = nil, openedBy: Author = .user, agentStreak: Int = 0,
-        createdAt: Date = Date(), updatedAt: Date? = nil, title: String? = nil, isGeneral: Bool? = nil
+        createdAt: Date = Date(), updatedAt: Date? = nil, title: String? = nil, isGeneral: Bool? = nil,
+        digest: ConversationDigest? = nil
     ) {
         self.id = id
         self.number = number
@@ -108,10 +112,11 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
         self.updatedAt = updatedAt ?? createdAt
         self.title = title
         self.isGeneral = isGeneral ?? kind.isDirect
+        self.digest = digest
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, number, kind, state, participants, demandID, openedBy, agentStreak, createdAt, updatedAt, title, isGeneral
+        case id, number, kind, state, participants, demandID, openedBy, agentStreak, createdAt, updatedAt, title, isGeneral, digest
     }
 
     /// As conversas gravadas antes das de equipe não têm os campos novos, e a direta gravada antes
@@ -130,6 +135,7 @@ public struct Conversation: Codable, Sendable, Hashable, Identifiable {
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         title = try container.decodeIfPresent(String.self, forKey: .title)
         isGeneral = try container.decodeIfPresent(Bool.self, forKey: .isGeneral) ?? kind.isDirect
+        digest = try container.decodeIfPresent(ConversationDigest.self, forKey: .digest)
     }
 
     /// Mensagens seguidas de agentes sem progresso que pausam uma conversa de equipe.
@@ -168,6 +174,28 @@ extension Conversation.Kind {
         if case .direct = self { return true }
         return false
     }
+}
+
+/// O resumo de uma conversa longa. Um turno leva só as últimas mensagens de cada conversa; quando
+/// as mais antigas vão sair dessa janela, o turno as mostra uma última vez e quem responde escreve
+/// o resumo novo: as decisões e os combinados não se perdem com elas.
+public struct ConversationDigest: Codable, Sendable, Hashable {
+    public var text: String
+    /// Quantas mensagens, do começo da conversa, o resumo cobre. As mensagens só entram no fim,
+    /// então a contagem diz sempre as mesmas.
+    public var covered: Int
+    /// Quem escreveu: um agente ou o Lume.
+    public var by: Author
+    public var updatedAt: Date
+
+    public init(text: String, covered: Int, by: Author, updatedAt: Date = Date()) {
+        self.text = text
+        self.covered = covered
+        self.by = by
+        self.updatedAt = updatedAt
+    }
+
+    public static let maxText = 2_000
 }
 
 /// Uma mensagem de uma conversa. Só de inserção: nada a altera depois de gravada.

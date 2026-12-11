@@ -81,7 +81,10 @@ struct AgentFichaView: View {
                             ApisFichaCard(model: model, planet: saved.planet, apis: $draft.agent.apis)
                         }
                         if agent.skills.contains(.readWhatsApp) {
-                            ListenCard(model: model, planet: saved.planet, listen: $draft.agent.listen)
+                            ListenCard(
+                                model: model, planet: saved.planet, listen: $draft.agent.listen,
+                                triageModel: $draft.agent.triageModel, fichaModel: agent.model.model
+                            )
                         }
                         RoutineCard(planet: saved.planet, routine: $draft.agent.routine)
                         identity
@@ -142,7 +145,10 @@ struct AgentFichaView: View {
                             if skill == .code { draft.agent.repositories = [] }
                             if skill == .database { draft.agent.databases = [] }
                             if skill == .api { draft.agent.apis = [] }
-                            if skill == .readWhatsApp { draft.agent.listen = [] }
+                            if skill == .readWhatsApp {
+                                draft.agent.listen = []
+                                draft.agent.triageModel = nil
+                            }
                         } else {
                             draft.agent.skills.insert(skill)
                         }

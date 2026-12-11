@@ -209,7 +209,88 @@ struct CompanyFileTests {
 
     // MARK: Montagem
 
-    @Test("O turno leva o texto dos arquivos mais recentes até o teto; o que não cabe fica só pelo nome")
+    private static func lumeReading(_ ref: String) -> FixtureProvider.Reply {
+        .json(#"{"reply":"","read":{"kind":"file","agent":"","demand":"","file":"\#(ref)"},"actions":[]}"#)
+    }
+
+    private static func opening(_ refs: [String]) -> FixtureProvider.Reply {
+        let list = refs.map { "\"\($0)\"" }.joined(separator: ",")
+        return .json(#"{"messages":[],"open":{"skills":[],"files":[\#(list)]},"memory":{"update":false,"text":""}}"#)
+    }
+
+    private static func saying(_ text: String) -> FixtureProvider.Reply {
+        .json(#"{"messages":[{"conversation":"c1","text":"\#(text)","mentions":[]}],"memory":{"update":false,"text":""}}"#)
+    }
+
+    @Test("O arquivo de uma mensagem antiga fica só pelo nome; o agente pede em open e o texto volta na rodada seguinte, uma vez por turno")
+    func oldFileOpensOnDemand() async throws {
+        let counter = Counter()
+        let (company, provider) = try await Self.company(route: { _ in
+            switch counter.next() {
+            case 4: Self.opening(["A1", "a7"])
+            case 5: Self.saying("Li de novo.")
+            default: Self.saying("Certo.")
+            }
+        })
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io)))
+        let id = direct.conversation.id
+        _ = await company.handle(.send(conversation: id, text: "Veja o plano.", files: [Self.plan]))
+        try await Self.quiet(company)
+        // Enquanto a mensagem do arquivo está entre as últimas, o texto vai.
+        for text in ["Um.", "Dois."] {
+            _ = await company.handle(.send(conversation: id, text: text))
+            try await Self.quiet(company)
+        }
+        #expect(provider.requests.count == 3)
+        #expect(provider.requests.allSatisfy { $0.user.contains("[arquivo a1: plano.md]") && $0.user.contains("<arquivo ref=\"a1\"") })
+
+        // A sétima mensagem tira a do arquivo das últimas seis: fica o nome, com a referência para abrir.
+        _ = await company.handle(.send(conversation: id, text: "O que o plano dizia do site?"))
+        try await Self.quiet(company)
+        #expect(provider.requests.count == 5)
+        let asked = provider.requests[3], opened = provider.requests[4]
+        #expect(asked.user.contains("Usuário: Veja o plano. [arquivo a1: plano.md, texto fora deste turno]"))
+        #expect(!asked.user.contains("<arquivos>") && !asked.user.contains("revisar o"))
+        #expect(opened.system == asked.system)
+        #expect(opened.user.contains("Usuário: Veja o plano. [arquivo a1: plano.md]\n"))
+        #expect(opened.user.contains(Self.block("a1", Self.plan, caption: "Arquivo a1: anexado por Usuário na conversa \(direct.conversation.ref), em 02/12 09:00.")))
+        let detail = try Self.conversation(await company.handle(.conversation(id)))
+        #expect(detail.messages.last?.text == "Li de novo.")
+        await company.stop()
+    }
+
+    @Test("O Lume pede em read o arquivo que ficou fora do turno, e passa adiante pela referência o que não está vendo")
+    func lumeReopensFile() async throws {
+        let counter = Counter()
+        let (company, provider) = try await Self.company(route: { request in
+            guard Self.isLume(request) else { return Self.output() }
+            switch counter.next() {
+            case 4: return Self.lumeReading("a1")
+            case 5: return Self.lume("O plano fala do site.")
+            case 6: return Self.lume("Pedi ao Io.", asking: ("Io", "Revise o plano.", ["a1"]))
+            default: return Self.lume("Certo.")
+            }
+        })
+        let lume = try Self.conversation(await company.handle(.lumeConversation)).conversation
+        for (text, files) in [("Guarde este plano.", [Self.plan]), ("Um.", []), ("Dois.", []), ("O que o plano diz?", [])] {
+            _ = await company.handle(.send(conversation: lume.id, text: text, files: files))
+            try await Self.quiet(company)
+        }
+        let calls = provider.requests.filter(Self.isLume)
+        #expect(calls.count == 5)
+        #expect(calls[3].user.contains("[arquivo a1: plano.md, texto fora deste turno]") && !calls[3].user.contains("<arquivos>"))
+        #expect(calls[4].user.contains("<arquivo ref=\"a1\" nome=\"plano.md\">"))
+
+        // O arquivo que ele não está vendo vai ao agente pela referência, com o texto.
+        _ = await company.handle(.send(conversation: lume.id, text: "Peça ao Io para revisar o plano."))
+        try await Self.quiet(company)
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io)))
+        #expect(direct.messages.first?.files == [Self.plan])
+        #expect(provider.requests.first { Self.isTurn(of: "Io", $0) }?.user.contains("<arquivo ref=\"a1\" nome=\"plano.md\">") == true)
+        await company.stop()
+    }
+
+    @Test("O turno leva o texto dos arquivos das últimas mensagens até o teto; o que não cabe fica só pelo nome, com a referência")
     func fileBudget() throws {
         let agent = Self.agent("Io")
         let conversation = Conversation(number: 2, kind: .direct(agent.id), createdAt: testDate)
@@ -229,12 +310,21 @@ struct CompanyFileTests {
             conversations: [.init(conversation: conversation, messages: messages)], now: testDate.addingTimeInterval(120)
         )
         // 50.000 + 50.000 cabem em 120.000; o de 60.000 já não; o antigo de 10.000 ainda cabe.
-        #expect(prompt.files.map(\.file.name) == ["antigo.md", "um.md", "dois.md"])
-        #expect(prompt.files.map(\.ref) == ["a1", "a2", "a3"])
+        #expect(prompt.files.map(\.file.name) == ["antigo.md", "grande.md", "um.md", "dois.md"])
+        #expect(prompt.files.filter(\.inTurn).map(\.ref) == ["a1", "a3", "a4"])
         #expect(prompt.user.contains("Usuário: pequeno e antigo [arquivo a1: antigo.md]"))
-        #expect(prompt.user.contains("Usuário: grande [arquivo grande.md, que não vai neste turno]"))
-        #expect(prompt.user.contains("Usuário: dois [arquivo a2: um.md] [arquivo a3: dois.md]"))
-        #expect(!prompt.user.contains("<arquivo ref=\"a4\""))
+        #expect(prompt.user.contains("Usuário: grande [arquivo a2: grande.md, texto fora deste turno]"))
+        #expect(prompt.user.contains("Usuário: dois [arquivo a3: um.md] [arquivo a4: dois.md]"))
+        #expect(!prompt.user.contains("<arquivo ref=\"a2\""))
         #expect(TurnAssembler.fileBudget == 120_000)
+
+        // O que o agente pediu para abrir entra antes dos recentes: o grande cabe, e um dos outros sai.
+        let key = try #require(prompt.files.first { $0.ref == "a2" }?.key)
+        let opened = TurnAssembler(prompts: .bundled, calendar: Self.calendar).agentTurn(
+            agent: agent, team: [agent], manual: .empty,
+            pendings: [Pending(agent: agent.id, reason: .directMessage(conversation: conversation.id, message: last.id), createdAt: last.createdAt)],
+            conversations: [.init(conversation: conversation, messages: messages)], openedFiles: [key], now: testDate.addingTimeInterval(120)
+        )
+        #expect(opened.files.filter(\.inTurn).map(\.file.name) == ["antigo.md", "grande.md", "um.md"])
     }
 }

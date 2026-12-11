@@ -32,6 +32,7 @@ enum Skill: String, Codable, Sendable, CaseIterable {
     case readWhatsApp    // Ler WhatsApp
     case web             // Web
     case code            // Código
+    case review          // Revisar: confere o código de um colega antes de o PR chegar ao usuário
     case database        // Banco de dados
     case api             // Rotas de API
     case prompts         // Prompts
@@ -69,6 +70,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var model: ModelRef                 // um do ModelCatalog
     var memory: String                  // até 4.000; o agente reescreve
     var listen: [ListenedChat]          // só com readWhatsApp
+    var triageModel: String?            // só com readWhatsApp: o modelo do turno que só traz mensagens novas do WhatsApp; nil é o da ficha
     var repositories: [AgentRepository] // só com code
     var databases: [AgentDatabase]      // só com database; a ficha gravada antes abre com a lista vazia
     var apis: [String]                  // só com api: os nomes das APIs que ele chama, em ordem; a ficha gravada antes abre com a lista vazia
@@ -155,8 +157,9 @@ struct SkillPack: Codable, Sendable, Hashable, Identifiable {
     var source: String                  // dono/repo do GitHub
     var commit: String?                 // o commit instalado, do skills-lock.json
     var audit: SkillAudit?              // nil: o skills.sh não auditou
-    var characters: Int                 // quanto do texto entra no prompt
-    var isCut: Bool                     // o SKILL.md passa de 16.000 (maxText): entra o começo
+    var characters: Int                 // o tamanho do texto que os turnos usam
+    var isCut: Bool                     // o SKILL.md passa de 16.000 (maxText): fica o começo
+    var isInline: Bool                  // até 2.500 (inlineText): vai inteira no SYSTEM; a maior, só a descrição
     var files: [String]                 // os arquivos de apoio, pelo caminho na pasta (até 40)
     var installedAt: Date
     static let maxInstalled = 30
@@ -217,6 +220,7 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `memory` | Até 4.000 |
 | `model` | Um do catálogo |
 | `listen` | Só com `readWhatsApp`; até 30; sem conversa repetida |
+| `triageModel` | Só com `readWhatsApp`; um modelo do `ModelCatalog` (o id). Sai da ficha com a habilidade. `Agent.model(for:)` o escolhe quando todas as pendências do turno são `whatsapp` (mensagens novas de uma conversa escutada); `whatsappContext`, que completa uma demanda, e qualquer outra pendência junto mantêm o modelo da ficha. O turno da triagem roda sem `--effort` e fica registrado com o modelo dela (`AgentTurn.model`) |
 | `repositories` | Só com `code`; nome obrigatório e único; caminho absoluto. Ao gravar, o Helper confere que cada pasta nova é a raiz de um repositório git |
 | `databases` | Só com `database`; até 4; nome obrigatório e único (sem diferenciar maiúscula); caminho absoluto; host escolhido. Ao gravar, o Helper confere que cada banco novo tem a conexão no arquivo (`EnvDatabases.endpoint`) |
 | `routine` | Um cron válido (`CronExpression.isValid`) |
@@ -243,6 +247,15 @@ struct Conversation: Codable, Sendable, Hashable, Identifiable {
     var updatedAt: Date
     var title: String?                  // na direta de assunto: até 60, numa linha; nil até alguém dar
     var isGeneral: Bool                 // a direta Geral do agente; sem a chave no JSON, a direta é a Geral
+    var digest: ConversationDigest?     // o resumo do que saiu da janela dos turnos; nil enquanto ela cabe
+}
+
+/// O resumo de uma conversa longa, escrito por quem responde quando as mensagens vão sair da janela.
+struct ConversationDigest: Codable, Sendable, Hashable {
+    var text: String                    // até 2.000 (maxText)
+    var covered: Int                    // quantas mensagens, do começo da conversa, ele cobre
+    var by: Author                      // um agente ou o Lume
+    var updatedAt: Date
 }
 
 struct ConversationMessage: Codable, Sendable, Hashable, Identifiable {
@@ -266,6 +279,33 @@ struct MessageFile: Codable, Sendable, Hashable {
 ```
 
 Há uma conversa `lume` e, por agente, uma `direct` Geral (`isGeneral`, índice único no banco) e quantas `direct` de assunto o usuário abrir. A Geral é a de antes das conversas de assunto, e é para ela que vão os pedidos do Lume (`lumeRequest`), as pendências do WhatsApp e a rotina; `open(.direct)` e o pedido `directConversation` falam dela. A de assunto nasce com a primeira mensagem do usuário (`openDirectConversation`) e ganha o título que o agente dá na primeira resposta (`TurnOutput.titles`); o usuário troca o título quando quiser (`renameConversation`), e o dele vale sobre o do agente. As mensagens são só de inserção.
+
+**A revisão por outro agente (`DemandReview`).**
+
+```swift
+struct DemandReview: Codable, Sendable, Hashable {
+    enum State: String { case waiting, approved, changes, skipped }
+    var reviewer: AgentID
+    var state: State
+    var rounds: Int                     // quantas vezes o trabalho já foi para a revisão; até 2 (maxRounds)
+    var note: String                    // o que o revisor disse, ou por que a revisão não saiu
+    var updatedAt: Date
+}
+```
+
+Quando cada liberação ativa da demanda tem o seu PR, a demanda não vai direto a "pede você" se há quem revise: um agente com `review` que não é o responsável nem tem liberação nela (o primeiro, pela ordem do nome), com o expediente ligado e menos de 2 revisões feitas. O Helper grava `review` como `waiting`, dá ao revisor a pendência `review` e avisa na conversa. Sem quem revise, tudo segue como antes.
+
+| O que acontece | Como fica |
+| --- | --- |
+| O revisor aprova (`reviews`, `approved`) | `approved`; aviso "✓ Revisão de …"; a demanda passa a "pede você" |
+| O revisor pede mudanças (`changes`) | `changes`; a fala dele vai para a conversa da demanda chamando quem tem liberação nela (ou o responsável) |
+| Quem fez sobe commits depois do pedido de mudança | Volta para a revisão (`waiting`, `rounds` + 1); na terceira vez, aviso e "pede você" |
+| Quem fez responde sem subir nada | Aviso, e "pede você": a decisão é do usuário |
+| O PR não pôde ser lido, o turno do revisor falhou ou terminou sem veredito, o revisor perdeu a habilidade ou saiu da equipe | `skipped`, com o motivo num aviso; "pede você" |
+
+Toda saída termina em "pede você". O revisor só escreve o veredito: não muda a demanda, não aprova nada no GitHub e não faz merge, que segue só no clique do usuário (`mergePullRequest`).
+
+**O resumo (`digest`).** Um turno leva as últimas 30 mensagens de cada conversa (40 na do Lume). Quando há 10 ou mais (`Company.digestStep`) fora dessa janela que o resumo ainda não cobre, o turno as mostra também (até 30, `digestBatch`: as mais próximas da janela), acima de uma linha que pede o resumo novo, e quem responde o escreve (`TurnOutput.digests`, ou `ReceptionTurn.digest`). O Helper grava com `covered` igual a quantas mensagens ficaram fora da janela naquela leitura (`ConversationStore.setDigest`, na mesma transação da leitura, e só se cobre mais do que o de agora). Nos turnos seguintes, a conversa abre com ele, em `<resumo_do_que_veio_antes>`. A conversa gravada antes do resumo não tem a chave e abre sem ele; limpar a conversa (a Geral, ou a do Lume) apaga o resumo com as mensagens.
 
 Imagem só entra numa mensagem por dois caminhos: o usuário anexa (até 4 por mensagem; o texto pode ir vazio) e o Lume passa as do pedido dele no `askAgent` (seção 4). Agente nenhum anexa imagem. A mensagem gravada antes das imagens não tem a chave `images` no JSON e abre com a lista vazia.
 
@@ -293,6 +333,7 @@ struct Demand: Codable, Sendable, Hashable, Identifiable {
     let conversationID: UUID            // uma conversa por demanda: a que nasce com ela, ou a de equipe que ela adota
     var pullRequests: [PullRequestRef]  // um por repositório liberado; a gravada antes, com `pullRequest`, abre com ele na lista
     var quote: DemandQuote?             // o pedido do WhatsApp de onde ela veio
+    var review: DemandReview?           // a revisão do código por outro agente; nil enquanto não houve
     let createdAt: Date
     var updatedAt: Date
 }
@@ -487,6 +528,7 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
         case whatsapp(conversation: UUID, chat: ContactID, messages: [String])   // até 60 ids, as do usuário também
         case whatsappContext(demand: UUID, conversation: UUID, message: UUID)    // um turno do WhatsApp escreveu na conversa da demanda aberta dele
         case routine(conversation: UUID, at: Date)
+        case review(demand: UUID, conversation: UUID)            // para quem tem Revisar: o código da demanda ficou pronto
         case lumeRequest(conversation: UUID, message: UUID)      // o Lume, pelo usuário; a conversa é a Geral do agente
     }
     let id: UUID
@@ -515,6 +557,7 @@ struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
     let outcome: Outcome
     let rejections: [String]            // o que o Helper recusou da saída, com o motivo
     let usage: UsageTotals
+    let demands: [UUID]                 // as demandas de que o turno tratou; sem a chave no JSON, nenhuma
 }
 ```
 
@@ -540,6 +583,9 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "calls": [{ "api": "painel", "method": "PATCH", "path": "/api/tasks/42", "query": "", "body": "{\"estado\":\"feito\"}" }],
   "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
   "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
+  "open": { "skills": [], "files": [] },
+  "digests": [{ "conversation": "c3", "text": "…" }],
+  "reviews": [{ "demand": "d12", "verdict": "approved", "comment": "…" }],
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -555,6 +601,9 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
+| `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso |
+| `reviews` | O veredito de uma revisão: `verdict` é `approved` ou `changes`; `comment` até 2.000 (o resto é cortado), obrigatório em `changes`. Pede Revisar, e só vale para a demanda que este turno pediu para revisar (`<revisao>`) e que ainda espera por ele. O Helper é quem muda a demanda (ver "A revisão por outro agente"). Até 3 por turno |
+| `digests` | O resumo novo de uma conversa longa (`ConversationDigest`), que troca o de antes. Só vale o da conversa em que este turno mostrou as mensagens que saem da janela (a linha "As mensagens acima desta linha não vêm mais a partir do próximo turno"); o de outra fica só em `AgentTurn.rejections`, sem aviso. `text` até 2.000 (o resto é cortado); vazio é ignorado. Se outro turno já resumiu até o mesmo ponto, vale o que chegou primeiro. Até 6 por turno |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas e 3 títulos. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
@@ -564,22 +613,25 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 ```json
 {
   "reply": "…",
-  "read": { "kind": "none", "agent": "", "demand": "" },
+  "digest": "",
+  "read": { "kind": "none", "agent": "", "demand": "", "file": "" },
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
     "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
-    "state": "", "request": "", "images": [], "files": []
+    "state": "", "request": "", "deliver": "", "limits": "", "images": [], "files": []
   }]
 }
 ```
 
-- `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória) ou `demand` (a demanda com as últimas mensagens da conversa dela). O resultado volta na rodada seguinte, em `<leituras>`. Até 3 rodadas por resposta; a última não lê.
-- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o pedido inteiro, até 8.000 caracteres; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
+- `read.kind`: `none`, `agent` (a ficha inteira, com contexto e memória), `demand` (a demanda com as últimas mensagens da conversa dela) ou `file` (o texto de um arquivo `.md` da conversa marcado "texto fora deste turno", pela referência em `file`). A ficha e a demanda voltam na rodada seguinte, em `<leituras>`; o arquivo, em `<arquivos>`. Até 3 rodadas por resposta; a última não lê.
+- `digest`: `""` quase sempre. Quando a rodada mostrou as mensagens que saem da janela da conversa com o Lume, é o resumo novo dela (até 2.000), gravado antes de a resposta entrar.
+- `actions` (até 3): `createAgent`, `editAgent` (`agent` é o nome de agora; leva a ficha inteira), `editManual` (`manual`), `createDemand` (`title`, `details`, `priority`, `agent`), `updateDemand` (`demand`, `priority`, `agent`, `state`) e `askAgent` (`agent` é o nome de quem atende; `request` é o que fazer e para quê, `deliver`, o que devolver, e `limits`, o que fica de fora; `images` são as referências das imagens que vão junto, como `["i1"]`, e `files`, as dos arquivos `.md`, como `["a1"]`).
+- `askAgent` tem formato fixo: o Helper junta os três campos no texto que o agente lê (`ReceptionTurn.brief`), cada parte no seu parágrafo: o `request`, "O que devolver: …" e "Limites: …"; a parte vazia não entra, e sem `request` não há pedido. O texto junto tem até 8.000 caracteres.
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
 - As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
 - `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta Geral do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
-- `askAgent.files`: o mesmo com os arquivos (`a1`, `a2`…). A mensagem do Lume leva uma cópia de cada arquivo, com o texto; a referência que não é deste turno vira aviso.
+- `askAgent.files`: o mesmo com os arquivos (`a1`, `a2`…), inclusive os que o turno mostrou só pelo nome. A mensagem do Lume leva uma cópia de cada arquivo, com o texto; a referência que não é deste turno vira aviso.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
 
 ## 5. Consumo
@@ -604,10 +656,15 @@ struct UsageTotals: Codable, Sendable, Hashable {
 struct UsageReport: Codable, Sendable, Hashable {     // o consumo de hoje, para os Ajustes
     struct Line { let account: AgentID; let tokens: Int; let calls: Int; let costUSD: Double? }
     struct Reserve { let tokens: Int; let calls: Int; let costUSD: Double? }
+    struct DemandLine { let demand: UUID; let number: Int; let title: String; let state: Demand.State
+                        let tokens: Int; let calls: Int; let turns: Int }
     let lines: [Line]
     let reserve: Reserve?               // o que saiu pela reserva hoje; nil sem chamada por ela
+    let demands: [DemandLine]           // as 12 demandas que mais gastaram (maxDemands), da maior para a menor
 }
 ```
+
+- **Por demanda.** Cada `AgentTurn` guarda em `demands` as demandas de que tratou: as das pendências e as das conversas delas ou, sem nenhuma, as que o turno criou. `TurnStore.spending` soma o `usage` dos turnos registrados (30 dias) por demanda; o turno de mais de uma divide os tokens por igual entre elas. A conversa com o Lume não tem turno registrado e não entra, e a demanda apagada fica de fora. É medida: nada lê esse número para segurar um turno.
 
 - **Tokens.** Conta o `usage` do resultado do Claude Code, por dia do fuso do Mac, inclusive o de uma resposta que terminou em erro. A falha sem resposta não conta. Um turno com ferramentas conta como uma chamada.
 - **Onde fica.** Tabela `usage`: uma linha por conta, dia, finalidade e modelo. Dias com mais de 30 são apagados. Linhas com finalidade que o app não conhece mais são puladas ao ler. O que saiu pela reserva (o provedor marca a chamada em `BilledUsage.markReserve`) também vai para `usage_reserve`, uma linha por dia e modelo, apagada junto.
@@ -872,7 +929,7 @@ Chaves em `settings`:
 | `empresa-3` | `code_grants` |
 | `empresa-4` | `chat_messages` (as mensagens do WhatsApp das conversas escutadas) |
 | `empresa-5` | Apaga as tabelas do modelo antigo: `manifests`, `trajectories`, `tasks`, `approvals`, `events`, `decisions`, `messages`, `projects`, `corrections`, `deliveries`, `published`, `prompt_versions` e, onde existir, `exchanges` (de uma branch que não entrou no `main`). Apaga também as preferências que só ele lia (`anthropic.access`, `lumeBudget`, `planUsage.lastSamples`, `planUsage.migrated`, `seedRevision`, `seeded`) |
-| `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que entra no prompt) |
+| `empresa-6` | `skill_packs` (`name`, `json` com o `SkillPack` e `body`, o texto que os turnos usam) |
 | `empresa-7` | `api_services` (`name`, `json` com a `ApiService`, sem a chave) |
 | `empresa-8` | `conversations.general`: a direta que já existia vira a Geral, e o índice único passa a valer só para a do Lume e a Geral de cada agente, para caberem as diretas de assunto |
 | `empresa-9` | `usage_reserve` (`day`, `model` e os tokens): o que saiu pela reserva, cobrado no crédito do Console |

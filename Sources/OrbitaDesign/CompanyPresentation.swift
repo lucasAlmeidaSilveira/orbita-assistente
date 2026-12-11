@@ -101,12 +101,28 @@ public enum CompanyPresentation {
         }
     }
 
-    /// "d4 · aberta 09:12"
-    public static func demandLine(_ demand: Demand, now: Date = Date(), calendar: Calendar = .current) -> String {
+    /// "d4 · aberta 09:12", com os PRs e a revisão do colega, quando há.
+    public static func demandLine(
+        _ demand: Demand, now: Date = Date(), calendar: Calendar = .current, name: (AgentID) -> String? = { _ in nil }
+    ) -> String {
         var line = "\(demand.ref) · aberta \(time(demand.createdAt, now: now, calendar: calendar))"
         if let quote = demand.quote { line += " · do WhatsApp (\(quote.place))" }
-        guard let requests = pullRequests(demand.pullRequests) else { return line }
-        return "\(line) · \(requests)"
+        if let requests = pullRequests(demand.pullRequests) { line += " · \(requests)" }
+        if let review = review(demand.review, name: name) { line += " · \(review)" }
+        return line
+    }
+
+    /// A revisão do colega numa frase: "em revisão por Titã", "revisada por Titã" ou "Titã pediu
+    /// mudanças". `nil` sem revisão, ou quando ela não saiu.
+    public static func review(_ review: DemandReview?, name: (AgentID) -> String?) -> String? {
+        guard let review else { return nil }
+        let reviewer = name(review.reviewer) ?? review.reviewer.rawValue
+        switch review.state {
+        case .waiting: return "em revisão por \(reviewer)"
+        case .approved: return "revisada por \(reviewer)"
+        case .changes: return "\(reviewer) pediu mudanças"
+        case .skipped: return nil
+        }
     }
 
     /// Os PRs de uma demanda numa frase: "PR #12 aberto", "PRs #12 e #13 abertos", "3 PRs: 2 abertos,
@@ -219,7 +235,7 @@ public enum CompanyPresentation {
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Coordenar e Prompts valem nas demandas e nas propostas."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Revisar confere o código que um colega fez com o que foi pedido, antes de o PR chegar a você: vale com o expediente ligado, para o trabalho de outro agente, e o merge segue seu. Coordenar e Prompts valem nas demandas e nas propostas."
 
     // MARK: Rotas de API
 
@@ -257,11 +273,11 @@ public enum CompanyPresentation {
     // MARK: Skills do skills.sh
 
     /// O que o cartão dos Ajustes diz das skills.
-    public static let skillsCaption = "Guias de trabalho do skills.sh, escritos por terceiros. Você instala aqui e põe na ficha de quem vai usar: o texto entra inteiro no prompt desse agente em todo turno. Uma skill não dá permissão nem ferramenta, e só muda com o seu Atualizar."
+    public static let skillsCaption = "Guias de trabalho do skills.sh, escritos por terceiros. Você instala aqui e põe na ficha de quem vai usar: a descrição vai em todo turno desse agente, e o texto, inteiro se a skill é curta ou quando ele abre para usar. Uma skill não dá permissão nem ferramenta, e só muda com o seu Atualizar."
 
     /// O que o cartão da ficha diz das skills do agente.
     public static func packsCaption(planet: String) -> String {
-        "Os guias do skills.sh que \(planet) segue. Cada um entra inteiro no prompt em todo turno e conta no limite do plano. Não dão permissão: o que \(planet) pode fazer segue sendo o das Habilidades. Até \(Agent.maxPacks)."
+        "Os guias do skills.sh que \(planet) segue. O curto entra inteiro em todo turno; do maior vai a descrição, e o texto só quando a tarefa pede. Tudo conta no limite do plano. Não dão permissão: o que \(planet) pode fazer segue sendo o das Habilidades. Até \(Agent.maxPacks)."
     }
 
     public static let skillsPrivacy = "Buscar e instalar roda o CLI do skills.sh (npx skills), que baixa o pacote do npm, fala com o skills.sh e o GitHub e manda ao skills.sh o uso anônimo dele. Nada disso chama o modelo."
@@ -298,10 +314,16 @@ public enum CompanyPresentation {
         }
     }
 
-    /// O que as skills da ficha somam ao prompt: "+ 12.300 caracteres em todo turno".
+    /// O que as skills da ficha somam ao prompt: "+ 1.300 caracteres no prompt de todo turno, e mais
+    /// 12.000 quando abre o texto das maiores". A curta vai inteira em todo turno; da maior vai a
+    /// descrição, e o texto só quando o agente abre.
     public static func packsCost(_ packs: [SkillPack]) -> String? {
         guard !packs.isEmpty else { return nil }
-        return "+ \(UsagePresentation.number(packs.reduce(0) { $0 + $1.characters })) caracteres no prompt de todo turno"
+        let always = packs.reduce(0) { $0 + ($1.isInline ? $1.characters : min($1.summary.count, SkillPack.maxSummary)) }
+        let onDemand = packs.filter { !$0.isInline }.reduce(0) { $0 + $1.characters }
+        let base = "+ \(UsagePresentation.number(always)) caracteres no prompt de todo turno"
+        guard onDemand > 0 else { return base }
+        return base + ", e mais \(UsagePresentation.number(onDemand)) quando abre o texto das maiores"
     }
 
     /// A busca escrita como `dono/repo@skill` é um pedido direto: vira uma linha para instalar,

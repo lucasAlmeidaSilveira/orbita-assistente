@@ -230,8 +230,12 @@ extension Company {
         let outside = await outsideChats(for: agent, pendings: &pendings)
         guard !pendings.isEmpty else { return }
         let code = await codeContext(for: agent, pendings: &pendings)
-        // Com mensagem de fora no turno, a web só pesquisa: abrir página fica para os outros turnos.
-        let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty ? .open : .search)
+        // O que o turno revisa, com o diff lido agora; a revisão que não vale mais sai aqui.
+        let reviews = await reviewContexts(for: agent, pendings: &pendings)
+        guard isCurrent(worker, of: agent.id), !pendings.isEmpty else { return }
+        // Com mensagem de fora no turno (o WhatsApp, ou o diff de uma revisão), a web só pesquisa:
+        // abrir página fica para os outros turnos.
+        let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty && reviews.isEmpty ? .open : .search)
         if code != nil {
             // Os PRs abertos das demandas do agente, como estão agora no GitHub: é assim que ele sabe do merge.
             await beginChange()
@@ -246,9 +250,7 @@ extension Company {
         var seen: Set<UUID> = []
         for pending in pendings where seen.insert(pending.conversationID).inserted {
             guard let conversation = try? await database.conversations.get(pending.conversationID) else { continue }
-            let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.historyLimit)) ?? []
-            let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
-            contexts.append(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals))
+            contexts.append(await context(of: conversation, limit: Self.historyLimit))
         }
         let demands = await visibleDemands(for: agent, pendings: pendings, in: contexts, outside: outside)
         // As conversas das demandas entram só pela referência: o agente pode falar nelas.
@@ -264,7 +266,7 @@ extension Company {
         // Quem tem Banco de dados pode pedir consultas, e quem tem Rotas de API, chamadas: o Helper
         // roda e chama de novo, com o resultado, até `queryRounds` vezes. A última rodada não pede.
         // Num turno com mensagem de fora, as rotas ficam de fora.
-        let apiOff = outside.isEmpty ? nil : Self.apiOffWithOutside
+        let apiOff = !outside.isEmpty ? Self.apiOffWithOutside : reviews.isEmpty ? nil : Self.apiOffWithReview
         var readings: [TurnAssembler.QueryReading] = []
         var calls: [TurnAssembler.ApiCallResult] = []
         var earlier = UsageTotals()
@@ -272,6 +274,15 @@ extension Company {
         var prompt: TurnAssembler.AgentPrompt
         var result: Result<Completion<TurnOutput>, any Error>
         var round = 1
+        // O que o agente pediu para abrir (o texto de uma skill ou de um arquivo antigo): uma rodada
+        // só por turno, fora da conta das consultas.
+        var openedPacks: [String] = []
+        var openedFiles: Set<TurnAssembler.FileKey> = []
+        var hasOpened = false
+        // O modelo deste turno: o da ficha, ou o da triagem quando só há mensagem nova do WhatsApp.
+        // O prompt é o mesmo; só muda quem responde.
+        var caller = agent
+        caller.model = agent.model(for: pendings)
         while true {
             // Com o resultado de uma consulta ou de uma chamada na rodada, a web só pesquisa, como no
             // turno com mensagem de fora.
@@ -281,7 +292,8 @@ extension Company {
                 demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
                 installed: agent.skills.contains(.prompts) ? self.packs : [],
                 databases: databaseContext(for: agent, readings: readings, round: round),
-                apis: apiContext(for: agent, results: calls, round: round, off: apiOff), now: startedAt
+                apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
+                openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews, now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
@@ -290,23 +302,36 @@ extension Company {
                     // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
                     // liberação); quem tem Web, com a pesquisa.
                     let run = try await runToolTurn(
-                        of: agent, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder), images: images
+                        of: caller, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder), images: images
                     )
                     uses += run.uses
                     result = .success(run.completion)
                 } else {
                     let request = CompletionRequest(
-                        model: agent.model.model, system: prompt.system, user: prompt.user,
-                        schema: TurnOutput.jsonSchema, effort: agent.model.effort, timeout: Self.turnTimeout, images: images
+                        model: caller.model.model, system: prompt.system, user: prompt.user,
+                        schema: TurnOutput.jsonSchema, effort: caller.model.effort, timeout: Self.turnTimeout, images: images
                     )
                     result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
                 }
             } catch {
                 result = .failure(error)
             }
-            // A rodada que pede consulta ou chamada não vale como resposta: o resto da saída dela é deixado de lado.
-            guard case .success(let completion) = result, round <= Self.queryRounds else { break }
+            // A rodada que pede para abrir, consultar ou chamar não vale como resposta: o resto da
+            // saída dela é deixado de lado.
+            guard case .success(let completion) = result else { break }
             let output = completion.output
+            if !hasOpened, !output.open.isEmpty {
+                let wanted = Self.opening(output.open, packs: packs, files: prompt.files)
+                if !wanted.packs.isEmpty || !wanted.files.isEmpty {
+                    guard isCurrent(worker, of: agent.id) else { return }
+                    hasOpened = true
+                    openedPacks = wanted.packs
+                    openedFiles = wanted.files
+                    earlier = earlier + Self.usage(of: completion)
+                    continue
+                }
+            }
+            guard round <= Self.queryRounds else { break }
             let asksDatabase = !output.queries.isEmpty && agent.skills.contains(.database) && !agent.databases.isEmpty
             let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apis.isEmpty
             guard asksDatabase || asksApi else { break }
@@ -325,9 +350,14 @@ extension Company {
         if case .failure(let error) = result, error is CancellationError { return }
         // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.
         if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
+        // O pedido de abrir que sobrou na saída final não valeu: o motivo vai para o agente e para o usuário.
+        var refusals: [String] = []
+        if case .success(let completion) = result, !completion.output.open.isEmpty {
+            refusals = Self.openRefusals(completion.output.open, packs: packs, files: prompt.files, alreadyOpened: hasOpened)
+        }
         await finishTurn(
-            of: agent.id, pendings: pendings, prompt: prompt, model: agent.model.model, startedAt: startedAt, result: result,
-            uses: uses, readings: readings, calls: calls, earlier: earlier
+            of: agent.id, pendings: pendings, prompt: prompt, model: caller.model.model, startedAt: startedAt, result: result,
+            uses: uses, readings: readings, calls: calls, earlier: earlier, refusals: refusals
         )
     }
 
@@ -340,15 +370,31 @@ extension Company {
 
     /// Confere e aplica cada item da saída. O que não vale é recusado com o motivo, que fica no
     /// registro do turno e num aviso na conversa; o resto segue.
+    /// As demandas de que um turno tratou, para a conta do consumo: as das pendências e as das
+    /// conversas delas; sem nenhuma, as que o turno criou.
+    private func demands(of pendings: [Pending], created: [Demand]) async -> [UUID] {
+        var found: [UUID] = []
+        var seen: Set<UUID> = []
+        for pending in pendings {
+            guard seen.insert(pending.conversationID).inserted else { continue }
+            let demand: UUID? = if let id = pending.demandID { id } else {
+                (try? await database.conversations.get(pending.conversationID))?.demandID
+            }
+            if let demand, !found.contains(demand) { found.append(demand) }
+        }
+        return found.isEmpty ? created.map(\.id) : found
+    }
+
     private func finishTurn(
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
         result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
         readings: [TurnAssembler.QueryReading] = [], calls: [TurnAssembler.ApiCallResult] = [],
-        earlier: UsageTotals = UsageTotals()
+        earlier: UsageTotals = UsageTotals(), refusals early: [String] = []
     ) async {
         let turnID = UUID()
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
         var applied = Applied(touched: Set(pendings.map(\.conversationID)))
+        early.forEach { applied.refuse($0) }
         var outcome = AgentTurn.Outcome.ok
         // As rodadas de consulta deste turno já foram cobradas: entram no registro dele.
         var usage = earlier
@@ -397,6 +443,11 @@ extension Company {
             Self.log.error("Turno falhou: \(String(describing: type(of: error)), privacy: .public)")
         }
 
+        // A revisão que este turno deixou em aberto se resolve aqui: nenhuma demanda fica presa nela.
+        var broken: String?
+        if case .failed(let reason) = outcome { broken = reason }
+        await settleReviews(after: pendings, of: agentID, turn: turnID, failure: broken)
+
         // O que o Lume pediu volta para a conversa com ele, que conclui. Antes de as pendências
         // saírem: a conversa com o Lume segue "respondendo" do pedido até a conclusão, sem intervalo.
         var failure: String?
@@ -409,7 +460,8 @@ extension Company {
             try await database.pendings.consume(pendings.map(\.id), by: turnID)
             try await database.turns.insert(AgentTurn(
                 id: turnID, agent: agentID, pendings: pendings.map(\.id), model: model, startedAt: startedAt,
-                endedAt: now(), outcome: outcome, rejections: applied.rejections.map(\.text), usage: usage
+                endedAt: now(), outcome: outcome, rejections: applied.rejections.map(\.text), usage: usage,
+                demands: await demands(of: pendings, created: applied.created)
             ))
         } catch {
             Self.log.error("Turno não pôde ser registrado: \(String(describing: type(of: error)), privacy: .public)")

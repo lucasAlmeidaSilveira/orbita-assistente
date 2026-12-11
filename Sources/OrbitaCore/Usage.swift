@@ -98,13 +98,52 @@ public struct UsageReport: Codable, Sendable, Hashable {
         }
     }
 
+    /// Quanto os turnos dos agentes gastaram com uma demanda, enquanto o registro dos turnos dura
+    /// (30 dias). É medida, não limite. O turno que tratou de mais de uma demanda divide o consumo
+    /// por igual entre elas; a conversa com o Lume não entra.
+    public struct DemandLine: Codable, Sendable, Hashable, Identifiable {
+        public let demand: UUID
+        public let number: Int
+        public let title: String
+        public let state: Demand.State
+        public let tokens: Int
+        public let calls: Int
+        public let turns: Int
+
+        public var id: UUID { demand }
+
+        public init(demand: UUID, number: Int, title: String, state: Demand.State, tokens: Int, calls: Int, turns: Int) {
+            self.demand = demand
+            self.number = number
+            self.title = title
+            self.state = state
+            self.tokens = tokens
+            self.calls = calls
+            self.turns = turns
+        }
+    }
+
     public let lines: [Line]
     /// `nil` sem nenhuma chamada pela reserva hoje.
     public let reserve: Reserve?
+    /// As demandas que mais gastaram, da maior para a menor (até `maxDemands`).
+    public let demands: [DemandLine]
 
-    public init(lines: [Line], reserve: Reserve? = nil) {
+    public static let maxDemands = 12
+
+    public init(lines: [Line], reserve: Reserve? = nil, demands: [DemandLine] = []) {
         self.lines = lines
         self.reserve = reserve
+        self.demands = demands
+    }
+
+    private enum CodingKeys: String, CodingKey { case lines, reserve, demands }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        lines = try container.decode([Line].self, forKey: .lines)
+        reserve = try container.decodeIfPresent(Reserve.self, forKey: .reserve)
+        demands = try container.decodeIfPresent([DemandLine].self, forKey: .demands) ?? []
     }
 
     public static let empty = UsageReport(lines: [])

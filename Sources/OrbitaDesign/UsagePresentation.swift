@@ -47,6 +47,16 @@ public enum UsagePresentation {
         return parts.joined(separator: " · ")
     }
 
+    /// "184.000 tokens · 9 turnos": o que os turnos gastaram com uma demanda.
+    public static func summary(_ line: UsageReport.DemandLine) -> String {
+        "\(number(line.tokens)) tokens · " + (line.turns == 1 ? "1 turno" : "\(number(line.turns)) turnos")
+    }
+
+    /// "#12 Relatório de vendas": a demanda na lista do consumo.
+    public static func title(_ line: UsageReport.DemandLine) -> String {
+        "#\(line.number) \(line.title)"
+    }
+
     /// "US$ 0,10 / 0,50 por milhão": entrada e saída. Sem `unit`, só "US$ 0,10 / 0,50".
     public static func price(_ price: ModelPrice, unit: Bool = true) -> String {
         // Centavos com duas casas ("0,10"); valor redondo sem casas ("2").

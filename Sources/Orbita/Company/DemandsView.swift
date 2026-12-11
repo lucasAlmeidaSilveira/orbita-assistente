@@ -88,7 +88,7 @@ struct DemandsView: View {
 
     private func row(_ demand: Demand) -> some View {
         DemandRow(
-            demand, detail: CompanyPresentation.demandLine(demand),
+            demand, detail: CompanyPresentation.demandLine(demand, name: { model.agent($0)?.planet }),
             origin: CompanyPresentation.origin(demand.origin) { model.agent($0)?.planet },
             agents: CompanyPresentation.demandAgents(demand, in: model.snapshot)
         ) { open(demand.conversationID) }

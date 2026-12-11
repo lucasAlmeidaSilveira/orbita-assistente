@@ -63,13 +63,17 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
     public var pullRequests: [PullRequestRef]
     /// A mensagem do WhatsApp de onde a demanda nasceu, quando nasceu de uma.
     public var quote: DemandQuote?
+    /// A revisão do trabalho de código por outro agente, antes de a demanda pedir o usuário. `nil`
+    /// enquanto não houve nenhuma (não há quem revise, ou o código ainda não ficou pronto).
+    public var review: DemandReview?
     public let createdAt: Date
     public var updatedAt: Date
 
     public init(
         id: UUID = UUID(), number: Int = 0, title: String, details: String = "", origin: Author,
         priority: Priority = .normal, assignee: AgentID? = nil, state: State? = nil, conversationID: UUID,
-        pullRequests: [PullRequestRef] = [], quote: DemandQuote? = nil, createdAt: Date = Date(), updatedAt: Date? = nil
+        pullRequests: [PullRequestRef] = [], quote: DemandQuote? = nil, createdAt: Date = Date(), updatedAt: Date? = nil,
+        review: DemandReview? = nil
     ) {
         self.id = id
         self.number = number
@@ -82,6 +86,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
         self.conversationID = conversationID
         self.pullRequests = pullRequests
         self.quote = quote
+        self.review = review
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
     }
@@ -90,7 +95,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
     public static let maxDetails = 4_000
 
     private enum CodingKeys: String, CodingKey {
-        case id, number, title, details, origin, priority, assignee, state, conversationID, pullRequests, pullRequest, quote
+        case id, number, title, details, origin, priority, assignee, state, conversationID, pullRequests, pullRequest, quote, review
         case createdAt, updatedAt
     }
 
@@ -112,6 +117,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
             pullRequests = try container.decodeIfPresent(PullRequestRef.self, forKey: .pullRequest).map { [$0] } ?? []
         }
         quote = try container.decodeIfPresent(DemandQuote.self, forKey: .quote)
+        review = try container.decodeIfPresent(DemandReview.self, forKey: .review)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
@@ -129,6 +135,7 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
         try container.encode(conversationID, forKey: .conversationID)
         try container.encode(pullRequests, forKey: .pullRequests)
         try container.encodeIfPresent(quote, forKey: .quote)
+        try container.encodeIfPresent(review, forKey: .review)
         try container.encode(createdAt, forKey: .createdAt)
         try container.encode(updatedAt, forKey: .updatedAt)
     }
@@ -205,6 +212,42 @@ public struct Demand: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// O que muda numa demanda. O que vem `nil` (ou `.keep`) fica como está.
+/// A revisão do trabalho de código de uma demanda: quando cada liberação abriu o PR, um agente com
+/// a habilidade Revisar que não fez parte confere o diff com o pedido, e só depois a demanda pede o
+/// usuário. Quem decide o merge continua sendo o usuário: a revisão não aprova nada no GitHub.
+public struct DemandReview: Codable, Sendable, Hashable {
+    public enum State: String, Codable, Sendable {
+        /// O revisor foi chamado e ainda não respondeu.
+        case waiting
+        /// Confere com o pedido: a demanda passou a pedir o usuário.
+        case approved
+        /// O revisor pediu mudanças a quem fez.
+        case changes
+        /// A revisão não saiu (o diff não pôde ser lido, o turno falhou, o revisor saiu da equipe):
+        /// a demanda seguiu para o usuário sem ela.
+        case skipped
+    }
+
+    public var reviewer: AgentID
+    public var state: State
+    /// Quantas vezes o trabalho já foi para a revisão, contando esta.
+    public var rounds: Int
+    /// O que o revisor disse, ou por que a revisão não saiu.
+    public var note: String
+    public var updatedAt: Date
+
+    public init(reviewer: AgentID, state: State = .waiting, rounds: Int = 1, note: String = "", updatedAt: Date = Date()) {
+        self.reviewer = reviewer
+        self.state = state
+        self.rounds = rounds
+        self.note = note
+        self.updatedAt = updatedAt
+    }
+
+    /// Quantas vezes um trabalho vai para a revisão: depois disso, a decisão é do usuário.
+    public static let maxRounds = 2
+}
+
 public struct DemandChange: Codable, Sendable, Hashable {
     public enum Assignment: Codable, Sendable, Hashable {
         case keep

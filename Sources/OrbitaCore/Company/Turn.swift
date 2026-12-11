@@ -27,6 +27,9 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         case whatsappContext(demand: UUID, conversation: UUID, message: UUID)
         /// A rotina dele venceu.
         case routine(conversation: UUID, at: Date)
+        /// O trabalho de código de uma demanda ficou pronto (cada liberação abriu o PR) e ele, que
+        /// tem a habilidade Revisar e não fez parte, confere antes de a demanda pedir o usuário.
+        case review(demand: UUID, conversation: UUID)
         /// O Lume, pelo usuário, pediu algo a ele. A `conversation` é a direta dele, onde o pedido
         /// fica escrito e onde ele responde. Roda mesmo com o expediente desligado.
         case lumeRequest(conversation: UUID, message: UUID)
@@ -52,7 +55,8 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .directMessage, .lumeRequest: true
         case .proposalAnswered(_, _, let inDirect): inDirect
-        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .whatsappContext, .routine: false
+        case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .whatsappContext, .routine,
+             .review: false
         }
     }
 
@@ -62,7 +66,8 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         case .directMessage(let conversation, _), .mention(let conversation, _), .userMessage(let conversation, _),
              .demandAssigned(_, let conversation), .demandChanged(_, let conversation), .newDemand(_, let conversation),
              .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _),
-             .whatsappContext(_, let conversation, _), .routine(let conversation, _), .lumeRequest(let conversation, _):
+             .whatsappContext(_, let conversation, _), .routine(let conversation, _), .lumeRequest(let conversation, _),
+             .review(_, let conversation):
             conversation
         }
     }
@@ -71,7 +76,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
     public var demandID: UUID? {
         switch reason {
         case .demandAssigned(let demand, _), .demandChanged(let demand, _), .newDemand(let demand, _),
-             .whatsappContext(let demand, _, _): demand
+             .whatsappContext(let demand, _, _), .review(let demand, _): demand
         case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine, .lumeRequest: nil
         }
     }
@@ -86,7 +91,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .whatsapp, .routine: true
         case .directMessage, .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .proposalAnswered,
-             .whatsappContext, .lumeRequest: false
+             .whatsappContext, .lumeRequest, .review: false
         }
     }
 }
@@ -109,10 +114,13 @@ public struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
     /// O que a saída pediu e o Helper recusou, com o motivo.
     public let rejections: [String]
     public let usage: UsageTotals
+    /// As demandas de que o turno tratou: as das conversas das pendências dele ou, sem nenhuma,
+    /// as que ele criou. É por elas que o consumo do turno entra na conta de cada demanda.
+    public let demands: [UUID]
 
     public init(
         id: UUID = UUID(), agent: AgentID, pendings: [UUID], model: String, startedAt: Date, endedAt: Date,
-        outcome: Outcome, rejections: [String] = [], usage: UsageTotals = UsageTotals()
+        outcome: Outcome, rejections: [String] = [], usage: UsageTotals = UsageTotals(), demands: [UUID] = []
     ) {
         self.id = id
         self.agent = agent
@@ -123,6 +131,26 @@ public struct AgentTurn: Codable, Sendable, Hashable, Identifiable {
         self.outcome = outcome
         self.rejections = rejections
         self.usage = usage
+        self.demands = demands
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, agent, pendings, model, startedAt, endedAt, outcome, rejections, usage, demands
+    }
+
+    /// Os turnos gravados antes do consumo por demanda não têm `demands`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        agent = try container.decode(AgentID.self, forKey: .agent)
+        pendings = try container.decode([UUID].self, forKey: .pendings)
+        model = try container.decode(String.self, forKey: .model)
+        startedAt = try container.decode(Date.self, forKey: .startedAt)
+        endedAt = try container.decode(Date.self, forKey: .endedAt)
+        outcome = try container.decode(Outcome.self, forKey: .outcome)
+        rejections = try container.decode([String].self, forKey: .rejections)
+        usage = try container.decode(UsageTotals.self, forKey: .usage)
+        demands = try container.decodeIfPresent([UUID].self, forKey: .demands) ?? []
     }
 }
 
@@ -430,6 +458,72 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
     }
 
+    /// O veredito de uma revisão que o turno pediu (`<revisao>`): o trabalho de código de uma
+    /// demanda confere com o pedido, ou precisa mudar antes de chegar ao usuário.
+    public struct Review: Sendable, Hashable, Decodable {
+        public enum Verdict: String, Sendable, Decodable {
+            case approved
+            case changes
+        }
+
+        /// A referência da demanda (`d12`).
+        public var demand: String
+        public var verdict: Verdict
+        /// Aprovado: o que foi conferido, em uma ou duas linhas. Mudanças: o que falta ou está
+        /// errado, com o arquivo, para quem fez corrigir.
+        public var comment: String
+
+        public init(demand: String, verdict: Verdict, comment: String = "") {
+            self.demand = demand
+            self.verdict = verdict
+            self.comment = comment
+        }
+
+        public static let maxComment = 2_000
+    }
+
+    /// O resumo novo de uma conversa longa, quando o turno mostrou as mensagens que vão sair da
+    /// janela e pediu por ele.
+    public struct Digest: Sendable, Hashable, Decodable {
+        /// A referência da conversa (`c3`).
+        public var conversation: String
+        public var text: String
+
+        public init(conversation: String, text: String) {
+            self.conversation = conversation
+            self.text = text
+        }
+    }
+
+    /// O que o agente pede para abrir antes de responder: o texto de uma skill da ficha que veio só
+    /// pela descrição, ou de um arquivo `.md` da conversa cujo texto ficou fora do turno. O Helper
+    /// chama de novo, no mesmo turno, com o texto; é uma rodada só por turno.
+    public struct Open: Sendable, Hashable, Decodable {
+        /// Os nomes das skills.
+        public var skills: [String]
+        /// As referências dos arquivos (`a2`).
+        public var files: [String]
+
+        public init(skills: [String] = [], files: [String] = []) {
+            self.skills = skills
+            self.files = files
+        }
+
+        private enum CodingKeys: String, CodingKey { case skills, files }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            func names(_ key: CodingKeys) throws -> [String] {
+                (try container.decodeIfPresent([String].self, forKey: key) ?? [])
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
+            skills = try names(.skills)
+            files = try names(.files)
+        }
+
+        public var isEmpty: Bool { skills.isEmpty && files.isEmpty }
+    }
+
     public var messages: [Message]
     public var newConversations: [NewConversation]
     public var demandUpdates: [DemandUpdate]
@@ -445,13 +539,21 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     public var pullRequests: [PullRequest]
     /// Os títulos das conversas diretas de assunto que ainda não têm um.
     public var titles: [Title]
+    /// O que ele pede para abrir. Como as consultas: na rodada em que vem, o resto da saída não
+    /// vale, e o agente responde na rodada seguinte, com o texto.
+    public var open: Open
+    /// Os resumos das conversas longas que o turno pediu; vazio nas outras vezes.
+    public var digests: [Digest]
+    /// Os vereditos das revisões que o turno pediu; vazio nas outras vezes.
+    public var reviews: [Review]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
     public init(
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
-        pullRequests: [PullRequest] = [], titles: [Title] = [], memory: String? = nil
+        pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), digests: [Digest] = [],
+        reviews: [Review] = [], memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -462,11 +564,14 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.calls = calls
         self.pullRequests = pullRequests
         self.titles = titles
+        self.open = open
+        self.digests = digests
+        self.reviews = reviews
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, reviews, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -494,6 +599,10 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         titles = (try container.decodeIfPresent([Title].self, forKey: .titles) ?? [])
             .filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        open = try container.decodeIfPresent(Open.self, forKey: .open) ?? Open()
+        digests = (try container.decodeIfPresent([Digest].self, forKey: .digests) ?? [])
+            .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        reviews = try container.decodeIfPresent([Review].self, forKey: .reviews) ?? []
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -559,6 +668,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             ]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "titles": list(["conversation": text, "title": text]),
+            "open": object(["skills": names, "files": names]),
+            "digests": list(["conversation": text, "text": text]),
+            "reviews": list(["demand": text, "verdict": ["enum": ["approved", "changes"]], "comment": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()
@@ -574,6 +686,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         case agent(String)
         /// Uma demanda com as últimas mensagens da conversa dela, pela referência (`d12`).
         case demand(String)
+        /// O texto de um arquivo `.md` da conversa que ficou fora do turno, pela referência (`a2`).
+        case file(String)
     }
 
     public enum Action: Sendable, Hashable {
@@ -586,27 +700,33 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         /// Muda uma demanda, pela referência.
         case updateDemand(TurnOutput.DemandUpdate)
         /// Pede algo a um agente, pelo nome: ele atende num turno dele, com as habilidades dele, e a
-        /// resposta volta para a conversa com o Lume. `images`: as referências (`i1`) das imagens da
-        /// conversa que vão junto com o pedido; `files`, as dos arquivos (`a1`).
+        /// resposta volta para a conversa com o Lume. `request` é o pedido como o agente o lê, já
+        /// com o que devolver e os limites (`ReceptionTurn.brief`). `images`: as referências (`i1`)
+        /// das imagens da conversa que vão junto com o pedido; `files`, as dos arquivos (`a1`).
         case askAgent(name: String, request: String, images: [String] = [], files: [String] = [])
     }
 
     public var reply: String
     public var read: Read
     public var actions: [Action]
+    /// O resumo novo da conversa com o usuário, quando a rodada mostrou as mensagens que vão sair
+    /// da janela e pediu por ele; vazio nas outras vezes.
+    public var digest: String
 
-    public init(reply: String, read: Read = .none, actions: [Action] = []) {
+    public init(reply: String, read: Read = .none, actions: [Action] = [], digest: String = "") {
         self.reply = reply
         self.read = read
         self.actions = actions
+        self.digest = digest
     }
 
-    private enum CodingKeys: String, CodingKey { case reply, read, actions }
+    private enum CodingKeys: String, CodingKey { case reply, read, actions, digest }
 
     private struct FlatRead: Decodable {
         let kind: String
         let agent: String
         let demand: String?
+        let file: String?
     }
 
     /// Uma ação plana, sem `null`: os campos que a ação não usa vêm vazios.
@@ -629,6 +749,10 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let priority: String?
         let state: String?
         let request: String?
+        /// O que o agente devolve (o formato, o tamanho, as fontes) e o que fica de fora do pedido.
+        /// O schema pede sempre; sem os campos, o pedido vai só com o `request`.
+        let deliver: String?
+        let limits: String?
         /// As imagens que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhuma.
         let images: [String]?
         /// Os arquivos que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhum.
@@ -638,11 +762,13 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         reply = try container.decode(String.self, forKey: .reply)
+        digest = try container.decodeIfPresent(String.self, forKey: .digest) ?? ""
         let flatRead = try container.decode(FlatRead.self, forKey: .read)
         switch flatRead.kind {
         case "none": read = .none
         case "agent": read = .agent(flatRead.agent)
         case "demand": read = .demand(flatRead.demand ?? "")
+        case "file": read = .file(flatRead.file ?? "")
         default:
             throw DecodingError.dataCorruptedError(forKey: .read, in: container, debugDescription: "leitura desconhecida: \(flatRead.kind)")
         }
@@ -682,11 +808,28 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                     assignee: TurnOutput.assignee(flat.agent), state: try choice(flat.state, Demand.State.self)
                 ))
             case "askAgent":
-                return .askAgent(name: flat.agent, request: flat.request ?? "", images: flat.images ?? [], files: flat.files ?? [])
+                return .askAgent(
+                    name: flat.agent, request: Self.brief(request: flat.request ?? "", deliver: flat.deliver ?? "", limits: flat.limits ?? ""),
+                    images: flat.images ?? [], files: flat.files ?? []
+                )
             default:
                 throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "ação desconhecida: \(flat.kind)")
             }
         }
+    }
+
+    /// O pedido a um agente como ele o lê: o que fazer e para quê, o que devolver e os limites,
+    /// cada parte no seu parágrafo. O agente não lê a conversa com o Lume: é tudo o que ele sabe.
+    /// Sem o que fazer, não há pedido.
+    public static func brief(request: String, deliver: String, limits: String) -> String {
+        let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !request.isEmpty else { return "" }
+        var parts = [request]
+        let deliver = deliver.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !deliver.isEmpty { parts.append("O que devolver: \(deliver)") }
+        let limits = limits.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !limits.isEmpty { parts.append("Limites: \(limits)") }
+        return parts.joined(separator: "\n\n")
     }
 
     /// As ações que viram cartão. As de demanda e o pedido a um agente valem na hora.
@@ -701,8 +844,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let text: [String: Any] = ["type": "string"]
         let aliases = ModelCatalog.entries.compactMap { ModelCatalog.alias(of: $0.model.model) }
         return SchemaText.encode(TurnOutput.object([
-            "reply": text,
-            "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand"]], "agent": text, "demand": text]),
+            "reply": text, "digest": text,
+            "read": TurnOutput.object(["kind": ["enum": ["none", "agent", "demand", "file"]], "agent": text, "demand": text, "file": text]),
             "actions": TurnOutput.list([
                 "kind": ["enum": ["createAgent", "editAgent", "editManual", "createDemand", "updateDemand", "askAgent"]],
                 "agent": text, "planet": text, "role": text, "context": text,
@@ -711,7 +854,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 "packs": ["type": "array", "items": text],
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
-                "request": text, "images": ["type": "array", "items": text], "files": ["type": "array", "items": text],
+                "request": text, "deliver": text, "limits": text,
+                "images": ["type": "array", "items": text], "files": ["type": "array", "items": text],
             ]),
         ]))
     }()

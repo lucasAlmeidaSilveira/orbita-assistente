@@ -92,19 +92,93 @@ extension Company {
     }
 
     /// As skills da ficha que estão instaladas, na ordem da ficha, com o texto do banco. `readable`:
-    /// o turno tem as ferramentas de arquivo, e a pasta da skill com arquivos de apoio entra na leitura.
+    /// o turno tem as ferramentas de arquivo. A skill curta vai inteira no SYSTEM; a maior vai só
+    /// pela descrição, e o agente abre o texto quando a tarefa pede: com as ferramentas de arquivo,
+    /// lendo o `SKILL.md` da pasta dela (que entra só para leitura); sem elas, pedindo em `open`. A
+    /// pasta entra na leitura também quando a skill tem arquivos de apoio.
     func packContexts(for agent: Agent, readable: Bool) async -> [TurnAssembler.PackContext] {
         guard !agent.packs.isEmpty else { return [] }
         let bodies = (try? await database.skillPacks.bodies(of: agent.packs)) ?? [:]
         return agent.packs.prefix(Agent.maxPacks).compactMap { name in
             guard let pack = packs.first(where: { $0.name == name }), let body = bodies[name] else { return nil }
-            var folder: String?
-            if readable, !pack.files.isEmpty {
-                let path = skillsCLI.folder(of: pack.name).path
-                var isFolder: ObjCBool = false
-                if FileManager.default.fileExists(atPath: path, isDirectory: &isFolder), isFolder.boolValue { folder = path }
+            var context = TurnAssembler.PackContext(pack: pack, body: body)
+            guard readable else {
+                context.delivery = pack.isInline ? .inline : .open
+                return context
             }
-            return TurnAssembler.PackContext(pack: pack, body: body, folder: folder)
+            let folder = skillsCLI.folder(of: pack.name)
+            var isFolder: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) && isFolder.boolValue
+            let document = folder.appendingPathComponent("SKILL.md").path
+            // Sem o arquivo no disco, o turno com ferramentas não tem como abrir: o texto vai inteiro.
+            // Pedir em `open` faria a execução recomeçar depois de já ter usado as ferramentas.
+            if !pack.isInline, exists, FileManager.default.isReadableFile(atPath: document) {
+                context.delivery = .read(document)
+                context.folder = folder.path
+            } else if exists, !pack.files.isEmpty {
+                context.folder = folder.path
+            }
+            return context
         }
+    }
+
+    /// O que o agente pediu para abrir e o turno pode abrir: as skills da ficha que vieram só pela
+    /// descrição (as que ele lê com o Read ficam de fora: é por lá) e os arquivos das conversas cujo
+    /// texto ficou fora do turno.
+    static func opening(
+        _ open: TurnOutput.Open, packs: [TurnAssembler.PackContext], files: [TurnAssembler.TurnFile]
+    ) -> (packs: [String], files: Set<TurnAssembler.FileKey>) {
+        var names: [String] = []
+        for wanted in open.skills.map(SkillPack.handle) {
+            if let item = packs.first(where: { $0.pack.name == wanted }), item.delivery == .open, !names.contains(wanted) {
+                names.append(wanted)
+            }
+        }
+        var keys: Set<TurnAssembler.FileKey> = []
+        for ref in open.files.map({ $0.lowercased() }) {
+            if let file = files.first(where: { $0.ref == ref }), !file.inTurn { keys.insert(file.key) }
+        }
+        return (names, keys)
+    }
+
+    /// Por que um pedido de abrir que sobrou na saída não valeu, item por item.
+    static func openRefusals(
+        _ open: TurnOutput.Open, packs: [TurnAssembler.PackContext], files: [TurnAssembler.TurnFile], alreadyOpened: Bool
+    ) -> [String] {
+        var reasons: [String] = []
+        for name in open.skills {
+            let label = PromptText.oneLine(name, limit: 40)
+            guard let item = packs.first(where: { $0.pack.name == SkillPack.handle(name) }) else {
+                reasons.append("Abrir a skill “\(label)”: ela não está na sua ficha.")
+                continue
+            }
+            switch item.delivery {
+            case .inline: reasons.append("Abrir a skill “\(label)”: o texto dela já está em <skills>.")
+            case .read(let path): reasons.append("Abrir a skill “\(label)”: neste turno você a lê com o Read, em \(path).")
+            case .open:
+                reasons.append(
+                    alreadyOpened
+                        ? "Abrir a skill “\(label)”: o turno já teve a rodada de abrir. Peça tudo de uma vez, na primeira."
+                        : "Abrir a skill “\(label)”: não pôde ser aberta."
+                )
+            }
+        }
+        for ref in open.files {
+            let label = PromptText.oneLine(ref, limit: 20)
+            guard let file = files.first(where: { $0.ref == ref.lowercased() }) else {
+                reasons.append("Abrir o arquivo “\(label)”: essa referência não é de um arquivo deste turno.")
+                continue
+            }
+            if file.inTurn {
+                reasons.append("Abrir o arquivo \(file.ref): o texto dele já está em <arquivos>.")
+            } else {
+                reasons.append(
+                    alreadyOpened
+                        ? "Abrir o arquivo \(file.ref): não coube, ou o turno já teve a rodada de abrir. Peça tudo de uma vez, na primeira."
+                        : "Abrir o arquivo \(file.ref): não pôde ser aberto."
+                )
+            }
+        }
+        return reasons
     }
 }

@@ -27,6 +27,38 @@ struct CompanyTypesTests {
         #expect(agent.sortedSkills == [.readWhatsApp, .code, .prompts])
     }
 
+    @Test("O modelo da triagem vale só no turno que só traz mensagens novas do WhatsApp, pede Ler WhatsApp e um modelo do catálogo, e sai com a habilidade")
+    func triageModel() throws {
+        var agent = Self.agent("Europa", skills: [.readWhatsApp])
+        agent.model = ModelRef(provider: .anthropic, model: "claude-opus-5-5", effort: .high)
+        let conversation = UUID()
+        let whatsapp = Pending(agent: agent.id, reason: .whatsapp(conversation: conversation, chat: "1@g.us", messages: ["A"]), createdAt: Self.date)
+        let direct = Pending(agent: agent.id, reason: .directMessage(conversation: conversation, message: UUID()), createdAt: Self.date)
+        // Sem modelo de triagem, tudo roda com o da ficha.
+        #expect(agent.model(for: [whatsapp]) == agent.model)
+        agent.triageModel = "claude-haiku-5-5"
+        #expect(AgentValidator().validate(agent, existing: [], mode: .create).isEmpty)
+        #expect(agent.model(for: [whatsapp, whatsapp]) == ModelRef(provider: .anthropic, model: "claude-haiku-5-5"))
+        #expect(agent.model(for: [whatsapp, direct]) == agent.model)
+        #expect(agent.model(for: [direct]) == agent.model)
+        #expect(agent.model(for: []) == agent.model)
+        #expect(try OrbitaJSON.decode(Agent.self, from: try OrbitaJSON.encode(agent)) == agent)
+
+        var odd = agent
+        odd.triageModel = "gpt-9"
+        #expect(AgentValidator().validate(odd, existing: [], mode: .create).map(\.field) == ["triageModel"])
+        odd = agent
+        odd.skills = []
+        #expect(AgentValidator().validate(odd, existing: [], mode: .create).map(\.field) == ["triageModel"])
+        #expect(odd.model(for: [whatsapp]) == odd.model)
+        // A proposta que tira a habilidade leva o modelo da triagem junto; a que mantém, não mexe nele.
+        let draft = AgentDraft(planet: "Europa", role: agent.role, context: agent.context, skills: [.coordinate])
+        #expect(draft.applied(to: agent).triageModel == nil)
+        var keeping = draft
+        keeping.skills = [.readWhatsApp]
+        #expect(keeping.applied(to: agent).triageModel == "claude-haiku-5-5")
+    }
+
     @Test("O nome é único sem acento e sem caixa, e não pode ser de quem já fala nas conversas")
     func names() {
         let validator = AgentValidator()
@@ -370,13 +402,55 @@ struct CompanyTypesTests {
             """#)
         #expect(asking.actions == [.askAgent(name: "Io", request: "Pesquise o preço.")])
         #expect(asking.actions.map(ReceptionTurn.needsApproval) == [false])
+        // O pedido tem formato fixo: o que fazer, o que devolver e os limites viram o texto que o agente lê.
+        let briefed = try OrbitaJSON.decode(ReceptionTurn.self, from: #"""
+            {"reply":"Pedi à Io.","read":{"kind":"none","agent":"","demand":""},
+             "actions":[{"kind":"askAgent","agent":"Io","planet":"","role":"","context":"","skills":[],"model":"","manual":"","routine":"","demand":"","title":"","details":"","priority":"","state":"","request":" Pesquise o preço do frete. ","deliver":"Só o valor e a fonte.","limits":" Não compare transportadoras. ","images":[],"files":[]}]}
+            """#)
+        #expect(briefed.actions == [.askAgent(
+            name: "Io", request: "Pesquise o preço do frete.\n\nO que devolver: Só o valor e a fonte.\n\nLimites: Não compare transportadoras."
+        )])
+        #expect(ReceptionTurn.brief(request: "Faça.", deliver: "", limits: " ") == "Faça.")
+        #expect(ReceptionTurn.brief(request: " ", deliver: "Uma linha.", limits: "") == "")
+        #expect(ReceptionTurn.jsonSchema.contains(#""deliver":{"type":"string"}"#) && ReceptionTurn.jsonSchema.contains(#""limits":{"type":"string"}"#))
         #expect(ReceptionTurn.jsonSchema.contains(#""askAgent""#) && ReceptionTurn.jsonSchema.contains(#""request":{"type":"string"}"#))
 
         for text in [TurnOutput.jsonSchema, ReceptionTurn.jsonSchema] {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","memory","messages","newConversations","newDemands","proposals","pullRequests","queries","titles"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","digests","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","reviews","titles"]"#))
+        // O veredito de revisão e o estado dela na demanda; a demanda gravada antes abre sem revisão.
+        let judged = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"reviews":[{"demand":"d3","verdict":"changes","comment":"Falta o teste."}],"memory":{"update":false,"text":""}}"#)
+        #expect(judged.reviews == [TurnOutput.Review(demand: "d3", verdict: .changes, comment: "Falta o teste.")])
+        #expect(throws: (any Error).self) {
+            try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"reviews":[{"demand":"d3","verdict":"merge","comment":""}],"memory":{"update":false,"text":""}}"#)
+        }
+        var reviewed = Demand(title: "Ajuda", origin: .user, conversationID: UUID(), createdAt: Self.date)
+        #expect(try OrbitaJSON.decode(Demand.self, from: try OrbitaJSON.encodeString(reviewed)).review == nil)
+        reviewed.review = DemandReview(reviewer: AgentID(planet: "Titã"), state: .changes, rounds: 2, note: "Falta o teste.", updatedAt: Self.date)
+        #expect(try OrbitaJSON.decode(Demand.self, from: try OrbitaJSON.encodeString(reviewed)) == reviewed)
+        let reviewing = Pending(agent: AgentID(planet: "Titã"), reason: .review(demand: reviewed.id, conversation: reviewed.conversationID), createdAt: Self.date)
+        #expect(reviewing.demandID == reviewed.id && reviewing.conversationID == reviewed.conversationID)
+        #expect(!reviewing.isDirect && !reviewing.outlivesClearing)
+        #expect(try OrbitaJSON.decode(Pending.self, from: try OrbitaJSON.encodeString(reviewing)) == reviewing)
+        // O resumo de conversa longa: sem texto não é resumo; no Lume é um campo só.
+        let summing = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"digests":[{"conversation":"c3","text":"Combinado."},{"conversation":"c4","text":" "}],"memory":{"update":false,"text":""}}"#)
+        #expect(summing.digests == [TurnOutput.Digest(conversation: "c3", text: "Combinado.")])
+        #expect(try OrbitaJSON.decode(ReceptionTurn.self, from: #"{"reply":"","digest":"Resumo.","read":{"kind":"none","agent":""},"actions":[]}"#).digest == "Resumo.")
+        #expect(try OrbitaJSON.decode(ReceptionTurn.self, from: #"{"reply":"","read":{"kind":"none","agent":""},"actions":[]}"#).digest == "")
+        #expect(ReceptionTurn.jsonSchema.contains(#""required":["actions","digest","read","reply"]"#))
+        // A conversa gravada antes do resumo abre sem ele, e a com resumo volta igual.
+        let summed = Conversation(kind: .lume, createdAt: Self.date, digest: ConversationDigest(text: "Antes.", covered: 12, by: .lume, updatedAt: Self.date))
+        #expect(try OrbitaJSON.decode(Conversation.self, from: try OrbitaJSON.encodeString(summed)) == summed)
+        // Abrir o texto de uma skill ou de um arquivo: vazio quando não vem, sem espaço nas pontas.
+        #expect(TurnOutput.jsonSchema.contains(#""open":{"additionalProperties":false,"properties":{"files":{"items":{"type":"string"},"type":"array"},"skills":"#))
+        let opening = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"open":{"skills":[" guia ",""],"files":["a2"]},"memory":{"update":false,"text":""}}"#)
+        #expect(opening.open == TurnOutput.Open(skills: ["guia"], files: ["a2"]) && !opening.open.isEmpty)
+        #expect(try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"memory":{"update":false,"text":""}}"#).open.isEmpty)
+        let reading = try OrbitaJSON.decode(ReceptionTurn.self, from: #"{"reply":"","read":{"kind":"file","agent":"","demand":"","file":"a2"},"actions":[]}"#)
+        #expect(reading.read == .file("a2"))
+        #expect(ReceptionTurn.jsonSchema.contains(#""enum":["none","agent","demand","file"]"#))
     }
 
     @Test("A proposta de código vem plana, com uma parte por repositório, e os pedidos de PR em lista; sem demanda, o pedido não vale")
