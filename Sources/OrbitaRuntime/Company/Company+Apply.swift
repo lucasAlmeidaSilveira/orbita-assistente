@@ -20,6 +20,8 @@ extension Company {
         var touched: Set<UUID> = []
         /// As demandas que este turno criou, na ordem: a proposta de código cita a primeira como "nova".
         var created: [Demand] = []
+        /// Os aprendizados que este turno gravou ou corrigiu, uma linha por um: viram aviso na conversa.
+        var learned: [String] = []
 
         mutating func refuse(_ text: String) { rejections.append(Rejection(text: text)) }
     }
@@ -382,6 +384,9 @@ extension Company {
             }
             await storeDigest(item.text, covering: covered, of: target.id, by: .agent(agent.id))
         }
+
+        // Aprendizados da equipe
+        await record(output.lessons, of: agent, prompt: prompt, into: &applied)
 
         // Memória
         if let memory = output.memory?.trimmingCharacters(in: .whitespacesAndNewlines) {

@@ -720,6 +720,49 @@ public struct ApiServiceStore: Sendable {
     }
 }
 
+/// Os aprendizados da equipe (`Lesson`).
+public struct LessonStore: Sendable {
+    let queue: DatabaseQueue
+
+    /// Do mais novo para o mais antigo.
+    public func all() async throws -> [Lesson] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT json FROM lessons ORDER BY number DESC").map { try $0.decoded(Lesson.self) }
+        }
+    }
+
+    /// Grava o aprendizado novo com o número seguinte ao maior e o devolve como ficou.
+    public func create(_ lesson: Lesson) async throws -> Lesson {
+        try await queue.write { db in
+            var lesson = lesson
+            lesson.number = (try Int.fetchOne(db, sql: "SELECT MAX(number) FROM lessons") ?? 0) + 1
+            try db.execute(
+                sql: "INSERT INTO lessons (id, number, updatedAt, json) VALUES (?, ?, ?, ?)",
+                arguments: [lesson.id.uuidString, lesson.number, lesson.updatedAt.timeIntervalSince1970, try OrbitaJSON.encodeString(lesson)]
+            )
+            return lesson
+        }
+    }
+
+    public func update(_ lesson: Lesson) async throws {
+        let json = try OrbitaJSON.encodeString(lesson)
+        try await queue.write { db in
+            try db.execute(
+                sql: "UPDATE lessons SET updatedAt = ?, json = ? WHERE id = ?",
+                arguments: [lesson.updatedAt.timeIntervalSince1970, json, lesson.id.uuidString]
+            )
+        }
+    }
+
+    @discardableResult
+    public func delete(_ id: UUID) async throws -> Bool {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM lessons WHERE id = ?", arguments: [id.uuidString])
+            return db.changesCount > 0
+        }
+    }
+}
+
 /// As skills do skills.sh instaladas (`SkillPack`), com o texto que entra no prompt.
 public struct SkillPackStore: Sendable {
     let queue: DatabaseQueue

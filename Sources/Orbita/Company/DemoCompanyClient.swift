@@ -65,6 +65,7 @@ actor DemoCompany {
     /// As imagens anexadas nas conversas, em memória.
     private var images: [UUID: Data] = [:]
     private var apiServices: [ApiService] = []
+    private var lessons: [Lesson] = []
     /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
     /// As notas da API de demonstração.
     static let apiNotes = """
@@ -308,6 +309,22 @@ actor DemoCompany {
         ]
         apiServices = [
             ApiService(name: "painel", url: "https://painel.loja-exemplo.com.br", hasKey: true, notes: Self.apiNotes, createdAt: start),
+        ]
+        lessons = [
+            Lesson(
+                number: 2, title: "Reenviar a etiqueta de um pedido que saiu com o volume errado",
+                text: "1. Ache o pedido pelo número que o cliente vê (coluna numero_loja), não pelo id interno.\n"
+                    + "2. Simule antes: POST /api/etiquetas/reenviar?pedido=<id> sem confirmar=1 só mostra o que mudaria.\n"
+                    + "3. Com a simulação certa, repita com confirmar=1.\n"
+                    + "Da outra vez o número do cliente foi usado como id e a rota achou outro pedido: confira o nome do cliente na simulação.",
+                author: .agent(AgentID("io")), demand: 3, createdAt: start.addingTimeInterval(7_200)
+            ),
+            Lesson(
+                number: 1, title: "Relatório de vendas da semana",
+                text: "Sai do painel: GET /api/relatorios/vendas?de=AAAA-MM-DD&ate=AAAA-MM-DD. O Lucas quer o total, os 5 produtos "
+                    + "que mais venderam e a comparação com a semana anterior, em até 10 linhas.",
+                author: .user, createdAt: start.addingTimeInterval(600)
+            ),
         ]
         agents = [
             Agent(
@@ -1010,6 +1027,27 @@ actor DemoCompany {
             broadcast(.apis(ApiState(services: apiServices)))
             broadcast(.snapshot(snapshot()))
             return .apis(ApiState(services: apiServices))
+        case .lessons:
+            return .lessons(lessons)
+        case .saveLesson(let draft):
+            let title = Lesson.normalizedTitle(draft.title)
+            let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let problem = Lesson.problem(title: title, text: text) { return .failure(message: problem) }
+            if let index = lessons.firstIndex(where: { $0.id == draft.id }) {
+                lessons[index].title = title
+                lessons[index].text = text
+                lessons[index].author = .user
+                lessons[index].updatedAt = tick()
+            } else {
+                let number = (lessons.map(\.number).max() ?? 0) + 1
+                lessons.insert(Lesson(number: number, title: title, text: text, author: .user, createdAt: tick()), at: 0)
+            }
+            broadcast(.lessons(lessons))
+            return .lessons(lessons)
+        case .removeLesson(let id):
+            lessons.removeAll { $0.id == id }
+            broadcast(.lessons(lessons))
+            return .lessons(lessons)
         case .skillText(let name):
             guard let pack = packs.first(where: { $0.name == name }) else { return .failure(message: "Essa skill não está instalada.") }
             // Só a de revisão tem texto escrito; as outras mostram a descrição como guia.

@@ -496,20 +496,24 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     }
 
     /// O que o agente pede para abrir antes de responder: o texto de uma skill da ficha que veio só
-    /// pela descrição, ou de um arquivo `.md` da conversa cujo texto ficou fora do turno. O Helper
-    /// chama de novo, no mesmo turno, com o texto; é uma rodada só por turno.
+    /// pela descrição, de um arquivo `.md` da conversa cujo texto ficou fora do turno, ou de um
+    /// aprendizado da equipe que veio só pelo título. O Helper chama de novo, no mesmo turno, com o
+    /// texto; é uma rodada só por turno.
     public struct Open: Sendable, Hashable, Decodable {
         /// Os nomes das skills.
         public var skills: [String]
         /// As referências dos arquivos (`a2`).
         public var files: [String]
+        /// As referências dos aprendizados (`ap3`).
+        public var lessons: [String]
 
-        public init(skills: [String] = [], files: [String] = []) {
+        public init(skills: [String] = [], files: [String] = [], lessons: [String] = []) {
             self.skills = skills
             self.files = files
+            self.lessons = lessons
         }
 
-        private enum CodingKeys: String, CodingKey { case skills, files }
+        private enum CodingKeys: String, CodingKey { case skills, files, lessons }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -519,9 +523,37 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             }
             skills = try names(.skills)
             files = try names(.files)
+            lessons = try names(.lessons)
         }
 
-        public var isEmpty: Bool { skills.isEmpty && files.isEmpty }
+        public var isEmpty: Bool { skills.isEmpty && files.isEmpty && lessons.isEmpty }
+    }
+
+    /// Um aprendizado que o agente grava para a equipe: como se resolve um tipo de pedido. Sem
+    /// `ref`, é novo; com a referência de um que o turno mostrou (`ap3`), troca o título e o texto dele.
+    public struct LessonNote: Sendable, Hashable, Decodable {
+        public var ref: String
+        public var title: String
+        public var text: String
+        /// A demanda em que ele nasceu, pela referência (`d12`); vazio quando não nasceu de uma.
+        public var demand: String
+
+        public init(ref: String = "", title: String, text: String, demand: String = "") {
+            self.ref = ref
+            self.title = title
+            self.text = text
+            self.demand = demand
+        }
+
+        private enum CodingKeys: String, CodingKey { case ref, title, text, demand }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            ref = try container.decodeIfPresent(String.self, forKey: .ref) ?? ""
+            title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
+            text = try container.decodeIfPresent(String.self, forKey: .text) ?? ""
+            demand = try container.decodeIfPresent(String.self, forKey: .demand) ?? ""
+        }
     }
 
     public var messages: [Message]
@@ -546,6 +578,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     public var digests: [Digest]
     /// Os vereditos das revisões que o turno pediu; vazio nas outras vezes.
     public var reviews: [Review]
+    /// Os aprendizados que o turno grava para a equipe; vazio quando não grava, que é o normal.
+    public var lessons: [LessonNote]
     /// O texto novo inteiro da memória; `nil` mantém a de agora.
     public var memory: String?
 
@@ -553,7 +587,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
         pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), digests: [Digest] = [],
-        reviews: [Review] = [], memory: String? = nil
+        reviews: [Review] = [], lessons: [LessonNote] = [], memory: String? = nil
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -567,11 +601,13 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.open = open
         self.digests = digests
         self.reviews = reviews
+        self.lessons = lessons
         self.memory = memory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, reviews, memory
+        case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, reviews
+        case lessons, memory
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -603,6 +639,10 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         digests = (try container.decodeIfPresent([Digest].self, forKey: .digests) ?? [])
             .filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         reviews = try container.decodeIfPresent([Review].self, forKey: .reviews) ?? []
+        // Plano, sem `null`: o item sem título nem texto não é aprendizado.
+        lessons = (try container.decodeIfPresent([LessonNote].self, forKey: .lessons) ?? []).filter {
+            !($0.title + $0.text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
         let flat = try container.decode(FlatMemory.self, forKey: .memory)
         memory = flat.update ? flat.text : nil
     }
@@ -668,9 +708,10 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             ]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "titles": list(["conversation": text, "title": text]),
-            "open": object(["skills": names, "files": names]),
+            "open": object(["skills": names, "files": names, "lessons": names]),
             "digests": list(["conversation": text, "text": text]),
             "reviews": list(["demand": text, "verdict": ["enum": ["approved", "changes"]], "comment": text]),
+            "lessons": list(["ref": text, "title": text, "text": text, "demand": text]),
             "memory": object(["update": ["type": "boolean"], "text": text]),
         ]))
     }()

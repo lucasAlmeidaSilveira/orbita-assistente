@@ -24,6 +24,7 @@ public final class OrbitaDatabase: Sendable {
     /// Os arquivos das imagens das mensagens, na pasta `images` ao lado do banco.
     public let images: ImageStore
     public let apiServices: ApiServiceStore
+    public let lessons: LessonStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -116,6 +117,7 @@ public final class OrbitaDatabase: Sendable {
         skillPacks = SkillPackStore(queue: queue)
         self.images = ImageStore(queue: queue, directory: images)
         apiServices = ApiServiceStore(queue: queue)
+        lessons = LessonStore(queue: queue)
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -494,6 +496,18 @@ public final class OrbitaDatabase: Sendable {
                     outputTokens INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (day, model)
                 ) WITHOUT ROWID;
+                """)
+        }
+        migrator.registerMigration("empresa-10") { db in
+            try db.execute(sql: """
+                -- Os aprendizados da equipe: como se resolve um tipo de pedido, escrito por quem
+                -- resolveu. São de todos os agentes; o turno recebe os que combinam com o pedido.
+                CREATE TABLE lessons (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    number INTEGER NOT NULL UNIQUE,
+                    updatedAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
                 """)
         }
         return migrator

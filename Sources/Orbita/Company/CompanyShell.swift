@@ -14,6 +14,8 @@ enum CompanyRoute: Hashable, Sendable {
     /// O quadro de demandas.
     case demands
     case proposals
+    /// O que a equipe aprendeu resolvendo pedidos.
+    case lessons
     /// Uma conversa de equipe.
     case conversation(UUID)
     case newConversation
@@ -245,7 +247,7 @@ struct CompanyShell: View {
         case .conversation(let id):
             await model.reload(id)
             conversation = model.conversations[id] == nil ? nil : id
-        case .orbits, .demands, .proposals, .newConversation, .settings: return
+        case .orbits, .demands, .proposals, .lessons, .newConversation, .settings: return
         }
         if route == .lume { await flushLume() }
         guard let conversation, !didRunScript, !script.isEmpty else { return }
@@ -306,6 +308,8 @@ struct CompanyShell: View {
             DemandsView(model: model, open: open)
         case .proposals:
             ProposalsView(model: model) { open(.proposal($0)) }
+        case .lessons:
+            LessonsView(model: model)
         case .conversation(let id):
             TeamConversationScreen(
                 model: model, conversation: id, draft: messageDraft(.conversation(id)), attachments: attachmentDraft(.conversation(id)),
@@ -587,6 +591,7 @@ struct CompanySidebar: View {
                     }
 
                     board
+                    lessons
                     conversations
                 }
             }
@@ -652,6 +657,19 @@ struct CompanySidebar: View {
                     .frame(minWidth: Tokens.Size.badge.width, minHeight: Tokens.Size.badge.height)
                     .background(Tokens.Colors.attention, in: Capsule())
             }
+        }
+    }
+
+    /// Os aprendizados da equipe, com quantos são.
+    private var lessons: some View {
+        let count = model.lessons.count
+        return SidebarRow(
+            isSelected: route == .lessons,
+            label: count == 0 ? "Aprendizados, nenhum ainda" : count == 1 ? "Aprendizados, 1" : "Aprendizados, \(count)"
+        ) { route = .lessons } content: {
+            Text("Aprendizados").font(route == .lessons ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
+            Spacer(minLength: 0)
+            Text("\(count)").font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
         }
     }
 

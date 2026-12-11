@@ -278,6 +278,12 @@ public enum CompanyRequest: Codable, Sendable {
     case saveApi(ApiServiceDraft)
     /// Tira a API, as rotas dela das fichas e a chave do Keychain.
     case removeApi(String)
+
+    // Aprendizados da equipe: os agentes gravam ao resolver; o usuário lê, corrige, ensina e apaga.
+    case lessons
+    /// Grava um aprendizado escrito pelo usuário (novo, ou a correção de um que existe).
+    case saveLesson(LessonDraft)
+    case removeLesson(UUID)
 }
 
 public enum CompanyResponse: Codable, Sendable {
@@ -306,6 +312,8 @@ public enum CompanyResponse: Codable, Sendable {
     case image(Data)
     case apis(ApiState)
     case pullRequestReview(PullRequestReview)
+    /// Os aprendizados da equipe, do mais novo para o mais antigo.
+    case lessons([Lesson])
 }
 
 /// Helper → App: o que mudou sem o app pedir.
@@ -325,6 +333,8 @@ public enum CompanyUpdate: Codable, Sendable {
     case skills(SkillsState)
     /// As APIs cadastradas mudaram.
     case apis(ApiState)
+    /// Os aprendizados da equipe mudaram: um agente gravou, ou o usuário mexeu.
+    case lessons([Lesson])
 }
 
 /// O fim do deploy de um PR, para a notificação do app: a demanda, a conversa dela e o PR com o

@@ -74,6 +74,8 @@ public actor Company {
     var skillsBusy = false
     /// As APIs cadastradas, em ordem de nome, com as rotas.
     var apiServices: [ApiService] = []
+    /// Os aprendizados da equipe, do mais novo para o mais antigo.
+    var lessons: [Lesson] = []
     var manual = CompanyManual.empty
     var shiftIsOn = false
     /// O horário em que o expediente liga sozinho, e a tarefa que dorme até ele.
@@ -163,6 +165,7 @@ public actor Company {
         agents = try await database.agents.all()
         packs = try await database.skillPacks.all()
         apiServices = try await database.apiServices.all()
+        lessons = try await database.lessons.all()
         if let text = try await database.settings.value(for: Self.manualKey) {
             manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
         }
@@ -444,6 +447,8 @@ public actor Company {
             return try await respondToSkills(request)
         case .apis, .saveApi, .removeApi:
             return try await respondToApis(request)
+        case .lessons, .saveLesson, .removeLesson:
+            return try await respondToLessons(request)
         }
     }
 
