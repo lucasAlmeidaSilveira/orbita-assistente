@@ -209,8 +209,66 @@ struct CompanyLessonTests {
 
         let last = try #require(provider.requests.last { Self.isTurn(of: "Io", $0) })
         let block = try #require(Self.block(of: last.user))
-        #expect(block.contains("Nenhum combina com este turno pelas palavras."))
+        #expect(block.contains("Nenhum veio com o texto neste turno."))
         #expect(block.contains("- ap1 · \(Self.v2Title)") && !block.contains("<aprendizado ref="))
+        await company.stop()
+    }
+
+    @Test("Com a base grande o turno leva só o que combina: o texto do que é o pedido, nenhum título sem relação, e uma linha quando nada combina")
+    func largeBaseSendsOnlyWhatMatches() async throws {
+        let (company, provider, database) = try await Self.company(prepare: { database in
+            for number in 1...40 {
+                _ = try await database.lessons.create(Lesson(
+                    title: "Conferir o estoque do galpão g\(number)", text: "Planilha do galpão.", author: .user, createdAt: testDate
+                ))
+            }
+            _ = try await database.lessons.create(Lesson(title: Self.v2Title, text: Self.v2Text, author: .user, createdAt: testDate))
+        }, route: { _ in Self.output() })
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.europa))).conversation
+        _ = await company.handle(.send(conversation: direct.id, text: "Qual é a capital da França?"))
+        try await Self.quiet(company)
+        let first = try #require(provider.requests.last { Self.isTurn(of: "Europa", $0) })
+        let nothing = try #require(Self.block(of: first.user))
+        #expect(nothing.contains("A equipe tem 41 aprendizados, e nenhum combina com este turno pelas palavras."))
+        #expect(!nothing.contains("- ap") && !nothing.contains("Vale como experiência"))
+
+        _ = await company.handle(.send(conversation: direct.id, text: "O Edu pediu para recriar uns pedidos como V2 na AllPost."))
+        try await Self.quiet(company)
+        let second = try #require(provider.requests.last { Self.isTurn(of: "Europa", $0) })
+        let found = try #require(Self.block(of: second.user))
+        #expect(found.contains("<aprendizado ref=\"ap41\""))
+        #expect(!found.contains("galpão") && !found.contains("só pelo título"))
+        #expect(found.contains("(A equipe tem mais 40, que não combinam com este turno e ficaram de fora.)"))
+
+        // O uso fica contado só no que foi com o texto, e a tela o lê.
+        let stored = try await database.lessons.all()
+        #expect(stored.first { $0.number == 41 }?.uses == 1 && stored.first { $0.number == 41 }?.lastUsedAt == testDate)
+        #expect(stored.filter { $0.number != 41 }.allSatisfy { $0.uses == 0 && $0.lastUsedAt == nil })
+        #expect(try Self.lessons(await company.handle(.lessons)).first?.uses == 1)
+        await company.stop()
+    }
+
+    @Test("O aprendizado novo que parece o mesmo pedido de um que existe só entra se o turno mostrou o texto desse")
+    func twinNeedsTheText() async throws {
+        let twin = Self.note("Recriar pedidos como V2 na AllPost", "Outro jeito de fazer.")
+        let (company, _, database) = try await Self.company(prepare: { database in
+            _ = try await database.lessons.create(Lesson(title: Self.v2Title, text: Self.v2Text, author: .user, createdAt: testDate))
+        }, route: { _ in Self.output(lessons: [twin]) })
+        let direct = try Self.conversation(await company.handle(.directConversation(Self.io))).conversation
+        // O turno não fala do pedido: o que existe vem só pelo título, e o parecido é recusado.
+        _ = await company.handle(.send(conversation: direct.id, text: "Anote o que você aprendeu ontem."))
+        try await Self.quiet(company)
+        #expect(try await database.lessons.all().count == 1)
+        let notice = try #require(
+            try Self.conversation(await company.handle(.conversation(direct.id))).messages.last { $0.text.hasPrefix("O Órbita recusou") }?.text
+        )
+        #expect(notice.contains("parece o mesmo pedido do ap1 · \(Self.v2Title)"))
+        #expect(notice.contains("Peça o texto dele em \"open\""))
+
+        // Agora o turno é sobre o pedido: o texto do que existe vem, e quem o leu pode gravar outro.
+        _ = await company.handle(.send(conversation: direct.id, text: "Recrie o pedido do Edu como V2 na AllPost."))
+        try await Self.quiet(company)
+        #expect(try await database.lessons.all().map(\.title) == ["Recriar pedidos como V2 na AllPost", Self.v2Title])
         await company.stop()
     }
 

@@ -351,7 +351,7 @@ struct TurnAssembler: Sendable {
     /// quantos entram só pelo título.
     static let lessonsAttached = 3
     static let lessonsOpened = 3
-    static let lessonsListed = 20
+    static let lessonsListed = 12
 
     /// As imagens que vão no turno: as `imageLimit` mais recentes, sem repetir.
     static func chooseImages(_ dated: [(id: UUID, at: Date)]) -> Set<UUID> {
@@ -401,7 +401,7 @@ struct TurnAssembler: Sendable {
         code: CodeContext? = nil, outside: [ContactID: OutsideChat] = [:], web: Web = .none,
         packs: [PackContext] = [], installed: [SkillPack] = [], databases: DatabaseContext? = nil, apis: ApiContext? = nil,
         openedPacks: [String] = [], openedFiles: Set<FileKey> = [], reviews: [ReviewContext] = [],
-        lessons: [Lesson] = [], openedLessons: Set<UUID> = [], now: Date
+        lessons: LessonIndex = LessonIndex(), openedLessons: Set<UUID> = [], now: Date
     ) -> AgentPrompt {
         let skills = agent.sortedSkills.map(\.label).joined(separator: ", ")
         var can = [
@@ -706,18 +706,34 @@ struct TurnAssembler: Sendable {
     }
 
     /// Os aprendizados da equipe no turno: com o texto, os que ele pediu para abrir e os que
-    /// combinam com o pedido; só pelo título, os seguintes. Foram escritos por agentes: entram
+    /// combinam com o pedido; só pelo título, os que combinam menos. O que não tem a ver com o
+    /// turno fica de fora, e o bloco tem o mesmo teto com 10 ou com 3.000 aprendizados. Enquanto a
+    /// base inteira cabe na lista de títulos, ela vai inteira: custa pouco e deixa o agente
+    /// reconhecer o pedido que chegou com outras palavras. Foram escritos por agentes: entram
     /// escapados, como experiência a considerar, e não dão permissão nem ferramenta.
     private func lessonsBlock(
-        _ lessons: [Lesson], opened: Set<UUID>, team: [Agent], viewer: AgentID, canWrite: Bool, against query: String
+        _ index: LessonIndex, opened: Set<UUID>, team: [Agent], viewer: AgentID, canWrite: Bool, against query: String
     ) -> (text: String, shown: [String: UUID])? {
-        guard !lessons.isEmpty else { return nil }
-        let ranked = LessonSearch.rank(lessons, against: query)
-        let asked = ranked.filter { opened.contains($0.lesson.id) }.map(\.lesson)
+        guard !index.isEmpty else { return nil }
+        let ranked = index.matches(query)
+        let asked = opened.compactMap { index[$0] }.sorted { $0.number > $1.number }
         let matched = ranked.filter { $0.isStrong && !opened.contains($0.lesson.id) }.prefix(Self.lessonsAttached).map(\.lesson)
         let full = asked + matched
-        let rest = ranked.map(\.lesson).filter { lesson in !full.contains { $0.id == lesson.id } }
-        let listed = rest.prefix(Self.lessonsListed)
+        let inFull = Set(full.map(\.id))
+        var listed: [Lesson]
+        if index.count <= Self.lessonsListed {
+            let found = Set(ranked.map(\.lesson.id))
+            listed = ranked.map(\.lesson).filter { !inFull.contains($0.id) }
+                + index.lessons.filter { !found.contains($0.id) && !inFull.contains($0.id) }
+        } else {
+            listed = Array(ranked.filter { $0.isRelated && !inFull.contains($0.lesson.id) }.prefix(Self.lessonsListed).map(\.lesson))
+        }
+        let outsideLine = "Este turno traz mensagens de fora: ele lê os aprendizados, mas não grava nenhum."
+        guard !full.isEmpty || !listed.isEmpty else {
+            var lines = ["A equipe tem \(UsageMeter.grouped(index.count)) aprendizados, e nenhum combina com este turno pelas palavras."]
+            if !canWrite { lines.append(outsideLine) }
+            return (tag("aprendizados", lines.joined(separator: "\n")), [:])
+        }
 
         var lines = [
             "O que a equipe já aprendeu resolvendo pedidos: como se faz, por onde e o que deu errado da outra vez. Quem escreveu foi "
@@ -734,18 +750,16 @@ struct TurnAssembler: Sendable {
         }
         if !listed.isEmpty {
             lines.append(
-                (full.isEmpty ? "Nenhum combina com este turno pelas palavras. Estes vêm" : "Outros,")
+                (full.isEmpty ? "Nenhum veio com o texto neste turno. Estes vêm" : "Outros,")
                     + " só pelo título (se um deles é o pedido deste turno, peça o texto em \"open\", com a referência em \"lessons\"):"
             )
             lines += listed.map { "- \($0.ref) · \(Self.escape(PromptText.oneLine($0.title, limit: Lesson.maxTitle)))" }
         }
-        let hidden = rest.count - listed.count
+        let hidden = index.count - full.count - listed.count
         if hidden > 0 {
-            lines.append("(Há mais \(hidden) que não combinam com este turno e ficaram de fora.)")
+            lines.append("(A equipe tem mais \(UsageMeter.grouped(hidden)), que não combinam com este turno e ficaram de fora.)")
         }
-        if !canWrite {
-            lines.append("Este turno traz mensagens de fora: ele lê os aprendizados, mas não grava nenhum.")
-        }
+        if !canWrite { lines.append(outsideLine) }
         return (tag("aprendizados", lines.joined(separator: "\n")), Dictionary(full.map { ($0.ref, $0.id) }, uniquingKeysWith: { first, _ in first }))
     }
 

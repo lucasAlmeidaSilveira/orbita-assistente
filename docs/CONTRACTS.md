@@ -241,6 +241,8 @@ struct Lesson: Codable, Sendable, Hashable, Identifiable {
     var demand: Int?           // o número da demanda em que nasceu
     var createdAt: Date
     var updatedAt: Date
+    var uses: Int              // a quantos turnos ele foi com o texto; o gravado antes disso lê 0
+    var lastUsedAt: Date?      // o último desses turnos
 }
 
 struct LessonDraft: Codable, Sendable, Hashable {   // o que a tela manda; sem id, é novo
@@ -250,9 +252,16 @@ struct LessonDraft: Codable, Sendable, Hashable {   // o que a tela manda; sem i
 }
 ```
 
-- São da equipe, não de um agente: até 300 (`Lesson.maxLessons`). Não ficam na ficha nem contam na memória.
+- São da equipe, não de um agente: até 3.000 (`Lesson.maxLessons`). Não ficam na ficha nem contam na memória. O teto é do que o Helper mantém em memória, não do turno: o bloco do prompt tem o mesmo tamanho máximo com 10 ou com 3.000.
 - **Quem grava.** Um agente, em `TurnOutput.lessons`, ou o usuário, na tela Aprendizados (`saveLesson`). Só o usuário apaga.
-- **Quais entram num turno (`LessonSearch.rank`).** Só por palavras, em memória, sem chamar o modelo. As palavras são comparadas em minúsculas, sem acento, sem as de ligação, sem número puro e com o plural desfeito. Uma palavra que só um aprendizado tem vale 1; a que está em `n` aprendizados, `1/√n`. A nota soma as palavras do turno que estão no título e, no máximo 0,5, um quarto das que só estão no texto. Com nota de 1,3 ou mais e ao menos uma palavra do título, o aprendizado entra com o texto (até 3 por turno); os 20 seguintes entram só pelo título; o resto fica de fora, com a contagem.
+- **Quais entram num turno (`LessonIndex.matches`).** Só por palavras, em memória, sem chamar o modelo. As palavras são comparadas em minúsculas, sem acento, sem as de ligação, sem número puro e com o plural desfeito. O Helper guarda um `LessonIndex` (cada palavra vira um número, e cada aprendizado guarda os números das suas) e o atualiza quando um aprendizado entra, muda ou sai: a busca de um turno não relê o texto de ninguém.
+  - **O peso de uma palavra** é o do BM25 dividido pelo da palavra mais rara: `ln(1 + (N − n + 0,5)/(n + 0,5))`, com `N` aprendizados e `n` que a têm, sobre o mesmo valor com `n = 1`. Vale 1 a que só um aprendizado tem e perto de 0 a que quase todos têm; o que conta é a parte da base que tem a palavra, então a régua é a mesma com 5 e com 3.000.
+  - **A nota** soma os pesos das palavras do turno que estão no título e, no máximo 0,5, um quarto dos das que só estão no texto.
+  - **Com o texto** (até 3 por turno) entra o que tem ao menos uma palavra do título no turno e nota de 1,3 ou mais, ou duas palavras do título que somam 1 ou mais.
+  - **Só pelo título** (até 12) entram os seguintes com nota de 0,5 ou mais. Enquanto a equipe tem até 12 aprendizados, os títulos vão todos, combinem ou não: custa pouco e deixa o agente reconhecer o pedido que veio com outras palavras.
+  - **O resto fica de fora**, com a contagem. Quando nada combina, o bloco é uma linha só.
+- **Parecido (`LessonIndex.twin`).** Dois títulos são o mesmo pedido quando dividem pelo menos duas palavras e o peso do que dividem é 60% ou mais do peso das palavras dos dois ("Recriar pedido na AllPost como V2" e "Recriar pedidos como V2 na AllPost (volume errado)" são; "Relatório de vendas da semana" e "do mês", não).
+- **Uso.** Cada turno que termina soma 1 em `uses` de cada aprendizado que foi com o texto, e grava a hora em `lastUsedAt`. Não muda `updatedAt` nem sai por aviso: a tela lê quando abre.
 - **Com o que a busca compara.** O tema, as 6 últimas falas (menos os avisos do Órbita) e a demanda de cada conversa das pendências, as demandas das pendências e as mensagens de `<whatsapp>`.
 
 ## 3. Conversas, demandas e propostas
@@ -631,7 +640,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso. `lessons`: as referências de aprendizados que `<aprendizados>` trouxe só pelo título (até 3; a que não existe ou já veio com o texto não conta), que voltam com o texto no bloco, na mesma rodada única |
 | `reviews` | O veredito de uma revisão: `verdict` é `approved` ou `changes`; `comment` até 2.000 (o resto é cortado), obrigatório em `changes`. Pede Revisar, e só vale para a demanda que este turno pediu para revisar (`<revisao>`) e que ainda espera por ele. O Helper é quem muda a demanda (ver "A revisão por outro agente"). Até 3 por turno |
 | `digests` | O resumo novo de uma conversa longa (`ConversationDigest`), que troca o de antes. Só vale o da conversa em que este turno mostrou as mensagens que saem da janela (a linha "As mensagens acima desta linha não vêm mais a partir do próximo turno"); o de outra fica só em `AgentTurn.rejections`, sem aviso. `text` até 2.000 (o resto é cortado); vazio é ignorado. Se outro turno já resumiu até o mesmo ponto, vale o que chegou primeiro. Até 6 por turno |
-| `lessons` | Os aprendizados que o turno grava para a equipe (`Lesson`). `ref` vazio cria: `title` numa linha, até 120, e `text` até 1.500 (o que passa é recusado, não cortado); título igual ao de um que existe (sem contar maiúscula, acento e espaço) é recusado, com a referência dele; `demand` é a referência de uma demanda deste turno (`""`, ou uma que não é do turno: fica sem). `ref` com a referência de um aprendizado cujo texto este turno mostrou (em `<aprendizados>`, pela busca ou por `open.lessons`) troca o título e o texto dele; a de outro é recusada. Até 2 por turno. Num turno com mensagens do WhatsApp, todos são recusados. Cada um que vale vira uma linha de aviso na conversa da primeira pendência ("Io anotou um aprendizado para a equipe: ap3 · …") e o aviso `lessons` para o app |
+| `lessons` | Os aprendizados que o turno grava para a equipe (`Lesson`). `ref` vazio cria: `title` numa linha, até 120, e `text` até 1.500 (o que passa é recusado, não cortado); título igual ao de um que existe (sem contar maiúscula, acento e espaço) é recusado, com a referência dele; o que parece o mesmo pedido de um que existe (`LessonIndex.twin`) só entra se este turno mostrou o texto desse, e senão é recusado com a referência e o pedido de abri-lo; `demand` é a referência de uma demanda deste turno (`""`, ou uma que não é do turno: fica sem). `ref` com a referência de um aprendizado cujo texto este turno mostrou (em `<aprendizados>`, pela busca ou por `open.lessons`) troca o título e o texto dele; a de outro é recusada. Até 2 por turno. Num turno com mensagens do WhatsApp, todos são recusados. Cada um que vale vira uma linha de aviso na conversa da primeira pendência ("Io anotou um aprendizado para a equipe: ap3 · …") e o aviso `lessons` para o app |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas, 3 títulos e 2 aprendizados. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
@@ -766,7 +775,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `apis` | `apis` | As APIs cadastradas |
 | `saveApi(ApiServiceDraft)` | `apis` | Cadastra ou muda uma API: a chave vai para o Keychain. Não fala com a API |
 | `removeApi(String)` | `apis` | Tira do banco, das fichas que a marcavam (a versão sobe) e a chave do Keychain |
-| `lessons` | `lessons` | Os aprendizados da equipe, do mais novo para o mais antigo |
+| `lessons` | `lessons` | Os aprendizados da equipe, do mais novo para o mais antigo, com o uso de cada um como está agora |
 | `saveLesson(LessonDraft)` | `lessons` | Grava um aprendizado escrito pelo usuário: sem `id`, um novo; com `id`, troca o título e o texto e o autor passa a ser o usuário. As regras de tamanho são as de `Lesson`. Não chama o modelo |
 | `removeLesson(UUID)` | `lessons` | Apaga o aprendizado |
 

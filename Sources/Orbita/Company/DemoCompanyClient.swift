@@ -317,15 +317,30 @@ actor DemoCompany {
                     + "2. Simule antes: POST /api/etiquetas/reenviar?pedido=<id> sem confirmar=1 só mostra o que mudaria.\n"
                     + "3. Com a simulação certa, repita com confirmar=1.\n"
                     + "Da outra vez o número do cliente foi usado como id e a rota achou outro pedido: confira o nome do cliente na simulação.",
-                author: .agent(AgentID("io")), demand: 3, createdAt: start.addingTimeInterval(7_200)
+                author: .agent(AgentID("io")), demand: 3, createdAt: start.addingTimeInterval(7_200),
+                uses: 4, lastUsedAt: start.addingTimeInterval(9_000)
             ),
             Lesson(
                 number: 1, title: "Relatório de vendas da semana",
                 text: "Sai do painel: GET /api/relatorios/vendas?de=AAAA-MM-DD&ate=AAAA-MM-DD. O Lucas quer o total, os 5 produtos "
                     + "que mais venderam e a comparação com a semana anterior, em até 10 linhas.",
-                author: .user, createdAt: start.addingTimeInterval(600)
+                author: .user, createdAt: start.addingTimeInterval(600), uses: 1, lastUsedAt: start.addingTimeInterval(4_000)
             ),
         ]
+        // O bastante para a tela mostrar o campo de procurar e o filtro dos que nunca entraram num turno.
+        let more: [(String, String, Int)] = [
+            ("Cliente pede a segunda via da nota fiscal", "A nota sai do painel, em Pedidos › Fiscal. Confira o CNPJ antes de reenviar.", 7),
+            ("Etiqueta que não imprime na Zebra", "Quase sempre é a fila de impressão presa: limpe a fila e reenvie pelo painel.", 0),
+            ("Publicar o site depois de mudar o catálogo", "O deploy sai sozinho no merge. Confira o catálogo na prévia antes de pedir a revisão.", 2),
+            ("Trocar o endereço de entrega de um pedido já pago", "Só antes da etiqueta. Depois dela, cancele a etiqueta e gere outra.", 0),
+        ]
+        for (offset, item) in more.enumerated() {
+            lessons.insert(Lesson(
+                number: lessons.count + 1, title: item.0, text: item.1, author: .agent(AgentID("europa")),
+                createdAt: start.addingTimeInterval(8_000 + Double(offset) * 600),
+                uses: item.2, lastUsedAt: item.2 > 0 ? start.addingTimeInterval(12_000) : nil
+            ), at: 0)
+        }
         agents = [
             Agent(
                 id: AgentID("ceres"), planet: "Ceres", role: "Tech lead",

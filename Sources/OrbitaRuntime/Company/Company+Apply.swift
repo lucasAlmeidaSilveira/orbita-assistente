@@ -387,6 +387,7 @@ extension Company {
 
         // Aprendizados da equipe
         await record(output.lessons, of: agent, prompt: prompt, into: &applied)
+        await markUsed(Set(prompt.lessons.values))
 
         // Memória
         if let memory = output.memory?.trimmingCharacters(in: .whitespacesAndNewlines) {

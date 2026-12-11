@@ -295,7 +295,7 @@ extension Company {
                 databases: databaseContext(for: agent, readings: readings, round: round),
                 apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
                 openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews,
-                lessons: lessons, openedLessons: openedLessons, now: startedAt
+                lessons: lessonIndex, openedLessons: openedLessons, now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
@@ -324,7 +324,7 @@ extension Company {
             let output = completion.output
             if !hasOpened, !output.open.isEmpty {
                 let wanted = Self.opening(output.open, packs: packs, files: prompt.files)
-                let wantedLessons = Self.openingLessons(output.open.lessons, among: lessons, shown: prompt.lessons)
+                let wantedLessons = Self.openingLessons(output.open.lessons, among: lessonIndex, shown: prompt.lessons)
                 if !wanted.packs.isEmpty || !wanted.files.isEmpty || !wantedLessons.isEmpty {
                     guard isCurrent(worker, of: agent.id) else { return }
                     hasOpened = true
@@ -358,7 +358,7 @@ extension Company {
         var refusals: [String] = []
         if case .success(let completion) = result, !completion.output.open.isEmpty {
             refusals = Self.openRefusals(completion.output.open, packs: packs, files: prompt.files, alreadyOpened: hasOpened)
-                + Self.lessonOpenRefusals(completion.output.open.lessons, among: lessons, shown: prompt.lessons, alreadyOpened: hasOpened)
+                + Self.lessonOpenRefusals(completion.output.open.lessons, among: lessonIndex, shown: prompt.lessons, alreadyOpened: hasOpened)
         }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: caller.model.model, startedAt: startedAt, result: result,

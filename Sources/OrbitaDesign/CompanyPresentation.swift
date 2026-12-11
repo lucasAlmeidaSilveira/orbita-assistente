@@ -718,7 +718,9 @@ public enum CompanyPresentation {
     // MARK: Aprendizados
 
     public static let lessonsCaption = "O que a equipe aprendeu resolvendo pedidos. Quem resolve algo novo anota aqui, e cada turno recebe "
-        + "os que combinam com o pedido da vez, de qualquer agente. Você pode corrigir, apagar ou ensinar um."
+        + "os que combinam com o pedido da vez, de qualquer agente. Você pode corrigir, apagar ou ensinar um. Cada linha diz em quantos "
+        + "turnos o aprendizado já entrou: o que nunca entrou em nenhum talvez não sirva."
+    public static let lessonsUnusedLabel = "Só os que nunca entraram num turno"
     public static let lessonsEmpty = "Nenhum aprendizado ainda. Eles aparecem quando um agente resolve um pedido e anota como fez. "
         + "Você também pode ensinar um agora."
     public static let lessonFormCaption = "O pedido, com as palavras de quem costuma pedir, e como se resolve: os passos, por onde "
@@ -736,17 +738,30 @@ public enum CompanyPresentation {
         return parts.joined(separator: " · ")
     }
 
-    /// Os aprendizados que têm todas as palavras de `filter` no título ou no texto, sem contar
-    /// maiúscula nem acento; sem filtro, todos.
-    public static func lessons(_ lessons: [Lesson], matching filter: String) -> [Lesson] {
-        func fold(_ text: String) -> String {
-            text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt_BR"))
+    /// Em quantos turnos o aprendizado entrou com o texto: "entrou em 4 turnos, o último em 12/12 09:10".
+    public static func lessonUse(_ lesson: Lesson, now: Date = Date(), calendar: Calendar = .current) -> String {
+        guard lesson.uses > 0 else { return "ainda não entrou em nenhum turno" }
+        var text = lesson.uses == 1 ? "entrou em 1 turno" : "entrou em \(lesson.uses) turnos"
+        if let last = lesson.lastUsedAt {
+            text += lesson.uses == 1 ? ", " : ", o último "
+            text += calendar.isDate(last, inSameDayAs: now) ? "às \(time(last, now: now, calendar: calendar))" : "em \(time(last, now: now, calendar: calendar))"
         }
-        let words = fold(filter).split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty else { return lessons }
+        return text
+    }
+
+    /// Os aprendizados que têm todas as palavras de `filter` no título, no texto ou na referência,
+    /// sem contar maiúscula nem acento; sem filtro, todos. Com `unusedOnly`, só os que nunca
+    /// entraram num turno. Compara sem copiar o texto de cada um: a lista pode ter milhares.
+    public static func lessons(_ lessons: [Lesson], matching filter: String, unusedOnly: Bool = false) -> [Lesson] {
+        let words = filter.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty || unusedOnly else { return lessons }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
         return lessons.filter { lesson in
-            let text = fold(lesson.ref + " " + lesson.title + " " + lesson.text)
-            return words.allSatisfy(text.contains)
+            if unusedOnly, lesson.uses > 0 { return false }
+            return words.allSatisfy { word in
+                lesson.title.range(of: word, options: options) != nil || lesson.text.range(of: word, options: options) != nil
+                    || lesson.ref.range(of: word, options: options) != nil
+            }
         }
     }
 
