@@ -86,7 +86,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **Rotas de API.** Você cadastra uma API (endereço e chave, que fica no Keychain) e marca na ficha; o agente chama as rotas dela, e cada chamada aparece na conversa.
 - **Web.** Pesquisa e leitura de páginas para quem tem a habilidade.
 - **Imagens e arquivos .md.** Anexe até 4 imagens e até 4 arquivos `.md` por mensagem (botão do clipe, colar ou arrastar); os agentes leem as imagens e o texto dos arquivos das conversas, e as fotos do WhatsApp. O Lume passa a imagem ou o arquivo ao agente junto com o pedido.
-- **Expediente.** Uma chave geral. Desligado, a equipe só guarda o que chega, e só o Lume e as conversas diretas respondem. Ligado, cada agente trabalha o que acumulou.
+- **Expediente.** Uma chave geral. Desligado, a equipe só guarda o que chega, e só o Lume e as conversas diretas respondem. Ligado, cada agente trabalha o que acumulou. Nos Ajustes você marca os dias e a hora em que ele liga sozinho.
 - **Órbitas.** A equipe em anéis em volta do Lume, com uma linha entre quem divide conversa e um sinal que corre enquanto um agente responde ao chamado de outro.
 - **Painel de comando.** <kbd>⌘</kbd><kbd>K</kbd> na janela e <kbd>⌥</kbd><kbd>Espaço</kbd> de qualquer app: ir a uma tela, falar com um agente, aprovar ou recusar. O que não casa vira "Pedir ao Lume".
 - **Barra de menus.** O anel de uso do plano do Claude Code, as propostas que esperam e a chave do expediente. Notificações com Aprovar e Recusar.
@@ -244,7 +244,7 @@ O app é assinado ad hoc e roda no Mac que o compilou. Na primeira abertura ele 
 2. Ainda nos Ajustes, escreva o **manual da empresa**: quem você é, seus projetos e prioridades.
 3. Converse com o **Lume** e peça o primeiro agente. Responda à entrevista e aprove a proposta.
 4. Na **ficha** do agente, ligue as habilidades e aponte o que cada uma usa: repositórios (Código), `.env` e host (Banco de dados), conversas (Ler WhatsApp), APIs (Rotas de API).
-5. Ligue o **expediente** no cabeçalho ou na barra de menus.
+5. Ligue o **expediente** no cabeçalho ou na barra de menus, ou marque em **Ajustes › Expediente** a hora de ele ligar sozinho.
 6. Se quiser: conecte os **limites do plano**, o **WhatsApp** (pelo QR) e instale **skills** do skills.sh nos Ajustes.
 
 ## Desenvolvimento

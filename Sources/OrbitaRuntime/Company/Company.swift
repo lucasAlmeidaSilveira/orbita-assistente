@@ -76,6 +76,9 @@ public actor Company {
     var apiServices: [ApiService] = []
     var manual = CompanyManual.empty
     var shiftIsOn = false
+    /// O horário em que o expediente liga sozinho, e a tarefa que dorme até ele.
+    var shiftStart: ShiftStart?
+    var shiftStartTask: Task<Void, Never>?
 
     /// Quem está num turno. O `id` deixa o turno que terminou saber se ainda é o dono da vez.
     var workers: [AgentID: (id: UUID, task: Task<Void, Never>)] = [:]
@@ -164,6 +167,7 @@ public actor Company {
             manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
         }
         shiftIsOn = try await database.settings.value(for: Self.shiftKey) == "1"
+        try await loadShiftStart()
         paused = Set(try await database.conversations.paused())
         let limit = now().addingTimeInterval(-Double(Self.retentionDays) * 86_400)
         try? await database.pendings.prune(before: limit)
@@ -172,11 +176,14 @@ public actor Company {
         await startOutside()
         await resumeDeploys()
         await wakeWaiting()
+        scheduleShiftStart()
     }
 
     /// Encerra o que está em andamento. As pendências ficam no banco para a próxima subida.
     public func stop() async {
         await plan.stop()
+        shiftStartTask?.cancel()
+        shiftStartTask = nil
         workers.values.forEach { $0.task.cancel() }
         workers.removeAll()
         lumeWork?.task.cancel()
@@ -279,7 +286,7 @@ public actor Company {
             }
         }
         return CompanySnapshot(
-            agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: conversations,
+            agents: agents, activity: activity, shiftIsOn: shiftIsOn, shiftStart: shiftStart?.cron, conversations: conversations,
             proposals: proposals, demands: demands,
             lumeIsThinking: lumeWork != nil, planPausedUntil: planWait.flatMap { $0.until > now() ? $0.until : nil },
             calls: calls(in: waiting, authors: authors)
@@ -354,7 +361,7 @@ public actor Company {
 
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
-        case .setShift, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
+        case .setShift, .setShiftStart, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
              .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest, .mergePullRequest,
              .openDirectConversation, .renameConversation, .deleteConversation,
              .whatsappDisconnect, .setNeverRead, .setPrivacy:
@@ -370,6 +377,8 @@ public actor Company {
             return .snapshot(await snapshot())
         case .setShift(let isOn):
             return try await setShift(isOn)
+        case .setShiftStart(let cron):
+            return try await setShiftStart(cron)
         case .lumeConversation:
             return .conversation(try await detail(of: try await database.conversations.open(.lume, now: now())))
         case .directConversation(let agent):
@@ -449,19 +458,6 @@ public actor Company {
     }
 
     // MARK: Expediente e manual
-
-    /// Desligado, os agentes só recebem e guardam; a conversa direta e o Lume respondem do mesmo
-    /// jeito. Ao ligar, quem tem pendência guardada começa a trabalhar.
-    private func setShift(_ isOn: Bool) async throws -> CompanyResponse {
-        if isOn != shiftIsOn {
-            try await database.settings.set(isOn ? "1" : "0", for: Self.shiftKey)
-            shiftIsOn = isOn
-            if isOn { await wakeWaiting() }
-        }
-        let snapshot = await snapshot()
-        broadcast(.snapshot(snapshot))
-        return .snapshot(snapshot)
-    }
 
     func isEligible(_ pending: Pending) -> Bool {
         (shiftIsOn || pending.isDirect) && !paused.contains(pending.conversationID)

@@ -2,9 +2,9 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Ajustes da empresa: o Claude Code deste Mac (por onde tudo sai), a reserva para quando o plano acaba (o login do
-/// ant), os limites do plano, o WhatsApp (conexão, Nunca ler, retenção e transcrição), as skills do skills.sh, as
-/// APIs, o manual que todo agente lê e o consumo de hoje.
+/// Ajustes da empresa: o horário em que o expediente liga sozinho, o Claude Code deste Mac (por onde tudo sai), a
+/// reserva para quando o plano acaba (o login do ant), os limites do plano, o WhatsApp (conexão, Nunca ler, retenção
+/// e transcrição), as skills do skills.sh, as APIs, o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
     let model: CompanyModel
     /// Os limites do plano; `nil` numa prévia que não os mostra.
@@ -27,6 +27,7 @@ struct CompanySettingsView: View {
                         .foregroundStyle(Tokens.Colors.danger)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                ShiftCard(model: model)
                 claudeCode
                 if status != nil { ReserveCard(model: model) }
                 if let plan { PlanLimitsCard(plan: plan).disabled(!model.isConnected) }
@@ -318,6 +319,47 @@ struct ReserveCard: View {
             if model.notice == nil { profileDraft = nil }
             isSaving = false
         }
+    }
+}
+
+/// O horário em que o expediente liga sozinho: os dias e a hora. Cada mudança vai na hora ao Helper,
+/// que é quem liga; a tela muda quando ele responde.
+struct ShiftCard: View {
+    let model: CompanyModel
+
+    private var start: String? { model.snapshot.shiftStart }
+
+    private var isOn: Binding<Bool> {
+        Binding(get: { start != nil }, set: { save($0 ? Routine() : nil) })
+    }
+
+    var body: some View {
+        FichaCard(
+            "Expediente",
+            caption: "O horário em que o expediente liga sozinho, pelo relógio deste Mac. Desligar continua com você."
+        ) {
+            HStack(alignment: .center, spacing: Tokens.Space.s12) {
+                OrbitaToggle(isOn: isOn, label: "Ligar o expediente sozinho")
+                Text(CompanyPresentation.shiftStart(start))
+                    .font(Tokens.Fonts.bodyMedium)
+                    .foregroundStyle(start == nil ? Tokens.Colors.textMuted : Tokens.Colors.textPrimary)
+                Spacer(minLength: Tokens.Space.s8)
+                if let routine = start.flatMap(Routine.init(cron:)) {
+                    RoutineMenus(routine: routine, owner: "do expediente", change: save)
+                }
+            }
+            if start != nil {
+                Text("Com o Mac desligado ou dormindo nessa hora, o expediente liga quando ele voltar, se ainda for o mesmo dia.")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(!model.isConnected)
+    }
+
+    private func save(_ routine: Routine?) {
+        Task { await model.setShiftStart(routine?.cron) }
     }
 }
 

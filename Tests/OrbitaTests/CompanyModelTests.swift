@@ -247,6 +247,10 @@ struct CompanyModelTests {
 
         await model.setShift(true)
         #expect(model.snapshot.shiftIsOn)
+        await model.setShiftStart("0 8 * * 1-5")
+        #expect(model.snapshot.shiftStart == "0 8 * * 1-5")
+        await model.setShiftStart(nil)
+        #expect(model.snapshot.shiftStart == nil)
         #expect(await model.saveManual("Somos diretos."))
         #expect(model.manual.text == "Somos diretos.")
 

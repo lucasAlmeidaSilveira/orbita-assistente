@@ -55,6 +55,7 @@ actor DemoCompany {
     private var busy: Set<AgentID> = []
     private var manual = CompanyManual.empty
     private var shiftIsOn = false
+    private var shiftStart: String?
     private var claudeCode: ClaudeCodeStatus?
     private var plan = PlanUsageState.disconnected
     private var whatsapp = WhatsAppStatus(state: .disconnected)
@@ -397,6 +398,7 @@ actor DemoCompany {
         // O quadro: uma demanda em andamento com a conversa da equipe e o pedido de código, uma nova
         // sem responsável, uma que pede o usuário, uma na fila, uma concluída e uma com o PR aberto.
         shiftIsOn = true
+        shiftStart = Routine(hour: 8).cron
         let ceres = AgentID("ceres"), titan = AgentID("tita"), io = AgentID("io"), europa = AgentID("europa")
         let planets = [ceres: "Ceres", titan: "Titã", io: "Io", europa: "Europa"]
         var opening: [UUID: [ConversationMessage]] = [:]
@@ -624,7 +626,7 @@ actor DemoCompany {
             return ConversationSummary(conversation: conversation, lastAuthor: last?.author, lastText: last.map { String($0.text.prefix(120)) })
         }
         return CompanySnapshot(
-            agents: agents, activity: activity, shiftIsOn: shiftIsOn, conversations: summaries,
+            agents: agents, activity: activity, shiftIsOn: shiftIsOn, shiftStart: shiftStart, conversations: summaries,
             proposals: proposals.filter { $0.state == .pending },
             demands: demands.filter(\.state.isOpen).sorted(by: Demand.boardOrder),
             lumeIsThinking: conversations.first.map { thinking.contains($0.id) } ?? false,
@@ -762,6 +764,10 @@ actor DemoCompany {
             return .snapshot(snapshot())
         case .setShift(let isOn):
             shiftIsOn = isOn
+            broadcast(.snapshot(snapshot()))
+            return .snapshot(snapshot())
+        case .setShiftStart(let cron):
+            shiftStart = cron
             broadcast(.snapshot(snapshot()))
             return .snapshot(snapshot())
         case .lumeConversation:

@@ -314,6 +314,12 @@ final class CompanyModel {
         await request(.setShift(isOn))
     }
 
+    /// Marca ou tira (`nil`) o horário em que o expediente liga sozinho.
+    func setShiftStart(_ cron: String?) async {
+        notice = nil
+        await request(.setShiftStart(cron))
+    }
+
     /// Abre (criando na primeira vez) a conversa com o Lume. Devolve o id dela.
     @discardableResult
     func openLume() async -> UUID? {

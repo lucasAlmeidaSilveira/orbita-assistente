@@ -692,6 +692,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | --- | --- | --- |
 | `snapshot` | `snapshot` | O retrato da empresa |
 | `setShift(Bool)` | `snapshot` | Liga ou desliga o expediente |
+| `setShiftStart(String?)` | `snapshot` | O horário em que o expediente liga sozinho, como `Routine.cron`; `nil` tira. Falha com um cron que não cabe em `Routine`. Não mexe no expediente de agora: uma hora que já passou hoje só vale na próxima vez |
 | `lumeConversation` | `conversation` | A conversa com o Lume, criada na primeira vez |
 | `directConversation(AgentID)` | `conversation` | A conversa direta Geral do agente, criada na primeira vez |
 | `openDirectConversation(AgentID, text:images:files:)` | `conversation` | Abre uma conversa direta de assunto com a primeira mensagem do usuário (as regras são as de `send`) e acorda o agente nela. Sem mensagem, não há conversa |
@@ -810,6 +811,7 @@ struct CompanySnapshot: Codable, Sendable, Hashable {
     var agents: [Agent]
     var activity: [AgentID: AgentActivity]
     var shiftIsOn: Bool
+    var shiftStart: String?     // Routine.cron em que o expediente liga sozinho; nil, só pela mão do usuário
     var conversations: [ConversationSummary]   // com o começo da última mensagem
     var proposals: [Proposal]                  // as que esperam
     var demands: [Demand]                      // as abertas
@@ -910,6 +912,7 @@ Chaves em `settings`:
 | --- | --- |
 | `company.manual` | O manual da empresa |
 | `company.shift` | O expediente; sem a chave, desligado |
+| `company.shiftStart` | `ShiftStart` em JSON: `cron`, o horário em que o expediente liga sozinho, e `since`, quando ele foi marcado ou ligou o expediente pela última vez (só vale a hora depois de `since`, e só no próprio dia). Vazio ou sem a chave, não liga sozinho |
 | `whatsapp.neverRead` | A lista "Nunca ler" (`[ListenedChat]`) |
 | `privacy` | `PrivacySettings` |
 | `claudeCode.path` | O caminho do executável `claude` |
