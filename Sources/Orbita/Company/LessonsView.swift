@@ -4,7 +4,7 @@ import OrbitaDesign
 
 /// Os aprendizados da equipe: o que os agentes anotaram ao resolver pedidos, do mais novo para o
 /// mais antigo. O usuário lê, corrige, apaga e ensina um novo. Nada aqui chama o modelo: a busca é
-/// no texto que já está na tela.
+/// no texto que já está na tela. As linhas são montadas conforme aparecem: a lista pode ter milhares.
 struct LessonsView: View {
     let model: CompanyModel
 
@@ -16,15 +16,15 @@ struct LessonsView: View {
     /// Os que estão com o texto aberto.
     @State private var showing: Set<UUID> = []
     @State private var filter = ""
+    @State private var unusedOnly = false
     @FocusState private var titleIsFocused: Bool
 
     private var lessons: [Lesson] { model.lessons }
 
-    private var visible: [Lesson] { CompanyPresentation.lessons(lessons, matching: filter) }
-
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Tokens.Space.s16) {
+        let visible = CompanyPresentation.lessons(lessons, matching: filter, unusedOnly: unusedOnly)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: Tokens.Space.s16) {
                 HStack(alignment: .top, spacing: Tokens.Space.s16) {
                     VStack(alignment: .leading, spacing: Tokens.Space.s6) {
                         Text("Aprendizados").font(Tokens.Fonts.inspectorName).accessibilityAddTraits(.isHeader)
@@ -54,8 +54,17 @@ struct LessonsView: View {
                         .padding(.vertical, Tokens.Space.s8)
                         .padding(.horizontal, Tokens.Space.s12)
                         .overlay(RoundedRectangle(cornerRadius: Tokens.Radius.control).strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline))
+                    HStack(spacing: Tokens.Space.s12) {
+                        OrbitaToggle(isOn: $unusedOnly, label: CompanyPresentation.lessonsUnusedLabel)
+                        Text(CompanyPresentation.lessonsUnusedLabel).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textSecondary)
+                        Spacer(minLength: 0)
+                        if visible.count != lessons.count {
+                            Text("\(visible.count) de \(lessons.count)").font(Tokens.Fonts.small).foregroundStyle(Tokens.Colors.textMuted)
+                        }
+                    }
                     if visible.isEmpty {
-                        Text("Nenhum aprendizado com essas palavras.")
+                        Text(unusedOnly && filter.trimmingCharacters(in: .whitespaces).isEmpty
+                            ? "Todos já entraram em algum turno." : "Nenhum aprendizado com essas palavras.")
                             .font(Tokens.Fonts.caption)
                             .foregroundStyle(Tokens.Colors.textMuted)
                     }
@@ -75,6 +84,7 @@ struct LessonsView: View {
             .padding(.vertical, Tokens.Space.s20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .task { await model.refreshLessons() }
         .alert("Apagar este aprendizado?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Apagar", role: .destructive) {
                 guard let lesson = removing else { return }
@@ -123,9 +133,10 @@ struct LessonsView: View {
                         .font(Tokens.Fonts.bodyLargeMedium)
                         .foregroundStyle(Tokens.Colors.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(CompanyPresentation.lessonLine(lesson) { model.agent($0)?.planet })
+                    Text(CompanyPresentation.lessonLine(lesson) { model.agent($0)?.planet } + " · " + CompanyPresentation.lessonUse(lesson))
                         .font(Tokens.Fonts.small)
                         .foregroundStyle(Tokens.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: Tokens.Space.s8)

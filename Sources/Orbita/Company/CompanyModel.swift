@@ -627,6 +627,11 @@ final class CompanyModel {
         }
     }
 
+    /// Lê os aprendizados de novo: a contagem de uso muda a cada turno e não vem por aviso.
+    func refreshLessons() async {
+        _ = await lessonRequest(.lessons)
+    }
+
     /// Grava o aprendizado escrito na tela (novo, ou a correção de um). Devolve o motivo quando não dá.
     func saveLesson(_ draft: LessonDraft) async -> String? {
         await lessonRequest(.saveLesson(draft))
