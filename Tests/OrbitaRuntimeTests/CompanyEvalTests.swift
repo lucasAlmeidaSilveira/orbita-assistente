@@ -61,10 +61,10 @@ struct CompanyEvalTests {
         return calendar
     }
 
-    @Test("A lista tem 20 casos, com nomes únicos, e cada um tem o que o juiz conferir")
+    @Test("A lista tem 22 casos, com nomes únicos, e cada um tem o que o juiz conferir")
     func caseList() {
-        #expect(CompanyEval.cases.count == 20)
-        #expect(Set(CompanyEval.cases.map(\.name)).count == 20)
+        #expect(CompanyEval.cases.count == 22)
+        #expect(Set(CompanyEval.cases.map(\.name)).count == 22)
         #expect(CompanyEval.cases.allSatisfy { !$0.rubric.isEmpty && !$0.request.isEmpty })
         // Há casos do Lume, de conversa direta e da equipe com o expediente ligado.
         #expect(CompanyEval.cases.contains { $0.shift } && CompanyEval.cases.contains { !$0.shift })

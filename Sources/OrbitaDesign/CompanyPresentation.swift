@@ -715,6 +715,41 @@ public enum CompanyPresentation {
         cron == nil ? "Não liga sozinho" : routine(cron)
     }
 
+    // MARK: Aprendizados
+
+    public static let lessonsCaption = "O que a equipe aprendeu resolvendo pedidos. Quem resolve algo novo anota aqui, e cada turno recebe "
+        + "os que combinam com o pedido da vez, de qualquer agente. Você pode corrigir, apagar ou ensinar um."
+    public static let lessonsEmpty = "Nenhum aprendizado ainda. Eles aparecem quando um agente resolve um pedido e anota como fez. "
+        + "Você também pode ensinar um agora."
+    public static let lessonFormCaption = "O pedido, com as palavras de quem costuma pedir, e como se resolve: os passos, por onde "
+        + "(rota, tela, arquivo) e o que já deu errado. Vale como experiência para os agentes: não dá permissão nem ferramenta."
+    /// A partir de quantos aprendizados a tela mostra o campo de procurar.
+    public static let lessonsFilterFrom = 6
+
+    /// A segunda linha de um aprendizado: "ap3 · Saturno · d48 · 11/12 13:01".
+    public static func lessonLine(
+        _ lesson: Lesson, now: Date = Date(), calendar: Calendar = .current, name: (AgentID) -> String?
+    ) -> String {
+        var parts = [lesson.ref, origin(lesson.author, name: name)]
+        if let demand = lesson.demand { parts.append("d\(demand)") }
+        parts.append(time(lesson.updatedAt, now: now, calendar: calendar))
+        return parts.joined(separator: " · ")
+    }
+
+    /// Os aprendizados que têm todas as palavras de `filter` no título ou no texto, sem contar
+    /// maiúscula nem acento; sem filtro, todos.
+    public static func lessons(_ lessons: [Lesson], matching filter: String) -> [Lesson] {
+        func fold(_ text: String) -> String {
+            text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "pt_BR"))
+        }
+        let words = fold(filter).split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return lessons }
+        return lessons.filter { lesson in
+            let text = fold(lesson.ref + " " + lesson.title + " " + lesson.text)
+            return words.allSatisfy(text.contains)
+        }
+    }
+
     /// "09:14" hoje, "03/12 09:14" em outro dia.
     public static func time(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let formatter = DateFormatter()

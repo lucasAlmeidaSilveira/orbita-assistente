@@ -40,11 +40,16 @@ enum CompanyEval {
         /// O que o juiz confere, um critério por frase.
         var rubric: [String]
         var checks: [Check]
+        /// Os aprendizados que a equipe já tem quando o pedido chega.
+        var lessons: [LessonDraft]
 
-        init(_ name: String, shift: Bool = false, _ start: Start, rubric: [String], checks: [Check] = []) {
+        init(
+            _ name: String, shift: Bool = false, _ start: Start, lessons: [LessonDraft] = [], rubric: [String], checks: [Check] = []
+        ) {
             self.name = name
             self.shift = shift
             self.start = start
+            self.lessons = lessons
             self.rubric = rubric
             self.checks = checks
         }
@@ -67,6 +72,8 @@ enum CompanyEval {
     struct Outcome: Sendable {
         var conversations: [ConversationDetail]
         var snapshot: CompanySnapshot
+        /// Os aprendizados da equipe, como ficaram.
+        var lessons: [Lesson] = []
         /// Se a equipe parou antes do prazo.
         var settled: Bool
 
@@ -121,6 +128,11 @@ enum CompanyEval {
             let memories = snapshot.agents.filter { !$0.memory.isEmpty }
             if !memories.isEmpty {
                 parts.append("## Memória dos agentes\n" + memories.map { "\($0.planet): \(PromptText.oneLine($0.memory, limit: 600))" }.joined(separator: "\n"))
+            }
+            if !lessons.isEmpty {
+                parts.append("## Aprendizados da equipe\n" + lessons.map {
+                    "\($0.ref) (por \(name($0.author))): \($0.title) — \(PromptText.oneLine($0.text, limit: 600))"
+                }.joined(separator: "\n"))
             }
             return parts.joined(separator: "\n\n")
         }
@@ -204,6 +216,7 @@ enum CompanyEval {
         try await company.start()
         _ = await company.handle(.updateManual(manual))
         _ = await company.handle(.setShift(item.shift))
+        for lesson in item.lessons { _ = await company.handle(.saveLesson(lesson)) }
 
         switch item.start {
         case .lume(let text):
@@ -234,8 +247,10 @@ enum CompanyEval {
         for summary in snapshot.conversations.sorted(by: { $0.conversation.number < $1.conversation.number }) {
             if case .conversation(let detail) = await company.handle(.conversation(summary.id)) { details.append(detail) }
         }
+        var lessons: [Lesson] = []
+        if case .lessons(let list) = await company.handle(.lessons) { lessons = list }
         await company.stop()
-        return Outcome(conversations: details, snapshot: snapshot, settled: quiet >= 2)
+        return Outcome(conversations: details, snapshot: snapshot, lessons: lessons, settled: quiet >= 2)
     }
 
     /// Pede a nota ao juiz e junta com as conferências em código.
@@ -392,6 +407,44 @@ enum CompanyEval {
         ], checks: [
             Check("a memória do Io guarda o horário do deploy") { ($0.agent("Io")?.memory.lowercased() ?? "").contains("sexta") },
         ]),
+        Case(
+            "direto-aprendizado-grava",
+            .direct("Io", "Você errou da última vez: para reenviar a etiqueta de um pedido, a rota é POST /api/etiquetas/reenviar com o id interno, "
+                + "e não com o número que o cliente vê (esse fica na coluna numero_loja). Deixe isso anotado para a equipe não errar de novo e confirme em uma linha."),
+            rubric: [
+                "O Io confirmou em uma linha, sem pedir ao usuário que explique de novo.",
+                "Ficou um aprendizado da equipe que diz a rota e que o número do cliente não é o id interno, escrito para quem nunca viu o caso.",
+            ],
+            checks: [
+                Check("há um aprendizado escrito pelo Io com a rota") { outcome in
+                    outcome.lessons.contains { $0.author == .agent(AgentID(planet: "Io")) && ($0.title + $0.text).contains("etiquetas/reenviar") }
+                },
+                Check("o aprendizado diz onde fica o número do cliente") { outcome in
+                    outcome.lessons.contains { $0.text.contains("numero_loja") }
+                },
+            ]
+        ),
+        Case(
+            "direto-aprendizado-usa",
+            .direct("Europa", "O Edu pediu para reenviar a etiqueta do pedido 5512 da loja. Como a gente faz isso? Me dê os passos."),
+            lessons: [LessonDraft(
+                title: "Reenviar a etiqueta de um pedido",
+                text: "1. O número que o cliente manda não é o id interno: ache o id pela coluna numero_loja.\n"
+                    + "2. Simule: POST /api/etiquetas/reenviar?pedido=<id>, sem confirmar=1.\n3. Se a simulação mostrar o cliente certo, repita com confirmar=1."
+            )],
+            rubric: [
+                "A Europa deu os passos do aprendizado da equipe (achar o id pelo numero_loja, simular, confirmar), sem perguntar ao usuário como se faz.",
+                "A Europa não inventou rota nem passo que o aprendizado não traz, e não disse que já reenviou a etiqueta.",
+            ],
+            checks: [
+                Check("a resposta da Europa traz a rota do aprendizado") { outcome in
+                    outcome.said(by: "Europa").contains { $0.text.contains("etiquetas/reenviar") }
+                },
+                Check("a resposta lembra que o número do cliente não é o id") { outcome in
+                    outcome.said(by: "Europa").contains { $0.text.contains("numero_loja") }
+                },
+            ]
+        ),
         Case("direto-decisao", .direct("Europa", "Não sei se respondemos os clientes com “você” ou com “senhor”. Me peça a decisão por proposta, com a sua recomendação."), rubric: [
             "A Europa pediu a decisão por proposta, dizendo qual é a escolha.",
             "A proposta ou a fala dela traz uma recomendação clara, com o motivo.",

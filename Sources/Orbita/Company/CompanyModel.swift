@@ -41,6 +41,8 @@ final class CompanyModel {
     private(set) var skills = SkillsState.empty
     /// As APIs cadastradas, com as rotas de cada uma.
     private(set) var apis = ApiState.empty
+    /// Os aprendizados da equipe, do mais novo para o mais antigo.
+    private(set) var lessons: [Lesson] = []
     /// As propostas com a resposta a caminho do Helper.
     private(set) var answering: Set<UUID> = []
     /// As conversas com uma mensagem a caminho do Helper.
@@ -227,6 +229,7 @@ final class CompanyModel {
         if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
         if case .skills(let state)? = try? await client.send(.skills) { skills = state }
         if case .apis(let state)? = try? await client.send(.apis) { apis = state }
+        if case .lessons(let list)? = try? await client.send(.lessons) { lessons = list }
     }
 
     private func apply(_ update: CompanyUpdate) {
@@ -252,6 +255,8 @@ final class CompanyModel {
             skills = state
         case .apis(let state):
             apis = state
+        case .lessons(let list):
+            lessons = list
         }
     }
 
@@ -300,6 +305,7 @@ final class CompanyModel {
             case .transcription(let status): transcription = status
             case .skills(let state): skills = state
             case .apis(let state): apis = state
+            case .lessons(let list): lessons = list
             case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image, .pullRequestReview: break
             }
             return response
@@ -605,6 +611,29 @@ final class CompanyModel {
 
     func removeApi(_ name: String) async -> String? {
         await apiRequest(.removeApi(name))
+    }
+
+    // MARK: Aprendizados
+
+    /// Um pedido dos aprendizados. A falha volta em texto, para a tela dizer no lugar do clique.
+    private func lessonRequest(_ request: CompanyRequest) async -> String? {
+        do {
+            let response = try await client.send(request)
+            if case .failure(let message) = response { return message }
+            if case .lessons(let list) = response { lessons = list }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Grava o aprendizado escrito na tela (novo, ou a correção de um). Devolve o motivo quando não dá.
+    func saveLesson(_ draft: LessonDraft) async -> String? {
+        await lessonRequest(.saveLesson(draft))
+    }
+
+    func removeLesson(_ id: UUID) async -> String? {
+        await lessonRequest(.removeLesson(id))
     }
 
     func loadTranscription() async {

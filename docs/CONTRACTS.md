@@ -13,7 +13,7 @@ typealias ContactID = String   // JID do WhatsApp: "5511999999999@s.whatsapp.net
 
 - `AgentID(planet:)` deriva o id do nome: minúsculas, sem acento, o que não é letra nem número vira hífen ("Próxima B" → `proxima-b`). É único na equipe. `AgentID.lume` (`"lume"`) é a conta do Lume no consumo.
 - Conversas, demandas e propostas têm `id: UUID`.
-- **Referências curtas**, só para o modelo: `c3` (a conversa de `number` 3), `d12` (a demanda de `number` 12) e `m4` (a quarta mensagem do WhatsApp mostrada naquele turno). O código troca pelo id e recusa a que não é do turno.
+- **Referências curtas**, só para o modelo: `c3` (a conversa de `number` 3), `d12` (a demanda de `number` 12), `m4` (a quarta mensagem do WhatsApp mostrada naquele turno) e `ap7` (o aprendizado de `number` 7). O código troca pelo id e recusa a que não é do turno.
 
 ```swift
 enum Author: Hashable, Sendable {      // JSON: "user", "lume", "agent:<id>", "system"
@@ -228,6 +228,32 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `apis` | Só com `api`; até 10; sem repetir. No Helper, cada API nova precisa estar cadastrada. A API removida sai das fichas |
 
 **A conexão de um banco (`EnvDatabases`).** A ficha não guarda usuário nem senha. O `.env` é lido no formato do Laravel: cada `DB_HOST` abre um bloco, e `DB_PORT` (padrão 3306), `DB_DATABASE`, `DB_USERNAME` e `DB_PASSWORD` que vêm depois dele, até o próximo `DB_HOST`, são desse bloco; linha comentada não conta. Vale o bloco cujo `DB_HOST` é o `host` da ficha. O arquivo é lido pelo Helper na hora de cada consulta, e a conexão (`DatabaseEndpoint`, que não é `Codable`) só existe em memória durante ela. Não dá conexão: o arquivo que não abre, o host que saiu do arquivo ou aparece em dois blocos, o bloco sem `DB_DATABASE` ou `DB_USERNAME`, a porta inválida e o `DB_CONNECTION` que não é `mysql` nem `mariadb`. O motivo nunca traz usuário nem senha.
+
+### Aprendizados
+
+```swift
+struct Lesson: Codable, Sendable, Hashable, Identifiable {
+    var id: UUID
+    var number: Int            // dado pelo banco; a referência é "ap<number>"
+    var title: String          // o pedido, como ele costuma chegar; numa linha, até 120
+    var text: String           // como se resolve; até 1.500
+    var author: Author         // quem escreveu por último: .agent(id) ou .user
+    var demand: Int?           // o número da demanda em que nasceu
+    var createdAt: Date
+    var updatedAt: Date
+}
+
+struct LessonDraft: Codable, Sendable, Hashable {   // o que a tela manda; sem id, é novo
+    var id: UUID?
+    var title: String
+    var text: String
+}
+```
+
+- São da equipe, não de um agente: até 300 (`Lesson.maxLessons`). Não ficam na ficha nem contam na memória.
+- **Quem grava.** Um agente, em `TurnOutput.lessons`, ou o usuário, na tela Aprendizados (`saveLesson`). Só o usuário apaga.
+- **Quais entram num turno (`LessonSearch.rank`).** Só por palavras, em memória, sem chamar o modelo. As palavras são comparadas em minúsculas, sem acento, sem as de ligação, sem número puro e com o plural desfeito. Uma palavra que só um aprendizado tem vale 1; a que está em `n` aprendizados, `1/√n`. A nota soma as palavras do turno que estão no título e, no máximo 0,5, um quarto das que só estão no texto. Com nota de 1,3 ou mais e ao menos uma palavra do título, o aprendizado entra com o texto (até 3 por turno); os 20 seguintes entram só pelo título; o resto fica de fora, com a contagem.
+- **Com o que a busca compara.** O tema, as 6 últimas falas (menos os avisos do Órbita) e a demanda de cada conversa das pendências, as demandas das pendências e as mensagens de `<whatsapp>`.
 
 ## 3. Conversas, demandas e propostas
 
@@ -583,9 +609,10 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   "calls": [{ "api": "painel", "method": "PATCH", "path": "/api/tasks/42", "query": "", "body": "{\"estado\":\"feito\"}" }],
   "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
   "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
-  "open": { "skills": [], "files": [] },
+  "open": { "skills": [], "files": [], "lessons": [] },
   "digests": [{ "conversation": "c3", "text": "…" }],
   "reviews": [{ "demand": "d12", "verdict": "approved", "comment": "…" }],
+  "lessons": [{ "ref": "", "title": "…", "text": "…", "demand": "d12" }],
   "memory": { "update": false, "text": "" }
 }
 ```
@@ -601,12 +628,13 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
-| `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso |
+| `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso. `lessons`: as referências de aprendizados que `<aprendizados>` trouxe só pelo título (até 3; a que não existe ou já veio com o texto não conta), que voltam com o texto no bloco, na mesma rodada única |
 | `reviews` | O veredito de uma revisão: `verdict` é `approved` ou `changes`; `comment` até 2.000 (o resto é cortado), obrigatório em `changes`. Pede Revisar, e só vale para a demanda que este turno pediu para revisar (`<revisao>`) e que ainda espera por ele. O Helper é quem muda a demanda (ver "A revisão por outro agente"). Até 3 por turno |
 | `digests` | O resumo novo de uma conversa longa (`ConversationDigest`), que troca o de antes. Só vale o da conversa em que este turno mostrou as mensagens que saem da janela (a linha "As mensagens acima desta linha não vêm mais a partir do próximo turno"); o de outra fica só em `AgentTurn.rejections`, sem aviso. `text` até 2.000 (o resto é cortado); vazio é ignorado. Se outro turno já resumiu até o mesmo ponto, vale o que chegou primeiro. Até 6 por turno |
+| `lessons` | Os aprendizados que o turno grava para a equipe (`Lesson`). `ref` vazio cria: `title` numa linha, até 120, e `text` até 1.500 (o que passa é recusado, não cortado); título igual ao de um que existe (sem contar maiúscula, acento e espaço) é recusado, com a referência dele; `demand` é a referência de uma demanda deste turno (`""`, ou uma que não é do turno: fica sem). `ref` com a referência de um aprendizado cujo texto este turno mostrou (em `<aprendizados>`, pela busca ou por `open.lessons`) troca o título e o texto dele; a de outro é recusada. Até 2 por turno. Num turno com mensagens do WhatsApp, todos são recusados. Cada um que vale vira uma linha de aviso na conversa da primeira pendência ("Io anotou um aprendizado para a equipe: ap3 · …") e o aviso `lessons` para o app |
 | `memory` | `update: true` troca a memória inteira por `text` (até 4.000) |
 
-Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas e 3 títulos. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
+Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas, 3 títulos e 2 aprendizados. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
 
 ### Saída do Lume (`ReceptionTurn`)
 
@@ -738,6 +766,9 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `apis` | `apis` | As APIs cadastradas |
 | `saveApi(ApiServiceDraft)` | `apis` | Cadastra ou muda uma API: a chave vai para o Keychain. Não fala com a API |
 | `removeApi(String)` | `apis` | Tira do banco, das fichas que a marcavam (a versão sobe) e a chave do Keychain |
+| `lessons` | `lessons` | Os aprendizados da equipe, do mais novo para o mais antigo |
+| `saveLesson(LessonDraft)` | `lessons` | Grava um aprendizado escrito pelo usuário: sem `id`, um novo; com `id`, troca o título e o texto e o autor passa a ser o usuário. As regras de tamanho são as de `Lesson`. Não chama o modelo |
+| `removeLesson(UUID)` | `lessons` | Apaga o aprendizado |
 
 Qualquer pedido pode responder `failure(message:)`, com texto em pt-BR para a tela.
 
@@ -771,6 +802,7 @@ enum CompanyResponse: Codable, Sendable {
     case image(Data)                         // JPEG, no formato do Órbita
     case apis(ApiState)
     case pullRequestReview(PullRequestReview)
+    case lessons([Lesson])                  // do mais novo para o mais antigo
 }
 
 /// Helper → app: o que mudou sem o app pedir.
@@ -785,6 +817,7 @@ enum CompanyUpdate: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     case skills(SkillsState)                 // instalou, atualizou ou removeu
     case apis(ApiState)                      // cadastrou, mudou ou removeu uma API
+    case lessons([Lesson])                   // um agente gravou ou corrigiu, ou o usuário mexeu
 }
 
 struct DeployReport: Codable, Sendable, Hashable {
@@ -796,7 +829,7 @@ struct DeployReport: Codable, Sendable, Hashable {
 }
 ```
 
-As skills e as APIs não vêm no retrato (`CompanySnapshot`): o app pede `skills` e `apis` ao conectar e segue pelos avisos.
+As skills, as APIs e os aprendizados não vêm no retrato (`CompanySnapshot`): o app pede `skills`, `apis` e `lessons` ao conectar e segue pelos avisos.
 
 ```swift
 enum AgentActivity: Codable, Sendable, Hashable {
@@ -936,6 +969,7 @@ Chaves em `settings`:
 | `empresa-7` | `api_services` (`name`, `json` com a `ApiService`, sem a chave) |
 | `empresa-8` | `conversations.general`: a direta que já existia vira a Geral, e o índice único passa a valer só para a do Lume e a Geral de cada agente, para caberem as diretas de assunto |
 | `empresa-9` | `usage_reserve` (`day`, `model` e os tokens): o que saiu pela reserva, cobrado no crédito do Console |
+| `empresa-10` | `lessons` (`id`, `number` único, `updatedAt` e `json` com o `Lesson`): os aprendizados da equipe |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, "Nova conversa" com o Lume, a conversa direta excluída ou a Geral limpa) e na limpeza de turnos antigos (30 dias).

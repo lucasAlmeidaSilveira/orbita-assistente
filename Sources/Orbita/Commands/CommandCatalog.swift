@@ -94,6 +94,10 @@ enum CommandCatalog {
                 detail: waiting == 0 ? "Nenhuma espera você" : waiting == 1 ? "1 espera você" : "\(waiting) esperam você",
                 keywords: ["aprovar", "pedidos", "cartões"], action: .go(.proposals)
             ),
+            Command(
+                id: "ir:aprendizados", kind: .navigate, title: "Aprendizados", detail: "O que a equipe aprendeu resolvendo pedidos",
+                keywords: ["conhecimento", "lições", "como fazer", "ensinar", "memória"], action: .go(.lessons)
+            ),
             Command(id: "ir:nova-conversa", kind: .navigate, title: "Nova conversa", detail: "Um tema e quem você chama", keywords: ["equipe", "abrir", "tema"], action: .go(.newConversation)),
             Command(id: "ir:ajustes", kind: .navigate, title: "Ajustes", detail: "Claude Code, limites do plano, WhatsApp e o manual", keywords: ["configurar", "conexão", "manual", "consumo"], action: .go(.settings)),
         ]

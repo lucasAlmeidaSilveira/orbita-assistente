@@ -278,6 +278,7 @@ extension Company {
         // só por turno, fora da conta das consultas.
         var openedPacks: [String] = []
         var openedFiles: Set<TurnAssembler.FileKey> = []
+        var openedLessons: Set<UUID> = []
         var hasOpened = false
         // O modelo deste turno: o da ficha, ou o da triagem quando só há mensagem nova do WhatsApp.
         // O prompt é o mesmo; só muda quem responde.
@@ -293,7 +294,8 @@ extension Company {
                 installed: agent.skills.contains(.prompts) ? self.packs : [],
                 databases: databaseContext(for: agent, readings: readings, round: round),
                 apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
-                openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews, now: startedAt
+                openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews,
+                lessons: lessons, openedLessons: openedLessons, now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.
@@ -322,11 +324,13 @@ extension Company {
             let output = completion.output
             if !hasOpened, !output.open.isEmpty {
                 let wanted = Self.opening(output.open, packs: packs, files: prompt.files)
-                if !wanted.packs.isEmpty || !wanted.files.isEmpty {
+                let wantedLessons = Self.openingLessons(output.open.lessons, among: lessons, shown: prompt.lessons)
+                if !wanted.packs.isEmpty || !wanted.files.isEmpty || !wantedLessons.isEmpty {
                     guard isCurrent(worker, of: agent.id) else { return }
                     hasOpened = true
                     openedPacks = wanted.packs
                     openedFiles = wanted.files
+                    openedLessons = wantedLessons
                     earlier = earlier + Self.usage(of: completion)
                     continue
                 }
@@ -354,6 +358,7 @@ extension Company {
         var refusals: [String] = []
         if case .success(let completion) = result, !completion.output.open.isEmpty {
             refusals = Self.openRefusals(completion.output.open, packs: packs, files: prompt.files, alreadyOpened: hasOpened)
+                + Self.lessonOpenRefusals(completion.output.open.lessons, among: lessons, shown: prompt.lessons, alreadyOpened: hasOpened)
         }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: caller.model.model, startedAt: startedAt, result: result,
@@ -419,6 +424,10 @@ extension Company {
             }
             if let agent = agents.first(where: { $0.id == agentID }) {
                 await apply(completion.output, of: agent, prompt: prompt, turn: turnID, into: &applied)
+            }
+            // O que a equipe aprendeu neste turno fica dito na conversa: o usuário vê e corrige na tela Aprendizados.
+            if !applied.learned.isEmpty, let conversation = pendings.first?.conversationID {
+                await notice(applied.learned.joined(separator: "\n"), in: conversation, turn: turnID)
             }
             // O usuário perguntou e ficou sem resposta: a conversa diz isso, em vez de ficar muda.
             for conversation in Set(pendings.filter(\.isDirect).map(\.conversationID)).subtracting(applied.answered) {

@@ -15,7 +15,7 @@ import OrbitaDesign
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
 ///                                        vencido, nao-instalado, outra-credencial, aceita, limite, reserva
 ///                                        ou reserva-recusada
-///     Orbita --screen=<tela>             onde a janela abre: orbitas, demandas, propostas, nova-conversa, ajustes,
+///     Orbita --screen=<tela>             onde a janela abre: orbitas, demandas, propostas, aprendizados, nova-conversa, ajustes,
 ///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>,
 ///                                        pr:<número da demanda> (a conversa dela com o painel Revisar PR
 ///                                        do primeiro PR aberto; a captura é do painel)
@@ -122,6 +122,7 @@ struct LaunchOptions: Sendable {
             case ("--screen", "ajustes"?): route = .settings
             case ("--screen", "demandas"?): route = .demands
             case ("--screen", "propostas"?): route = .proposals
+            case ("--screen", "aprendizados"?): route = .lessons
             case ("--screen", "nova-conversa"?): route = .newConversation
             case ("--screen", "barra"?): showsMenuBarPanel = true
             case ("--screen", "painel"?): showsCommandPanel = true

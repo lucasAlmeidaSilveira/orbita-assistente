@@ -78,6 +78,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **Agente é ficha, não código.** Nome, cargo, contexto, habilidades, até 4 skills do [skills.sh](https://skills.sh), modelo (Haiku, Sonnet, Opus ou Fable), memória que o próprio agente reescreve, rotina em cron e cor. Você edita tudo na tela.
 - **Conversas.** Uma com o Lume; com cada agente, a Geral (onde chegam os pedidos do Lume, o WhatsApp e a rotina) e quantas conversas de assunto você abrir, com o título que o agente dá e que você renomeia ou exclui; e conversas de equipe por tema. Quem é chamado com `@nome` entra e acorda; mensagem sem `@` não acorda ninguém, o que evita o "obrigado" → "de nada" sem fim.
 - **Quadro de demandas.** Prioridade, responsável e estado (nova, na fila, em andamento, pede você, concluída, descartada). Cada demanda tem uma conversa só, onde tudo dela acontece.
+- **A equipe aprende.** Quem resolve um pedido e precisou descobrir como anota um aprendizado: o pedido e os passos. Ele é de todos os agentes, e cada turno recebe os que combinam com o pedido da vez, sem você explicar de novo. Na tela Aprendizados você lê, corrige, apaga e ensina.
 - **Propostas com Aprovar, Recusar e Comentar.** Criar ou mudar agente, mudar o manual da empresa, mudar o contexto de um colega, uma decisão ("posso seguir assim?") e alteração de código.
 - **Código só com a sua permissão.** O agente lê os repositórios da ficha à vontade. Para alterar, propõe; aprovado, trabalha numa branch `orbita/<planeta>/<demanda>`, num clone isolado e no sandbox do macOS, faz commit e abre o PR com o `gh`. O merge é sempre seu: no painel Revisar PR você vê os checks, os conflitos e o diff e faz o merge (ou pede mudanças ao agente) sem sair do Órbita, ou faz no GitHub. Depois do merge pelo Órbita, a conversa da demanda mostra o deploy rodando no GitHub (os workflows do Actions e os status, como o da Vercel), e o fim vira aviso e notificação.
 - **Revisão por outro agente.** Com a habilidade Revisar na ficha de alguém, o PR pronto passa antes por esse colega, que não fez o trabalho: ele confere o diff com o que foi pedido e aprova ou pede mudanças a quem fez (até 2 vezes). Só depois a demanda pede você. A revisão não aprova nada no GitHub, e o merge continua seu.
@@ -254,7 +255,7 @@ O app é assinado ad hoc e roda no Mac que o compilou. Na primeira abertura ele 
 | `swift build` | Compila |
 | `Scripts/test.sh` | Roda os testes (um arquivo: `Scripts/test.sh --filter <NomeDoTeste>`) |
 | `ORBITA_REAL_CLAUDE=1 Scripts/test.sh --filter CompanyRealClaudeTests` | Testes de ponta a ponta com o `claude` de verdade. Contam no limite do plano |
-| `ORBITA_EVAL=1 Scripts/test.sh --filter CompanyEvalTests/evaluation` | Avaliação com nota: 20 pedidos fixos, julgados por conferências em código e por um juiz. Conta no limite do plano |
+| `ORBITA_EVAL=1 Scripts/test.sh --filter CompanyEvalTests/evaluation` | Avaliação com nota: 22 pedidos fixos, julgados por conferências em código e por um juiz. Conta no limite do plano |
 | `.build/debug/Orbita --demo --still --snapshot=<arquivo.png> --screen=<tela>` | Grava a captura de uma tela e sai |
 | `Scripts/build-app.sh` | Monta `build/Orbita.app` |
 | `Scripts/run.sh -- <opções do app>` | Monta e abre, passando opções ao app (ex.: `-- --demo`) |
