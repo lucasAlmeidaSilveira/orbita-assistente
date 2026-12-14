@@ -17,6 +17,23 @@ struct UsagePresentationTests {
         #expect(UsagePresentation.consumption(tokens: 34_200) == "34.200 tokens hoje")
     }
 
+    @Test("O consumo de um agente no período diz os tokens e os turnos, e as revisões só para quem revisou")
+    func agentLine() {
+        func line(tokens: Int = 0, turns: Int = 0, reviews: Int = 0, changes: Int = 0) -> UsageReport.AgentLine {
+            UsageReport.AgentLine(account: AgentID("urano"), tokens: tokens, calls: turns, turns: turns, reviews: reviews, changes: changes)
+        }
+        #expect(UsagePresentation.summary(line()) == "nenhum turno")
+        #expect(UsagePresentation.summary(line(tokens: 18_400, turns: 1)) == "18.400 tokens · 1 turno")
+        #expect(UsagePresentation.summary(line(tokens: 1_240_000, turns: 96)) == "1.240.000 tokens · 96 turnos")
+
+        #expect(UsagePresentation.reviews(line(tokens: 10, turns: 1)) == nil)
+        #expect(UsagePresentation.reviews(line(reviews: 12, changes: 3)) == "12 revisões · 3 pediram mudança")
+        #expect(UsagePresentation.reviews(line(reviews: 12, changes: 1)) == "12 revisões · 1 pediu mudança")
+        #expect(UsagePresentation.reviews(line(reviews: 12)) == "12 revisões · nenhuma pediu mudança")
+        #expect(UsagePresentation.reviews(line(reviews: 1)) == "1 revisão · não pediu mudança")
+        #expect(UsagePresentation.reviews(line(reviews: 1, changes: 1)) == "1 revisão · pediu mudança")
+    }
+
     @Test("Chamadas no singular, no plural e nenhuma")
     func calls() {
         #expect(UsagePresentation.calls(0) == "nenhuma chamada")

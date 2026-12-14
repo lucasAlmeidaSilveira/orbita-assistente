@@ -774,7 +774,25 @@ public actor Company {
         for agent in agents {
             lines.append(await meter.line(for: agent.id))
         }
-        return UsageReport(lines: lines, reserve: await meter.reserveLine(), demands: await demandSpending())
+        return UsageReport(lines: lines, reserve: await meter.reserveLine(), demands: await demandSpending(), week: await weekSpending())
+    }
+
+    /// O que os turnos de cada agente da equipe gastaram nos últimos dias e, para quem revisa, em
+    /// quantas demandas ele deu veredito e quantas voltaram a quem fez. Só medida. A segunda rodada
+    /// de revisão só existe depois de um pedido de mudança: por isso ela conta como uma que voltou.
+    private func weekSpending() async -> [UsageReport.AgentLine] {
+        let since = now().addingTimeInterval(-Double(UsageReport.weekDays) * 86_400)
+        let spent = (try? await database.turns.spending(since: since)) ?? [:]
+        let reviews = ((try? await database.demands.reviewed()) ?? []).compactMap(\.review)
+            .filter { $0.updatedAt >= since && ($0.state == .approved || $0.state == .changes) }
+        return agents.map { agent in
+            let line = spent[agent.id] ?? (0, 0, 0)
+            let own = reviews.filter { $0.reviewer == agent.id }
+            return UsageReport.AgentLine(
+                account: agent.id, tokens: line.tokens, calls: line.calls, turns: line.turns,
+                reviews: own.count, changes: own.filter { $0.state == .changes || $0.rounds > 1 }.count
+            )
+        }
     }
 
     /// As demandas que mais gastaram nos turnos registrados (30 dias), da maior para a menor. Só

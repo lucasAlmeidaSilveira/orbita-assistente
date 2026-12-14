@@ -71,6 +71,36 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.memberState(.holding(2), needsUser: false).text == "◐ 2 GUARDADAS")
     }
 
+    @Test("Com as demandas que ocupam o agente, a linha diz com o que ele está; parado e sem nenhuma, está livre")
+    func memberWork() {
+        func demand(_ number: Int) -> Demand {
+            Demand(number: number, title: "Demanda \(number)", origin: .user, assignee: AgentID("io"), state: .inProgress, conversationID: UUID())
+        }
+        let one = [demand(46)], three = [demand(46), demand(47), demand(51)]
+        #expect(CompanyPresentation.memberWork([]) == nil)
+        #expect(CompanyPresentation.memberWork(one) == "d46")
+        #expect(CompanyPresentation.memberWork(three) == "d46 +2")
+
+        #expect(CompanyPresentation.memberState(.working, needsUser: false, work: one).text == "● TRABALHANDO · d46")
+        #expect(CompanyPresentation.memberState(.queued, needsUser: true, work: three).text == "◌ NA FILA · d46 +2")
+        // Parado com demanda na mão não está livre: espera um colega ou a vez.
+        #expect(CompanyPresentation.memberState(.idle, needsUser: false, work: one).text == "○ EM ESPERA · d46")
+        #expect(CompanyPresentation.memberState(.idle, needsUser: true, work: one).text == "◐ PEDE VOCÊ · d46")
+        // Sem nenhuma: livre só quem está parado e não espera o usuário.
+        let free = CompanyPresentation.memberState(.idle, needsUser: false, work: [])
+        #expect(free.text == "○ LIVRE" && free.tone == .quiet)
+        #expect(CompanyPresentation.memberState(.idle, needsUser: true, work: []).text == "◐ PEDE VOCÊ")
+        #expect(CompanyPresentation.memberState(.working, needsUser: false, work: []).text == "● TRABALHANDO")
+        #expect(CompanyPresentation.memberState(.holding(2), needsUser: false, work: []).text == "◐ 2 GUARDADAS")
+        // Sem `work`, o estado puro: é o que o céu das Órbitas mostra.
+        #expect(CompanyPresentation.memberState(.idle, needsUser: false).text == "○ EM ESPERA")
+
+        #expect(CompanyPresentation.spokenMemberState(.idle, needsUser: false, work: []) == "livre")
+        #expect(CompanyPresentation.spokenMemberState(.working, needsUser: false, work: one) == "trabalhando, na demanda d46")
+        #expect(CompanyPresentation.spokenMemberState(.idle, needsUser: false, work: three) == "em espera, na demanda d46 e em mais 2")
+        #expect(CompanyPresentation.spokenMemberState(.idle, needsUser: true, work: [demand(46), demand(47)]) == "pede você, na demanda d46 e em mais 1")
+    }
+
     @Test("Todo estado de demanda tem texto, e só urgente e alta chamam atenção")
     func demand() throws {
         let texts = Demand.State.allCases.map { CompanyPresentation.demandState($0).text }

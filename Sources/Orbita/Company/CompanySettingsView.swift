@@ -36,6 +36,7 @@ struct CompanySettingsView: View {
                 ApisCard(model: model).id(Self.apisID)
                 manual
                 usage
+                weekUsage
                 demandUsage
                 Color.clear.frame(height: 0).id(Self.endID)
             }
@@ -204,6 +205,38 @@ struct CompanySettingsView: View {
                             Text("\(UsagePresentation.consumption(tokens: line.tokens)) · \(UsagePresentation.calls(line.calls))")
                                 .font(Tokens.Fonts.mono11)
                                 .foregroundStyle(Tokens.Colors.textTertiary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+
+    private var weekUsage: some View {
+        FichaCard(
+            "Consumo por agente, \(UsageReport.weekDays) dias",
+            caption: "Quanto os turnos de cada agente gastaram nos últimos \(UsageReport.weekDays) dias. Em quem revisa código, a linha de baixo diz em quantas demandas ele deu veredito e quantas voltaram a quem fez. É só medida: nada para por causa dela. A conversa com o Lume não entra."
+        ) {
+            if model.usage.week.isEmpty {
+                Text("A equipe ainda não tem agentes.").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textMuted)
+            } else {
+                VStack(alignment: .leading, spacing: Tokens.Space.s8) {
+                    ForEach(model.usage.week) { line in
+                        HStack(spacing: Tokens.Space.s10) {
+                            PlanetSphere(color: model.agent(line.account)?.color ?? .cyan, size: Tokens.Size.lumeBar)
+                                .frame(width: Tokens.Size.lumeBar, height: Tokens.Size.lumeBar)
+                            VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                                Text(name(of: line.account)).font(Tokens.Fonts.bodyMedium)
+                                if let reviews = UsagePresentation.reviews(line) {
+                                    Text(reviews).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+                                }
+                            }
+                            Spacer(minLength: Tokens.Space.s8)
+                            Text(UsagePresentation.summary(line))
+                                .font(Tokens.Fonts.mono11)
+                                .foregroundStyle(Tokens.Colors.textTertiary)
+                                .fixedSize()
                         }
                         .accessibilityElement(children: .combine)
                     }

@@ -741,6 +741,23 @@ struct CompanyTypesTests {
         }
     }
 
+    @Test("Ocupam o agente as demandas dele em andamento e, depois, as na fila; a que espera o usuário não conta")
+    func work() {
+        let io = AgentID("io"), tita = AgentID("tita")
+        func demand(_ number: Int, _ assignee: AgentID?, _ state: Demand.State) -> Demand {
+            Demand(number: number, title: "Demanda \(number)", origin: .user, assignee: assignee, state: state, conversationID: UUID())
+        }
+        // Na ordem do quadro: a da fila vem antes, mas a em andamento é a que ele faz agora.
+        let queued = demand(1, io, .queued), running = demand(2, io, .inProgress), merge = demand(3, io, .needsYou)
+        let other = demand(4, tita, .needsYou), unowned = demand(5, nil, .new), later = demand(6, io, .inProgress)
+        let snapshot = CompanySnapshot(demands: [queued, running, merge, other, unowned, later])
+
+        #expect(snapshot.work(of: io) == [running, later, queued])
+        // Só com demanda esperando o usuário, ela está livre para outra.
+        #expect(snapshot.work(of: tita).isEmpty && snapshot.needsUser(tita))
+        #expect(snapshot.work(of: AgentID("europa")).isEmpty)
+    }
+
     @Test("Aberta para responder a uma proposta, a conversa para na fala que a explica, ou no cartão")
     func landing() {
         let talk = Conversation(kind: .team(topic: "Revisar"))

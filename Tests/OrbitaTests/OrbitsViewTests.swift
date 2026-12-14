@@ -48,7 +48,9 @@ struct OrbitsViewTests {
         #expect(scene.state(of: Self.europa) == nil)
         #expect(scene.state(of: Self.tita)?.text == "● TRABALHANDO")
         #expect(scene.state(of: Self.io)?.text == "◐ PEDE VOCÊ")
-        #expect(scene.fullState(of: Self.europa).text == "○ EM ESPERA")
+        // No painel, o estado da barra lateral: com a demanda que ocupa o agente, ou livre.
+        #expect(scene.fullState(of: Self.europa).text == "○ LIVRE")
+        #expect(scene.fullState(of: Self.io).text == "◐ PEDE VOCÊ · d1")
         #expect(scene.spoken(try #require(model.agent(Self.tita))).contains("respondendo a Ceres"))
 
         let layout = OrbitLayout(size: OrbitLayout.designSize)

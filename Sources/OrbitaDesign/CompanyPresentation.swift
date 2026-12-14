@@ -60,13 +60,36 @@ public enum CompanyPresentation {
 
     /// O estado de um agente na barra lateral. Quem tem proposta ou demanda esperando o usuário
     /// mostra "◐ PEDE VOCÊ", a não ser que esteja num turno ou tenha falhado.
-    public static func memberState(_ activity: AgentActivity, needsUser: Bool) -> (text: String, tone: Tone) {
-        switch activity {
+    ///
+    /// Com `work` (as demandas que ocupam o agente, de `CompanySnapshot.work(of:)`), o estado diz
+    /// também com o que ele está: "● TRABALHANDO · d46", "◌ NA FILA · d46 +2". Parado e sem
+    /// nenhuma, é "○ LIVRE" em vez de "○ EM ESPERA". Sem `work`, só o estado, como no céu das Órbitas.
+    public static func memberState(_ activity: AgentActivity, needsUser: Bool, work: [Demand]? = nil) -> (text: String, tone: Tone) {
+        let state: (text: String, tone: Tone) = switch activity {
         case .idle, .holding:
             needsUser ? ("◐ PEDE VOCÊ", .attention) : Self.activity(activity)
         case .working, .queued, .failing:
             Self.activity(activity)
         }
+        guard let work else { return state }
+        if let load = memberWork(work) { return ("\(state.text) · \(load)", state.tone) }
+        if case .idle = activity, !needsUser { return ("○ LIVRE", .quiet) }
+        return state
+    }
+
+    /// "d46", ou "d46 +2" com mais de uma: as demandas que ocupam o agente. `nil` sem nenhuma.
+    public static func memberWork(_ work: [Demand]) -> String? {
+        guard let first = work.first else { return nil }
+        return work.count == 1 ? first.ref : "\(first.ref) +\(work.count - 1)"
+    }
+
+    /// O estado falado, com a demanda por extenso: "trabalhando, na demanda d46 e em mais 2", "livre".
+    public static func spokenMemberState(_ activity: AgentActivity, needsUser: Bool, work: [Demand]) -> String {
+        // Sem demanda, o estado é o da linha ("livre"); com ela, o estado puro e a demanda por extenso.
+        let state = String(memberState(activity, needsUser: needsUser, work: work.isEmpty ? [] : nil).text.dropFirst(2)).lowercased()
+        guard let first = work.first else { return state }
+        let rest = work.count - 1
+        return "\(state), na demanda \(first.ref)" + (rest == 0 ? "" : rest == 1 ? " e em mais 1" : " e em mais \(rest)")
     }
 
     // MARK: Demandas

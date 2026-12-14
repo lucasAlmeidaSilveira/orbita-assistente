@@ -108,8 +108,10 @@ struct OrbitScene {
         return isResting ? nil : memberState(id)
     }
 
-    /// O estado no painel, sempre por extenso.
-    func fullState(of id: AgentID) -> (text: String, tone: CompanyPresentation.Tone) { memberState(id) }
+    /// O estado no painel, sempre por extenso e com a demanda que ocupa o agente, como na barra lateral.
+    func fullState(of id: AgentID) -> (text: String, tone: CompanyPresentation.Tone) {
+        CompanyPresentation.memberState(snapshot.activity[id] ?? .idle, needsUser: snapshot.needsUser(id), work: snapshot.work(of: id))
+    }
 
     func relations(of id: AgentID) -> [AgentRelation] { relations.filter { $0.pair.contains(id) } }
 

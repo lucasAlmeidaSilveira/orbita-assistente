@@ -481,6 +481,23 @@ public struct TurnStore: Sendable {
         }
     }
 
+    /// O que os turnos de cada agente gastaram desde `date`: os tokens, as chamadas e quantos turnos.
+    public func spending(since date: Date) async throws -> [AgentID: (tokens: Int, calls: Int, turns: Int)] {
+        try await queue.read { db in
+            let turns = try Row.fetchAll(db, sql: "SELECT json FROM turns WHERE startedAt >= ?", arguments: [date.timeIntervalSince1970])
+                .map { try $0.decoded(AgentTurn.self) }
+            var spent: [AgentID: (tokens: Int, calls: Int, turns: Int)] = [:]
+            for turn in turns {
+                var line = spent[turn.agent] ?? (0, 0, 0)
+                line.tokens += turn.usage.tokens
+                line.calls += turn.usage.calls
+                line.turns += 1
+                spent[turn.agent] = line
+            }
+            return spent
+        }
+    }
+
     /// Apaga os turnos de antes de `date`.
     public func prune(before date: Date) async throws {
         try await queue.write { db in
@@ -548,6 +565,14 @@ public struct DemandStore: Sendable {
                 ]
             )
             return (demand, adopted)
+        }
+    }
+
+    /// As demandas que já foram para a revisão de um colega, abertas ou não.
+    public func reviewed() async throws -> [Demand] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT \(Self.columns) FROM demands WHERE json_extract(json, '$.review') IS NOT NULL")
+                .map(Self.demand)
         }
     }
 
