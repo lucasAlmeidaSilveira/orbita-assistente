@@ -87,6 +87,9 @@ public actor Company {
 
     /// Quem está num turno. O `id` deixa o turno que terminou saber se ainda é o dono da vez.
     var workers: [AgentID: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// As pendências que o turno em andamento de cada agente leva, com o `id` do trabalhador que o
+    /// roda: é por elas que o Parar sabe se o turno é da conversa que o usuário interrompeu.
+    var turnPendings: [AgentID: (worker: UUID, ids: Set<UUID>)] = [:]
     /// Quem recebeu pendência enquanto trabalhava: olha de novo antes de parar.
     var rewake: Set<AgentID> = []
     /// A vez dos turnos com ferramentas, por ordem de chegada. O agente a pega antes de o turno ser
@@ -192,6 +195,7 @@ public actor Company {
         shiftStartTask = nil
         workers.values.forEach { $0.task.cancel() }
         workers.removeAll()
+        turnPendings.removeAll()
         lumeWork?.task.cancel()
         lumeWork = nil
         planWait?.task.cancel()
@@ -368,7 +372,7 @@ public actor Company {
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
         case .setShift, .setShiftStart, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
-             .openConversation, .resumeConversation, .createDemand, .updateDemand, .refreshPullRequest, .mergePullRequest,
+             .openConversation, .resumeConversation, .stopConversation, .createDemand, .updateDemand, .refreshPullRequest, .mergePullRequest,
              .openDirectConversation, .renameConversation, .deleteConversation,
              .whatsappDisconnect, .setNeverRead, .setPrivacy:
             true
@@ -410,6 +414,8 @@ public actor Company {
             return try await openConversation(topic: topic, text: text)
         case .resumeConversation(let id):
             return try await resumeConversation(id)
+        case .stopConversation(let id):
+            return try await stopConversation(id)
         case .demands:
             // Quem abre o quadro vê os PRs como estão: a conferência corre depois da resposta.
             refreshOpenPullRequests()
@@ -563,6 +569,7 @@ public actor Company {
         guard let agent = agents.first(where: { $0.id == id }) else { return .failure(message: Self.unknownAgent) }
         let owedLume = await askedByLume().contains(id)
         workers.removeValue(forKey: id)?.task.cancel()
+        turnPendings[id] = nil
         rewake.remove(id)
         failures[id] = nil
         try await database.agents.delete(id)

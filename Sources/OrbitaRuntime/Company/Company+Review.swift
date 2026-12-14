@@ -213,7 +213,10 @@ extension Company {
     /// O que um turno deixou em aberto na revisão. O revisor que terminou sem veredito (ou cujo
     /// turno falhou) encerra a revisão; quem fez o trabalho e respondeu a um pedido de mudança sem
     /// subir nada devolve a decisão ao usuário. Assim nenhuma demanda fica presa na revisão.
-    func settleReviews(after pendings: [Pending], of agent: AgentID, turn: UUID, failure: String?) async {
+    ///
+    /// `interrupted`: o usuário parou o turno (`Company+Stop.swift`). A revisão se resolve do mesmo
+    /// jeito, e o aviso diz que foi ele quem parou.
+    func settleReviews(after pendings: [Pending], of agent: AgentID, turn: UUID, failure: String?, interrupted: Bool = false) async {
         let planet = agents.first { $0.id == agent }?.planet ?? agent.rawValue
         var returned: Set<UUID> = []
         for pending in pendings {
@@ -223,17 +226,18 @@ extension Company {
             guard let id, let demand = try? await database.demands.get(id), demand.state.isOpen, let review = demand.review else { continue }
             if review.state == .waiting, review.reviewer == agent {
                 guard case .review = pending.reason else { continue }
-                await skipReviewLocked(
-                    of: demand, because: failure.map { "o turno de \(planet) falhou: \($0)" } ?? "\(planet) terminou o turno sem dar o veredito",
-                    turn: turn
-                )
+                let reason = interrupted ? "você parou o turno de \(planet)"
+                    : failure.map { "o turno de \(planet) falhou: \($0)" } ?? "\(planet) terminou o turno sem dar o veredito"
+                await skipReviewLocked(of: demand, because: reason, turn: turn)
             } else if review.state == .changes, review.reviewer != agent, demand.state != .needsYou,
                       pending.createdAt >= review.updatedAt {
                 // Só o turno que veio depois do pedido de mudança é a resposta a ele.
                 let grants = (try? await database.grants.active(of: demand.id)) ?? []
                 guard demand.assignee == agent || grants.contains(where: { $0.agentID == agent }), returned.insert(id).inserted else { continue }
                 await notice(
-                    "\(planet) respondeu à revisão sem subir mudança no código: a decisão é sua.", in: demand.conversationID, turn: turn
+                    interrupted ? "Você parou \(planet) na resposta à revisão: a decisão é sua."
+                        : "\(planet) respondeu à revisão sem subir mudança no código: a decisão é sua.",
+                    in: demand.conversationID, turn: turn
                 )
                 await askUser(about: demand, by: nil, turn: turn)
             }

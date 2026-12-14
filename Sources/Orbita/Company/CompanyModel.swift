@@ -47,6 +47,8 @@ final class CompanyModel {
     private(set) var answering: Set<UUID> = []
     /// As conversas com uma mensagem a caminho do Helper.
     private(set) var sending: Set<UUID> = []
+    /// As conversas com um Parar a caminho.
+    private(set) var stopping: Set<UUID> = []
     /// Os agentes com uma conversa nova a caminho do Helper.
     private(set) var startingDirect: Set<AgentID> = []
     /// A última ação que não deu certo, em frase.
@@ -423,6 +425,15 @@ final class CompanyModel {
         )
         if case .conversation? = await self.request(request) { return true }
         return false
+    }
+
+    /// "Parar": interrompe quem pensa ou escreve na conversa. O que esperava resposta ali é descartado.
+    func stopReply(in conversation: UUID) async {
+        guard !stopping.contains(conversation) else { return }
+        stopping.insert(conversation)
+        defer { stopping.remove(conversation) }
+        notice = nil
+        await request(.stopConversation(conversation))
     }
 
     /// Uma imagem de mensagem, pedida ao Helper na primeira vez. `nil`: ela não existe mais.

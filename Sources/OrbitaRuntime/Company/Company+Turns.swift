@@ -233,6 +233,9 @@ extension Company {
         // O que o turno revisa, com o diff lido agora; a revisão que não vale mais sai aqui.
         let reviews = await reviewContexts(for: agent, pendings: &pendings)
         guard isCurrent(worker, of: agent.id), !pendings.isEmpty else { return }
+        // Daqui até o fim, o Parar sabe o que este turno leva (`Company+Stop.swift`).
+        turnPendings[agent.id] = (worker, Set(pendings.map(\.id)))
+        defer { if turnPendings[agent.id]?.worker == worker { turnPendings[agent.id] = nil } }
         // Com mensagem de fora no turno (o WhatsApp, ou o diff de uma revisão), a web só pesquisa:
         // abrir página fica para os outros turnos.
         let web: TurnAssembler.Web = !agent.skills.contains(.web) ? .none : (outside.isEmpty && reviews.isEmpty ? .open : .search)
@@ -349,7 +352,7 @@ extension Company {
 
         await beginChange()
         defer { endChange() }
-        // O agente foi apagado (ou o Helper está encerrando) enquanto o modelo respondia.
+        // O agente foi apagado, o usuário parou o turno ou o Helper está encerrando enquanto o modelo respondia.
         guard isCurrent(worker, of: agent.id) else { return }
         if case .failure(let error) = result, error is CancellationError { return }
         // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.

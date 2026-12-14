@@ -868,6 +868,16 @@ actor DemoCompany {
             conversations[index].state = .open
             publish(id)
             return .conversation(detail(conversations[index]))
+        case .stopConversation(let id):
+            guard let conversation = conversations.first(where: { $0.id == id }) else { return .failure(message: "Essa conversa não existe mais.") }
+            if thinking.contains(id) {
+                let names = detail(conversation).working.compactMap { id in agents.first { $0.id == id }?.planet }
+                thinking.remove(id)
+                let who = names.isEmpty ? (conversation.kind == .lume ? "a resposta do Lume" : "a resposta") : names.joined(separator: " e ")
+                append(ConversationMessage(conversationID: id, author: .system, text: "Você parou \(who).", createdAt: tick()))
+            }
+            publish(id)
+            return .conversation(detail(conversation))
         case .demands:
             return .demands(demands.sorted { $0.number > $1.number })
         case .proposals:
