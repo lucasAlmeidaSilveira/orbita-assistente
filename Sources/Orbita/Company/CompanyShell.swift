@@ -583,15 +583,7 @@ struct CompanySidebar: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, Tokens.Space.s12)
                     }
-                    ForEach(model.agents) { agent in
-                        TeamMemberRow(
-                            agent, activity: model.activity(of: agent.id), needsUser: model.snapshot.needsUser(agent.id),
-                            work: model.snapshot.work(of: agent.id), isSelected: route.agent == agent.id
-                        ) {
-                            // Já neste agente, o clique não troca a aba.
-                            if route.agent != agent.id { route = .agent(agent.id, .chat) }
-                        }
-                    }
+                    TeamList(model: model, route: $route)
 
                     board
                     lessons
@@ -722,6 +714,89 @@ struct CompanySidebar: View {
                 }
             }
         }
+    }
+}
+
+/// A equipe na barra lateral, na ordem que o usuário arruma: arrastando uma linha para cima ou
+/// para baixo, ou pelo menu de contexto ("Mover para cima", "Mover para baixo"). A ordem é só da
+/// tela (`CompanyModel.moveAgent`): nada vai ao Helper.
+private struct TeamList: View {
+    let model: CompanyModel
+    @Binding var route: CompanyRoute
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A linha que o usuário arrasta e quanto ela já andou, em pontos.
+    @State private var drag: Drag?
+    @State private var rowHeight: CGFloat = 0
+
+    private struct Drag: Equatable {
+        let agent: AgentID
+        var translation: CGFloat
+    }
+
+    private struct RowHeight: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    }
+
+    private static let spacing = Tokens.Space.s2
+    /// O arrasto começa depois disto: abaixo, é clique.
+    private static let slop: CGFloat = 6
+
+    private var stride: CGFloat { rowHeight + Self.spacing }
+    private var settle: Animation? { reduceMotion ? nil : .snappy(duration: Tokens.Motion.toggle) }
+
+    var body: some View {
+        let agents = model.agents
+        let source = drag.flatMap { drag in agents.firstIndex { $0.id == drag.agent } }
+        let target = source.map { TeamOrder.landing(from: $0, translation: drag?.translation ?? 0, stride: stride, count: agents.count) }
+        VStack(alignment: .leading, spacing: Self.spacing) {
+            ForEach(Array(agents.enumerated()), id: \.element.id) { index, agent in
+                let isDragged = drag?.agent == agent.id
+                TeamMemberRow(
+                    agent, activity: model.activity(of: agent.id), needsUser: model.snapshot.needsUser(agent.id),
+                    work: model.snapshot.work(of: agent.id), isSelected: route.agent == agent.id || isDragged
+                ) {
+                    // Já neste agente, o clique não troca a aba.
+                    if route.agent != agent.id { route = .agent(agent.id, .chat) }
+                }
+                .background(GeometryReader { Color.clear.preference(key: RowHeight.self, value: $0.size.height) })
+                .offset(y: source.flatMap { source in
+                    target.map { TeamOrder.shift(of: index, source: source, target: $0, translation: drag?.translation ?? 0, stride: stride, count: agents.count) }
+                } ?? 0)
+                .zIndex(isDragged ? 1 : 0)
+                .animation(isDragged ? nil : settle, value: target)
+                // No espaço da janela: a linha anda com o mouse, e o deslocamento dela não entra na conta.
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: Self.slop, coordinateSpace: .global)
+                        .onChanged { drag = Drag(agent: agent.id, translation: $0.translation.height) }
+                        .onEnded { value in
+                            let landing = TeamOrder.landing(from: index, translation: value.translation.height, stride: stride, count: agents.count)
+                            withAnimation(settle) {
+                                model.moveAgent(agent.id, to: landing)
+                                drag = nil
+                            }
+                        },
+                    including: agents.count > 1 ? .all : .subviews
+                )
+                .contextMenu { menu(for: agent, at: index, of: agents.count) }
+                .accessibilityAction(named: "Mover para cima") { move(agent, to: index - 1) }
+                .accessibilityAction(named: "Mover para baixo") { move(agent, to: index + 1) }
+            }
+        }
+        .onPreferenceChange(RowHeight.self) { rowHeight = $0 }
+    }
+
+    @ViewBuilder
+    private func menu(for agent: Agent, at index: Int, of count: Int) -> some View {
+        Button("Mover para cima") { move(agent, to: index - 1) }.disabled(index == 0)
+        Button("Mover para baixo") { move(agent, to: index + 1) }.disabled(index == count - 1)
+        Divider()
+        Button("Voltar à ordem de criação") { withAnimation(settle) { model.resetTeamOrder() } }
+            .disabled(!model.teamOrder.isCustom)
+    }
+
+    private func move(_ agent: Agent, to index: Int) {
+        withAnimation(settle) { model.moveAgent(agent.id, to: index) }
     }
 }
 

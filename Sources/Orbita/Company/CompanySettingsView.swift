@@ -192,7 +192,8 @@ struct CompanySettingsView: View {
                         .accessibilityElement(children: .combine)
                         .orbitaTip("O que saiu pela reserva hoje, com o plano esgotado. O custo é estimado pelo preço de tabela; o saldo de verdade está no Console.")
                     }
-                    ForEach(model.usage.lines) { line in
+                    // O Lume primeiro; a equipe, na ordem da barra lateral.
+                    ForEach(model.usage.lines.filter { $0.account == .lume } + model.inTeamOrder(model.usage.lines.filter { $0.account != .lume }, by: \.account)) { line in
                         HStack(spacing: Tokens.Space.s10) {
                             if line.account == .lume {
                                 LumeStar(size: Tokens.Size.lumeBar)
@@ -222,7 +223,7 @@ struct CompanySettingsView: View {
                 Text("A equipe ainda não tem agentes.").font(Tokens.Fonts.body).foregroundStyle(Tokens.Colors.textMuted)
             } else {
                 VStack(alignment: .leading, spacing: Tokens.Space.s8) {
-                    ForEach(model.usage.week) { line in
+                    ForEach(model.inTeamOrder(model.usage.week, by: \.account)) { line in
                         HStack(spacing: Tokens.Space.s10) {
                             PlanetSphere(color: model.agent(line.account)?.color ?? .cyan, size: Tokens.Size.lumeBar)
                                 .frame(width: Tokens.Size.lumeBar, height: Tokens.Size.lumeBar)

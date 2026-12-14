@@ -72,7 +72,9 @@ final class CompanyRoot {
         model = CompanyModel(
             client: client,
             registerHelper: { isDemo ? nil : await HelperRegistration.ensureRegistered() },
-            repairHelper: isDemo ? nil : repairRegistration
+            repairHelper: isDemo ? nil : repairRegistration,
+            // A demonstração não guarda a ordem da equipe: cada abertura começa na de criação.
+            orderDefaults: isDemo ? nil : .standard
         )
         let plan = PlanUsageModel(link: model)
         plan.start()
