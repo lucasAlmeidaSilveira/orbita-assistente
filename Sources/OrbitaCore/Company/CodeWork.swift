@@ -1,5 +1,11 @@
 import Foundation
 
+/// O tipo de uma alteração, que abre o nome da branch (`fix/corrige-o-login`): os do Conventional
+/// Commits que servem a uma branch. É lista fechada: o modelo escolhe um, não escreve o nome.
+public enum ChangeType: String, Codable, Sendable, Hashable, CaseIterable {
+    case feat, fix, refactor, perf, docs, test, chore
+}
+
 /// Uma parte da alteração de código de uma demanda: um repositório e quem o altera. O agente da
 /// parte precisa da habilidade Código e do repositório na ficha dele.
 public struct CodePart: Codable, Sendable, Hashable {
@@ -15,14 +21,32 @@ public struct CodePart: Codable, Sendable, Hashable {
     public var testing: String
     /// Os sites que os comandos alcançam (normalmente nenhum).
     public var sites: [String]
+    /// O tipo da alteração: abre o nome da branch.
+    public var type: ChangeType
 
-    public init(agent: AgentID, repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = []) {
+    public init(
+        agent: AgentID, repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = [],
+        type: ChangeType = .feat
+    ) {
         self.agent = agent
         self.repository = repository
         self.summary = summary
         self.plan = plan
         self.testing = testing
         self.sites = sites
+        self.type = type
+    }
+
+    /// A parte gravada antes de a branch ter tipo abre como `feat`.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try container.decode(AgentID.self, forKey: .agent)
+        repository = try container.decode(String.self, forKey: .repository)
+        summary = try container.decode(String.self, forKey: .summary)
+        plan = try container.decode(String.self, forKey: .plan)
+        testing = try container.decode(String.self, forKey: .testing)
+        sites = try container.decode([String].self, forKey: .sites)
+        type = try container.decodeIfPresent(ChangeType.self, forKey: .type) ?? .feat
     }
 
     public static let maxSummary = 600
@@ -37,7 +61,7 @@ public struct CodePart: Codable, Sendable, Hashable {
         for site in self.sites.map(CodeChange.domain) where !site.isEmpty && !sites.contains(site) { sites.append(site) }
         return CodePart(
             agent: agent, repository: trim(repository), summary: trim(summary), plan: trim(plan), testing: trim(testing),
-            sites: sites
+            sites: sites, type: type
         )
     }
 
@@ -161,7 +185,8 @@ public struct CodeGrant: Codable, Sendable, Hashable, Identifiable {
     public let repositoryPath: String
     /// A pasta irmã onde o agente trabalha (`<repo>-<planeta>-<demanda>`): um clone só dele.
     public let folder: String
-    /// `orbita/<planeta>/<demanda>`.
+    /// `<tipo>/<descrição>` (`fix/corrige-o-login`), criada pelo Helper para esta liberação. As de
+    /// antes são `orbita/<planeta>/<demanda>`.
     public let branch: String
     /// A branch padrão do `origin`, de onde a branch saiu e para onde o PR aponta.
     public let baseBranch: String
@@ -189,12 +214,58 @@ public struct CodeGrant: Codable, Sendable, Hashable, Identifiable {
 
     public var isActive: Bool { endedAt == nil }
 
-    /// O começo de toda branch que o Órbita cria. Nada sobe fora dele.
-    public static let branchPrefix = "orbita/"
+    /// Como o nome de uma branch do Órbita é dito nos avisos.
+    public static let branchShape = "<tipo>/<descrição>"
+    /// Até onde vai a descrição no nome da branch.
+    public static let maxBranchDescription = 48
 
-    /// `orbita/io/d12`
-    public static func branch(planet handle: String, demand ref: String) -> String {
-        "\(branchPrefix)\(handle)/\(ref)"
+    /// `fix/corrige-o-login`: o tipo da parte e o título da demanda em minúsculas, sem acento e com
+    /// hífen. O título que não deixa nada (só símbolos) dá lugar a `fallback`, a referência da demanda.
+    public static func branch(type: ChangeType, title: String, fallback: String) -> String {
+        let description = slug(of: title)
+        return "\(type.rawValue)/\(description.isEmpty ? fallback : description)"
+    }
+
+    /// "Corrige o login (Google)" vira `corrige-o-login-google`: só letras minúsculas sem acento,
+    /// números e hífen, cortado numa palavra inteira. O que vem de fora (o título pode ter saído de
+    /// uma mensagem) não chega ao git com outro caractere.
+    public static func slug(of text: String) -> String {
+        let plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil).lowercased()
+        var words: [String] = []
+        var word = ""
+        for character in plain {
+            if character.isASCII, character.isLetter || character.isNumber {
+                word.append(character)
+            } else if !word.isEmpty {
+                words.append(word)
+                word = ""
+            }
+        }
+        if !word.isEmpty { words.append(word) }
+        var slug = ""
+        for word in words {
+            let longer = slug.isEmpty ? word : "\(slug)-\(word)"
+            guard longer.count <= maxBranchDescription else { break }
+            slug = longer
+        }
+        // A primeira palavra sozinha já passa do tamanho: entra cortada.
+        if slug.isEmpty, let first = words.first { slug = String(first.prefix(maxBranchDescription)) }
+        return slug
+    }
+
+    /// Só letras minúsculas, números e hífen, sem começar pelo hífen: o que entra em nome de branch e de pasta.
+    public static func isSlug(_ text: String) -> Bool {
+        !text.isEmpty && text.first != "-" && text.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
+    }
+
+    /// Se o nome tem o formato das branches que o Órbita cria: `<tipo>/<descrição>`, com o tipo da
+    /// lista fechada, ou `orbita/<planeta>/<demanda>`, das liberações de antes. É a conferência do
+    /// formato; de quem a branch é diz a liberação gravada, que só o Aprovar cria.
+    public static func isWorkBranch(_ name: String) -> Bool {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.allSatisfy(isSlug) else { return false }
+        if parts.count == 2 { return ChangeType(rawValue: parts[0]) != nil }
+        return parts.count == 3 && parts[0] == "orbita"
     }
 
     /// O que nem o agente escreve na pasta de trabalho: a configuração e os ganchos do git dela,

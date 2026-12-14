@@ -5,7 +5,7 @@ import OrbitaProviders
 /// O trabalho de código (`docs/ARCHITECTURE.md`, "Código, passo a passo"). Quem tem a habilidade lê os
 /// repositórios da ficha sem pedir; para alterar, o responsável da demanda manda um cartão só, com uma
 /// parte por repositório e quem altera cada um, e o Aprovar do usuário cria a liberação de cada parte:
-/// um clone local do repositório, numa branch `orbita/<planeta>/<demanda>`. Os PRs (um por repositório)
+/// um clone local do repositório, numa branch nova `<tipo>/<descrição>`. Os PRs (um por repositório)
 /// são abertos aqui, fora do sandbox, e o merge é do usuário: pelo painel Revisar PR, com o clique
 /// dele, ou no GitHub.
 extension Company {
@@ -176,7 +176,7 @@ extension Company {
             }
             parts.append(CodePart(
                 agent: worker.id, repository: request.repository, summary: request.summary, plan: request.plan,
-                testing: request.testing, sites: request.sites
+                testing: request.testing, sites: request.sites, type: request.type
             ))
         }
         let change = CodeChange(parts: parts).normalized
@@ -188,11 +188,11 @@ extension Company {
         }
         return Proposal(
             conversationID: conversation.id, demandID: demand.id, author: .agent(author.id), kind: .code(change),
-            // O título é o da demanda; o detalhe diz onde, uma linha por parte: "orbita-assistente → branch orbita/io/d4".
+            // O título é o da demanda, e é dele que sai o nome da branch; o detalhe diz onde, uma linha
+            // por parte: "orbita-assistente → branch fix/corrige-o-login".
             title: demand.title,
             detail: change.parts.filter { !$0.repository.isEmpty }.map { part in
-                let handle = agents.first { $0.id == part.agent }?.handle ?? part.agent.rawValue
-                return "\(part.repository) → branch \(CodeGrant.branch(planet: handle, demand: demand.ref))"
+                "\(part.repository) → branch \(CodeGrant.branch(type: part.type, title: demand.title, fallback: demand.ref))"
             }.joined(separator: "\n"),
             state: problem == nil ? .pending : .failed, note: problem, createdAt: now(), resolvedAt: problem == nil ? nil : now()
         )
@@ -255,14 +255,18 @@ extension Company {
         var grants: [CodeGrant] = []
         for item in work {
             do {
-                let prepared = try await workspaces.prepare(repository: item.repository.path, planet: item.agent.handle, demand: demand.ref)
+                // O nome sai do título que o cartão mostrou, o da demanda quando a proposta nasceu.
+                let prepared = try await workspaces.prepare(
+                    repository: item.repository.path, planet: item.agent.handle, demand: demand.ref,
+                    branch: CodeGrant.branch(type: item.part.type, title: proposal.title, fallback: demand.ref)
+                )
                 grants.append(CodeGrant(
                     demandID: demand.id, agentID: item.agent.id, repository: item.repository.name,
                     repositoryPath: CodeWorkspace.realPath(item.repository.path), folder: prepared.folder, branch: prepared.branch,
                     baseBranch: prepared.baseBranch, sites: item.part.sites, createdAt: now()
                 ))
             } catch {
-                for grant in grants { _ = await workspaces.remove(grant) }
+                for grant in grants { await workspaces.undo(grant) }
                 guard let failure = error as? CommandFailure else { throw error }
                 return (.failed, work.count == 1 ? failure.text : "\(item.repository.name): \(failure.text)")
             }
@@ -507,6 +511,10 @@ extension Company {
         }
         guard request.state == .open else {
             return .failure(message: request.state == .merged ? "O merge deste PR já foi feito." : "Este PR foi fechado sem merge.")
+        }
+        // Só o PR que saiu de uma liberação desta demanda: o nome da branch não diz mais de quem ela é.
+        guard try await database.grants.all(of: demand.id).contains(where: { request.belongs(to: $0) }) else {
+            return .failure(message: "O Órbita só faz o merge dos PRs que ele abriu.")
         }
         var merged = request
         var commit: String?

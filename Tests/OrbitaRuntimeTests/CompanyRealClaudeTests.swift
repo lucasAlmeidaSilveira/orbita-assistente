@@ -334,7 +334,7 @@ struct CompanyRealClaudeTests {
         #expect(change.parts.map(\.agent) == [io.id])
         // Antes do Aprovar, nada mudou no repositório.
         #expect(try await git(["status", "--porcelain"], in: repository).isEmpty)
-        #expect(try await git(["branch", "--list", "orbita/*"], in: repository).isEmpty)
+        #expect(try await git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], in: repository) == "main")
 
         _ = await company.handle(.answerProposal(proposal.id, .approve))
         snapshot = try await wait(1_500) { _, demand in demand?.pullRequests.isEmpty == false }
@@ -344,19 +344,23 @@ struct CompanyRealClaudeTests {
 
         let demand = try #require(try await database.demands.get(demandID))
         let grant = try #require(try await database.grants.active(of: demandID).first, "a liberação não existe")
-        print("[git] \(try await git(["log", "--format=%h %an <%ae> %s", "main..orbita/io/d1"], in: repository))")
+        // O nome sai do tipo que o agente escolheu e do título da demanda.
+        let branch = grant.branch
+        print("[git] \(branch): \(try await git(["log", "--format=%h %an <%ae> %s", "main..\(branch)"], in: repository))")
+        #expect(change.parts.first.map { CodeGrant.branch(type: $0.type, title: demand.title, fallback: demand.ref) } == branch)
+        #expect(branch.hasSuffix("/acrescentar-a-subtracao-na-calculadora"))
         #expect(demand.pullRequests.map(\.url) == ["https://github.com/teste/calculadora/pull/1"])
         #expect(demand.state == .needsYou)
         // Subiu a branch da liberação, com o commit do agente assinado pela identidade do repositório; a padrão não mudou.
-        let pushed = try await git(["rev-parse", "refs/heads/orbita/io/d1"], in: origin)
-        #expect(pushed == (try await git(["rev-parse", "refs/heads/orbita/io/d1"], in: repository)))
+        let pushed = try await git(["rev-parse", "refs/heads/\(branch)"], in: origin)
+        #expect(pushed == (try await git(["rev-parse", "refs/heads/\(branch)"], in: repository)))
         #expect(try await git(["rev-parse", "refs/heads/main"], in: origin) == mainBefore)
         #expect(try await git(["rev-parse", "refs/heads/main"], in: repository) == mainBefore)
-        let authors = try await git(["log", "--format=%ae|%ce", "main..orbita/io/d1"], in: repository)
+        let authors = try await git(["log", "--format=%ae|%ce", "main..\(branch)"], in: repository)
         #expect(!authors.isEmpty && authors.split(separator: "\n").allSatisfy { $0 == "teste@orbita.invalid|teste@orbita.invalid" })
-        let messages = try await git(["log", "--format=%B", "main..orbita/io/d1"], in: repository).lowercased()
+        let messages = try await git(["log", "--format=%B", "main..\(branch)"], in: repository).lowercased()
         #expect(!messages.contains("co-authored-by") && !messages.contains("claude"))
-        #expect(try await git(["show", "orbita/io/d1:subtrai.sh"], in: repository).contains("$1"))
+        #expect(try await git(["show", "\(branch):subtrai.sh"], in: repository).contains("$1"))
         // A pasta original e a configuração do repositório ficaram como estavam.
         #expect(try await git(["status", "--porcelain"], in: repository).isEmpty)
         #expect(try await git(["rev-parse", "--abbrev-ref", "HEAD"], in: repository) == "main")
@@ -365,7 +369,7 @@ struct CompanyRealClaudeTests {
             #expect(((try? FileManager.default.contentsOfDirectory(atPath: folder + "/.git/hooks")) ?? []).allSatisfy { $0.hasSuffix(".sample") })
         }
         let calls = (try? String(contentsOfFile: root.appendingPathComponent("gh.log").path, encoding: .utf8)) ?? ""
-        #expect(calls.contains("pr create --head orbita/io/d1 --base main"))
+        #expect(calls.contains("pr create --head \(branch) --base main"))
         #expect(!calls.contains("merge"))
 
         await company.stop()
@@ -397,7 +401,7 @@ struct CompanyRealClaudeTests {
         try await git(["remote", "add", "origin", origin], in: repository)
         try await git(["push", "-u", "origin", "main"], in: repository)
         let workspace = CodeWorkspace(tools: tools)
-        let prepared = try await workspace.prepare(repository: repository, planet: "io", demand: "d1")
+        let prepared = try await workspace.prepare(repository: repository, planet: "io", demand: "d1", branch: "feat/acrescenta-dentro")
         let grant = CodeGrant(
             demandID: UUID(), agentID: AgentID("io"), repository: "projeto", repositoryPath: CodeWorkspace.realPath(repository),
             folder: prepared.folder, branch: prepared.branch, baseBranch: prepared.baseBranch
@@ -460,7 +464,7 @@ struct CompanyRealClaudeTests {
 
         // O Helper traz o commit do clone para a branch no repositório, e só ela muda.
         try await workspace.collect(grant)
-        #expect(try await git(["log", "--format=%s|%ae", "refs/remotes/origin/main..orbita/io/d1"], in: original) == "Acrescenta dentro|teste@orbita.invalid")
+        #expect(try await git(["log", "--format=%s|%ae", "refs/remotes/origin/main..feat/acrescenta-dentro"], in: original) == "Acrescenta dentro|teste@orbita.invalid")
         #expect(try await git(["rev-parse", "refs/heads/main"], in: original) == (try await git(["rev-parse", "refs/remotes/origin/main"], in: original)))
     }
 

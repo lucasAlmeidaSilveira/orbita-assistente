@@ -459,7 +459,7 @@ struct CompanyTypesTests {
             {"messages":[],"newConversations":[],"demandUpdates":[],"newDemands":[],
              "proposals":[{"kind":"code","conversation":"","agent":"","planet":"","role":"","context":"","skills":[],"model":"","text":"","packs":[],
                            "demand":"d12","parts":[
-                             {"agent":"","repository":"orbita-assistente","summary":"Muda o prompt.","plan":"1. Editar.","testing":"Scripts/test.sh","sites":["registry.npmjs.org"]},
+                             {"agent":"","repository":"orbita-assistente","type":"fix","summary":"Muda o prompt.","plan":"1. Editar.","testing":"Scripts/test.sh","sites":["registry.npmjs.org"]},
                              {"agent":"Titã","repository":"orbita-site","summary":"Muda a ajuda.","plan":"1. Escrever.","testing":"pnpm test","sites":[]}]}],
              "queries":[],
              "pullRequests":[{"demand":"d12","repository":"orbita-site","title":"Muda o prompt","body":"O que mudou."},
@@ -468,7 +468,8 @@ struct CompanyTypesTests {
             """#)
         #expect(output.proposals.map(\.kind) == [.code(demand: "d12", parts: [
             TurnOutput.CodePartRequest(
-                repository: "orbita-assistente", summary: "Muda o prompt.", plan: "1. Editar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"]
+                repository: "orbita-assistente", summary: "Muda o prompt.", plan: "1. Editar.", testing: "Scripts/test.sh", sites: ["registry.npmjs.org"],
+                type: .fix
             ),
             TurnOutput.CodePartRequest(agent: "Titã", repository: "orbita-site", summary: "Muda a ajuda.", plan: "1. Escrever.", testing: "pnpm test"),
         ])])
@@ -480,6 +481,14 @@ struct CompanyTypesTests {
         // O schema pede as partes, com quem faz cada uma, e os PRs com o repositório.
         #expect(TurnOutput.jsonSchema.contains(#""parts":{"items":{"additionalProperties":false,"properties":{"agent":"#))
         #expect(TurnOutput.jsonSchema.contains(#""required":["body","demand","repository","title"]"#))
+        // O tipo da alteração é lista fechada; sem ele, ou com um que não existe, a parte vale como feat.
+        #expect(TurnOutput.jsonSchema.contains(#""type":{"enum":["feat","fix","refactor","perf","docs","test","chore"]}"#))
+        #expect(output.proposals.first.map { proposal -> [ChangeType] in
+            guard case .code(_, let parts) = proposal.kind else { return [] }
+            return parts.map(\.type)
+        } == [.fix, .feat])
+        let odd = try OrbitaJSON.decode(TurnOutput.CodePartRequest.self, from: #"{"repository":"r","summary":"s","type":"main; rm -rf"}"#)
+        #expect(odd.type == .feat)
     }
 
     @Test("A alteração de código: textos aparados, sites reduzidos ao domínio, o que falta dito pelo repositório e um repositório por parte")
@@ -526,13 +535,48 @@ struct CompanyTypesTests {
         #expect(try OrbitaJSON.encodeString(proposal).contains(#""parts""#))
     }
 
+    @Test("O nome da branch é <tipo>/<descrição>: o tipo da lista fechada e o título da demanda em minúsculas, sem acento, com hífen")
+    func branchName() throws {
+        #expect(CodeGrant.branch(type: .feat, title: "Página de ajuda", fallback: "d1") == "feat/pagina-de-ajuda")
+        #expect(CodeGrant.branch(type: .fix, title: "  Corrigir o ⌘K: não abre a busca (campo de MENSAGEM)!  ", fallback: "d6")
+            == "fix/corrigir-o-k-nao-abre-a-busca-campo-de-mensagem")
+        #expect(CodeGrant.branch(type: .docs, title: "Ação, coração e Ñandú 2.0", fallback: "d2") == "docs/acao-coracao-e-nandu-2-0")
+        // O título comprido é cortado numa palavra inteira; o que não deixa nada dá lugar à referência da demanda.
+        let long = CodeGrant.slug(of: "Relatório de vendas da semana com o total por vendedor e por região do país")
+        #expect(long == "relatorio-de-vendas-da-semana-com-o-total-por")
+        #expect(long.count <= CodeGrant.maxBranchDescription)
+        #expect(CodeGrant.slug(of: String(repeating: "a", count: 80)).count == CodeGrant.maxBranchDescription)
+        #expect(CodeGrant.branch(type: .chore, title: "🚀 ✨", fallback: "d9") == "chore/d9")
+        // O que vem no título nunca chega ao git com outro caractere: nem espaço, nem ponto, nem opção.
+        let hostile = CodeGrant.branch(type: .fix, title: "--force ../main; rm -rf ~ $(x) refs/heads/main", fallback: "d3")
+        #expect(hostile == "fix/force-main-rm-rf-x-refs-heads-main" && CodeGrant.isWorkBranch(hostile))
+
+        for type in ChangeType.allCases { #expect(CodeGrant.isWorkBranch("\(type.rawValue)/muda-x")) }
+        #expect(CodeGrant.isWorkBranch("fix/corrige-o-login-2"))
+        // As liberações de antes continuam valendo.
+        #expect(CodeGrant.isWorkBranch("orbita/io/d12"))
+        for name in ["main", "develop", "feature/x", "orbita", "orbita/io", "fix", "fix/", "fix/x/y", "Fix/x", "fix/-x", "fix/a b", "fix/../main", "release/1-0"] {
+            #expect(!CodeGrant.isWorkBranch(name), "\(name) não é branch do Órbita")
+        }
+
+        // A parte gravada antes de a branch ter tipo abre como feat, e o tipo acompanha a parte.
+        let old = try OrbitaJSON.decode(
+            CodePart.self, from: #"{"agent":"io","repository":"r","summary":"s","plan":"p","testing":"t","sites":[]}"#
+        )
+        #expect(old.type == .feat)
+        let part = CodePart(agent: AgentID("io"), repository: " r ", summary: "s", plan: "p", testing: "t", type: .refactor)
+        #expect(part.normalized.type == .refactor)
+        #expect(try OrbitaJSON.decode(CodePart.self, from: try OrbitaJSON.encodeString(part)) == part)
+    }
+
     @Test("A liberação diz a branch e o que ninguém escreve na pasta de trabalho; a demanda antiga não tem PR")
     func codeGrant() throws {
         let grant = CodeGrant(
             demandID: UUID(), agentID: AgentID("io"), repository: "orbita", repositoryPath: "/Users/x/orbita",
-            folder: "/Users/x/orbita-io-d12", branch: CodeGrant.branch(planet: "io", demand: "d12"), baseBranch: "main"
+            folder: "/Users/x/orbita-io-d12", branch: CodeGrant.branch(type: .fix, title: "Corrige o login", fallback: "d12"),
+            baseBranch: "main"
         )
-        #expect(grant.branch == "orbita/io/d12" && grant.isActive)
+        #expect(grant.branch == "fix/corrige-o-login" && grant.isActive)
         // A configuração e os ganchos do git do clone: rodariam comando na mão de quem usasse a pasta.
         #expect(grant.protectedPaths == ["/Users/x/orbita-io-d12/.git/config", "/Users/x/orbita-io-d12/.git/hooks"])
 
@@ -541,7 +585,7 @@ struct CompanyTypesTests {
         #expect(try OrbitaJSON.decode(Demand.self, from: text).pullRequests.isEmpty)
         var withRequest = demand
         let request = PullRequestRef(
-            url: "https://github.com/a/b/pull/12", number: 12, branch: "orbita/io/d12", repository: "orbita",
+            url: "https://github.com/a/b/pull/12", number: 12, branch: "fix/corrige-o-login", repository: "orbita",
             checkedAt: Date(timeIntervalSince1970: 1_796_212_800)
         )
         withRequest.store(request)
@@ -569,7 +613,13 @@ struct CompanyTypesTests {
         let legacy = try OrbitaJSON.decode(Demand.self, from: String(data: try JSONSerialization.data(withJSONObject: old), encoding: .utf8)!)
         #expect(legacy.pullRequests.map(\.number) == [12])
         #expect(legacy.pullRequests.first?.repository == "")
-        #expect(legacy.pullRequest(of: grant)?.number == 12)
+        // A liberação dessa época é a da branch orbita/<planeta>/<demanda>.
+        let before = CodeGrant(
+            demandID: UUID(), agentID: AgentID("io"), repository: "orbita", repositoryPath: "/Users/x/orbita",
+            folder: "/Users/x/orbita-io-d12", branch: "orbita/io/d12", baseBranch: "main"
+        )
+        #expect(legacy.pullRequest(of: before)?.number == 12)
+        #expect(legacy.pullRequest(of: grant) == nil)
     }
 
     @Test("A demanda nova cita a mensagem pela referência; a citação guarda quem pediu, onde e o texto cortado; as pendências de fora não rodam com o expediente desligado")

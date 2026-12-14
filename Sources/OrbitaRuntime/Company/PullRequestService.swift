@@ -58,8 +58,8 @@ public struct PullRequestService: Sendable {
     /// Confere o que vai subir: a branch tem commits à frente da padrão, todos com a identidade do
     /// git do usuário e sem linha de coautoria. Devolve quantos são.
     func verify(_ grant: CodeGrant) async throws -> Int {
-        guard grant.branch.hasPrefix(CodeGrant.branchPrefix), grant.branch != grant.baseBranch else {
-            throw CommandFailure("O Órbita só sobe branches \(CodeGrant.branchPrefix)…, nunca a padrão.")
+        guard CodeWorkspace.isGranted(grant) else {
+            throw CommandFailure("O Órbita só sobe a branch de uma liberação (\(CodeGrant.branchShape)), nunca a padrão.")
         }
         // Os commits que o agente fez no clone entram na branch do repositório, só para a frente.
         try await workspaces.collect(grant)
@@ -197,14 +197,15 @@ extension PullRequestService {
     }
 
     /// Faz o merge do PR, amarrado ao commit que o usuário viu (`--match-head-commit`): se a branch
-    /// andou depois, o GitHub recusa. Só PR de branch `orbita/…`, sem `--admin` nem `--auto`: a
-    /// proteção da branch base vale. Devolve o estado lido depois e, feito o merge, o commit dele
+    /// andou depois, o GitHub recusa. Só PR de branch com o formato das do Órbita (a `Company` já
+    /// conferiu que ele saiu de uma liberação da demanda), sem `--admin` nem `--auto`: a proteção da
+    /// branch base vale. Devolve o estado lido depois e, feito o merge, o commit dele
     /// na base, de onde sai o deploy.
     public func merge(
         _ request: PullRequestRef, method: MergeMethod, headCommit: String
     ) async throws -> (state: PullRequestRef.State, commit: String?) {
-        guard request.branch.hasPrefix(CodeGrant.branchPrefix) else {
-            throw CommandFailure("O Órbita só faz o merge dos PRs que ele abriu (branches \(CodeGrant.branchPrefix)…).")
+        guard CodeGrant.isWorkBranch(request.branch) else {
+            throw CommandFailure("O Órbita só faz o merge dos PRs que ele abriu (branches \(CodeGrant.branchShape)).")
         }
         guard Self.repositoryURL(of: request.url) != nil else { throw CommandFailure("O endereço do PR não é do GitHub.") }
         guard Self.isCommit(headCommit) else { throw CommandFailure("O commit do PR não veio na leitura: abra a revisão de novo.") }
@@ -216,12 +217,12 @@ extension PullRequestService {
         return (read.state, read.state == .merged ? Self.mergeCommit(in: view.output) : nil)
     }
 
-    /// Apaga no GitHub a branch `orbita/…` de um PR que já teve merge. A branch do repositório
+    /// Apaga no GitHub a branch de um PR do Órbita que já teve merge. A branch do repositório
     /// local fica.
     public func deleteBranch(of request: PullRequestRef) async throws {
-        guard request.branch.hasPrefix(CodeGrant.branchPrefix), Self.isBranchName(request.branch),
+        guard CodeGrant.isWorkBranch(request.branch), Self.isBranchName(request.branch),
               let (owner, name) = Self.repository(of: request.url) else {
-            throw CommandFailure("O Órbita só apaga as branches \(CodeGrant.branchPrefix)… que ele subiu.")
+            throw CommandFailure("O Órbita só apaga as branches que ele subiu (\(CodeGrant.branchShape)).")
         }
         let deleted = try await gh(["api", "--method", "DELETE", "repos/\(owner)/\(name)/git/refs/heads/\(request.branch)"], in: nil)
         // Já tinha saído (o repositório apaga sozinho): está como devia.

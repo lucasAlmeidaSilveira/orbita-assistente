@@ -80,14 +80,14 @@ struct DeployBand_Previews: PreviewProvider {
     static var previews: some View {
         let start = Date().addingTimeInterval(-90)
         let running = PullRequestRef(
-            url: "https://github.com/dono/3print/pull/12", number: 12, state: .merged, branch: "orbita/io/d6", repository: "3print",
+            url: "https://github.com/dono/3print/pull/12", number: 12, state: .merged, branch: "feat/publicar-a-pagina-de-precos", repository: "3print",
             deploy: .init(commit: String(repeating: "a", count: 40), startedAt: start, state: .running, runs: [
                 .init(name: "Deploy", kind: .workflow, state: .running, url: "https://github.com/dono/3print/actions/runs/1"),
                 .init(name: "Vercel", kind: .status, state: .passed, url: "https://vercel.com/dono/3print/abc"),
             ])
         )
         let waiting = PullRequestRef(
-            url: "https://github.com/dono/site/pull/4", number: 4, state: .merged, branch: "orbita/io/d6", repository: "site",
+            url: "https://github.com/dono/site/pull/4", number: 4, state: .merged, branch: "feat/publicar-a-pagina-de-precos", repository: "site",
             deploy: .init(commit: String(repeating: "b", count: 40), startedAt: start)
         )
         VStack(alignment: .leading, spacing: Tokens.Space.s24) {

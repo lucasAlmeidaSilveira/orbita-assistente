@@ -432,7 +432,7 @@ struct CompanyModelTests {
         #expect(await model.mergePullRequest(demand: demand.id, order) == nil)
         await eventually { model.snapshot.demand(demand.id)?.pullRequests.first?.state == .merged }
         #expect(model.conversations[demand.conversationID]?.messages.contains {
-            $0.text == "O PR #12 (orbita-assistente) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d6 saiu do GitHub."
+            $0.text == "O PR #12 (orbita-assistente) foi aceito: merge feito pelo Órbita, com squash. A branch fix/corrigir-o-atalho-da-busca saiu do GitHub."
         } == true)
         #expect(await model.mergePullRequest(demand: demand.id, order) == "O merge deste PR já foi feito.")
 
