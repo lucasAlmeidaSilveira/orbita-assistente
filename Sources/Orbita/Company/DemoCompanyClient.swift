@@ -1098,7 +1098,15 @@ actor DemoCompany {
                     tokens: 184_000 / (index + 1), calls: 12 / (index + 1), turns: 9 / (index + 1)
                 )
             }
-            return .usage(UsageReport(lines: lines, reserve: reserve, demands: spent))
+            // Quem revisou código no período mostra também como as revisões terminaram: aqui, a Titã.
+            let week = agents.enumerated().map { index, agent in
+                let reviews = agent.id == AgentID("tita") || agent.skills.contains(.review)
+                return UsageReport.AgentLine(
+                    account: agent.id, tokens: 1_240_000 / (index + 1), calls: 104 / (index + 1), turns: 96 / (index + 1),
+                    reviews: reviews ? 12 : 0, changes: reviews ? 3 : 0
+                )
+            }
+            return .usage(UsageReport(lines: lines, reserve: reserve, demands: spent, week: week))
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth:
             return .claudeCode(claudeCode)
         case .setClaudeCodeReserve(let profile):

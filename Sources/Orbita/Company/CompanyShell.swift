@@ -365,7 +365,8 @@ struct CompanyShell: View {
     private func agentScreen(_ agent: Agent, tab: CompanyRoute.AgentTab) -> some View {
         let asks = model.snapshot.asks(of: agent.id)
         // O mesmo estado da barra lateral: quem espera você diz "◐ PEDE VOCÊ" aqui também.
-        let activity = CompanyPresentation.memberState(model.activity(of: agent.id), needsUser: !asks.isEmpty)
+        let work = model.snapshot.work(of: agent.id)
+        let activity = CompanyPresentation.memberState(model.activity(of: agent.id), needsUser: !asks.isEmpty, work: work)
         return VStack(spacing: 0) {
             HStack(spacing: Tokens.Space.s12) {
                 PlanetSphere(color: agent.color, size: Tokens.Size.avatar)
@@ -375,7 +376,9 @@ struct CompanyShell: View {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s10) {
                         Text(agent.planet).font(Tokens.Fonts.inspectorName).accessibilityAddTraits(.isHeader)
                         HUDLabel(activity.text, color: activity.tone.color, tracking: Tokens.Tracking.legend)
-                            .accessibilityLabel(String(activity.text.dropFirst(2)).lowercased())
+                            .accessibilityLabel(
+                                CompanyPresentation.spokenMemberState(model.activity(of: agent.id), needsUser: !asks.isEmpty, work: work)
+                            )
                     }
                     Text("\(agent.role) · \(ModelCatalog.label(of: agent.model.model) ?? agent.model.model)")
                         .font(Tokens.Fonts.caption)
@@ -583,7 +586,7 @@ struct CompanySidebar: View {
                     ForEach(model.agents) { agent in
                         TeamMemberRow(
                             agent, activity: model.activity(of: agent.id), needsUser: model.snapshot.needsUser(agent.id),
-                            isSelected: route.agent == agent.id
+                            work: model.snapshot.work(of: agent.id), isSelected: route.agent == agent.id
                         ) {
                             // Já neste agente, o clique não troca a aba.
                             if route.agent != agent.id { route = .agent(agent.id, .chat) }

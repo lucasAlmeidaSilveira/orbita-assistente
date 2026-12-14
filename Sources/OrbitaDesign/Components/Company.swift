@@ -361,14 +361,20 @@ public struct TeamMemberRow: View {
     private let agent: Agent
     private let activity: AgentActivity
     private let needsUser: Bool
+    private let work: [Demand]
     private let isSelected: Bool
     private let action: () -> Void
 
-    /// `needsUser`: tem proposta ou demanda esperando o usuário.
-    public init(_ agent: Agent, activity: AgentActivity, needsUser: Bool = false, isSelected: Bool, action: @escaping () -> Void) {
+    /// `needsUser`: tem proposta ou demanda esperando o usuário. `work`: as demandas que o ocupam
+    /// (`CompanySnapshot.work(of:)`); sem nenhuma e parado, a linha diz "LIVRE".
+    public init(
+        _ agent: Agent, activity: AgentActivity, needsUser: Bool = false, work: [Demand] = [], isSelected: Bool,
+        action: @escaping () -> Void
+    ) {
         self.agent = agent
         self.activity = activity
         self.needsUser = needsUser
+        self.work = work
         self.isSelected = isSelected
         self.action = action
     }
@@ -379,7 +385,7 @@ public struct TeamMemberRow: View {
     }
 
     public var body: some View {
-        let state = CompanyPresentation.memberState(activity, needsUser: needsUser)
+        let state = CompanyPresentation.memberState(activity, needsUser: needsUser, work: work)
         Button(action: action) {
             HStack(alignment: .top, spacing: Tokens.Space.s10) {
                 PlanetSphere(color: agent.color, isFailing: isFailing, size: Tokens.Size.lumeBar)
@@ -408,7 +414,7 @@ public struct TeamMemberRow: View {
             .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(agent.planet), \(agent.role), \(String(state.text.dropFirst(2)).lowercased())")
+        .accessibilityLabel("\(agent.planet), \(agent.role), \(CompanyPresentation.spokenMemberState(activity, needsUser: needsUser, work: work))")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

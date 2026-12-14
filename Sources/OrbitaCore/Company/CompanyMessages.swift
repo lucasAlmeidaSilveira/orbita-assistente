@@ -99,6 +99,13 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
         proposals.contains { $0.author == .agent(agent) } || demands.contains { $0.assignee == agent && $0.state == .needsYou }
     }
 
+    /// As demandas que ocupam o agente: as dele em andamento e, depois, as dele na fila, cada grupo
+    /// na ordem do quadro. A que espera o usuário ("pede você") não conta: ele pode pegar outra.
+    public func work(of agent: AgentID) -> [Demand] {
+        let own = demands.filter { $0.assignee == agent }
+        return own.filter { $0.state == .inProgress } + own.filter { $0.state == .queued }
+    }
+
     /// O que o agente espera do usuário, para a página dele: as propostas dele sem resposta (da
     /// mais antiga para a mais nova) e, depois, as demandas dele em "pede você". A demanda que já
     /// tem uma proposta dele esperando aparece só pela proposta. Vazio se e só se `needsUser` é falso.

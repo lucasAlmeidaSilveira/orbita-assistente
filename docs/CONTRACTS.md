@@ -700,11 +700,16 @@ struct UsageReport: Codable, Sendable, Hashable {     // o consumo de hoje, para
     struct Reserve { let tokens: Int; let calls: Int; let costUSD: Double? }
     struct DemandLine { let demand: UUID; let number: Int; let title: String; let state: Demand.State
                         let tokens: Int; let calls: Int; let turns: Int }
+    struct AgentLine { let account: AgentID; let tokens: Int; let calls: Int; let turns: Int
+                       let reviews: Int; let changes: Int }
     let lines: [Line]
     let reserve: Reserve?               // o que saiu pela reserva hoje; nil sem chamada por ela
     let demands: [DemandLine]           // as 12 demandas que mais gastaram (maxDemands), da maior para a menor
+    let week: [AgentLine]               // cada agente da equipe, na ordem dela, nos últimos 7 dias (weekDays)
 }
 ```
+
+- **Por agente.** `TurnStore.spending(since:)` soma o `usage` e conta os turnos de cada agente desde 7 dias atrás (`UsageReport.weekDays`). Entram os agentes da equipe, na ordem dela, também o que não teve turno; quem saiu da equipe fica de fora. `reviews` são as demandas cuja revisão (`Demand.review`) é dele, tem veredito (`approved` ou `changes`) e mudou no período; `changes`, as que voltaram a quem fez ao menos uma vez (`changes`, ou `approved` com `rounds` maior que 1, porque a segunda rodada só existe depois de um pedido de mudança). A que ainda espera (`waiting`) e a que não saiu (`skipped`) não contam. É medida: nada lê esse número para segurar um turno. Um relatório sem `week` (de um Helper anterior) abre com a lista vazia.
 
 - **Por demanda.** Cada `AgentTurn` guarda em `demands` as demandas de que tratou: as das pendências e as das conversas delas ou, sem nenhuma, as que o turno criou. `TurnStore.spending` soma o `usage` dos turnos registrados (30 dias) por demanda; o turno de mais de uma divide os tokens por igual entre elas. A conversa com o Lume não tem turno registrado e não entra, e a demanda apagada fica de fora. É medida: nada lê esse número para segurar um turno.
 
@@ -879,6 +884,8 @@ struct AgentCall: Codable, Sendable, Hashable {
 // agente que continua na equipe: o `@` do usuário não é sinal. Com o expediente desligado, ou com
 // a conversa pausada, a pendência fica guardada e não conta. As ligações da tela Órbitas não vêm
 // no retrato: o app as tira dos `participants` das conversas de equipe (`CompanySnapshot.relations`).
+// O que ocupa um agente também sai do retrato (`CompanySnapshot.work(of:)`): as demandas dele em
+// andamento e, depois, as dele na fila, na ordem do quadro. A que está em "pede você" não conta.
 
 struct ConversationDetail: Codable, Sendable, Hashable {
     var conversation: Conversation

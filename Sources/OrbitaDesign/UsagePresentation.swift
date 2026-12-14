@@ -52,6 +52,25 @@ public enum UsagePresentation {
         "\(number(line.tokens)) tokens · " + (line.turns == 1 ? "1 turno" : "\(number(line.turns)) turnos")
     }
 
+    /// "1.240.000 tokens · 96 turnos": o que os turnos de um agente gastaram no período. Sem turno, "nenhum turno".
+    public static func summary(_ line: UsageReport.AgentLine) -> String {
+        guard line.turns > 0 else { return "nenhum turno" }
+        return "\(number(line.tokens)) tokens · " + (line.turns == 1 ? "1 turno" : "\(number(line.turns)) turnos")
+    }
+
+    /// "12 revisões · 3 pediram mudança": como as revisões de um agente terminaram no período.
+    /// `nil` para quem não revisou nada.
+    public static func reviews(_ line: UsageReport.AgentLine) -> String? {
+        guard line.reviews > 0 else { return nil }
+        let reviews = line.reviews == 1 ? "1 revisão" : "\(number(line.reviews)) revisões"
+        let changes = switch line.changes {
+        case 0: line.reviews == 1 ? "não pediu mudança" : "nenhuma pediu mudança"
+        case 1: line.reviews == 1 ? "pediu mudança" : "1 pediu mudança"
+        default: "\(number(line.changes)) pediram mudança"
+        }
+        return "\(reviews) · \(changes)"
+    }
+
     /// "#12 Relatório de vendas": a demanda na lista do consumo.
     public static func title(_ line: UsageReport.DemandLine) -> String {
         "#\(line.number) \(line.title)"

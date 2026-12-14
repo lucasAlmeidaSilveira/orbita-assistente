@@ -123,27 +123,57 @@ public struct UsageReport: Codable, Sendable, Hashable {
         }
     }
 
+    /// O que os turnos de um agente gastaram nos últimos `weekDays` dias e, para quem revisa, como
+    /// as revisões dele terminaram no mesmo período. É medida, não limite. A conversa com o Lume
+    /// não entra: ela não é turno de agente.
+    public struct AgentLine: Codable, Sendable, Hashable, Identifiable {
+        public let account: AgentID
+        public let tokens: Int
+        public let calls: Int
+        public let turns: Int
+        /// As demandas cujo código ele revisou no período, com veredito (aprovou ou pediu mudança).
+        public let reviews: Int
+        /// Dessas, as que voltaram a quem fez ao menos uma vez.
+        public let changes: Int
+
+        public var id: AgentID { account }
+
+        public init(account: AgentID, tokens: Int, calls: Int, turns: Int, reviews: Int = 0, changes: Int = 0) {
+            self.account = account
+            self.tokens = tokens
+            self.calls = calls
+            self.turns = turns
+            self.reviews = reviews
+            self.changes = changes
+        }
+    }
+
     public let lines: [Line]
     /// `nil` sem nenhuma chamada pela reserva hoje.
     public let reserve: Reserve?
     /// As demandas que mais gastaram, da maior para a menor (até `maxDemands`).
     public let demands: [DemandLine]
+    /// Cada agente da equipe, na ordem dela, com o que gastou nos últimos `weekDays` dias.
+    public let week: [AgentLine]
 
     public static let maxDemands = 12
+    public static let weekDays = 7
 
-    public init(lines: [Line], reserve: Reserve? = nil, demands: [DemandLine] = []) {
+    public init(lines: [Line], reserve: Reserve? = nil, demands: [DemandLine] = [], week: [AgentLine] = []) {
         self.lines = lines
         self.reserve = reserve
         self.demands = demands
+        self.week = week
     }
 
-    private enum CodingKeys: String, CodingKey { case lines, reserve, demands }
+    private enum CodingKeys: String, CodingKey { case lines, reserve, demands, week }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         lines = try container.decode([Line].self, forKey: .lines)
         reserve = try container.decodeIfPresent(Reserve.self, forKey: .reserve)
         demands = try container.decodeIfPresent([DemandLine].self, forKey: .demands) ?? []
+        week = try container.decodeIfPresent([AgentLine].self, forKey: .week) ?? []
     }
 
     public static let empty = UsageReport(lines: [])
