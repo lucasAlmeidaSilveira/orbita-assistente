@@ -452,7 +452,10 @@ struct CodePart: Codable, Sendable, Hashable {
     var plan: String                    // até 4.000
     var testing: String                 // até 1.000
     var sites: [String]                 // até 8, reduzidos ao domínio ("registry.npmjs.org")
+    var type: ChangeType                // abre o nome da branch; a parte gravada sem ele abre como .feat
 }
+/// O tipo de uma alteração: lista fechada, o modelo escolhe um.
+enum ChangeType: String, Codable, Sendable, CaseIterable { case feat, fix, refactor, perf, docs, test, chore }
 // A proposta gravada antes das partes ({repository, summary, …} direto) abre com uma parte só, de quem propôs.
 
 /// A liberação: o que o Aprovar de uma proposta de código dá. Uma por repositório da demanda, com
@@ -464,7 +467,7 @@ struct CodeGrant: Codable, Sendable, Hashable, Identifiable {
     let repository: String
     let repositoryPath: String
     let folder: String                  // a pasta de trabalho: "<repo>-<planeta>-<demanda>", um clone
-    let branch: String                  // "orbita/<planeta>/<demanda>"
+    let branch: String                  // "<tipo>/<descrição>" ("fix/corrige-o-login"); nas de antes, "orbita/<planeta>/<demanda>"
     let baseBranch: String              // a branch padrão do origin
     let sites: [String]
     let createdAt: Date
@@ -505,7 +508,9 @@ struct PullRequestRef: Codable, Sendable, Hashable {
 }
 ```
 
-Nada sobe fora do prefixo `orbita/` (`CodeGrant.branchPrefix`).
+**O nome da branch.** `CodeGrant.branch(type:title:fallback:)` monta `<tipo>/<descrição>`: o tipo da parte e o título da demanda em minúsculas, sem acento, só com letras, números e hífen, até `maxBranchDescription` (48) caracteres, cortado numa palavra inteira; sem nada no título, a referência da demanda (`feat/d12`). O Helper cria a branch no Aprovar, sempre nova: com o nome já tomado no repositório ou no `origin`, ela ganha um número no fim (`-2` a `-20`).
+
+Só sobe a branch de uma liberação, nunca a padrão. O nome não diz de quem a branch é: quem diz é a liberação gravada (`code_grants`), que só o Aprovar cria. `CodeGrant.isWorkBranch` confere o formato (`<tipo>/<descrição>` com o tipo da lista, ou `orbita/<planeta>/<demanda>`, das liberações de antes) antes de cada operação do git e do `gh`, e o merge e o apagar da branch pedem ainda que o PR seja de uma liberação da demanda (`PullRequestRef.belongs(to:)`).
 
 **Revisar PR e o merge.** O merge só sai do clique do usuário no painel Revisar PR (`mergePullRequest`); a saída de um turno não tem campo de merge. O painel mostra o PR como o GitHub o leu na hora (`pullRequestReview`):
 
@@ -542,7 +547,7 @@ struct PullRequestMerge: Codable, Sendable, Hashable {
     var url: String                     // um dos PRs da demanda
     var method: MergeMethod
     var headCommit: String              // o que o painel mostrou: vai em `--match-head-commit`
-    var deletesBranch: Bool             // apagar a branch `orbita/…` no GitHub depois
+    var deletesBranch: Bool             // apagar a branch do PR no GitHub depois
 }
 ```
 
@@ -610,8 +615,8 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
     "kind": "code", "conversation": "", "agent": "", "planet": "", "role": "", "context": "", "skills": [],
     "model": "", "text": "", "packs": [], "demand": "d12",
     "parts": [
-      { "agent": "", "repository": "api", "summary": "…", "plan": "…", "testing": "…", "sites": [] },
-      { "agent": "Titã", "repository": "site", "summary": "…", "plan": "…", "testing": "…", "sites": [] }
+      { "agent": "", "repository": "api", "type": "fix", "summary": "…", "plan": "…", "testing": "…", "sites": [] },
+      { "agent": "Titã", "repository": "site", "type": "docs", "summary": "…", "plan": "…", "testing": "…", "sites": [] }
     ]
   }],
   "queries": [{ "database": "loja", "sql": "SELECT id, nome FROM clientes LIMIT 5" }],
@@ -632,7 +637,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `newConversations` | `topic` até 80; `with` tem pelo menos um colega. Não leva demanda: para falar de uma demanda, escreve-se na conversa dela |
 | `demandUpdates` | `priority` e `state`: `""` mantém. `assignee`: `""` mantém, `"-"` tira, ou o nome. Prioridade, responsável e estado de demanda alheia pedem Coordenar; o responsável muda o estado da própria. `comment` vira fala do agente na conversa da demanda. Num turno com mensagens do WhatsApp, a fala (o `comment` ou um item de `messages`) na conversa de uma demanda aberta com responsável dá a ele a pendência `whatsappContext`, mesmo quando é o próprio agente; quem a fala chamou com `@` fica só com a `mention` |
 | `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno (a do usuário também, gravada com `fromUser`); a que não é do turno deixa a demanda sem citação, com aviso. `conversation` (`""`: a demanda nasce com a dela) é a referência de uma conversa de equipe deste turno sem demanda, que passa a ser a da demanda, na mesma transação; a que não serve cria a conversa nova, com aviso. `with` são os colegas chamados na conversa da demanda (menos o responsável, que já é avisado), num aviso com menção |
-| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand` e `parts`, de 1 a 6, cada uma com `agent`, `repository`, `summary`, `plan`, `testing`, `sites`; pede Código). Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda. Só o responsável manda (ou quem a pega sem responsável): o colega manda a parte dele na conversa da demanda. `agent` vazio é quem propõe; cada agente de parte precisa de Código e do repositório na ficha; repositório repetido, ou que já tem liberação na demanda, recusa o cartão inteiro |
+| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand` e `parts`, de 1 a 6, cada uma com `agent`, `repository`, `type`, `summary`, `plan`, `testing`, `sites`; pede Código). `type` é o tipo da alteração (`feat`, `fix`, `refactor`, `perf`, `docs`, `test` ou `chore`) e abre o nome da branch; sem ele, ou com um valor de fora da lista, vale `feat`. Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda. Só o responsável manda (ou quem a pega sem responsável): o colega manda a parte dele na conversa da demanda. `agent` vazio é quem propõe; cada agente de parte precisa de Código e do repositório na ficha; repositório repetido, ou que já tem liberação na demanda, recusa o cartão inteiro |
 | `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |

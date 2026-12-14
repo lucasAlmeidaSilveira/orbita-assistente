@@ -631,7 +631,7 @@ public enum CompanyPresentation {
     }
 
     /// As linhas de uma parte do cartão de alteração de código: o rótulo e o texto de cada uma.
-    /// `place` é o repositório com a branch ("orbita-assistente → branch orbita/io/d4"); `agent`, quem
+    /// `place` é o repositório com a branch ("orbita-assistente → branch fix/corrige-o-login"); `agent`, quem
     /// altera o repositório.
     public static func codeLines(_ part: CodePart, place: String, agent: String) -> [(label: String, text: String)] {
         [
@@ -644,7 +644,7 @@ public enum CompanyPresentation {
     }
 
     /// Onde fica cada parte do cartão de código, na ordem das partes: as linhas do detalhe que o
-    /// Helper escreve ("3print → branch orbita/marte/d4"). Vazio onde falta.
+    /// Helper escreve ("3print → branch fix/corrige-o-login"). Vazio onde falta.
     public static func codePlaces(_ proposal: Proposal) -> [String] {
         guard case .code(let change) = proposal.kind else { return [] }
         let lines = proposal.detail.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

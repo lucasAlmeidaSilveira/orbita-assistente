@@ -37,7 +37,7 @@ extension CompanyPresentation {
         return tags
     }
 
-    /// "orbita-assistente · orbita/io/d6 → main · aberto por Io". Sem a leitura, sem a base.
+    /// "orbita-assistente · fix/corrige-o-login → main · aberto por Io". Sem a leitura, sem a base.
     public static func reviewPlace(_ request: PullRequestRef, base: String? = nil, agent: String? = nil) -> String {
         var parts: [String] = []
         if !request.repository.isEmpty { parts.append(request.repository) }

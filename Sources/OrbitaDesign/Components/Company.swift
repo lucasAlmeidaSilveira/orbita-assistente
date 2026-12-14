@@ -496,11 +496,11 @@ struct CompanyComponents_Previews: PreviewProvider {
             ),
             CodePart(
                 agent: AgentID("tita"), repository: "orbita-site", summary: "A página de ajuda explica a entrevista.",
-                plan: "1. Texto novo na ajuda.", testing: "pnpm test"
+                plan: "1. Texto novo na ajuda.", testing: "pnpm test", type: .docs
             ),
         ])),
         title: "Entrevista do Lume antes de criar agente",
-        detail: "orbita-assistente → branch orbita/io/d4\norbita-site → branch orbita/tita/d4"
+        detail: "orbita-assistente → branch feat/entrevista-do-lume-antes-de-criar-agente\norbita-site → branch docs/entrevista-do-lume-antes-de-criar-agente"
     )
 
     static var previews: some View {

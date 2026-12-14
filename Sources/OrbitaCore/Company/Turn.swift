@@ -276,17 +276,24 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         public var plan: String
         public var testing: String
         public var sites: [String]
+        /// O tipo da alteração, que abre o nome da branch. Sem ele, ou com um que não existe, `feat`:
+        /// é só o nome, e não derruba a saída do turno.
+        public var type: ChangeType
 
-        public init(agent: String = "", repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = []) {
+        public init(
+            agent: String = "", repository: String, summary: String, plan: String = "", testing: String = "", sites: [String] = [],
+            type: ChangeType = .feat
+        ) {
             self.agent = agent
             self.repository = repository
             self.summary = summary
             self.plan = plan
             self.testing = testing
             self.sites = sites
+            self.type = type
         }
 
-        private enum CodingKeys: String, CodingKey { case agent, repository, summary, plan, testing, sites }
+        private enum CodingKeys: String, CodingKey { case agent, repository, summary, plan, testing, sites, type }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -297,6 +304,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             plan = try text(.plan)
             testing = try text(.testing)
             sites = try container.decodeIfPresent([String].self, forKey: .sites) ?? []
+            type = ChangeType(rawValue: try text(.type).trimmingCharacters(in: .whitespaces).lowercased()) ?? .feat
         }
     }
 
@@ -700,7 +708,10 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
                 "model": ["enum": [""] + aliases], "text": text, "packs": names,
                 "demand": text,
-                "parts": list(["agent": text, "repository": text, "summary": text, "plan": text, "testing": text, "sites": names]),
+                "parts": list([
+                    "agent": text, "repository": text, "type": ["enum": ChangeType.allCases.map(\.rawValue)], "summary": text,
+                    "plan": text, "testing": text, "sites": names,
+                ]),
             ]),
             "queries": list(["database": text, "sql": text]),
             "calls": list([

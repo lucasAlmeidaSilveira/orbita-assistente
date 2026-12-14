@@ -466,16 +466,16 @@ actor DemoCompany {
                     agent: io, repository: "orbita-assistente",
                     summary: "Prompt do Lume com a entrevista proposta pela Titã; a validação da ficha passa a exigir os três pontos; o teste do prompt cobre os três casos.",
                     plan: "1. Acrescentar a entrevista (até 4 perguntas) em Prompts/empresa/lume.md.\n2. AgentValidator: avisar quando o contexto não diz o que o agente decide sozinho, não traz exemplo ou repete o cargo.\n3. Testes: um caso por ponto em LumePromptTests e AgentValidatorTests.\n4. Rodar a suíte, fazer o commit e pedir o PR.",
-                    testing: "Scripts/test.sh --filter Lume"
+                    testing: "Scripts/test.sh --filter Lume", type: .fix
                 ),
                 CodePart(
                     agent: titan, repository: "orbita-site",
                     summary: "A página de ajuda passa a explicar a entrevista do Lume e os três pontos que a ficha exige.",
                     plan: "1. Seção nova em ajuda/agentes.md, com um exemplo de ficha boa.\n2. Conferir os links.",
-                    testing: "pnpm test"
+                    testing: "pnpm test", type: .docs
                 ),
             ])),
-            title: vague.title, detail: "orbita-assistente → branch orbita/io/d1\norbita-site → branch orbita/tita/d1", createdAt: start
+            title: vague.title, detail: "orbita-assistente → branch fix/lume-cria-agentes-vagos\norbita-site → branch docs/lume-cria-agentes-vagos", createdAt: start
         )
         opening[vagueTalk.id]? += [
             ConversationMessage(
@@ -542,7 +542,7 @@ actor DemoCompany {
         opening[shortcutTalk.id]? += [
             ConversationMessage(
                 conversationID: shortcutTalk.id, author: .system,
-                text: "Liberação de código para Io: orbita-assistente, na branch orbita/io/d6 (a partir de main), pasta de trabalho \(folder). Sem rede. O merge continua seu.",
+                text: "Liberação de código para Io: orbita-assistente, na branch fix/corrigir-o-atalho-da-busca (a partir de main), pasta de trabalho \(folder). Sem rede. O merge continua seu.",
                 createdAt: step()
             ),
             ConversationMessage(
@@ -556,12 +556,12 @@ actor DemoCompany {
             ),
             ConversationMessage(
                 conversationID: shortcutTalk.id, author: .system,
-                text: "PR #12 aberto por Io: https://github.com/lucas/orbita-assistente/pull/12\norbita/io/d6 → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub.",
+                text: "PR #12 aberto por Io: https://github.com/lucas/orbita-assistente/pull/12\nfix/corrigir-o-atalho-da-busca → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub.",
                 createdAt: step()
             ),
         ]
         shortcut.pullRequests = [PullRequestRef(
-            url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6",
+            url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "fix/corrigir-o-atalho-da-busca",
             repository: "orbita-assistente", checkedAt: time
         )]
         // Uma demanda concluída com o merge feito pelo Órbita e o deploy ainda rodando no GitHub.
@@ -576,17 +576,17 @@ actor DemoCompany {
             ),
             ConversationMessage(
                 conversationID: pricingTalk.id, author: .system,
-                text: "PR #4 aberto por Io em site: https://github.com/lucas/site/pull/4\norbita/io/d7 → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub.",
+                text: "PR #4 aberto por Io em site: https://github.com/lucas/site/pull/4\nfeat/publicar-a-pagina-de-precos → main, 1 commit. O merge é seu: revise aqui, em Revisar PR, ou no GitHub.",
                 createdAt: step()
             ),
             ConversationMessage(
                 conversationID: pricingTalk.id, author: .system,
-                text: "O PR #4 (site) foi aceito: merge feito pelo Órbita, com squash. A branch orbita/io/d7 saiu do GitHub.", createdAt: merged
+                text: "O PR #4 (site) foi aceito: merge feito pelo Órbita, com squash. A branch feat/publicar-a-pagina-de-precos saiu do GitHub.", createdAt: merged
             ),
             ConversationMessage(conversationID: pricingTalk.id, author: .agent(io), text: "Merge feito: concluí a d7.", createdAt: step()),
         ]
         pricing.pullRequests = [PullRequestRef(
-            url: "https://github.com/lucas/site/pull/4", number: 4, state: .merged, branch: "orbita/io/d7", repository: "site",
+            url: "https://github.com/lucas/site/pull/4", number: 4, state: .merged, branch: "feat/publicar-a-pagina-de-precos", repository: "site",
             checkedAt: merged, deploy: .init(commit: Self.demoCommit, startedAt: merged, state: .running, runs: [
                 .init(name: "Deploy", kind: .workflow, state: .running, url: "https://github.com/lucas/site/actions/runs/1"),
                 .init(name: "Vercel", kind: .status, state: .passed, url: "https://vercel.com/lucas/site"),

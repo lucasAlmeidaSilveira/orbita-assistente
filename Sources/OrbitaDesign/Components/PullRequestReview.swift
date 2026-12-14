@@ -466,7 +466,7 @@ public struct PullRequestReviewPanel: View {
 #if DEBUG
 struct PullRequestReview_Previews: PreviewProvider {
     static let request = PullRequestRef(
-        url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "orbita/io/d6", repository: "orbita-assistente"
+        url: "https://github.com/lucas/orbita-assistente/pull/12", number: 12, branch: "fix/corrigir-o-atalho-da-busca", repository: "orbita-assistente"
     )
 
     static let patch = """

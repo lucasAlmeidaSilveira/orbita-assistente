@@ -28,11 +28,13 @@ public struct CodeTools: Sendable {
 }
 
 /// As pastas de trabalho do código: um clone local do repositório (`git clone --shared`) por demanda
-/// liberada, numa pasta irmã, na branch `orbita/<planeta>/<demanda>` que sai da branch padrão do
-/// `origin`. O agente escreve só nesse clone; nada dele escreve no repositório do usuário.
+/// liberada, numa pasta irmã, numa branch nova `<tipo>/<descrição>` (`fix/corrige-o-login`) que sai
+/// da branch padrão do `origin`. O agente escreve só nesse clone; nada dele escreve no repositório
+/// do usuário.
 ///
 /// O Helper é quem traz os commits do clone para a branch no repositório (só para a frente), confere
-/// e sobe. Não existe caminho para a branch padrão, para forçar o push nem para merge. Depois de o
+/// e sobe. A branch é a da liberação, que ele mesmo criou: não existe caminho para a branch padrão,
+/// para uma branch que já estava no repositório, para forçar o push nem para merge. Depois de o
 /// clone ser entregue ao agente, o Helper não roda mais o `git` dentro dele.
 public struct CodeWorkspace: Sendable {
     public struct Prepared: Sendable, Hashable {
@@ -78,9 +80,40 @@ public struct CodeWorkspace: Sendable {
         return String(cString: resolved)
     }
 
-    /// Só letras minúsculas, números e hífen: o que entra no nome da branch e da pasta.
-    static func isSlug(_ text: String) -> Bool {
-        !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") } && text.first != "-"
+    /// Quantos nomes são tentados quando o da branch já existe (`fix/x`, `fix/x-2`…).
+    static let branchTries = 20
+
+    /// Só a branch de uma liberação, e nunca a padrão: o que o Helper traz, confere e sobe.
+    static func isGranted(_ grant: CodeGrant) -> Bool {
+        CodeGrant.isWorkBranch(grant.branch) && grant.branch != grant.baseBranch
+    }
+
+    private func exists(_ reference: String, in repository: String) async throws -> Bool {
+        try await git(repository, ["rev-parse", "--verify", "--quiet", reference]).succeeded
+    }
+
+    /// O nome pedido ou, se ele já existe no repositório ou no `origin`, o primeiro com número no fim
+    /// (`fix/x-2`). A branch de uma liberação é sempre nova: a que já estava lá pode ser do usuário,
+    /// e o Órbita não põe commit nela nem a sobe.
+    private func freeBranch(_ wanted: String, in repository: String) async throws -> String {
+        for attempt in 1...Self.branchTries {
+            let name = attempt == 1 ? wanted : "\(wanted)-\(attempt)"
+            let local = try await exists("refs/heads/\(name)", in: repository)
+            let pushed = try await exists("refs/remotes/origin/\(name)", in: repository)
+            if !local, !pushed { return name }
+        }
+        throw CommandFailure("Já existem \(Self.branchTries) branches começando por \(wanted): apague as que não servem mais.")
+    }
+
+    /// Tira do repositório a branch que nasceu para uma liberação que não chegou a valer: só a que
+    /// não subiu e não tem commit à frente da base. O git confere de novo que ela não andou.
+    private func dropUnused(_ name: String, base: String, in repository: String) async {
+        let branch = "refs/heads/\(name)"
+        guard let head = try? await git(repository, ["rev-parse", "--verify", "--quiet", branch]), head.succeeded,
+              (try? await exists("refs/remotes/origin/\(name)", in: repository)) == false,
+              let ahead = try? await git(repository, ["rev-list", "--count", "refs/remotes/origin/\(base)..\(branch)"]),
+              ahead.succeeded, ahead.text == "0" else { return }
+        _ = try? await git(repository, ["update-ref", "-d", branch, head.text])
     }
 
     /// A pasta é a raiz de um repositório git (não uma subpasta dele).
@@ -111,12 +144,16 @@ public struct CodeWorkspace: Sendable {
         throw CommandFailure("Não achei a branch padrão do origin.")
     }
 
-    /// Atualiza o repositório (`git fetch`), cria nele a branch da demanda a partir da branch padrão do
-    /// `origin` (a que já existe é aproveitada) e clona para a pasta irmã, já nessa branch e com a
-    /// mesma identidade do git. Tudo isto roda antes de o agente tocar na pasta.
-    public func prepare(repository: String, planet: String, demand: String) async throws -> Prepared {
-        guard Self.isSlug(planet), Self.isSlug(demand) else {
-            throw CommandFailure("O nome do agente não serve para nome de branch.")
+    /// Atualiza o repositório (`git fetch`), cria nele a branch da liberação a partir da branch padrão
+    /// do `origin` e clona para a pasta irmã, já nessa branch e com a mesma identidade do git. `wanted`
+    /// é o nome que o Helper montou (`CodeGrant.branch`); se já existe uma branch com ele, a nova ganha
+    /// um número no fim. Tudo isto roda antes de o agente tocar na pasta.
+    public func prepare(repository: String, planet: String, demand: String, branch wanted: String) async throws -> Prepared {
+        guard CodeGrant.isSlug(planet), CodeGrant.isSlug(demand) else {
+            throw CommandFailure("O nome do agente não serve para nome de pasta.")
+        }
+        guard CodeGrant.isWorkBranch(wanted) else {
+            throw CommandFailure("“\(wanted)” não serve para nome de branch: o Órbita cria \(CodeGrant.branchShape).")
         }
         let repository = Self.realPath(repository)
         guard await isRepository(repository) else { throw CommandFailure("\(repository) não é a raiz de um repositório git.") }
@@ -130,22 +167,23 @@ public struct CodeWorkspace: Sendable {
             repository, ["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(base)"],
             or: "O origin não tem a branch \(base)"
         )
-        let branch = CodeGrant.branch(planet: planet, demand: demand)
         let name = (repository as NSString).lastPathComponent
         let folder = ((repository as NSString).deletingLastPathComponent as NSString)
             .appendingPathComponent("\(name)-\(planet)-\(demand)")
         guard !FileManager.default.fileExists(atPath: folder) else {
             throw CommandFailure("A pasta \(folder) já existe: tire-a antes de aprovar de novo.")
         }
-        if try await !git(repository, ["rev-parse", "--verify", "--quiet", "refs/heads/\(branch)"]).succeeded {
-            try await checked(
-                repository, ["branch", "--no-track", branch, "refs/remotes/origin/\(base)"], or: "A branch \(branch) não pôde ser criada"
-            )
-        }
+        let branch = try await freeBranch(wanted, in: repository)
+        try await checked(
+            repository, ["branch", "--no-track", branch, "refs/remotes/origin/\(base)"], or: "A branch \(branch) não pôde ser criada"
+        )
         let clone = try await tools.runner.run(
             tools.git, ["clone", "--shared", "--branch", branch, repository, folder], in: nil, timeout: Self.network
         )
-        guard clone.succeeded else { throw CommandFailure("A pasta de trabalho não pôde ser criada: \(clone.reason)") }
+        guard clone.succeeded else {
+            await dropUnused(branch, base: base, in: repository)
+            throw CommandFailure("A pasta de trabalho não pôde ser criada: \(clone.reason)")
+        }
         // A identidade pode estar só na configuração do repositório, que o clone não copia. É a mesma.
         try await checked(folder, ["config", "user.name", identity.name], or: "A identidade do git não pôde ser gravada")
         try await checked(folder, ["config", "user.email", identity.email], or: "A identidade do git não pôde ser gravada")
@@ -157,8 +195,8 @@ public struct CodeWorkspace: Sendable {
     /// subiu para o `origin` nunca é reescrito: se o clone não continua dali, o motivo volta. O que
     /// ainda não subiu pode ter sido refeito (uma mensagem de commit corrigida), e a branch acompanha.
     public func collect(_ grant: CodeGrant) async throws {
-        guard grant.branch.hasPrefix(CodeGrant.branchPrefix), grant.branch != grant.baseBranch else {
-            throw CommandFailure("O Órbita só mexe em branches \(CodeGrant.branchPrefix)…, nunca na padrão.")
+        guard Self.isGranted(grant) else {
+            throw CommandFailure("O Órbita só mexe na branch de uma liberação (\(CodeGrant.branchShape)), nunca na padrão.")
         }
         guard FileManager.default.fileExists(atPath: grant.folder) else {
             throw CommandFailure("A pasta de trabalho \(grant.folder) não existe mais.")
@@ -205,8 +243,7 @@ public struct CodeWorkspace: Sendable {
     /// clone é o repositório do usuário, e o turno não tem rede para o GitHub. `nil` quando a branch
     /// não foi lida.
     public func baseStatus(_ grant: CodeGrant) async -> BaseStatus? {
-        guard grant.branch.hasPrefix(CodeGrant.branchPrefix), grant.branch != grant.baseBranch,
-              FileManager.default.fileExists(atPath: grant.folder) else { return nil }
+        guard Self.isGranted(grant), FileManager.default.fileExists(atPath: grant.folder) else { return nil }
         let repository = grant.repositoryPath
         try? await collect(grant)
         let base = "refs/remotes/origin/\(grant.baseBranch)"
@@ -247,6 +284,14 @@ public struct CodeWorkspace: Sendable {
         }
     }
 
+    /// Desfaz uma liberação que não chegou a valer (outra parte do cartão falhou): a pasta de trabalho
+    /// vai para o Lixo e a branch, que acabou de nascer e não tem commit, sai do repositório, para o
+    /// Aprovar seguinte não ganhar um número no nome.
+    public func undo(_ grant: CodeGrant) async {
+        guard await remove(grant) == nil, Self.isGranted(grant) else { return }
+        await dropUnused(grant.branch, base: grant.baseBranch, in: grant.repositoryPath)
+    }
+
     // MARK: O que a branch tem
 
     private func count(_ repository: String, _ range: String) async throws -> Int {
@@ -282,11 +327,11 @@ public struct CodeWorkspace: Sendable {
         }
     }
 
-    /// Sobe a branch da liberação para o `origin`, com o mesmo nome. Nunca a padrão, nunca fora de
-    /// `orbita/` e nunca forçando: se o `origin` recusar, o motivo volta.
+    /// Sobe a branch da liberação para o `origin`, com o mesmo nome. Nunca a padrão, nunca uma que
+    /// não tem o formato das do Órbita e nunca forçando: se o `origin` recusar, o motivo volta.
     public func push(_ grant: CodeGrant) async throws {
-        guard grant.branch.hasPrefix(CodeGrant.branchPrefix), grant.branch != grant.baseBranch else {
-            throw CommandFailure("O Órbita só sobe branches \(CodeGrant.branchPrefix)…, nunca a padrão.")
+        guard Self.isGranted(grant) else {
+            throw CommandFailure("O Órbita só sobe a branch de uma liberação (\(CodeGrant.branchShape)), nunca a padrão.")
         }
         let ref = "refs/heads/\(grant.branch)"
         try await checked(
