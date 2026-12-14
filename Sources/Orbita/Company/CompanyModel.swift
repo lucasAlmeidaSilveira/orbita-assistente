@@ -69,12 +69,20 @@ final class CompanyModel {
     @ObservationIgnored var onPaused: (@MainActor (Conversation) -> Void)?
     @ObservationIgnored var onDeploy: (@MainActor (DeployReport) -> Void)?
 
+    /// A ordem em que o usuário arrumou a equipe na barra lateral (`TeamOrder`).
+    private(set) var teamOrder: TeamOrder
+    /// Onde a ordem fica guardada. `nil` na demonstração e nos testes: vale só enquanto o app está aberto.
+    @ObservationIgnored private let orderDefaults: UserDefaults?
+
     init(
         client: any CompanyClient,
         registerHelper: @escaping @MainActor () async -> String? = { nil },
         repairHelper: (@MainActor () async -> Void)? = nil,
-        retryDelay: Duration = .seconds(2)
+        retryDelay: Duration = .seconds(2),
+        orderDefaults: UserDefaults? = nil
     ) {
+        self.orderDefaults = orderDefaults
+        teamOrder = orderDefaults.map(TeamOrder.load) ?? TeamOrder()
         self.client = client
         self.registerHelper = registerHelper
         self.repairHelper = repairHelper
@@ -83,8 +91,30 @@ final class CompanyModel {
 
     // MARK: Leitura
 
-    var agents: [Agent] { snapshot.agents }
+    /// A equipe como a tela a mostra: na ordem que o usuário arrumou na barra lateral ou, sem
+    /// arrumação, na de criação. `snapshot.agents` continua na ordem de criação, que é a das
+    /// vagas das Órbitas e a dos prompts.
+    var agents: [Agent] { teamOrder.sorted(snapshot.agents, by: \.id) }
     var isConnected: Bool { connection == .connected }
+
+    /// Uma lista por agente (o consumo, por exemplo) na mesma ordem da barra lateral.
+    func inTeamOrder<Item>(_ items: [Item], by id: (Item) -> AgentID) -> [Item] { teamOrder.sorted(items, by: id) }
+
+    /// Leva o agente para a posição `index` da barra lateral. Só muda a tela: nada vai ao Helper.
+    func moveAgent(_ id: AgentID, to index: Int) {
+        var order = teamOrder
+        order.move(id, to: index, in: agents.map(\.id))
+        setTeamOrder(order)
+    }
+
+    /// Volta à ordem de criação.
+    func resetTeamOrder() { setTeamOrder(TeamOrder()) }
+
+    private func setTeamOrder(_ order: TeamOrder) {
+        guard order != teamOrder else { return }
+        teamOrder = order
+        if let orderDefaults { order.save(to: orderDefaults) }
+    }
 
     func agent(_ id: AgentID) -> Agent? { snapshot.agent(id) }
 
