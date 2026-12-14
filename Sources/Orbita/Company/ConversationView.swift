@@ -44,6 +44,7 @@ struct ConversationView: View {
     private var detail: ConversationDetail? { conversation.flatMap { model.conversations[$0] } }
     private var isThinking: Bool { detail?.isThinking ?? false }
     private var isSending: Bool { conversation.map(model.sending.contains) ?? isStarting }
+    private var isStopping: Bool { conversation.map(model.stopping.contains) ?? false }
     private var scrollAnimation: Animation? { reduceMotion ? nil : .default }
     /// "o Lume" ou o nome do agente: de um nome de planeta o app não sabe o gênero.
     private var addressee: String { speaker == .lume ? "o Lume" : speaker.name }
@@ -203,9 +204,12 @@ struct ConversationView: View {
     // MARK: Campo
 
     private var canWrite: Bool { (conversation != nil || start != nil) && model.isConnected }
-    private var canSend: Bool {
-        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.wrappedValue.isEmpty) && !isSending && !isReadingImages
+    private var hasDraft: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.wrappedValue.isEmpty
     }
+    private var canSend: Bool { hasDraft && !isSending && !isReadingImages }
+    /// Alguém pensa ou escreve aqui: o Parar aparece, e o Esc no campo faz o mesmo.
+    private var canStop: Bool { isThinking && conversation != nil }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
@@ -256,6 +260,12 @@ struct ConversationView: View {
                 .lineLimit(1...6)
                 .focused($isInputFocused)
                 .onSubmit { send(draft) }
+                // O Esc para quem está respondendo; sem ninguém respondendo, segue para quem o espera.
+                .onKeyPress(.escape) {
+                    guard canStop else { return .ignored }
+                    stop()
+                    return .handled
+                }
                 // O ⌘V com uma imagem copiada, ou com imagens e .md copiados no Finder, anexa; texto
                 // continua colando como texto.
                 .background(AttachmentPasteTarget(isActive: isInputFocused && canWrite && !isReadingImages) { add($0) })
@@ -278,18 +288,40 @@ struct ConversationView: View {
                 .accessibilityLabel("Anexar imagem ou arquivo .md")
                 MicButton(text: $draft)
                     .padding(.bottom, Tokens.Space.s4)
-                Button { send(draft) } label: {
-                    Image(systemName: "arrow.up")
-                        .font(Tokens.Fonts.iconBar.weight(.semibold))
-                        .foregroundStyle(Tokens.Colors.onAccent)
-                        .frame(width: Tokens.Size.buttonBar, height: Tokens.Size.buttonBar)
-                        .background(Tokens.Colors.accent, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                // Com alguém respondendo, o Parar toma o lugar do Enviar; com algo escrito, os dois
+                // ficam: a mensagem nova não interrompe ninguém, entra na fila.
+                if canStop {
+                    Button { stop() } label: {
+                        Image(systemName: "stop.fill")
+                            .font(Tokens.Fonts.iconBar)
+                            .foregroundStyle(Tokens.Colors.textPrimary)
+                            .frame(width: Tokens.Size.buttonBar, height: Tokens.Size.buttonBar)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Tokens.Radius.control)
+                                    .strokeBorder(Tokens.Colors.borderStrong, lineWidth: Tokens.Stroke.hairline)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isStopping)
+                    .padding(.bottom, Tokens.Space.s4)
+                    .orbitaTip("Parar a resposta", shortcut: "esc")
+                    .accessibilityLabel("Parar a resposta")
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .padding(.bottom, Tokens.Space.s4)
-                .orbitaTip("Enviar", shortcut: "↩")
-                .accessibilityLabel("Enviar")
+                if !canStop || hasDraft {
+                    Button { send(draft) } label: {
+                        Image(systemName: "arrow.up")
+                            .font(Tokens.Fonts.iconBar.weight(.semibold))
+                            .foregroundStyle(Tokens.Colors.onAccent)
+                            .frame(width: Tokens.Size.buttonBar, height: Tokens.Size.buttonBar)
+                            .background(Tokens.Colors.accent, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .padding(.bottom, Tokens.Space.s4)
+                    .orbitaTip("Enviar", shortcut: "↩")
+                    .accessibilityLabel("Enviar")
+                }
             }
             }
             .disabled(!canWrite)
@@ -334,6 +366,11 @@ struct ConversationView: View {
                 attachments.wrappedValue.remove(attached)
             }
         }
+    }
+
+    private func stop() {
+        guard canWrite, canStop, !isStopping, let conversation else { return }
+        Task { await model.stopReply(in: conversation) }
     }
 
     // MARK: Anexos

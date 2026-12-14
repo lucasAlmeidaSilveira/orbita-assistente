@@ -954,6 +954,38 @@ struct CompanyCodeTests {
         await company.stop()
     }
 
+    @Test("Parar a revisora no meio da revisão não prende a demanda: a revisão sai com o motivo, e a demanda segue para você")
+    func stopDuringReview() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let (company, provider, database) = try await Self.company(sandbox, agents: [Self.agent(sandbox), Self.reviewer()])
+        let detail = try await Self.readyForReview(sandbox, company, provider)
+        let id = detail.conversation.id
+        // A leitura do diff espera: o turno da revisora fica parado até o teste soltar.
+        let hold = sandbox.root.appendingPathComponent("hold-diff")
+        try "".write(to: hold, atomically: true, encoding: .utf8)
+        provider.enqueue([Self.output(message: "Pronto, pedi o PR.", pullRequest: Self.pullRequest())])
+        _ = await company.handle(.send(conversation: id, text: "Pode abrir o PR."))
+        try await eventually {
+            let talk = try Self.conversation(await company.handle(.conversation(id)))
+            return talk.demand?.review?.state == .waiting && talk.working == [Self.tita]
+        }
+
+        let stopped = try Self.conversation(await company.handle(.stopConversation(id)))
+        #expect(!stopped.isThinking)
+        #expect(stopped.messages.contains { $0.text == "A revisão não saiu (você parou o turno de Titã): a demanda segue para você sem ela." })
+        #expect(stopped.messages.last?.text == "Você parou Titã.")
+        #expect(stopped.demand?.state == .needsYou && stopped.demand?.review?.state == .skipped)
+        #expect(try await database.pendings.waiting().isEmpty)
+
+        try FileManager.default.removeItem(at: hold)
+        try await Self.quiet(company)
+        // O turno parado não chegou ao modelo, e nada o roda de novo.
+        #expect(provider.requests.isEmpty)
+        #expect(try await Self.demand(company, id).review?.state == .skipped)
+        await company.stop()
+    }
+
     @Test("Nenhuma demanda fica presa na revisão: sem diff para ler, sem veredito ou com resposta sem mudança no código, ela segue para você com o motivo")
     func reviewNeverHolds() async throws {
         // Sem PR legível no GitHub: a revisão nem chama o modelo.

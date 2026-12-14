@@ -95,6 +95,26 @@ struct CompanyModelTests {
         model.stop()
     }
 
+    @Test("Na demonstração, o Parar interrompe quem respondia: a conversa ganha o aviso, e a resposta não chega")
+    func stopsReply() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(150)), retryDelay: .milliseconds(20))
+        model.start()
+        await eventually { model.isConnected }
+        let direct = try #require(await model.openDirect(AgentID("io")))
+        // Sem ninguém respondendo, o Parar não escreve nada.
+        await model.stopReply(in: direct)
+        let before = model.conversations[direct]?.messages.count ?? 0
+        #expect(await model.send("Oi.", to: direct))
+        #expect(model.conversations[direct]?.isThinking == true)
+        await model.stopReply(in: direct)
+        #expect(model.conversations[direct]?.isThinking == false)
+        #expect(model.conversations[direct]?.messages.last?.text == "Você parou Io.")
+        #expect(model.stopping.isEmpty)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(model.conversations[direct]?.messages.count == before + 2)
+        model.stop()
+    }
+
     @Test("Na demonstração, a página do agente lista as conversas diretas, abre uma nova com a primeira mensagem, renomeia e exclui")
     func directTopics() async throws {
         let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))

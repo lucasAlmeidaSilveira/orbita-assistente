@@ -750,6 +750,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `image(UUID)` | `image` | Os bytes (JPEG) de uma imagem de mensagem, para a tela mostrar |
 | `openConversation(topic:text:)` | `conversation` | Abre uma conversa de equipe; o texto precisa chamar alguém com `@` |
 | `resumeConversation(UUID)` | `conversation` | Destrava uma conversa pausada ("Continuar") |
+| `stopConversation(UUID)` | `conversation` | "Parar": interrompe quem pensa ou escreve na conversa. Na do Lume, a resposta dele e os pedidos dele à equipe que esperam; nas outras, quem está num turno com pendência dela. As pendências dela são consumidas sem `AgentTurn`, a conversa ganha o aviso ("Você parou Io."), e o que o agente tinha para outras conversas roda num turno novo. Sem ninguém respondendo, não muda nada |
 | `clearLumeConversation` | `conversation` | Apaga as mensagens da conversa com o Lume e cancela a resposta em andamento |
 | `demands` | `demands` | Todas, abertas e fechadas, da mais nova para a mais antiga (até 200) |
 | `createDemand(DemandDraft)` | `conversation` | Cria e devolve a conversa da demanda |

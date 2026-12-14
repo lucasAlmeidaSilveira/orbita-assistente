@@ -215,6 +215,9 @@ public enum CompanyRequest: Codable, Sendable {
     case openConversation(topic: String, text: String)
     /// Destrava uma conversa pausada ("Continuar").
     case resumeConversation(UUID)
+    /// "Parar": interrompe quem pensa ou escreve nesta conversa (o Lume, com os pedidos dele à
+    /// equipe, ou os agentes num turno por ela). O que esperava resposta ali é descartado. Devolve a conversa.
+    case stopConversation(UUID)
     /// Todas as demandas, abertas e fechadas, da mais nova para a mais antiga.
     case demands
     /// Uma demanda criada pelo usuário. Devolve a conversa dela.
