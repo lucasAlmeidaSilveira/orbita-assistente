@@ -50,7 +50,7 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
     public var lumeIsThinking: Bool
     /// O plano do Claude Code esgotou: os turnos esperam até esta hora.
     public var planPausedUntil: Date?
-    /// Quem está num turno porque um colega o chamou com `@`: os sinais da tela Órbitas.
+    /// Quem está num turno porque um colega o chamou com `@`: os sinais da tela Céu.
     public var calls: [AgentCall]
 
     public init(
@@ -356,6 +356,9 @@ public enum CompanyUpdate: Codable, Sendable {
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
+    /// "Nunca ler" e a privacidade valem para todas as órbitas: mudaram em outra.
+    case neverRead([ListenedChat])
+    case privacy(PrivacySettings)
     /// As skills instaladas mudaram.
     case skills(SkillsState)
     /// As APIs cadastradas mudaram.

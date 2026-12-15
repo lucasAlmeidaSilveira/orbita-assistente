@@ -251,6 +251,8 @@ struct ConnectorState: Codable, Sendable, Hashable {
 }
 ```
 
+Numa órbita que não é a original, as contas do Keychain (`api.<nome>` e `mcp.<nome>`) levam `orbita.<id>.` na frente: a mesma API em duas órbitas são duas chaves.
+
 No Keychain, `mcp.<nome>` guarda um `ConnectorSecret` em JSON: `key(String)` ou `login(ConnectorCredential)` (o token, o de renovação, a hora em que vence, o cadastro do Órbita no servidor e o endereço de renovar). O login vale para o endereço inteiro em que foi feito; a chave, para o servidor (`Connector.server(of:)`). Os limites de cada uso estão em `ConnectorLimits`.
 
 ### Regras de validação (`AgentValidator`)
@@ -771,15 +773,57 @@ Serviço Mach `dev.orbita.assistente.helper` (LaunchAgent em `Orbita.app/Content
 
 ```swift
 @objc protocol OrbitaHelperXPC {
-    func send(_ request: Data, reply: @escaping @Sendable (Data) -> Void)   // CompanyRequest → CompanyResponse
+    func send(_ request: Data, reply: @escaping @Sendable (Data) -> Void)   // HelperRequest → HelperResponse
     func subscribe(reply: @escaping @Sendable (Bool) -> Void)               // passa a receber os avisos
 }
 @objc protocol OrbitaAppXPC {
-    func push(_ update: Data)                                               // CompanyUpdate
+    func push(_ update: Data)                                               // HelperUpdate
 }
 ```
 
-No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPCTransport`; `DemoCompanyClient` na demonstração). No Helper, o `RuntimeXPCServer` atende qualquer `XPCPort`, e a `Company` é a porta. O Helper só aceita o executável do app do mesmo pacote.
+No app, as telas de uma empresa só conhecem o `CompanyClient`; quem fala com o Helper é o `HelperClient` (`XPCHelperClient` sobre o `XPCTransport`; `DemoHelperClient` na demonstração), e o `HelperFeed` dá a cada órbita o `CompanyClient` dela, sobre uma conexão só. No Helper, o `RuntimeXPCServer` atende qualquer `XPCPort`, e o `OrbitHub` é a porta. O Helper só aceita o executável do app do mesmo pacote.
+
+### Órbitas (`HelperRequest`)
+
+```swift
+struct OrbitID                               // "origem" na original; nas outras, um UUID em minúsculas
+struct Orbit: Codable, Sendable, Hashable, Identifiable {
+    let id: OrbitID
+    var name: String                         // até 40, sem repetir (maiúscula e acento não contam)
+    var purpose: String                      // até 300; pode ser vazia
+    var color: PlanetColor
+    var symbol: OrbitSymbol                  // star, work, home, store, code, design, study, health, money, music, travel, lab
+    var createdAt: Date
+}
+
+enum HelperRequest: Codable, Sendable {
+    case orbits
+    case createOrbit(OrbitDraft)             // devolve `created`; até 12 órbitas
+    case updateOrbit(OrbitID, OrbitDraft)
+    case deleteOrbit(OrbitID)                // a original é recusada
+    case company(OrbitID, CompanyRequest)    // o pedido de uma empresa
+}
+enum HelperResponse: Codable, Sendable {
+    case orbits(OrbitsState)
+    case created(OrbitID, OrbitsState)
+    case company(CompanyResponse)
+    case failure(message: String)
+}
+enum HelperUpdate: Codable, Sendable {
+    case orbits(OrbitsState)
+    case company(OrbitID, CompanyUpdate)
+}
+struct OrbitsState: Codable, Sendable, Hashable {
+    var orbits: [Orbit]                      // a original e depois as outras, por criação
+    var problems: [OrbitID: String]          // as que não abriram, com o motivo
+    var revision: Int                        // sobe a cada mudança; o app ignora uma lista mais velha que a dele
+}
+```
+
+- O `OrbitDraft` (nome, descrição, cor e símbolo) é conferido no app e de novo no Helper (`OrbitDraft.problem`). O id nasce no Helper e é o nome da pasta.
+- Criar, editar e apagar é um de cada vez: o segundo, com outro em andamento, responde `failure`.
+- Os pedidos do Claude Code e dos limites do plano vão sempre à original, de qualquer órbita que venham. `setNeverRead` e `setPrivacy` valem para todas: as outras recebem `neverRead` e `privacy` como aviso.
+- Pedido a uma órbita que não existe ou não abriu responde `failure` com o motivo.
 
 ### Pedidos (`CompanyRequest`)
 
@@ -846,7 +890,7 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 
 Qualquer pedido pode responder `failure(message:)`, com texto em pt-BR para a tela.
 
-O app espera pouco por cada resposta. Só alguns pedidos esperam a rede ou o `claude` dentro do próprio pedido, com prazo maior (`XPCCompanyClient.patience`): `planUsageRefresh`, `refreshClaudeCode`, `claudeCodeLogin`, os do CLI das skills (`searchSkills` e `removeSkill`, 70 s; `installSkill` e `updateSkill`, 190 s: os prazos do CLI em `SkillsTimeouts`, mais 10 s) e os do painel Revisar PR (`pullRequestReview`, 70 s; `mergePullRequest`, 190 s: três comandos do `gh` em fila, mais 10 s).
+O app espera pouco por cada resposta. Só alguns pedidos esperam a rede ou o `claude` dentro do próprio pedido, com prazo maior (`XPCHelperClient.patience`): `planUsageRefresh`, `refreshClaudeCode`, `claudeCodeLogin`, os do CLI das skills (`searchSkills` e `removeSkill`, 70 s; `installSkill` e `updateSkill`, 190 s: os prazos do CLI em `SkillsTimeouts`, mais 10 s) e os do painel Revisar PR (`pullRequestReview`, 70 s; `mergePullRequest`, 190 s: três comandos do `gh` em fila, mais 10 s). Criar uma órbita espera 30 s, e apagar, 120 s.
 
 Um pedido de skill por vez: o segundo, enquanto o CLI roda, responde `failure`.
 
@@ -891,6 +935,8 @@ enum CompanyUpdate: Codable, Sendable {
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
+    case neverRead([ListenedChat])           // mudou em outra órbita
+    case privacy(PrivacySettings)            // idem
     case skills(SkillsState)                 // instalou, atualizou ou removeu
     case apis(ApiState)                      // cadastrou, mudou ou removeu uma API
     case connectors(ConnectorState)          // mudou um conector, o login terminou ou venceu
@@ -930,7 +976,7 @@ struct CompanySnapshot: Codable, Sendable, Hashable {
     var calls: [AgentCall]                     // quem responde ao chamado de quem, agora
 }
 
-/// `to` está num turno porque `from` o chamou com `@` nesta conversa: o sinal da tela Órbitas.
+/// `to` está num turno porque `from` o chamou com `@` nesta conversa: o sinal da tela Céu.
 struct AgentCall: Codable, Sendable, Hashable {
     let from: AgentID
     let to: AgentID
@@ -940,7 +986,7 @@ struct AgentCall: Codable, Sendable, Hashable {
 // Uma chamada entra em `calls` enquanto quem foi chamado tem trabalhador e a pendência `mention`
 // dela ainda espera (ela só é consumida depois de o turno gravar tudo), e só se quem chamou é um
 // agente que continua na equipe: o `@` do usuário não é sinal. Com o expediente desligado, ou com
-// a conversa pausada, a pendência fica guardada e não conta. As ligações da tela Órbitas não vêm
+// a conversa pausada, a pendência fica guardada e não conta. As ligações da tela Céu não vêm
 // no retrato: o app as tira dos `participants` das conversas de equipe (`CompanySnapshot.relations`).
 // O que ocupa um agente também sai do retrato (`CompanySnapshot.work(of:)`): as demandas dele em
 // andamento e, depois, as dele na fila, na ordem do quadro. A que está em "pede você" não conta.
@@ -1016,9 +1062,9 @@ struct IncomingMessage {                 // uma mensagem do WhatsApp, como o bri
 
 ### Formas JSON e preferências
 
-`CompanyRequest`, `CompanyResponse` e `CompanyUpdate` usam a codificação sintetizada do Swift: só o app e o Helper, sempre da mesma versão, leem isso. O que vai para o banco usa o `OrbitaJSON` (datas em ISO 8601 com fuso, chaves ordenadas); `Author` tem forma fixa, escrita à mão (seção 1).
+`HelperRequest`, `HelperResponse`, `HelperUpdate` e os tipos da empresa dentro deles usam a codificação sintetizada do Swift: só o app e o Helper, sempre da mesma versão, leem isso. O que vai para o banco usa o `OrbitaJSON` (datas em ISO 8601 com fuso, chaves ordenadas); `Author` tem forma fixa, escrita à mão (seção 1).
 
-Chaves em `settings`:
+Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code e dos limites do plano valem para todas as órbitas e moram só no banco da original:
 
 | Chave | Valor |
 | --- | --- |
@@ -1035,7 +1081,7 @@ Chaves em `settings`:
 
 ## 7. Banco
 
-`~/Library/Application Support/Orbita/orbita.sqlite`, `0600`, aberto só pelo Helper. As migrações `v1` a `v9` são do modelo antigo; as da empresa não seguem o `vN` porque uma branch que não entrou no `main` já usou `v10` em bancos de desenvolvimento.
+`~/Library/Application Support/Orbita/orbita.sqlite` (a órbita original) e `orbitas/<id>/orbita.sqlite` (cada uma das outras), `0600`, abertos só pelo Helper e com as mesmas migrações. As migrações `v1` a `v9` são do modelo antigo; as da empresa não seguem o `vN` porque uma branch que não entrou no `main` já usou `v10` em bancos de desenvolvimento.
 
 | Migração | O que faz |
 | --- | --- |
@@ -1050,6 +1096,7 @@ Chaves em `settings`:
 | `empresa-9` | `usage_reserve` (`day`, `model` e os tokens): o que saiu pela reserva, cobrado no crédito do Console |
 | `empresa-10` | `lessons` (`id`, `number` único, `updatedAt` e `json` com o `Lesson`): os aprendizados da equipe |
 | `empresa-11` | `connectors` (`name`, `json` com o `Connector`, sem o login nem a chave) |
+| `empresa-12` | `orbits` (`id`, `createdAt` e `json` com a `Orbit`): usada só no banco da original |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, "Nova conversa" com o Lume, a conversa direta excluída ou a Geral limpa) e na limpeza de turnos antigos (30 dias).

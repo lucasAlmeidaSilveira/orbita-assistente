@@ -34,9 +34,7 @@ extension Company {
     // MARK: Subida
 
     func startOutside() async {
-        if let text = try? await database.settings.value(for: Self.neverReadKey) {
-            neverRead = (try? OrbitaJSON.decode([ListenedChat].self, from: text)) ?? []
-        }
+        neverRead = await storedNeverRead()
         if let whatsapp {
             await refreshListeners()
             if await privacy().transcribeAudio { await whatsapp.setTranscription(true) }
@@ -322,19 +320,19 @@ extension Company {
     func respondToWhatsApp(_ request: CompanyRequest) async throws -> CompanyResponse {
         switch request {
         case .whatsappStatus:
-            return .whatsapp(await whatsapp?.status ?? WhatsAppStatus(state: .disconnected))
+            return .whatsapp(await whatsapp?.currentStatus() ?? WhatsAppStatus(state: .disconnected))
 
         case .whatsappConnect:
             guard let whatsapp else { return .failure(message: Self.noBridge) }
             try await whatsapp.connect()
-            return .whatsapp(await whatsapp.status)
+            return .whatsapp(await whatsapp.currentStatus())
 
         case .whatsappDisconnect:
             guard let whatsapp else { return .failure(message: Self.noBridge) }
             try await whatsapp.disconnect()
             // Desconectar leva junto o que foi lido: a sessão no bridge e as mensagens no banco.
             await forgetMessages()
-            return .whatsapp(await whatsapp.status)
+            return .whatsapp(await whatsapp.currentStatus())
 
         case .listChats(let query):
             guard let whatsapp else { return .failure(message: Self.noBridge) }
@@ -350,14 +348,8 @@ extension Company {
             guard list.count <= ListenedChat.maxNeverRead else {
                 return .failure(message: "“Nunca ler” guarda no máximo \(ListenedChat.maxNeverRead) conversas.")
             }
-            try await database.settings.set(try OrbitaJSON.encodeString(list), for: Self.neverReadKey)
-            let added = list.map(\.id).filter { !blocked.contains($0) }
-            neverRead = list
-            // O que já tinha sido lido dessas conversas sai do banco na hora, com as fotos.
-            try await database.chatMessages.purge(chats: added)
-            await sweepImages()
-            for chat in added { chatWaits.removeValue(forKey: chat)?.task.cancel() }
-            await refreshListeners()
+            try await sharedSettings.set(try OrbitaJSON.encodeString(list), for: Self.neverReadKey)
+            try await adoptNeverRead(list)
             return .neverRead(neverRead)
 
         case .privacy:
@@ -381,7 +373,7 @@ extension Company {
                 await whatsapp?.setTranscription(false)
             }
             let settings = PrivacySettings(retentionDays: incoming.retentionDays, transcribeAudio: incoming.transcribeAudio)
-            try await database.settings.set(try OrbitaJSON.encodeString(settings), for: Self.privacyKey)
+            try await sharedSettings.set(try OrbitaJSON.encodeString(settings), for: Self.privacyKey)
             await runRetention()
             return .privacy(settings)
 
@@ -393,8 +385,39 @@ extension Company {
         }
     }
 
+    private func storedNeverRead() async -> [ListenedChat] {
+        guard let text = try? await sharedSettings.value(for: Self.neverReadKey) else { return [] }
+        return (try? OrbitaJSON.decode([ListenedChat].self, from: text)) ?? []
+    }
+
+    /// Passa a valer a lista dada. O que já tinha sido lido das conversas novas dela sai do banco na
+    /// hora, com as fotos.
+    private func adoptNeverRead(_ list: [ListenedChat]) async throws {
+        let added = list.map(\.id).filter { !blocked.contains($0) }
+        neverRead = list
+        // Antes de apagar: nada dessas conversas entra enquanto o banco é limpo.
+        await refreshListeners()
+        for chat in added { chatWaits.removeValue(forKey: chat)?.task.cancel() }
+        try await database.chatMessages.purge(chats: added)
+        await sweepImages()
+    }
+
+    /// "Nunca ler" ou a privacidade mudou em outra órbita: vale aqui também, na hora.
+    func followSharedSettings() async {
+        await beginChange()
+        defer { endChange() }
+        do {
+            try await adoptNeverRead(await storedNeverRead())
+        } catch {
+            Self.log.error("“Nunca ler” não pôde ser aplicado: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        await runRetention()
+        broadcast(.neverRead(neverRead))
+        broadcast(.privacy(await privacy()))
+    }
+
     func privacy() async -> PrivacySettings {
-        guard let stored = try? await database.settings.value(for: Self.privacyKey),
+        guard let stored = try? await sharedSettings.value(for: Self.privacyKey),
               let settings = try? OrbitaJSON.decode(PrivacySettings.self, from: stored) else {
             return PrivacySettings()
         }

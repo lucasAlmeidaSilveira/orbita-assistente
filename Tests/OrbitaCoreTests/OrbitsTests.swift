@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import OrbitaCore
 
-/// O que a tela Órbitas tira do retrato: quem divide conversa com quem e quem responde a quem.
+/// O que a tela Céu tira do retrato: quem divide conversa com quem e quem responde a quem.
 @Suite("Empresa: ligações e chamadas")
 struct OrbitsTests {
     private static let date = Date(timeIntervalSince1970: 1_796_212_800)

@@ -15,10 +15,12 @@ import OrbitaDesign
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
 ///                                        vencido, nao-instalado, outra-credencial, aceita, limite, reserva
 ///                                        ou reserva-recusada
-///     Orbita --screen=<tela>             onde a janela abre: orbitas, demandas, propostas, aprendizados, nova-conversa, ajustes,
+///     Orbita --screen=<tela>             onde a janela abre: ceu, orbitas, demandas, propostas, aprendizados, nova-conversa, ajustes,
 ///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>,
 ///                                        pr:<número da demanda> (a conversa dela com o painel Revisar PR
 ///                                        do primeiro PR aberto; a captura é do painel)
+///     Orbita --screen=nova-orbita        a folha de criar uma órbita (editar-orbita: a de editar a original)
+///     Orbita --orbita=<id>               a órbita em que a janela abre; na demonstração: origem, pessoal ou estudos
 ///     Orbita --screen=barra              abre o painel da barra de menus (pelo item de verdade) e captura o painel;
 ///                                        os cliques de --click caem no painel
 ///     Orbita --screen=painel             abre o painel de comando (o do ⌥Espaço) e captura o painel
@@ -47,7 +49,7 @@ import OrbitaDesign
 ///                                        transferência só da captura (a do usuário fica como está) e
 ///                                        aperta ⌘V no campo com o foco; diz no stderr se o campo anexou
 ///     Orbita --key=<tecla>               depois de digitar: down, up, left, right, enter, esc, space, tab,
-///                                        delete, cmd-k, cmd-z ou uma letra (l, t); pode repetir
+///                                        delete, cmd-k, cmd-1, cmd-2, cmd-z ou uma letra (l, t); pode repetir
 ///     Orbita --tab-tour=<n>              depois das teclas, aperta Tab n vezes e diz no stderr onde o foco
 ///                                        parou a cada uma: é como se confere a ordem do Tab de uma tela
 ///     Orbita --atalho                    registra o ⌥Espaço mesmo numa captura (que por padrão não o toma),
@@ -65,6 +67,10 @@ struct LaunchOptions: Sendable {
     var route = CompanyRoute.lume
     /// `--screen=conversa:<número>`: a conversa que a janela abre quando o retrato chegar.
     var conversation: Int?
+    /// `--screen=nova-orbita` e `--screen=editar-orbita`: a folha de criar, ou a de editar a original.
+    var orbitEditor: OrbitsModel.Editor?
+    /// `--orbita=<id>`: a órbita em que a janela abre.
+    var orbit: String?
     /// `--screen=pr:<número da demanda>`: o painel Revisar PR do primeiro PR aberto dela.
     var review: Int?
     /// `--plano=<estado>`: os limites do Claude Code na demonstração.
@@ -120,6 +126,10 @@ struct LaunchOptions: Sendable {
             case ("--plano", let name?): plan = DemoCompany.PlanSample(option: name)
             case ("--claude-code", let name?): claudeCode = DemoCompany.ClaudeCodeSample(option: name)
             case ("--screen", "orbitas"?): route = .orbits
+            case ("--screen", "ceu"?): route = .sky
+            case ("--screen", "nova-orbita"?): orbitEditor = .create
+            case ("--screen", "editar-orbita"?): orbitEditor = .edit(.origin)
+            case ("--orbita", let name?): orbit = name
             case ("--screen", "ajustes"?): route = .settings
             case ("--screen", "demandas"?): route = .demands
             case ("--screen", "propostas"?): route = .proposals
@@ -240,6 +250,8 @@ enum SnapshotRunner {
         if options.typed != nil || options.paste != nil || !options.keys.isEmpty || options.tabTour > 0 {
             // O campo ganha o foco e as tarefas abertas chegam logo depois de o painel abrir.
             try? await Task.sleep(for: .milliseconds(600))
+            // Com uma folha aberta, as teclas são dela.
+            if let sheet = target?.attachedSheet { target = sheet }
             reportFocus("antes das teclas", in: target)
             for character in options.typed ?? "" {
                 key(String(character), code: 0, in: target)
@@ -258,6 +270,8 @@ enum SnapshotRunner {
                 case "tab": key("\t", code: 48, in: target)
                 case "delete": key("\u{7F}", code: 51, in: target)
                 case "cmd-k": shortcut("k", code: 40, in: target)
+                case "cmd-1": shortcut("1", code: 18, in: target)
+                case "cmd-2": shortcut("2", code: 19, in: target)
                 case "cmd-z": shortcut("z", code: 6, in: target)
                 case let letter where letter.count == 1: key(letter, code: 0, in: target)
                 default: FileHandle.standardError.write(Data("tecla desconhecida: \(name)\n".utf8))
@@ -397,7 +411,8 @@ enum SnapshotRunner {
             windowNumber: window.windowNumber, context: nil, characters: characters,
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code
         ) else { return }
-        if !window.performKeyEquivalent(with: event) {
+        // Como no teclado: o que a janela não trata vai à barra de menus.
+        if !window.performKeyEquivalent(with: event), NSApp.mainMenu?.performKeyEquivalent(with: event) != true {
             FileHandle.standardError.write(Data("ninguém tratou o atalho ⌘\(characters.uppercased())\n".utf8))
         }
     }

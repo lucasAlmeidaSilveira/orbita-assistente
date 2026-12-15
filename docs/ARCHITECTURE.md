@@ -8,9 +8,9 @@ Os nomes, campos e protocolos exatos estão em `CONTRACTS.md`, que prevalece em 
 
 ```
 ┌ Orbita.app (SwiftUI) ┐   XPC (JSON)   ┌ OrbitaHelper (LaunchAgent) ─────────────┐
-│ telas, barra de      │ ─────────────▶ │ Company (actor): equipe, conversas,     │
-│ menus, painel de     │ ◀───────────── │ demandas, propostas, turnos             │
-│ comando              │    avisos      │ banco SQLite · Keychain                 │
+│ telas, barra de      │ ─────────────▶ │ OrbitHub (actor): uma Company por       │
+│ menus, painel de     │ ◀───────────── │ órbita, com a equipe e os turnos dela   │
+│ comando              │    avisos      │ um SQLite por órbita · Keychain         │
 └──────────────────────┘                │   ├─ claude -p  (um processo por turno) │
                                         │   ├─ git, gh    (fora do sandbox)       │
                                         │   ├─ whatsapp-bridge (Node, só leitura) │
@@ -48,6 +48,24 @@ Regras que valem para tudo:
 Swift 6 com concorrência estrita, SwiftPM, macOS 14+, sem projeto Xcode.
 
 ## As peças
+
+### Órbita (ambiente)
+
+Uma órbita é uma empresa inteira, separada das outras: o trabalho numa, os projetos pessoais em outra. O usuário cria, edita e apaga na tela Órbitas (nome, descrição, cor e símbolo; até 12). Todas ficam no ar ao mesmo tempo: a que não está na tela continua atendendo, e os avisos dela chegam.
+
+No Helper, o `OrbitHub` abre uma `Company` e um banco por órbita, leva cada pedido à dela e junta os avisos, cada um com o id da órbita. Uma que não abre fica na lista com o motivo, e as outras seguem.
+
+| De cada órbita | De todas |
+| --- | --- |
+| Equipe, conversas, demandas, propostas, liberações de código | O Claude Code, a reserva e os limites do plano |
+| Manual, expediente e o horário dele, aprendizados, consumo | A vez dos turnos com ferramentas (o teto é do Mac, não da órbita) |
+| Skills instaladas, APIs e conectores, com as chaves deles | A conexão do WhatsApp, "Nunca ler", a retenção e a transcrição |
+
+- **A original.** A empresa que já existia vira a primeira órbita, no banco de sempre, com o nome "Minha órbita" até o usuário trocar. Ela guarda a lista das outras e as preferências de todas, cuida do Claude Code por todas, e não pode ser apagada.
+- **WhatsApp.** Uma sessão só. O `WhatsAppSwitchboard` soma quem escuta o quê e entrega cada mensagem só às órbitas em que alguém escuta aquela conversa, com os agentes dela. Desconectar numa apaga o que todas leram.
+- **Pastas de trabalho.** Fora da original, a pasta da liberação leva um pedaço do id da órbita no nome: o mesmo planeta, numa demanda de mesmo número, pode trabalhar no mesmo repositório em duas.
+- **Prompt.** O nome e a descrição vão aos agentes e ao Lume dela em `<orbita>`.
+- **Apagar.** A equipe para, as liberações de código terminam, as chaves dela saem do Keychain e a pasta vai para o Lixo do Mac. As branches e os PRs ficam.
 
 ### Agente (planeta)
 
@@ -441,23 +459,25 @@ A leitura e a matemática dos limites vieram do Orbita antigo, com a licença em
 
 ## App
 
-- **Casca (`CompanyShell`).** Cabeçalho com a marca, a chave do expediente (com quantas pendências estão guardadas quando desligada) e o campo "Buscar ou comandar". Barra lateral com o Lume, as Órbitas, a equipe (cargo e estado em texto), Demandas e Propostas com as contagens, as conversas de equipe (com `+` para abrir uma) e Ajustes. No centro, a tela escolhida (`CompanyRoute`).
-- **Modelo (`CompanyModel`).** Um só, `@Observable @MainActor`: a equipe, o expediente, as conversas abertas, o manual, o consumo, o Claude Code e o WhatsApp. É a única assinatura dos avisos do Helper. As edições por salvar (mensagem, imagens e arquivos anexados, ficha, manual) moram na casca, para não se perderem ao trocar de tela. As imagens das mensagens chegam pelo pedido `image(UUID)` quando a conversa as mostra, e as últimas 60 ficam em memória.
+- **Órbitas (`OrbitsModel`).** A lista, qual está aberta e um `CompanyModel` por órbita, todos ligados ao Helper por uma conexão só (`HelperFeed`). O `OrbitsShell` é a raiz da janela: a casca da órbita aberta e, por cima, a folha de criar e editar. A tela em que cada uma estava e os rascunhos ficam com ela (`ShellMemory`), e a última aberta volta na próxima vez (`orbita.aberta`). Os atalhos ⌘1 a ⌘9 são da janela; o menu Órbitas mostra os mesmos.
+- **Casca (`CompanyShell`).** Cabeçalho com a marca, a chave do expediente (com quantas pendências estão guardadas quando desligada) e o campo "Buscar ou comandar". Barra lateral com o seletor de órbitas (`OrbitSwitcher`), o Lume, o Céu, a equipe (cargo e estado em texto), Demandas e Propostas com as contagens, as conversas de equipe (com `+` para abrir uma) e Ajustes. No centro, a tela escolhida (`CompanyRoute`).
+- **Modelo (`CompanyModel`).** Um por órbita, `@Observable @MainActor`: a equipe, o expediente, as conversas abertas, o manual, o consumo, o Claude Code e o WhatsApp. É a única assinatura dos avisos da órbita. As edições por salvar (mensagem, imagens e arquivos anexados, ficha, manual) moram na `ShellMemory`, para não se perderem ao trocar de tela ou de órbita. As imagens das mensagens chegam pelo pedido `image(UUID)` quando a conversa as mostra, e as últimas 60 ficam em memória.
 - **Anexos no campo.** O campo da conversa (`ConversationView`) anexa até 4 imagens e até 4 arquivos `.md` (`DraftAttachments`): pelo botão do clipe (o painel do macOS), colando ou arrastando. O app reduz cada imagem (`ImageNormalizer`, fora da tela) e lê cada `.md` (`MessageFile.read`) antes de mandar, e o Helper confere de novo antes de gravar: é ele quem garante o formato. O que não entra (outro tipo de arquivo, `.md` vazio ou grande demais, passou de 4) diz por quê em cima do campo. Na fala, o arquivo aparece como uma etiqueta com o nome e o tamanho; o clique abre o texto numa folha, só para ler.
-- **Telas.** Órbitas (`OrbitsView`: a equipe nos anéis em volta do Lume, uma linha entre quem divide conversa de equipe e um tracejado que corre de quem chamou para quem responde; tudo tirado do retrato, com as chamadas em curso em `CompanySnapshot.calls`), Lume e conversa direta (`ConversationView`; na página do agente, a lista das diretas à esquerda em `DirectConversationsList`), a ficha do agente numa aba ao lado da conversa (`AgentFichaView`), conversa de equipe e de demanda (`TeamConversationScreen`), Nova conversa, Demandas (`DemandsView`), Propostas (`ProposalsView`) e Ajustes (`CompanySettingsView`: o horário do expediente, Claude Code, a reserva, limites do plano, WhatsApp, manual, consumo e Abrir ao iniciar sessão). O detalhe de cada uma está em `DESIGN.md`.
-- **Painel de comando.** O ⌘K (por cima da janela) e o ⌥Espaço (painel flutuante, de qualquer app) usam o `CommandPaletteModel`. Os comandos saem do estado que a janela já tem (`CommandCatalog`), sem chamar o modelo: ir para uma tela, ligar ou desligar o expediente, conversar com um agente ou abrir a ficha, abrir uma conversa, aprovar ou recusar uma proposta. O texto que não casa vira "Pedir ao Lume".
-- **Barra de menus.** O ícone é o anel de uso do plano (com a porcentagem, se ligada) e "◐ N" com as propostas que esperam. O painel tem o estado, a chave do expediente, as propostas, os limites do plano, o painel de comando, Abrir, Abrir ao iniciar sessão e Encerrar.
-- **Notificações (`CompanyNotifier`).** Proposta nova, com Aprovar e Recusar (a mesma resposta do cartão), conversa pausada e o fim do deploy depois do merge pelo Órbita (concluído, falhou, cancelado ou o Órbita parou; sem deploy, não notifica). O que já esperava quando o app abriu não notifica. Só o app montado notifica.
+- **Telas.** Órbitas (`OrbitsView`: um cartão por órbita), Céu (`SkyView`: a equipe nos anéis em volta do Lume, uma linha entre quem divide conversa de equipe e um tracejado que corre de quem chamou para quem responde; tudo tirado do retrato, com as chamadas em curso em `CompanySnapshot.calls`), Lume e conversa direta (`ConversationView`; na página do agente, a lista das diretas à esquerda em `DirectConversationsList`), a ficha do agente numa aba ao lado da conversa (`AgentFichaView`), conversa de equipe e de demanda (`TeamConversationScreen`), Nova conversa, Demandas (`DemandsView`), Propostas (`ProposalsView`) e Ajustes (`CompanySettingsView`: o horário do expediente, Claude Code, a reserva, limites do plano, WhatsApp, manual, consumo e Abrir ao iniciar sessão). O detalhe de cada uma está em `DESIGN.md`.
+- **Painel de comando.** O ⌘K (por cima da janela) e o ⌥Espaço (painel flutuante, de qualquer app) usam o `CommandPaletteModel`. Os comandos saem do estado que a janela já tem (`CommandCatalog`), sem chamar o modelo: ir para uma tela, trocar de órbita ou criar uma, ligar ou desligar o expediente, conversar com um agente ou abrir a ficha, abrir uma conversa, aprovar ou recusar uma proposta. O texto que não casa vira "Pedir ao Lume".
+- **Barra de menus.** O ícone é o anel de uso do plano (com a porcentagem, se ligada) e "◐ N" com as propostas que esperam em todas as órbitas. O painel tem o estado, a chave do expediente, as propostas, os limites do plano, o painel de comando, Abrir, Abrir ao iniciar sessão e Encerrar.
+- **Notificações (`CompanyNotifier`).** Um por órbita: com mais de uma, o título traz o nome dela, e o clique leva a janela a ela. Proposta nova, com Aprovar e Recusar (a mesma resposta do cartão), conversa pausada e o fim do deploy depois do merge pelo Órbita (concluído, falhou, cancelado ou o Órbita parou; sem deploy, não notifica). O que já esperava quando o app abriu não notifica. Só o app montado notifica.
 - **Abrir ao iniciar sessão.** O `LoginItemModel` usa o `SMAppService.mainApp`. Aberto pelo login, o app sai do Dock e fecha a primeira janela que o SwiftUI restaurar; aberto de outro jeito, a janela aparece.
-- **Roteador.** `AppDestination.company(CompanyRoute)` leva a janela a qualquer tela, de onde vier o pedido (barra de menus, notificação, painel).
-- **Demonstração.** `--demo` sobe a empresa do desenho em memória (`DemoCompanyClient`), sem Helper; `--demo=empresa-vazia`, o primeiro dia. As opções de captura estão em `LaunchOptions.swift`.
+- **Roteador.** `AppDestination.company(CompanyRoute)` leva a janela a qualquer tela, de onde vier o pedido (barra de menus, notificação, painel). O pedido pode levar a órbita: a casca de outra não o pega, e ele espera a troca.
+- **Demonstração.** `--demo` sobe três órbitas em memória (`DemoHelperClient`), sem Helper: a empresa do desenho (`DemoCompanyClient`), uma pessoal e uma vazia; `--demo=empresa-vazia`, o primeiro dia. As opções de captura estão em `LaunchOptions.swift`.
 
 ## Persistência, segurança e testes
 
-Tudo num arquivo só, `~/Library/Application Support/Orbita/orbita.sqlite`, com permissão `0600`, aberto apenas pelo Helper.
+A órbita original fica em `~/Library/Application Support/Orbita/orbita.sqlite`; cada uma das outras, em `orbitas/<id>/orbita.sqlite`, com as imagens e as skills dela na mesma pasta. São arquivos `0600`, abertos apenas pelo Helper. As chaves de API e os logins de conector de uma órbita que não é a original levam `orbita.<id>.` na frente do nome no Keychain.
 
 | Dado | Onde | Observação |
 | --- | --- | --- |
+| Órbitas | Tabela `orbits`, só no banco da original | O nome, a descrição, a cor e o símbolo |
 | Agentes, conversas, demandas, propostas, liberações de código | Tabelas `agents`, `conversations`, `demands`, `proposals`, `code_grants` | JSON por linha; o que filtra ou decide vale pela coluna |
 | Mensagens das conversas e turnos | `conversation_messages`, `turns` | Só inserção: gatilhos do banco recusam alteração |
 | Pendências | `pendings` | A coluna `turn` diz qual turno consumiu |

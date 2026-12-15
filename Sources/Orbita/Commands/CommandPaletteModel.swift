@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import OrbitaCore
+import OrbitaDesign
 
 /// O painel de comando: o texto, os resultados, a linha escolhida e a execução.
 /// É o mesmo modelo no painel ⌥Espaço (fora da janela) e no ⌘K (dentro dela). Buscar e escolher
@@ -24,17 +25,31 @@ final class CommandPaletteModel {
     /// de menus, e a linha de lá avisa.
     var shortcutUnavailable = false
 
-    @ObservationIgnored let company: CompanyModel
+    @ObservationIgnored private let single: CompanyModel
+    @ObservationIgnored private let orbits: OrbitsModel?
+    /// A empresa da órbita aberta.
+    var company: CompanyModel { orbits?.current.company ?? single }
     /// Leva a janela a uma tela (abrindo a janela, se preciso).
     @ObservationIgnored var navigate: @MainActor (AppDestination) -> Void
     @ObservationIgnored var close: @MainActor () -> Void = {}
+    /// Traz a janela, para o painel de fora dela: trocar de órbita e criar uma acontecem lá.
+    @ObservationIgnored var showWindow: @MainActor () -> Void = {}
 
-    init(company: CompanyModel, navigate: @escaping @MainActor (AppDestination) -> Void = { _ in }) {
-        self.company = company
+    init(company: CompanyModel, orbits: OrbitsModel? = nil, navigate: @escaping @MainActor (AppDestination) -> Void = { _ in }) {
+        single = company
+        self.orbits = orbits
         self.navigate = navigate
     }
 
-    var commands: [Command] { CommandCatalog.commands(.init(company.snapshot)) }
+    var commands: [Command] {
+        var input = CommandCatalog.Input(company.snapshot)
+        if let orbits {
+            input.otherOrbits = orbits.orbits.filter { $0.id != orbits.currentID }.map { orbit in
+                (orbit, OrbitPresentation.line(orbits.facts(of: orbit.id)).text)
+            }
+        }
+        return CommandCatalog.commands(input)
+    }
     var results: [Command] { CommandCatalog.results(for: query, in: commands) }
 
     var selected: Command? {
@@ -69,6 +84,14 @@ final class CommandPaletteModel {
             finish(.company(route))
         case .open(let conversation):
             finish(.conversation(conversation))
+        case .switchOrbit(let id):
+            close()
+            orbits?.select(id)
+            showWindow()
+        case .newOrbit:
+            close()
+            orbits?.editor = .create
+            showWindow()
         case .askLume(let text):
             guard isOnline else {
                 problem = "O Helper precisa estar no ar para falar com o Lume."

@@ -14,8 +14,14 @@ enum HelperClientError: LocalizedError, Equatable {
     }
 }
 
+/// O Helper respondeu que não, com o motivo.
+struct HelperRefusal: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 /// A conexão XPC com o Helper, em JSON: mantém uma conexão, reaberta sob demanda depois de uma
-/// queda. O `XPCCompanyClient` fala por ela, com os tipos da empresa.
+/// queda. O `XPCHelperClient` fala por ela, com os tipos do Helper.
 final class XPCTransport: @unchecked Sendable {
     enum Target: @unchecked Sendable {
         /// O LaunchAgent registrado pelo app.

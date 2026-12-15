@@ -13,14 +13,9 @@ import OrbitaStore
 struct XPCRoundTripTests {
     @Test("Queda da conexão: a janela avisa e volta sozinha, com os avisos chegando de novo")
     func reconnects() async throws {
-        let company = Company(database: try OrbitaDatabase.inMemory(), provider: ScriptedProvider("{}"))
-        try await company.start()
-        let server = RuntimeXPCServer(port: company, listener: .anonymous())
-        server.resume()
-        defer { server.invalidate() }
-
-        let client = XPCCompanyClient(target: .endpoint(server.endpoint))
-        let model = CompanyModel(client: client, retryDelay: .milliseconds(20))
+        let helper = try await HelperFixture(database: try OrbitaDatabase.inMemory())
+        let client = helper.client
+        let model = CompanyModel(client: HelperFeed(client).client(for: .origin), retryDelay: .milliseconds(20))
         model.start()
         await eventually { model.isConnected }
 
@@ -29,23 +24,22 @@ struct XPCRoundTripTests {
         await eventually { model.isConnected }
 
         // Depois de reconectar, a mudança feita por outra conexão chega por aviso.
-        let other = XPCCompanyClient(target: .endpoint(server.endpoint))
-        guard case .snapshot = try await other.send(.setShift(true)) else {
+        guard case .company(.snapshot) = try await helper.client.send(.company(.origin, .setShift(true))) else {
             Issue.record("o Helper recusou")
             return
         }
         await eventually { model.snapshot.shiftIsOn }
         model.stop()
-        await company.stop()
+        await helper.stop()
     }
 
     @Test("Sem Helper do outro lado o pedido falha em vez de travar")
     func unreachable() async throws {
         let listener = NSXPCListener.anonymous()
-        let client = XPCCompanyClient(target: .endpoint(listener.endpoint), timeout: .milliseconds(300))
+        let client = XPCHelperClient(target: .endpoint(listener.endpoint), timeout: .milliseconds(300))
         listener.invalidate()
         await #expect(throws: HelperClientError.unavailable) {
-            _ = try await client.send(.snapshot)
+            _ = try await client.send(.orbits)
         }
         await #expect(throws: HelperClientError.unavailable) {
             _ = try await client.subscribe()
@@ -55,25 +49,30 @@ struct XPCRoundTripTests {
     @Test("Atualizar os limites e ler o Claude Code esperam a leitura inteira; o resto responde na hora")
     func patience() throws {
         for maxAge in [0.0, 30] {
-            let patience = try #require(XPCCompanyClient.patience(for: .planUsageRefresh(maxAge: maxAge)))
+            let patience = try #require(XPCHelperClient.patience(for: .planUsageRefresh(maxAge: maxAge)))
             #expect(patience > .seconds(PlanUsageTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
         }
         for request in [CompanyRequest.refreshClaudeCode, .claudeCodeLogin, .setClaudeCodeReserve(profile: "default")] {
-            let patience = try #require(XPCCompanyClient.patience(for: request))
+            let patience = try #require(XPCHelperClient.patience(for: request))
             #expect(patience > .seconds(ClaudeCodeTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
         }
         // A revisão lê o PR no GitHub; o merge faz, lê o estado e apaga a branch, um comando depois do outro.
         for request in [CompanyRequest.saveConnector(ConnectorDraft(name: "a", url: "https://a.com")), .connectConnector("a"), .refreshConnector("a")] {
-            let patience = try #require(XPCCompanyClient.patience(for: request))
+            let patience = try #require(XPCHelperClient.patience(for: request))
             #expect(patience > .seconds(ConnectorLimits.setupTimeout), "o prazo do pedido passa do prazo do Helper")
         }
-        let review = try #require(XPCCompanyClient.patience(for: .pullRequestReview(demand: UUID(), url: "https://github.com/d/r/pull/1")))
+        let review = try #require(XPCHelperClient.patience(for: .pullRequestReview(demand: UUID(), url: "https://github.com/d/r/pull/1")))
         #expect(review > .seconds(PullRequestTimeouts.command))
         let order = PullRequestMerge(url: "https://github.com/d/r/pull/1", method: .merge, headCommit: "", deletesBranch: true)
-        let merge = try #require(XPCCompanyClient.patience(for: .mergePullRequest(demand: UUID(), order)))
+        let merge = try #require(XPCHelperClient.patience(for: .mergePullRequest(demand: UUID(), order)))
         #expect(merge > .seconds(PullRequestTimeouts.command * 3))
         for request in [CompanyRequest.planUsageConnect, .planUsageStatus, .planUsageDisconnect, .confirmClaudeCodeAuth, .snapshot] {
-            #expect(XPCCompanyClient.patience(for: request) == nil)
+            #expect(XPCHelperClient.patience(for: request) == nil)
         }
+        // O pedido de uma empresa espera o mesmo com a órbita em volta; criar e apagar mexem em disco e em branches.
+        #expect(XPCHelperClient.patience(for: .company(OrbitID("a"), .refreshClaudeCode)) == XPCHelperClient.patience(for: .refreshClaudeCode))
+        #expect(XPCHelperClient.patience(for: .orbits) == nil)
+        #expect(XPCHelperClient.patience(for: .createOrbit(OrbitDraft())) != nil)
+        #expect(XPCHelperClient.patience(for: .deleteOrbit(OrbitID("a"))) != nil)
     }
 }

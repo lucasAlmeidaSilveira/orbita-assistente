@@ -1,7 +1,7 @@
 import CoreGraphics
 import OrbitaCore
 
-/// Geometria da tela Órbitas: o Lume no centro, três anéis e os planetas neles. Desenhada em
+/// Geometria da tela Céu: o Lume no centro, três anéis e os planetas neles. Desenhada em
 /// 856×848 (a área do céu numa janela de 1440×900) e escalada com a área disponível. Pura, sem
 /// SwiftUI, para ser testável.
 public struct OrbitLayout: Sendable, Equatable {

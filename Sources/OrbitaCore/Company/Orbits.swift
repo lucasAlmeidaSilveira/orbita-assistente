@@ -1,7 +1,7 @@
 import Foundation
 
 /// Uma chamada em curso entre dois agentes: `to` está num turno porque `from` o chamou com `@`
-/// nesta conversa. É o sinal que corre na linha entre os dois na tela Órbitas; some quando o
+/// nesta conversa. É o sinal que corre na linha entre os dois na tela Céu; some quando o
 /// turno grava a resposta.
 public struct AgentCall: Codable, Sendable, Hashable {
     public let from: AgentID

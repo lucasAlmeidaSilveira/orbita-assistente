@@ -12,6 +12,8 @@ enum CommandAction: Hashable, Sendable {
     /// A mesma resposta do cartão da proposta.
     case answer(UUID, approve: Bool)
     case askLume(String)
+    case switchOrbit(OrbitID)
+    case newOrbit
 }
 
 /// Uma linha do painel de comando.
@@ -25,6 +27,7 @@ struct Command: Identifiable, Hashable, Sendable {
         case proposal = "Proposta"
         case demand = "Demanda"
         case conversation = "Conversa"
+        case orbit = "Órbita"
     }
 
     /// Estável entre uma busca e outra: "ir:demandas", "agente:io:ficha".
@@ -56,6 +59,8 @@ enum CommandCatalog {
         var demands: [Demand] = []
         /// As conversas de equipe e as diretas de assunto que já têm título, da mais recente para a mais antiga.
         var conversations: [Conversation] = []
+        /// As outras órbitas, com a linha de estado de cada uma. `nil` onde só há uma empresa.
+        var otherOrbits: [(orbit: Orbit, line: String)]?
 
         init() {}
 
@@ -77,7 +82,7 @@ enum CommandCatalog {
     /// ficam por último: no empate da busca (o nome de um agente, por exemplo), o Enter abre uma
     /// tela, e não responde a uma proposta.
     static func commands(_ input: Input) -> [Command] {
-        navigation(input) + [shift(input)] + agents(input) + demands(input) + conversations(input) + proposals(input)
+        navigation(input) + [shift(input)] + orbits(input) + agents(input) + demands(input) + conversations(input) + proposals(input)
     }
 
     private static func navigation(_ input: Input) -> [Command] {
@@ -85,8 +90,8 @@ enum CommandCatalog {
         return [
             Command(id: "ir:lume", kind: .navigate, title: "Lume", detail: "Pedir algo à equipe, criar e ajustar agentes e o manual", keywords: ["recepção", "estrela", "novo", "agente", "pedir"], action: .go(.lume)),
             Command(
-                id: "ir:orbitas", kind: .navigate, title: "Órbitas", detail: "A equipe nos anéis e quem fala com quem",
-                keywords: ["céu", "planetas", "ligações", "relação", "mapa", "grafo", "sinais"], action: .go(.orbits)
+                id: "ir:ceu", kind: .navigate, title: "Céu", detail: "A equipe nos anéis e quem fala com quem",
+                keywords: ["anéis", "planetas", "ligações", "relação", "mapa", "grafo", "sinais"], action: .go(.sky)
             ),
             Command(id: "ir:demandas", kind: .navigate, title: "Demandas", detail: plural(input.demands.count, "aberta", "abertas"), keywords: ["quadro", "trabalho", "tarefas"], action: .go(.demands)),
             Command(
@@ -116,6 +121,26 @@ enum CommandCatalog {
             detail: input.held == 0 ? "A equipe volta a trabalhar" : "A equipe volta a trabalhar · \(plural(input.held, "guardada", "guardadas"))",
             keywords: ["retomar", "começar", "chave"], action: .setShift(true)
         )
+    }
+
+    /// Trocar de órbita, criar uma e a tela de todas.
+    private static func orbits(_ input: Input) -> [Command] {
+        guard let others = input.otherOrbits else { return [] }
+        return others.map { other in
+            Command(
+                id: "orbita:\(other.orbit.id)", kind: .orbit, title: other.orbit.name, detail: "Trocar para esta órbita · \(other.line)",
+                keywords: ["trocar", "mudar", "ambiente", "empresa"], action: .switchOrbit(other.orbit.id)
+            )
+        } + [
+            Command(
+                id: "ir:orbitas", kind: .navigate, title: "Órbitas", detail: "Todas as órbitas: abrir, editar, apagar",
+                keywords: ["ambientes", "empresas", "gerenciar", "trocar"], action: .go(.orbits)
+            ),
+            Command(
+                id: "orbita:nova", kind: .orbit, title: "Nova órbita", detail: "Outra equipe, com conversas e demandas separadas",
+                keywords: ["criar", "ambiente", "empresa", "projetos"], action: .newOrbit
+            ),
+        ]
     }
 
     private static func proposals(_ input: Input) -> [Command] {

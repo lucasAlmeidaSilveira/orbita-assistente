@@ -9,6 +9,8 @@ enum CompanyRoute: Hashable, Sendable {
     /// A conversa com o Lume: a recepção.
     case lume
     /// O céu: a equipe nos anéis, quem divide conversa com quem e quem responde a quem agora.
+    case sky
+    /// Todas as órbitas: abrir, criar, editar e apagar.
     case orbits
     case agent(AgentID, AgentTab)
     /// O quadro de demandas.
@@ -27,10 +29,12 @@ enum CompanyRoute: Hashable, Sendable {
     }
 }
 
-/// A janela da empresa (`docs/ARCHITECTURE.md`): o cabeçalho com o expediente, a barra lateral (a
+/// A janela da empresa de uma órbita (`docs/ARCHITECTURE.md`): o cabeçalho com o expediente, a barra lateral (a
 /// equipe, Demandas, Propostas e as conversas de equipe) e, no meio, a tela escolhida.
 struct CompanyShell: View {
     let model: CompanyModel
+    /// Todas as órbitas, para o seletor; `nil` nas prévias de uma empresa só.
+    let orbits: OrbitsModel?
     /// Os limites do plano do Claude Code, os mesmos da barra de menus.
     let plan: PlanUsageModel?
     /// Pedidos de fora da janela (a barra de menus).
@@ -38,19 +42,14 @@ struct CompanyShell: View {
     /// As mensagens que a linha de comando manda à conversa aberta (`--lume=`), uma depois da outra.
     private let script: [String]
 
-    @State private var route: CompanyRoute
+    /// A tela aberta, os rascunhos e as edições: ficam com a órbita, não com a janela.
+    @State private var memory: ShellMemory
     /// A conversa pedida na abertura pelo número (`--screen=conversa:3`), até o retrato chegar.
     @State private var wantedConversation: Int?
     /// O PR da demanda pedida na abertura pelo número (`--screen=pr:6`), até o retrato chegar.
     @State private var wantedReview: Int?
     /// O PR aberto no painel Revisar PR, por cima da janela.
     @State private var reviewing: PullRequestTarget?
-    /// O que está escrito e não enviado em cada conversa, e as imagens e os arquivos anexados.
-    @State private var messageDrafts: [DraftKey: String] = [:]
-    @State private var attachmentDrafts: [DraftKey: DraftAttachments] = [:]
-    /// As fichas em edição.
-    @State private var fichas: [AgentID: FichaDraft] = [:]
-    @State private var manualDraft: String?
     @State private var didRunScript = false
     @State private var confirmsClearing = false
     /// O ⌘K: o painel de comando por cima da janela.
@@ -62,23 +61,26 @@ struct CompanyShell: View {
     /// A proposta em que a próxima conversa deve parar: o "Responder" da faixa do agente e da tela Propostas.
     @State private var spotlight: UUID?
 
-    enum DraftKey: Hashable {
-        case lume
-        case agent(AgentID)
-        case conversation(UUID)
+    private typealias DraftKey = ShellMemory.DraftKey
+
+    private var route: CompanyRoute {
+        get { memory.route }
+        nonmutating set { memory.route = newValue }
     }
 
     init(
-        model: CompanyModel, plan: PlanUsageModel? = nil, router: AppRouter? = nil, route: CompanyRoute = .lume,
+        model: CompanyModel, orbits: OrbitsModel? = nil, plan: PlanUsageModel? = nil, router: AppRouter? = nil,
+        memory: ShellMemory? = nil, route: CompanyRoute = .lume,
         conversation: Int? = nil, review: Int? = nil, script: [String] = [], showsPalette: Bool = false
     ) {
         self.model = model
+        self.orbits = orbits
         self.plan = plan
         self.showsPalette = showsPalette
-        self._palette = State(initialValue: CommandPaletteModel(company: model))
+        self._palette = State(initialValue: CommandPaletteModel(company: model, orbits: orbits))
         self.router = router
         self.script = script
-        self._route = State(initialValue: route)
+        self._memory = State(initialValue: memory ?? ShellMemory(route: route))
         self._wantedConversation = State(initialValue: conversation)
         self._wantedReview = State(initialValue: review)
     }
@@ -87,7 +89,7 @@ struct CompanyShell: View {
         VStack(spacing: 0) {
             CompanyHeader(model: model, onSearch: openPalette)
             HStack(spacing: 0) {
-                CompanySidebar(model: model, route: $route)
+                CompanySidebar(model: model, orbits: orbits, route: $memory.route)
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -144,7 +146,7 @@ struct CompanyShell: View {
     /// Da barra de menus, das notificações e do painel de comando chegam o Lume, as Propostas, uma
     /// conversa ou outra tela da janela.
     private func follow() {
-        guard let destination = router?.take() else { return }
+        guard let destination = router?.take(in: orbits?.currentID) else { return }
         go(to: destination)
     }
 
@@ -247,7 +249,7 @@ struct CompanyShell: View {
         case .conversation(let id):
             await model.reload(id)
             conversation = model.conversations[id] == nil ? nil : id
-        case .orbits, .demands, .proposals, .lessons, .newConversation, .settings: return
+        case .sky, .orbits, .demands, .proposals, .lessons, .newConversation, .settings: return
         }
         if route == .lume { await flushLume() }
         guard let conversation, !didRunScript, !script.isEmpty else { return }
@@ -264,12 +266,12 @@ struct CompanyShell: View {
     /// Quem saiu da equipe sai da tela, com a edição que estava aberta.
     private func dropDeleted() {
         let alive = Set(model.agents.map(\.id))
-        fichas = fichas.filter { alive.contains($0.key) }
-        messageDrafts = messageDrafts.filter { entry in
+        memory.fichas = memory.fichas.filter { alive.contains($0.key) }
+        memory.messageDrafts = memory.messageDrafts.filter { entry in
             if case .agent(let id) = entry.key { return alive.contains(id) }
             return true
         }
-        attachmentDrafts = attachmentDrafts.filter { entry in
+        memory.attachmentDrafts = memory.attachmentDrafts.filter { entry in
             if case .agent(let id) = entry.key { return alive.contains(id) }
             return true
         }
@@ -278,15 +280,15 @@ struct CompanyShell: View {
     }
 
     private func messageDraft(_ key: DraftKey) -> Binding<String> {
-        Binding(get: { messageDrafts[key] ?? "" }, set: { messageDrafts[key] = $0.isEmpty ? nil : $0 })
+        Binding(get: { memory.messageDrafts[key] ?? "" }, set: { memory.messageDrafts[key] = $0.isEmpty ? nil : $0 })
     }
 
     private func attachmentDraft(_ key: DraftKey) -> Binding<DraftAttachments> {
-        Binding(get: { attachmentDrafts[key] ?? DraftAttachments() }, set: { attachmentDrafts[key] = $0.isEmpty ? nil : $0 })
+        Binding(get: { memory.attachmentDrafts[key] ?? DraftAttachments() }, set: { memory.attachmentDrafts[key] = $0.isEmpty ? nil : $0 })
     }
 
     private func ficha(_ agent: Agent) -> Binding<FichaDraft> {
-        Binding(get: { fichas[agent.id] ?? FichaDraft(agent) }, set: { fichas[agent.id] = $0 })
+        Binding(get: { memory.fichas[agent.id] ?? FichaDraft(agent) }, set: { memory.fichas[agent.id] = $0 })
     }
 
     // MARK: Telas
@@ -296,8 +298,10 @@ struct CompanyShell: View {
         switch route {
         case .lume:
             lume
+        case .sky:
+            SkyView(model: model) { route = $0 }
         case .orbits:
-            OrbitsView(model: model) { route = $0 }
+            if let orbits { OrbitsView(orbits: orbits) }
         case .agent(let id, let tab):
             if let agent = model.agent(id) {
                 agentScreen(agent, tab: tab)
@@ -320,7 +324,7 @@ struct CompanyShell: View {
         case .newConversation:
             NewConversationView(model: model, open: open)
         case .settings:
-            CompanySettingsView(model: model, plan: plan, manualDraft: $manualDraft)
+            CompanySettingsView(model: model, plan: plan, orbit: orbits?.hasSeveral == true ? orbits?.currentOrbit : nil, manualDraft: $memory.manualDraft)
         }
     }
 
@@ -388,7 +392,7 @@ struct CompanyShell: View {
                 Spacer(minLength: Tokens.Space.s12)
                 SegmentedControl(
                     "O que ver de \(agent.planet)",
-                    options: [.init(CompanyRoute.AgentTab.chat, "Conversa"), .init(.ficha, fichas[agent.id]?.isDirty == true ? "Ficha ◐" : "Ficha")],
+                    options: [.init(CompanyRoute.AgentTab.chat, "Conversa"), .init(.ficha, memory.fichas[agent.id]?.isDirty == true ? "Ficha ◐" : "Ficha")],
                     selection: Binding(get: { tab }, set: { route = .agent(agent.id, $0) }),
                     fillsWidth: false
                 )
@@ -545,9 +549,10 @@ struct CompanyHeader: View {
 
 // MARK: Barra lateral
 
-/// A barra lateral: o Lume, as Órbitas, a equipe com o estado de cada um em texto e os Ajustes.
+/// A barra lateral: o seletor de órbitas, o Lume, o céu, a equipe com o estado de cada um em texto e os Ajustes.
 struct CompanySidebar: View {
     let model: CompanyModel
+    var orbits: OrbitsModel?
     @Binding var route: CompanyRoute
 
     private var claudeCodeNeedsYou: Bool {
@@ -559,6 +564,10 @@ struct CompanySidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Tokens.Space.s4) {
+            if let orbits {
+                OrbitSwitcher(orbits: orbits) { route = .orbits }
+                    .padding(.bottom, Tokens.Space.s8)
+            }
             SidebarRow(isSelected: route == .lume, label: model.snapshot.lumeIsThinking ? "Lume, recepção, escrevendo" : "Lume, recepção") { route = .lume } content: {
                 LumeStar(size: Tokens.Size.lumeBar)
                 Text("Lume").font(Tokens.Fonts.bodySemibold)
@@ -567,7 +576,7 @@ struct CompanySidebar: View {
                     .font(Tokens.Fonts.small)
                     .foregroundStyle(Tokens.Colors.textMuted)
             }
-            orbits
+            sky
 
             ScrollView {
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
@@ -609,15 +618,15 @@ struct CompanySidebar: View {
         .overlay(alignment: .trailing) { Hairline(axis: .vertical) }
     }
 
-    /// A tela Órbitas, com o selo de quantos sinais correm agora.
-    private var orbits: some View {
+    /// A tela Céu, com o selo de quantos sinais correm agora.
+    private var sky: some View {
         let signals = model.snapshot.liveCalls.count
-        let spoken = signals == 0 ? "Órbitas" : signals == 1 ? "Órbitas, 1 agente responde a um colega agora" : "Órbitas, \(signals) agentes respondem a colegas agora"
-        return SidebarRow(isSelected: route == .orbits, label: spoken) { route = .orbits } content: {
+        let spoken = signals == 0 ? "Céu" : signals == 1 ? "Céu, 1 agente responde a um colega agora" : "Céu, \(signals) agentes respondem a colegas agora"
+        return SidebarRow(isSelected: route == .sky, label: spoken) { route = .sky } content: {
             OrbitaGlyph(size: Tokens.Size.lumeBar)
-            Text("Órbitas").font(route == .orbits ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
+            Text("Céu").font(route == .sky ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)
             Spacer(minLength: 0)
-            if let badge = OrbitsPresentation.signalsBadge(signals) {
+            if let badge = SkyPresentation.signalsBadge(signals) {
                 Text(badge).font(Tokens.Fonts.hudLabel).foregroundStyle(Tokens.Colors.accent)
             }
         }
@@ -851,7 +860,7 @@ struct CompanyShell_Previews: PreviewProvider {
         shell(.team).previewDisplayName("Empresa · Lume com proposta")
         shell(.team, route: .agent(AgentID("tita"), .chat)).previewDisplayName("Empresa · conversa direta")
         shell(.team, route: .agent(AgentID("tita"), .ficha)).previewDisplayName("Empresa · ficha")
-        shell(.team, route: .orbits).previewDisplayName("Empresa · Órbitas")
+        shell(.team, route: .sky).previewDisplayName("Empresa · Céu")
         shell(.team, route: .demands).previewDisplayName("Empresa · Demandas")
         shell(.team, route: .proposals).previewDisplayName("Empresa · Propostas")
         shell(.team, route: .newConversation).previewDisplayName("Empresa · nova conversa")

@@ -5,7 +5,7 @@ import Testing
 import OrbitaCore
 @testable import OrbitaDesign
 
-@Suite("Órbitas: geometria")
+@Suite("Céu: geometria")
 struct OrbitLayoutTests {
     private static let layout = OrbitLayout(size: OrbitLayout.designSize)
 
@@ -107,7 +107,7 @@ struct OrbitLayoutTests {
 }
 
 @MainActor
-@Suite("Órbitas: sinais")
+@Suite("Céu: sinais")
 struct SkySignalsTests {
     private static let signal = SkySignal(start: CGPoint(x: 100, y: 200), end: CGPoint(x: 400, y: 240), control: CGPoint(x: 250, y: 120))
 
@@ -151,7 +151,7 @@ struct SkySignalsTests {
     }
 }
 
-@Suite("Órbitas: textos")
+@Suite("Céu: textos")
 struct OrbitsPresentationTests {
     private static let date = Date(timeIntervalSince1970: 1_796_212_800)
     private static var calendar: Calendar {
@@ -162,14 +162,14 @@ struct OrbitsPresentationTests {
 
     @Test("O resumo conta os planetas, as ligações e os sinais de agora")
     func summary() {
-        #expect(OrbitsPresentation.summary(agents: 0, relations: 0, calls: 0) == "Só o Lume, por enquanto")
-        #expect(OrbitsPresentation.summary(agents: 1, relations: 0, calls: 0) == "1 planeta · nenhuma ligação")
-        #expect(OrbitsPresentation.summary(agents: 4, relations: 1, calls: 0) == "4 planetas · 1 ligação")
-        #expect(OrbitsPresentation.summary(agents: 4, relations: 5, calls: 1) == "4 planetas · 5 ligações · 1 sinal agora")
-        #expect(OrbitsPresentation.summary(agents: 4, relations: 5, calls: 2) == "4 planetas · 5 ligações · 2 sinais agora")
-        #expect(OrbitsPresentation.signalsBadge(0) == nil)
-        #expect(OrbitsPresentation.signalsBadge(1) == "● 1 SINAL")
-        #expect(OrbitsPresentation.signalsBadge(3) == "● 3 SINAIS")
+        #expect(SkyPresentation.summary(agents: 0, relations: 0, calls: 0) == "Só o Lume, por enquanto")
+        #expect(SkyPresentation.summary(agents: 1, relations: 0, calls: 0) == "1 planeta · nenhuma ligação")
+        #expect(SkyPresentation.summary(agents: 4, relations: 1, calls: 0) == "4 planetas · 1 ligação")
+        #expect(SkyPresentation.summary(agents: 4, relations: 5, calls: 1) == "4 planetas · 5 ligações · 1 sinal agora")
+        #expect(SkyPresentation.summary(agents: 4, relations: 5, calls: 2) == "4 planetas · 5 ligações · 2 sinais agora")
+        #expect(SkyPresentation.signalsBadge(0) == nil)
+        #expect(SkyPresentation.signalsBadge(1) == "● 1 SINAL")
+        #expect(SkyPresentation.signalsBadge(3) == "● 3 SINAIS")
     }
 
     @Test("A ligação diz quantas conversas e a hora da última; o sinal diz quem chamou quem e onde")
@@ -179,28 +179,28 @@ struct OrbitsPresentationTests {
         }
         let pair = AgentPair(AgentID("ceres"), AgentID("tita"))
         let now = Self.date.addingTimeInterval(3_600)
-        #expect(OrbitsPresentation.relationLine(AgentRelation(pair: pair, conversations: talks), now: now, calendar: Self.calendar) == "2 conversas · última 09:07")
-        #expect(OrbitsPresentation.relationLine(AgentRelation(pair: pair, conversations: [talks[0]]), now: now, calendar: Self.calendar) == "1 conversa · última 09:00")
-        #expect(OrbitsPresentation.call(from: "Ceres", to: "Titã") == "Ceres chamou Titã")
-        #expect(OrbitsPresentation.callDetail(to: "Titã", topic: "Lume cria agentes vagos") == "Titã responde em “Lume cria agentes vagos”")
-        #expect(OrbitsPresentation.callDetail(to: "Titã", topic: nil) == "Titã está respondendo")
+        #expect(SkyPresentation.relationLine(AgentRelation(pair: pair, conversations: talks), now: now, calendar: Self.calendar) == "2 conversas · última 09:07")
+        #expect(SkyPresentation.relationLine(AgentRelation(pair: pair, conversations: [talks[0]]), now: now, calendar: Self.calendar) == "1 conversa · última 09:00")
+        #expect(SkyPresentation.call(from: "Ceres", to: "Titã") == "Ceres chamou Titã")
+        #expect(SkyPresentation.callDetail(to: "Titã", topic: "Lume cria agentes vagos") == "Titã responde em “Lume cria agentes vagos”")
+        #expect(SkyPresentation.callDetail(to: "Titã", topic: nil) == "Titã está respondendo")
 
         let summary = ConversationSummary(conversation: talks[1], lastAuthor: .agent(AgentID("io")), lastText: "No prompt.")
-        #expect(OrbitsPresentation.conversationLine(summary, name: { _ in "Io" }, now: now, calendar: Self.calendar) == "09:07 · Io: No prompt.")
-        #expect(OrbitsPresentation.conversationLine(ConversationSummary(conversation: talks[1]), name: { _ in nil }, now: now, calendar: Self.calendar) == "09:07")
+        #expect(SkyPresentation.conversationLine(summary, name: { _ in "Io" }, now: now, calendar: Self.calendar) == "09:07 · Io: No prompt.")
+        #expect(SkyPresentation.conversationLine(ConversationSummary(conversation: talks[1]), name: { _ in nil }, now: now, calendar: Self.calendar) == "09:07")
     }
 
     @Test("O planeta é lido como uma frase, sem símbolo: o estado, a quem responde e com quem divide conversa")
     func spoken() {
         let agent = Agent(id: AgentID("tita"), planet: "Titã", role: "Engenharia de prompt", context: "Contexto.", createdAt: Self.date)
-        #expect(OrbitsPresentation.spokenPlanet(agent, state: "trabalhando", answering: ["Ceres"], linked: ["Ceres", "Io", "Europa"])
+        #expect(SkyPresentation.spokenPlanet(agent, state: "trabalhando", answering: ["Ceres"], linked: ["Ceres", "Io", "Europa"])
             == "Titã, Engenharia de prompt, trabalhando, respondendo a Ceres, na mesma conversa que Ceres, Io e Europa")
-        #expect(OrbitsPresentation.spokenPlanet(agent, state: "em espera", answering: [], linked: []) == "Titã, Engenharia de prompt, em espera, sem ligações")
-        #expect(OrbitsPresentation.list(["Ceres", "Io"]) == "Ceres e Io")
-        #expect(OrbitsPresentation.list(["Ceres"]) == "Ceres")
+        #expect(SkyPresentation.spokenPlanet(agent, state: "em espera", answering: [], linked: []) == "Titã, Engenharia de prompt, em espera, sem ligações")
+        #expect(SkyPresentation.list(["Ceres", "Io"]) == "Ceres e Io")
+        #expect(SkyPresentation.list(["Ceres"]) == "Ceres")
         // O estado embaixo do nome alarga e dobra a altura do texto.
-        let plain = OrbitsPresentation.labelSize(name: "Io", state: nil)
-        let busy = OrbitsPresentation.labelSize(name: "Io", state: "● TRABALHANDO")
+        let plain = SkyPresentation.labelSize(name: "Io", state: nil)
+        let busy = SkyPresentation.labelSize(name: "Io", state: "● TRABALHANDO")
         #expect(busy.width > plain.width && busy.height == plain.height * 2)
     }
 }

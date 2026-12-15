@@ -441,7 +441,7 @@ struct TurnAssembler: Sendable {
         packs: [PackContext] = [], installed: [SkillPack] = [], databases: DatabaseContext? = nil, apis: ApiContext? = nil,
         connectors: ConnectorContext? = nil,
         openedPacks: [String] = [], openedFiles: Set<FileKey> = [], reviews: [ReviewContext] = [],
-        lessons: LessonIndex = LessonIndex(), openedLessons: Set<UUID> = [], now: Date
+        lessons: LessonIndex = LessonIndex(), openedLessons: Set<UUID> = [], orbit: Orbit? = nil, now: Date
     ) -> AgentPrompt {
         let skills = agent.sortedSkills.map(\.label).joined(separator: ", ")
         var can = [
@@ -565,6 +565,9 @@ struct TurnAssembler: Sendable {
             prompts.agent,
             tag("voce", identity),
             tag("seu_contexto", Self.escape(agent.context)),
+        ]
+        if let orbit = Self.orbitBlock(orbit) { parts.append(tag("orbita", orbit)) }
+        parts += [
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
             tag("equipe", teamLines),
         ]
@@ -1368,12 +1371,23 @@ struct TurnAssembler: Sendable {
         return line
     }
 
+    /// A órbita da equipe, nas palavras do usuário. `nil` enquanto ele não disse nada dela.
+    private static func orbitBlock(_ orbit: Orbit?) -> String? {
+        guard let orbit, orbit.name != Orbit.originName || !orbit.purpose.isEmpty else { return nil }
+        var lines = [
+            "Esta empresa é a órbita “\(escape(orbit.name))”. O usuário pode ter outras, cada uma com a equipe, as conversas e o "
+                + "manual dela: aqui só existe o que é desta.",
+        ]
+        if !orbit.purpose.isEmpty { lines.append("Para que serve: \(escape(orbit.purpose))") }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: Lume
 
     func reception(
         team: [Agent], activity: [AgentID: AgentActivity], manual: CompanyManual, shiftIsOn: Bool,
         pending: [Proposal], demands: [Demand] = [], installed: [SkillPack] = [], conversation: ConversationContext,
-        readings: [String], asked: [Agent] = [], cue: ReceptionCue = .user, openedFiles: Set<FileKey> = [], now: Date
+        readings: [String], asked: [Agent] = [], cue: ReceptionCue = .user, openedFiles: Set<FileKey> = [], orbit: Orbit? = nil, now: Date
     ) -> ReceptionPrompt {
         let skills = Skill.allCases.map { "- \($0.rawValue) (\($0.label)): \($0.note)" }.joined(separator: "\n")
         let models = ModelCatalog.entries.compactMap { entry -> String? in
@@ -1421,6 +1435,7 @@ struct TurnAssembler: Sendable {
             installedBlock(installed),
             tag("manual_da_empresa", manual.text.isEmpty ? "(vazio)" : Self.escape(manual.text)),
         ]
+        if let orbit = Self.orbitBlock(orbit) { user.insert(tag("orbita", orbit), at: 1) }
         if !readings.isEmpty {
             user.append(tag("leituras", readings.joined(separator: "\n")))
         }

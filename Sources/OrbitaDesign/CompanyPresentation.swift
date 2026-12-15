@@ -63,7 +63,7 @@ public enum CompanyPresentation {
     ///
     /// Com `work` (as demandas que ocupam o agente, de `CompanySnapshot.work(of:)`), o estado diz
     /// também com o que ele está: "● TRABALHANDO · d46", "◌ NA FILA · d46 +2". Parado e sem
-    /// nenhuma, é "○ LIVRE" em vez de "○ EM ESPERA". Sem `work`, só o estado, como no céu das Órbitas.
+    /// nenhuma, é "○ LIVRE" em vez de "○ EM ESPERA". Sem `work`, só o estado, como no céu.
     public static func memberState(_ activity: AgentActivity, needsUser: Bool, work: [Demand]? = nil) -> (text: String, tone: Tone) {
         let state: (text: String, tone: Tone) = switch activity {
         case .idle, .holding:

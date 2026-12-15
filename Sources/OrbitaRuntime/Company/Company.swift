@@ -56,7 +56,7 @@ public actor Company {
     let workspaces: CodeWorkspace
     let pullRequests: PullRequestService
     /// O WhatsApp (somente leitura); `nil` quando o pacote foi montado sem o bridge.
-    let whatsapp: WhatsAppSource?
+    let whatsapp: (any WhatsAppLine)?
     /// O CLI do skills.sh, por onde o usuário procura, instala e remove skills.
     let skillsCLI: SkillsCLI
     /// Quem roda as consultas aos bancos (somente leitura); `nil` quando o pacote foi montado sem o conector.
@@ -106,7 +106,16 @@ public actor Company {
     /// A vez dos turnos com ferramentas, por ordem de chegada. O agente a pega antes de o turno ser
     /// montado: o provedor roda uma execução com ferramentas por vez, e um turno montado antes de
     /// esperar rodaria sem o que os colegas escreveram enquanto ele estava na fila.
-    nonisolated let toolTurns = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+    /// É a mesma fila para todas as órbitas.
+    nonisolated let toolTurns: ClaudeCodeSlots
+    /// As preferências do app inteiro ("Nunca ler", a privacidade), no banco da órbita original.
+    let sharedSettings: SettingsStore
+    /// Cuida do Claude Code e dos limites do plano; as outras órbitas seguem (`followClaudeCode`).
+    let leadsClaudeCode: Bool
+    /// Chamado depois de cada leitura do Claude Code ou dos limites, para as outras órbitas.
+    var tellFollowers: (@Sendable () async -> Void)?
+    /// A órbita desta empresa; `nil` numa empresa montada sozinha.
+    private(set) var orbit: Orbit?
     /// Quem espera a vez agora, com o bilhete dele na fila: é por ele que a fala do usuário o passa
     /// para a frente. Aparece como "na fila", e não como trabalhando.
     var queued: [AgentID: UUID] = [:]
@@ -143,10 +152,11 @@ public actor Company {
         database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
         terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
-        whatsapp: WhatsAppSource? = nil, skills: SkillsCLI? = nil, databases: (any DatabaseQuerying)? = nil,
+        whatsapp: (any WhatsAppLine)? = nil, skills: SkillsCLI? = nil, databases: (any DatabaseQuerying)? = nil,
         secrets: (any SecretStore)? = nil, apis: (any ApiCalling)? = nil,
         mcp: (any McpCalling)? = nil, connectorAuthorizer: (any ConnectorAuthorizing)? = nil,
         connectorSetupTimeout: TimeInterval = ConnectorLimits.setupTimeout,
+        share: CompanyShare? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -169,7 +179,10 @@ public actor Company {
         self.connectorAuthorizer = connectorAuthorizer ?? NoConnectors()
         self.connectorSetupTimeout = connectorSetupTimeout
         self.calendar = calendar
-        workspaces = CodeWorkspace(tools: codeTools)
+        toolTurns = share?.toolTurns ?? ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+        sharedSettings = share?.settings ?? database.settings
+        leadsClaudeCode = share?.leadsClaudeCode ?? true
+        workspaces = CodeWorkspace(tools: codeTools, folderTag: share?.folderTag)
         pullRequests = PullRequestService(tools: codeTools)
         sleep = schedulerSleep ?? { try await Task.sleep(for: $0) }
         plan = PlanUsageMonitor(settings: database.settings, source: planUsage, now: now, sleep: schedulerSleep)
@@ -226,6 +239,31 @@ public actor Company {
         await stopOutside()
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
+    }
+
+    // MARK: A órbita
+
+    /// O nome e a descrição da órbita, que entram nos prompts. O turno em andamento segue com os de antes.
+    public func setOrbit(_ orbit: Orbit) {
+        self.orbit = orbit
+    }
+
+    func setFollowers(_ tell: @escaping @Sendable () async -> Void) {
+        tellFollowers = tell
+    }
+
+    /// A órbita vai ser apagada: ninguém mais trabalha, as pastas de trabalho do código vão para o
+    /// Lixo (as branches ficam nos repositórios) e as chaves saem do Keychain.
+    func leave() async {
+        await beginChange()
+        defer { endChange() }
+        await stop()
+        for agent in agents { await endGrants(of: agent) }
+        let accounts = apiServices.map(\.keychainAccount) + connectors.map(\.keychainAccount)
+        // Sem cadastro, um login de conector que ainda terminasse não seria guardado.
+        apiServices = []
+        connectors = []
+        for account in accounts { try? secrets.setSecret(nil, for: account) }
     }
 
     // MARK: Uma mudança por vez

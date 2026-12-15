@@ -48,7 +48,7 @@ extension Company {
                 team: agents, activity: snapshot.activity, manual: manual, shiftIsOn: shiftIsOn,
                 pending: snapshot.proposals, demands: snapshot.demands, installed: packs,
                 conversation: context,
-                readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, openedFiles: openedFiles, now: now()
+                readings: readings, asked: agents.filter { asked.contains($0.id) }, cue: cue, openedFiles: openedFiles, orbit: orbit, now: now()
             )
             shown = prompt.images
             shownFiles = prompt.files

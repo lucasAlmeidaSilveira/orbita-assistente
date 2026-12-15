@@ -52,9 +52,13 @@ public struct CodeWorkspace: Sendable {
     }
 
     let tools: CodeTools
+    /// Vai no fim do nome das pastas de uma órbita que não é a original: o mesmo planeta, na demanda
+    /// de mesmo número, pode trabalhar no mesmo repositório em duas órbitas.
+    let folderTag: String?
 
-    public init(tools: CodeTools) {
+    public init(tools: CodeTools, folderTag: String? = nil) {
         self.tools = tools
+        self.folderTag = folderTag
     }
 
     static let quick: TimeInterval = 30
@@ -169,7 +173,7 @@ public struct CodeWorkspace: Sendable {
         )
         let name = (repository as NSString).lastPathComponent
         let folder = ((repository as NSString).deletingLastPathComponent as NSString)
-            .appendingPathComponent("\(name)-\(planet)-\(demand)")
+            .appendingPathComponent("\(name)-\(planet)-\(demand)\(folderTag.map { "-\($0)" } ?? "")")
         guard !FileManager.default.fileExists(atPath: folder) else {
             throw CommandFailure("A pasta \(folder) já existe: tire-a antes de aprovar de novo.")
         }

@@ -57,6 +57,26 @@ struct CompanyNotifierTests {
         return try #require(setup.model.snapshot.proposals.first { $0.title.contains("Ganimedes") })
     }
 
+    @Test("A notificação leva a órbita e o nome dela; sem órbita, é da original; a órbita apagada leva as dela embora")
+    func orbit() async throws {
+        let model = CompanyModel(client: DemoCompanyClient(replyDelay: .milliseconds(10)), retryDelay: .milliseconds(20))
+        let center = RecordingCenter()
+        let home = OrbitID("casa")
+        let notifier = CompanyNotifier(model: model, orbit: home, orbitName: { "Casa" }) { _ in }
+        notifier.start(center: center)
+        model.start()
+        await eventually { model.isConnected }
+        let setup = Setup(model: model, notifier: notifier, center: center, trace: Trace())
+        _ = try await propose(setup)
+        let posted = try #require(center.posted.first { $0.category == .approval })
+        #expect(posted.title == "Lume pede você · Casa")
+        #expect(CompanyNotifier.orbit(in: posted.info) == home)
+        #expect(CompanyNotifier.orbit(in: ["conversa": "x"]) == .origin)
+        notifier.retire()
+        #expect(center.showing.isEmpty)
+        model.stop()
+    }
+
     @Test("O que já esperava na abertura não notifica; a proposta nova notifica com quem pede e o que pede")
     func newProposal() async throws {
         let setup = await setup()

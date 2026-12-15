@@ -2,7 +2,7 @@ import Foundation
 import OrbitaCore
 
 /// Lado do Helper na conexão XPC: aceita conexões do app e liga cada uma à porta que recebeu
-/// (a `Company`).
+/// (o `OrbitHub`).
 public final class RuntimeXPCServer: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
     /// Decide se uma conexão recém-chegada é aceita (ex.: checar se o processo é o app).
     public typealias PeerCheck = @Sendable (NSXPCConnection) -> Bool

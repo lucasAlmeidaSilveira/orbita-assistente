@@ -9,6 +9,8 @@ struct CompanySettingsView: View {
     let model: CompanyModel
     /// Os limites do plano; `nil` numa prévia que não os mostra.
     var plan: PlanUsageModel?
+    /// A órbita aberta, quando há mais de uma: a tela diz o que é só dela.
+    var orbit: Orbit?
     /// O manual em edição; `nil` sem edição (a tela mostra o do Helper).
     @Binding var manualDraft: String?
 
@@ -20,7 +22,15 @@ struct CompanySettingsView: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: Tokens.Space.s16) {
-                Text("Ajustes").font(Tokens.Fonts.configName).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: Tokens.Space.s6) {
+                    Text("Ajustes").font(Tokens.Fonts.configName).accessibilityAddTraits(.isHeader)
+                    if let orbit {
+                        Text("O Claude Code, os limites do plano e o WhatsApp, com “Nunca ler” e a retenção, valem para todas as órbitas. O resto é só de \(orbit.name).")
+                            .font(Tokens.Fonts.body)
+                            .foregroundStyle(Tokens.Colors.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if let notice = model.notice {
                     Text("✕ \(notice)")
                         .font(Tokens.Fonts.caption)

@@ -92,7 +92,7 @@ struct CompanyPresentationTests {
         #expect(CompanyPresentation.memberState(.idle, needsUser: true, work: []).text == "◐ PEDE VOCÊ")
         #expect(CompanyPresentation.memberState(.working, needsUser: false, work: []).text == "● TRABALHANDO")
         #expect(CompanyPresentation.memberState(.holding(2), needsUser: false, work: []).text == "◐ 2 GUARDADAS")
-        // Sem `work`, o estado puro: é o que o céu das Órbitas mostra.
+        // Sem `work`, o estado puro: é o que o céu mostra.
         #expect(CompanyPresentation.memberState(.idle, needsUser: false).text == "○ EM ESPERA")
 
         #expect(CompanyPresentation.spokenMemberState(.idle, needsUser: false, work: []) == "livre")

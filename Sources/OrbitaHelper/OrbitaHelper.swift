@@ -9,8 +9,8 @@ import OrbitaStore
 
 /// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
 /// serviço Mach; é o único que abre o banco, roda o `claude` e toca no Keychain (pela chave que
-/// cifra a sessão do WhatsApp, pelas chaves das APIs e pelos logins dos conectores). Aqui mora a empresa
-/// (`docs/ARCHITECTURE.md`): a equipe, as conversas e os turnos.
+/// cifra a sessão do WhatsApp, pelas chaves das APIs e pelos logins dos conectores). Aqui moram as órbitas
+/// (`docs/ARCHITECTURE.md`), cada uma com a equipe, as conversas e os turnos dela.
 @main
 enum OrbitaHelper {
     private static let log = Logger(subsystem: OrbitaXPC.appBundleID, category: "helper")
@@ -31,21 +31,30 @@ enum OrbitaHelper {
     }
 
     private static func boot() async throws -> (RuntimeXPCServer, ClaudeCodeProvider) {
-        let database = try OrbitaDatabase(url: OrbitaDatabase.defaultURL)
         // Tudo sai pelo Claude Code deste Mac, com o login do plano: não há chave de API.
         let claudeCode = ClaudeCodeConnection()
         let provider = ClaudeCodeProvider(connection: claudeCode)
         let mcp = McpHTTPClient()
-        let company = Company(
-            database: database, provider: provider, claudeCode: claudeCode, planUsage: planUsage(),
-            whatsapp: whatsapp(secrets: KeychainStore()), skills: .system, databases: databases(),
-            secrets: KeychainStore(), apis: ApiHTTPClient(),
-            mcp: mcp, connectorAuthorizer: ConnectorOAuth(mcp: mcp)
-        )
-        try await company.start()
+        let apis = ApiHTTPClient()
+        let databases = databases()
+        let planUsage = planUsage()
+        // Uma empresa por órbita, cada uma com o banco, as skills e as chaves dela.
+        let hub = OrbitHub(
+            origin: try OrbitaDatabase(url: OrbitaDatabase.defaultURL), folder: OrbitHub.defaultFolder,
+            whatsapp: whatsapp(secrets: KeychainStore()), secrets: KeychainStore()
+        ) { seat in
+            var skills = SkillsCLI.system
+            if let folder = seat.skillsFolder { skills.folder = folder }
+            return Company(
+                database: seat.database, provider: provider, claudeCode: claudeCode, planUsage: planUsage,
+                whatsapp: seat.whatsapp, skills: skills, databases: databases, secrets: seat.secrets, apis: apis,
+                mcp: mcp, connectorAuthorizer: ConnectorOAuth(mcp: mcp), share: seat.share
+            )
+        }
+        try await hub.start()
 
         let listener = NSXPCListener(machServiceName: OrbitaXPC.machServiceName)
-        return (RuntimeXPCServer(port: company, listener: listener, acceptsPeer: isTheApp), provider)
+        return (RuntimeXPCServer(port: hub, listener: listener, acceptsPeer: isTheApp), provider)
     }
 
     /// O SIGTERM do launchd (logout, `launchctl bootout`): antes de sair, os processos do `claude`

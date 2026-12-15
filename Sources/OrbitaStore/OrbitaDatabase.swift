@@ -26,6 +26,8 @@ public final class OrbitaDatabase: Sendable {
     public let apiServices: ApiServiceStore
     public let connectors: ConnectorStore
     public let lessons: LessonStore
+    /// As órbitas. Só o banco da original tem linhas aqui.
+    public let orbits: OrbitStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
     public convenience init(url: URL) throws {
@@ -120,6 +122,12 @@ public final class OrbitaDatabase: Sendable {
         apiServices = ApiServiceStore(queue: queue)
         connectors = ConnectorStore(queue: queue)
         lessons = LessonStore(queue: queue)
+        orbits = OrbitStore(queue: queue)
+    }
+
+    /// Fecha o arquivo: a órbita foi apagada, e a pasta dela vai para o Lixo.
+    public func close() throws {
+        try queue.close()
     }
 
     /// `~/Library/Application Support/Orbita/orbita.sqlite`
@@ -518,6 +526,17 @@ public final class OrbitaDatabase: Sendable {
                 -- cada um. O login e a chave ficam no Keychain.
                 CREATE TABLE connectors (
                     name TEXT PRIMARY KEY NOT NULL,
+                    json TEXT NOT NULL
+                );
+                """)
+        }
+        migrator.registerMigration("empresa-12") { db in
+            try db.execute(sql: """
+                -- As órbitas. A empresa de cada uma fica num banco só dela (`orbitas/<id>/orbita.sqlite`);
+                -- a lista, só no da original.
+                CREATE TABLE orbits (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    createdAt REAL NOT NULL,
                     json TEXT NOT NULL
                 );
                 """)
