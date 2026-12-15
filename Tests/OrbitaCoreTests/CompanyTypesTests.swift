@@ -419,7 +419,7 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","demandUpdates","digests","lessons","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","reviews","titles"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","connectorCalls","demandUpdates","digests","lessons","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","reviews","titles"]"#))
         // O veredito de revisão e o estado dela na demanda; a demanda gravada antes abre sem revisão.
         let judged = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"reviews":[{"demand":"d3","verdict":"changes","comment":"Falta o teste."}],"memory":{"update":false,"text":""}}"#)
         #expect(judged.reviews == [TurnOutput.Review(demand: "d3", verdict: .changes, comment: "Falta o teste.")])

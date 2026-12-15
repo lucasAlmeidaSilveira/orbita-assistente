@@ -41,6 +41,8 @@ final class CompanyModel {
     private(set) var skills = SkillsState.empty
     /// As APIs cadastradas, com as rotas de cada uma.
     private(set) var apis = ApiState.empty
+    /// Os conectores cadastrados, com as ferramentas de cada um.
+    private(set) var connectors = ConnectorState.empty
     /// Os aprendizados da equipe, do mais novo para o mais antigo.
     private(set) var lessons: [Lesson] = []
     /// As propostas com a resposta a caminho do Helper.
@@ -261,6 +263,7 @@ final class CompanyModel {
         if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
         if case .skills(let state)? = try? await client.send(.skills) { skills = state }
         if case .apis(let state)? = try? await client.send(.apis) { apis = state }
+        if case .connectors(let state)? = try? await client.send(.connectors) { connectors = state }
         if case .lessons(let list)? = try? await client.send(.lessons) { lessons = list }
     }
 
@@ -287,6 +290,8 @@ final class CompanyModel {
             skills = state
         case .apis(let state):
             apis = state
+        case .connectors(let state):
+            connectors = state
         case .lessons(let list):
             lessons = list
         }
@@ -337,8 +342,9 @@ final class CompanyModel {
             case .transcription(let status): transcription = status
             case .skills(let state): skills = state
             case .apis(let state): apis = state
+            case .connectors(let state): connectors = state
             case .lessons(let list): lessons = list
-            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image, .pullRequestReview: break
+            case .ok, .invalid, .chats, .planUsage, .skillListings, .skillText, .image, .pullRequestReview, .connectorLogin: break
             }
             return response
         } catch {
@@ -652,6 +658,48 @@ final class CompanyModel {
 
     func removeApi(_ name: String) async -> String? {
         await apiRequest(.removeApi(name))
+    }
+
+    // MARK: Conectores
+
+    /// Um pedido dos conectores. A falha volta em texto, para o cartão dizer no lugar do clique.
+    private func connectorRequest(_ request: CompanyRequest) async -> (response: CompanyResponse?, problem: String?) {
+        do {
+            let response = try await client.send(request)
+            if case .failure(let message) = response { return (nil, message) }
+            if case .connectors(let state) = response { connectors = state }
+            return (response, nil)
+        } catch {
+            return (nil, error.localizedDescription)
+        }
+    }
+
+    /// Grava o conector. A chave vai ao Helper e não volta. Devolve o motivo quando não dá.
+    func saveConnector(_ draft: ConnectorDraft) async -> String? {
+        await connectorRequest(.saveConnector(draft)).problem
+    }
+
+    /// Começa o login com a conta do usuário: devolve a página para abrir no navegador.
+    func connectConnector(_ name: String) async -> (page: URL?, problem: String?) {
+        let result = await connectorRequest(.connectConnector(name))
+        guard case .connectorLogin(let address)? = result.response else { return (nil, result.problem) }
+        // O endereço vem do servidor do conector: só uma página da web é aberta.
+        guard Connector.isAddress(address), let page = URL(string: address) else {
+            return (nil, "O serviço mandou entrar por um endereço que não é https.")
+        }
+        return (page, nil)
+    }
+
+    func refreshConnector(_ name: String) async -> String? {
+        await connectorRequest(.refreshConnector(name)).problem
+    }
+
+    func cancelConnectorLogin(_ name: String) async -> String? {
+        await connectorRequest(.cancelConnectorLogin(name)).problem
+    }
+
+    func removeConnector(_ name: String) async -> String? {
+        await connectorRequest(.removeConnector(name)).problem
     }
 
     // MARK: Aprendizados

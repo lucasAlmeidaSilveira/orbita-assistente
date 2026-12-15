@@ -745,6 +745,39 @@ public struct ApiServiceStore: Sendable {
     }
 }
 
+/// Os conectores cadastrados (`Connector`). O login e a chave não estão aqui: ficam no Keychain.
+public struct ConnectorStore: Sendable {
+    let queue: DatabaseQueue
+
+    /// Em ordem de nome.
+    public func all() async throws -> [Connector] {
+        try await queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT json FROM connectors ORDER BY name").map { try $0.decoded(Connector.self) }
+        }
+    }
+
+    public func upsert(_ connector: Connector) async throws {
+        let json = try OrbitaJSON.encodeString(connector)
+        try await queue.write { db in
+            try db.execute(
+                sql: """
+                    INSERT INTO connectors (name, json) VALUES (?, ?)
+                    ON CONFLICT(name) DO UPDATE SET json = excluded.json
+                    """,
+                arguments: [connector.name, json]
+            )
+        }
+    }
+
+    @discardableResult
+    public func delete(_ name: String) async throws -> Bool {
+        try await queue.write { db in
+            try db.execute(sql: "DELETE FROM connectors WHERE name = ?", arguments: [name])
+            return db.changesCount > 0
+        }
+    }
+}
+
 /// Os aprendizados da equipe (`Lesson`).
 public struct LessonStore: Sendable {
     let queue: DatabaseQueue

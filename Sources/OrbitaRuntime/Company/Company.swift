@@ -65,6 +65,11 @@ public actor Company {
     let secrets: any SecretStore
     /// Quem faz as chamadas às rotas de API.
     let apiCaller: any ApiCalling
+    /// Quem fala com os servidores dos conectores, e quem entra neles com a conta do usuário.
+    let mcp: any McpCalling
+    let connectorAuthorizer: any ConnectorAuthorizing
+    /// `ConnectorLimits.setupTimeout`; os testes encurtam.
+    let connectorSetupTimeout: TimeInterval
     let calendar: Calendar
 
     var agents: [Agent] = []
@@ -74,6 +79,12 @@ public actor Company {
     var skillsBusy = false
     /// As APIs cadastradas, em ordem de nome, com as rotas.
     var apiServices: [ApiService] = []
+    /// Os conectores cadastrados, em ordem de nome, com as ferramentas.
+    var connectors: [Connector] = []
+    /// Os logins de conector que esperam o navegador.
+    var connectorLogins: [String: (id: UUID, task: Task<Void, Never>, cancel: @Sendable () -> Void)] = [:]
+    /// O login de cada conector que está sendo renovado agora.
+    var connectorRefreshes: [String: Task<ConnectorCredential, any Error>] = [:]
     /// Os aprendizados da equipe, do mais novo para o mais antigo.
     /// Os aprendizados da equipe, prontos para a busca dos turnos.
     var lessonIndex = LessonIndex()
@@ -134,6 +145,8 @@ public actor Company {
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
         whatsapp: WhatsAppSource? = nil, skills: SkillsCLI? = nil, databases: (any DatabaseQuerying)? = nil,
         secrets: (any SecretStore)? = nil, apis: (any ApiCalling)? = nil,
+        mcp: (any McpCalling)? = nil, connectorAuthorizer: (any ConnectorAuthorizing)? = nil,
+        connectorSetupTimeout: TimeInterval = ConnectorLimits.setupTimeout,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -152,6 +165,9 @@ public actor Company {
         // Sem o Keychain e sem a rede (testes e prévias), as chaves ficam na memória e nenhuma chamada sai.
         self.secrets = secrets ?? InMemorySecretStore()
         apiCaller = apis ?? NoApiCalls()
+        self.mcp = mcp ?? NoConnectors()
+        self.connectorAuthorizer = connectorAuthorizer ?? NoConnectors()
+        self.connectorSetupTimeout = connectorSetupTimeout
         self.calendar = calendar
         workspaces = CodeWorkspace(tools: codeTools)
         pullRequests = PullRequestService(tools: codeTools)
@@ -171,6 +187,7 @@ public actor Company {
         agents = try await database.agents.all()
         packs = try await database.skillPacks.all()
         apiServices = try await database.apiServices.all()
+        connectors = try await database.connectors.all()
         lessonIndex = LessonIndex(try await database.lessons.all())
         if let text = try await database.settings.value(for: Self.manualKey) {
             manual = (try? OrbitaJSON.decode(CompanyManual.self, from: text)) ?? .empty
@@ -204,6 +221,8 @@ public actor Company {
         pullRequestCheck = nil
         deployWatches.values.forEach { $0.cancel() }
         deployWatches.removeAll()
+        connectorLogins.keys.forEach(dropConnectorLogin)
+        connectorRefreshes.removeAll()
         await stopOutside()
         subscribers.values.forEach { $0.finish() }
         subscribers.removeAll()
@@ -456,6 +475,8 @@ public actor Company {
             return try await respondToSkills(request)
         case .apis, .saveApi, .removeApi:
             return try await respondToApis(request)
+        case .connectors, .saveConnector, .removeConnector, .connectConnector, .refreshConnector, .cancelConnectorLogin:
+            return try await respondToConnectors(request)
         case .lessons, .saveLesson, .removeLesson:
             return try await respondToLessons(request)
         }
@@ -531,6 +552,8 @@ public actor Company {
         if !edited.skills.contains(.database) { edited.databases = [] }
         if !edited.skills.contains(.api) { edited.apis = [] }
         edited.apis.sort()
+        if !edited.skills.contains(.connectors) { edited.connectors = [] }
+        edited.connectors.sort { $0.name < $1.name }
         edited.databases = edited.databases.map {
             AgentDatabase(
                 name: $0.name.trimmingCharacters(in: .whitespacesAndNewlines), envFile: $0.envFile,
@@ -545,6 +568,7 @@ public actor Company {
         if let issue = await repositoryProblem(in: edited, from: current) { return .invalid([issue]) }
         if let issue = databaseProblem(in: edited, from: current) { return .invalid([issue]) }
         if let issue = apiProblem(in: edited, from: current) { return .invalid([issue]) }
+        if let issue = connectorProblem(in: edited, from: current) { return .invalid([issue]) }
         try await store(edited, replacing: current)
         let snapshot = await snapshot()
         broadcast(.snapshot(snapshot))

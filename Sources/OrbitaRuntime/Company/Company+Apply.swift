@@ -117,6 +117,17 @@ extension Company {
             }
         }
 
+        // Os usos de conectores que sobraram, do mesmo jeito.
+        if !output.connectorCalls.isEmpty {
+            if !agent.skills.contains(.connectors) {
+                applied.refuse("Uso de conector: você não tem a habilidade Conectores.")
+            } else if agent.connectors.isEmpty {
+                applied.refuse("Uso de conector: nenhum conector foi marcado na sua ficha.")
+            } else {
+                applied.refuse("Uso de conector: o turno já usou as \(Self.queryRounds) rodadas; os usos desta rodada não foram feitos.")
+            }
+        }
+
         // Com mensagens do WhatsApp no turno, o que ele escreve na conversa de uma demanda é o que
         // chegou por lá e completa o trabalho: a última fala em cada uma, e quem ela já chamou.
         var outsideNotes: [UUID: (message: UUID, called: Set<AgentID>)] = [:]

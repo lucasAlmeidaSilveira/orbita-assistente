@@ -63,6 +63,10 @@ struct XPCRoundTripTests {
             #expect(patience > .seconds(ClaudeCodeTimeouts.read), "o prazo do pedido passa da leitura mais lenta")
         }
         // A revisão lê o PR no GitHub; o merge faz, lê o estado e apaga a branch, um comando depois do outro.
+        for request in [CompanyRequest.saveConnector(ConnectorDraft(name: "a", url: "https://a.com")), .connectConnector("a"), .refreshConnector("a")] {
+            let patience = try #require(XPCCompanyClient.patience(for: request))
+            #expect(patience > .seconds(ConnectorLimits.setupTimeout), "o prazo do pedido passa do prazo do Helper")
+        }
         let review = try #require(XPCCompanyClient.patience(for: .pullRequestReview(demand: UUID(), url: "https://github.com/d/r/pull/1")))
         #expect(review > .seconds(PullRequestTimeouts.command))
         let order = PullRequestMerge(url: "https://github.com/d/r/pull/1", method: .merge, headCommit: "", deletesBranch: true)

@@ -39,6 +39,9 @@ final class XPCCompanyClient: CompanyClient, @unchecked Sendable {
         // faz, lê o estado e apaga a branch, um depois do outro.
         case .pullRequestReview: .seconds(PullRequestTimeouts.command + 10)
         case .mergePullRequest: .seconds(PullRequestTimeouts.command * 3 + 10)
+        // Entrar num conector e ler as ferramentas fala com o servidor dele; renovar o login, que não
+        // se interrompe, pode passar um pouco do prazo.
+        case .saveConnector, .connectConnector, .refreshConnector: .seconds(ConnectorLimits.setupTimeout + 30)
         default: nil
         }
     }

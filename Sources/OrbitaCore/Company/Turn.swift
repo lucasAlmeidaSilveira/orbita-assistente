@@ -466,6 +466,32 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
     }
 
+    /// O uso de uma ferramenta de um conector da ficha (pede a habilidade Conectores). O Helper
+    /// confere que a ficha deixa, chama o servidor e chama o agente de novo, no mesmo turno, com o
+    /// resultado.
+    public struct ConnectorCall: Sendable, Hashable, Decodable {
+        /// O nome do conector.
+        public var connector: String
+        public var tool: String
+        /// Os argumentos, um objeto JSON em texto; vazio quando a ferramenta não pede nenhum.
+        public var arguments: String
+
+        public init(connector: String, tool: String, arguments: String = "") {
+            self.connector = connector
+            self.tool = tool
+            self.arguments = arguments
+        }
+
+        private enum CodingKeys: String, CodingKey { case connector, tool, arguments }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            connector = try container.decode(String.self, forKey: .connector)
+            tool = try container.decode(String.self, forKey: .tool)
+            arguments = try container.decodeIfPresent(String.self, forKey: .arguments) ?? ""
+        }
+    }
+
     /// O veredito de uma revisão que o turno pediu (`<revisao>`): o trabalho de código de uma
     /// demanda confere com o pedido, ou precisa mudar antes de chegar ao usuário.
     public struct Review: Sendable, Hashable, Decodable {
@@ -575,6 +601,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     /// As chamadas às rotas de API. Como as consultas: na rodada em que vêm, o resto da saída não
     /// vale, e o agente responde na rodada seguinte, com as respostas.
     public var calls: [Call]
+    /// Os usos de conectores. Como as consultas e as chamadas: na rodada em que vêm, o resto da saída
+    /// não vale, e o agente responde na rodada seguinte, com os resultados.
+    public var connectorCalls: [ConnectorCall]
     /// Os PRs que o turno pede, um por liberação; vazio quando não pede nenhum.
     public var pullRequests: [PullRequest]
     /// Os títulos das conversas diretas de assunto que ainda não têm um.
@@ -595,7 +624,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
         pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), digests: [Digest] = [],
-        reviews: [Review] = [], lessons: [LessonNote] = [], memory: String? = nil
+        reviews: [Review] = [], lessons: [LessonNote] = [], memory: String? = nil, connectorCalls: [ConnectorCall] = []
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -604,6 +633,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.proposals = proposals
         self.queries = queries
         self.calls = calls
+        self.connectorCalls = connectorCalls
         self.pullRequests = pullRequests
         self.titles = titles
         self.open = open
@@ -615,7 +645,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, reviews
-        case lessons, memory
+        case lessons, memory, connectorCalls
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -638,6 +668,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             .filter { !$0.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         calls = (try container.decodeIfPresent([Call].self, forKey: .calls) ?? [])
             .filter { !$0.api.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        connectorCalls = (try container.decodeIfPresent([ConnectorCall].self, forKey: .connectorCalls) ?? [])
+            .filter { !$0.connector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // Plano, sem `null`: o pedido com a demanda vazia não é pedido.
         pullRequests = (try container.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? [])
             .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -717,6 +749,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             "calls": list([
                 "api": text, "method": ["enum": ApiMethod.allCases.map(\.rawValue)], "path": text, "query": text, "body": text,
             ]),
+            "connectorCalls": list(["connector": text, "tool": text, "arguments": text]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "titles": list(["conversation": text, "title": text]),
             "open": object(["skills": names, "files": names, "lessons": names]),

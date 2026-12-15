@@ -17,6 +17,8 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
     case database
     /// Chamar as rotas de API marcadas na ficha, com a chave guardada no Órbita.
     case api
+    /// Usar as ferramentas dos conectores (servidores MCP) marcados na ficha, com o login guardado no Órbita.
+    case connectors
     /// Ler o contexto e a memória dos outros agentes e propor mudanças.
     case prompts
 
@@ -34,6 +36,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .review: "Revisar"
         case .database: "Banco de dados"
         case .api: "Rotas de API"
+        case .connectors: "Conectores"
         case .prompts: "Prompts"
         }
     }
@@ -48,6 +51,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .review: "confere o código que um colega fez com o que foi pedido, antes de o PR chegar a você"
         case .database: "consulta os bancos de dados apontados na ficha dele, só para ler"
         case .api: "chama qualquer rota das APIs marcadas na ficha dele, com a chave que fica no Órbita"
+        case .connectors: "usa os conectores (MCP) marcados na ficha dele, como o Supabase, com o login que fica no Órbita"
         case .prompts: "lê o contexto dos outros agentes e propõe mudanças"
         }
     }
@@ -98,6 +102,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     /// Só com `api`: as APIs que ele chama (`ApiService.name`), em ordem de nome. Ele chama qualquer
     /// rota delas.
     public var apis: [String]
+    /// Só com `connectors`: os conectores que ele usa, em ordem de nome, e se por ali ele muda dados.
+    public var connectors: [AgentConnector]
     /// Cron de 5 campos em que ele acorda sozinho; `nil` sem rotina.
     public var routine: String?
     /// As skills do skills.sh que entram no prompt dele, pelo nome (`SkillPack.name`), na ordem
@@ -114,7 +120,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         repositories: [AgentRepository] = [], databases: [AgentDatabase] = [], apis: [String] = [],
         routine: String? = nil, packs: [String] = [],
         color: PlanetColor = .cyan, createdAt: Date = Date(), updatedAt: Date? = nil, version: Int = 1,
-        triageModel: String? = nil
+        triageModel: String? = nil, connectors: [AgentConnector] = []
     ) {
         self.id = id
         self.planet = planet
@@ -128,6 +134,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
         self.repositories = repositories
         self.databases = databases
         self.apis = apis
+        self.connectors = connectors
         self.routine = routine
         self.packs = packs
         self.color = color
@@ -137,7 +144,8 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
     }
 
     /// A ficha gravada antes de existirem as skills não tem `packs`, a de antes da habilidade
-    /// Banco de dados não tem `databases`, e a de antes das Rotas de API não tem `apis`: lê como nenhuma.
+    /// Banco de dados não tem `databases`, a de antes das Rotas de API não tem `apis`, e a de antes dos
+    /// Conectores não tem `connectors`: lê como nenhuma.
     /// A do primeiro build das Rotas de API marcava rotas (`apiRoutes`): vale a API de cada uma.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -159,6 +167,7 @@ public struct Agent: Codable, Sendable, Hashable, Identifiable {
             let routes = try legacy.decodeIfPresent([LegacyApiRoute].self, forKey: .apiRoutes) ?? []
             apis = Array(Set(routes.map(\.api))).sorted()
         }
+        connectors = try container.decodeIfPresent([AgentConnector].self, forKey: .connectors) ?? []
         routine = try container.decodeIfPresent(String.self, forKey: .routine)
         packs = try container.decodeIfPresent([String].self, forKey: .packs) ?? []
         color = try container.decode(PlanetColor.self, forKey: .color)
@@ -216,7 +225,7 @@ extension ModelCatalog {
 }
 
 /// A ficha de um agente como o Lume (ou outro agente) a propõe: só o que se decide em texto.
-/// Escuta, repositórios, bancos, rotas de API e rotina ficam com a ficha, na tela.
+/// Escuta, repositórios, bancos, rotas de API, conectores e rotina ficam com a ficha, na tela.
 public struct AgentDraft: Codable, Sendable, Hashable {
     public var planet: String
     public var role: String
@@ -267,7 +276,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
     }
 
     /// A ficha aplicada a um agente que já existe: o id, a memória, a escuta, os repositórios, os
-    /// bancos, as rotas de API e a rotina ficam; uma habilidade que sai leva junto o que só ela usa.
+    /// bancos, as rotas de API, os conectores e a rotina ficam; uma habilidade que sai leva junto o que só ela usa.
     public func applied(to agent: Agent) -> Agent {
         var edited = agent
         edited.planet = planet.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -286,6 +295,7 @@ public struct AgentDraft: Codable, Sendable, Hashable {
         if !skills.contains(.code) { edited.repositories = [] }
         if !skills.contains(.database) { edited.databases = [] }
         if !skills.contains(.api) { edited.apis = [] }
+        if !skills.contains(.connectors) { edited.connectors = [] }
         return edited
     }
 
@@ -427,6 +437,16 @@ public struct AgentValidator: Sendable {
         }
         if Set(agent.apis).count != agent.apis.count {
             issues.append(AgentIssue(field: "apis", message: "A mesma API está duas vezes na ficha."))
+        }
+
+        if !agent.connectors.isEmpty, !agent.skills.contains(.connectors) {
+            issues.append(AgentIssue(field: "connectors", message: "Só quem tem a habilidade Conectores usa conectores."))
+        }
+        if agent.connectors.count > Connector.maxConnectors {
+            issues.append(AgentIssue(field: "connectors", message: "Um agente usa no máximo \(Connector.maxConnectors) conectores."))
+        }
+        if Set(agent.connectors.map(\.name)).count != agent.connectors.count {
+            issues.append(AgentIssue(field: "connectors", message: "O mesmo conector está duas vezes na ficha."))
         }
 
         if let routine = agent.routine, !CronExpression.isValid(routine) {

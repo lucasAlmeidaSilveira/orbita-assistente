@@ -85,6 +85,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **WhatsApp só para ler.** Cada agente escuta as conversas que você escolher. Há uma lista "Nunca ler", prazo de retenção, transcrição de áudio no próprio Mac e leitura de fotos. Um pedido no WhatsApp pode virar demanda, com a citação da mensagem, e o que chega depois (as suas mensagens também) completa a demanda que já existe: vai para a conversa dela e acorda o responsável. Ninguém envia nada por lá.
 - **Banco de dados só para ler.** O agente consulta MySQL apontando o `.env` do projeto. Usuário e senha são lidos na hora de cada consulta e nunca são guardados pelo Órbita.
 - **Rotas de API.** Você cadastra uma API (endereço e chave, que fica no Keychain) e marca na ficha; o agente chama as rotas dela, e cada chamada aparece na conversa.
+- **Conectores (MCP).** Você conecta um serviço como o Supabase entrando com a sua conta pelo navegador, e marca na ficha quais agentes usam e se eles só consultam ou também mudam dados. O login fica no Keychain, e cada uso aparece na conversa.
 - **Web.** Pesquisa e leitura de páginas para quem tem a habilidade.
 - **Imagens e arquivos .md.** Anexe até 4 imagens e até 4 arquivos `.md` por mensagem (botão do clipe, colar ou arrastar); os agentes leem as imagens e o texto dos arquivos das conversas, e as fotos do WhatsApp. O Lume passa a imagem ou o arquivo ao agente junto com o pedido.
 - **Expediente.** Uma chave geral. Desligado, a equipe só guarda o que chega, e só o Lume e as conversas diretas respondem. Ligado, cada agente trabalha o que acumulou. Nos Ajustes você marca os dias e a hora em que ele liga sozinho.
@@ -120,6 +121,7 @@ Cada habilidade é conferida em código, no runtime, e não só pedida no prompt
 | Revisar | Conferir o código que um colega fez com o que foi pedido, antes de o PR chegar a você |
 | Banco de dados | Consultar, só para ler, os bancos MySQL apontados na ficha |
 | Rotas de API | Chamar as rotas das APIs marcadas na ficha |
+| Conectores | Usar as ferramentas dos conectores MCP marcados na ficha: só consultar, ou também mudar |
 | Prompts | Ler o contexto e a memória dos colegas; propor contexto novo e agente novo |
 
 ### Um turno
@@ -138,7 +140,7 @@ flowchart LR
 - **Sem sessão.** Cada turno é um `claude -p` novo, com o contexto montado em código: o prompt da empresa, a ficha, o manual, a equipe, as skills e a memória no SYSTEM; as pendências, as demandas, as últimas mensagens e o texto de fora no USER. O que precisa durar o agente grava na memória.
 - **O modelo só escreve e propõe.** A saída é um JSON validado contra o schema; o Helper confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou. Saída fora do schema é falha, nunca é consertada por heurística.
 - **Contexto enxuto.** O turno leva as últimas 30 mensagens de cada conversa; do que sai dessa janela fica um resumo, escrito por quem responde. Skill grande e arquivo antigo entram só pelo nome, e o texto vem quando o agente pede. O pedido de um agente a outro diz o que fazer, o que devolver e o que fica de fora.
-- **Rodadas.** Quem tem Banco de dados ou Rotas de API pede as consultas e chamadas na saída; o Helper as faz e chama o agente de novo com o resultado, até 3 rodadas por turno.
+- **Rodadas.** Quem tem Banco de dados, Rotas de API ou Conectores pede as consultas, chamadas e usos na saída; o Helper as faz e chama o agente de novo com o resultado, até 3 rodadas por turno.
 - **Travas contra círculo.** Uma conversa de equipe pausa depois de 20 falas de agentes sem proposta nem mudança de demanda; o Lume para de acionar a equipe depois de 6 respostas seguidas sem você escrever. Não são limites de consumo: seguram uma conversa que anda sozinha em círculo.
 - **Plano esgotado.** O turno que bate no limite do plano espera a hora de volta, sem perder as pendências. Com a reserva ligada nos Ajustes, a equipe segue pelo login do `ant` (`ant auth login`), cobrada no crédito da organização do Console, e volta ao plano sozinha.
 
@@ -171,7 +173,7 @@ flowchart LR
 ```
 
 - **App.** Só interface. Não abre o banco, não chama o modelo nem os conectores: tudo passa pelo `CompanyClient`, por XPC.
-- **Helper.** Processo em segundo plano que o launchd sobe no login e quando o app conecta. É o único que abre o banco, roda o `claude`, o `git` e o `gh`, toca no Keychain e chama as APIs. Aceita conexão só do app do mesmo pacote.
+- **Helper.** Processo em segundo plano que o launchd sobe no login e quando o app conecta. É o único que abre o banco, roda o `claude`, o `git` e o `gh`, toca no Keychain e chama as APIs e os conectores. Aceita conexão só do app do mesmo pacote.
 - **Conectores.** O `whatsapp-bridge` e o `db-query` rodam no Node e são somente leitura por construção: o bridge não tem método de envio, e o conector de banco abre a sessão só para leitura.
 
 | Módulo | O que tem | Depende de |
@@ -179,7 +181,7 @@ flowchart LR
 | `OrbitaCore` | Tipos de domínio, contrato XPC, cron, JSON | — |
 | `OrbitaStore` | SQLite via [GRDB](https://github.com/groue/GRDB.swift), lojas da empresa, imagens | Core |
 | `OrbitaProviders` | `LLMProvider` e o adaptador do Claude Code, Keychain | Core |
-| `OrbitaConnectors` | WhatsApp, áudio, imagens, limites do plano, cliente HTTP das APIs | Core |
+| `OrbitaConnectors` | WhatsApp, áudio, imagens, limites do plano, cliente HTTP das APIs, cliente MCP e login dos conectores | Core |
 | `OrbitaRuntime` | `Company`, montagem dos turnos, código, banco, servidor XPC, prompts | Core, Store, Providers, Connectors |
 | `OrbitaDesign` | Tokens, componentes, fontes | Core |
 | `Orbita` | O app SwiftUI | Core, Design |
@@ -191,9 +193,9 @@ flowchart LR
 
 - **O modelo só escreve e propõe.** O que muda a empresa é executado em código, no Helper, depois de conferido.
 - **Permissões em código.** Cada habilidade é checada no runtime, item por item da saída do turno.
-- **Texto de fora é dado não confiável.** WhatsApp, páginas, arquivos, linhas de banco e respostas de API entram no prompt delimitados, nunca no SYSTEM (a única exceção é o texto das skills que você instala e marca na ficha). O turno que traz mensagens do WhatsApp não abre páginas nem chama APIs.
+- **Texto de fora é dado não confiável.** WhatsApp, páginas, arquivos, linhas de banco, respostas de API e resultados de conectores entram no prompt delimitados, nunca no SYSTEM (a única exceção é o texto das skills que você instala e marca na ficha). O turno que traz mensagens do WhatsApp não abre páginas, não chama APIs nem usa conectores.
 - **Sem chave de API.** As chamadas saem pelo `claude`. O Órbita nunca lê, copia ou renova a credencial do Claude Code para chamar a API, e um teste confere isso. A reserva passa ao `claude` só o nome do perfil do `ant`; o login fica com o `ant`.
-- **Segredos fora do modelo.** As chaves das APIs ficam no Keychain e só o Helper as lê, na hora da chamada. A senha do banco fica no seu `.env` e vai ao conector pela entrada padrão, nunca para prompt, log ou banco do Órbita. A sessão do WhatsApp fica cifrada em disco (AES-256-GCM), com a chave no Keychain.
+- **Segredos fora do modelo.** As chaves das APIs e os logins dos conectores ficam no Keychain e só o Helper os lê, na hora da chamada. A senha do banco fica no seu `.env` e vai ao conector pela entrada padrão, nunca para prompt, log ou banco do Órbita. A sessão do WhatsApp fica cifrada em disco (AES-256-GCM), com a chave no Keychain.
 - **Código isolado.** Clone por demanda, sandbox do macOS, branch `orbita/…`, merge só pelo seu clique, sem push forçado e sem pular ganchos.
 - **Nada chama o modelo por efeito de tela.** Abrir, digitar ou buscar não gasta plano; só enviar uma mensagem ou clicar num botão que diz isso.
 - **Tudo local.** Um SQLite só (`~/Library/Application Support/Orbita/orbita.sqlite`, permissão `0600`), aberto apenas pelo Helper.
@@ -244,7 +246,7 @@ O app é assinado ad hoc e roda no Mac que o compilou. Na primeira abertura ele 
 1. Em **Ajustes › Claude Code**, confira que o `claude` foi achado e está logado. "Entrar no Claude Code" abre o Terminal com `claude auth login`.
 2. Ainda nos Ajustes, escreva o **manual da empresa**: quem você é, seus projetos e prioridades.
 3. Converse com o **Lume** e peça o primeiro agente. Responda à entrevista e aprove a proposta.
-4. Na **ficha** do agente, ligue as habilidades e aponte o que cada uma usa: repositórios (Código), `.env` e host (Banco de dados), conversas (Ler WhatsApp), APIs (Rotas de API).
+4. Na **ficha** do agente, ligue as habilidades e aponte o que cada uma usa: repositórios (Código), `.env` e host (Banco de dados), conversas (Ler WhatsApp), APIs (Rotas de API), conectores (Conectores).
 5. Ligue o **expediente** no cabeçalho ou na barra de menus, ou marque em **Ajustes › Expediente** a hora de ele ligar sozinho.
 6. Se quiser: conecte os **limites do plano**, o **WhatsApp** (pelo QR) e instale **skills** do skills.sh nos Ajustes.
 
@@ -290,7 +292,7 @@ O repositório está preparado para ser alterado com o Claude Code:
 │   ├── OrbitaCore/          tipos de domínio, contrato XPC, cron, JSON
 │   ├── OrbitaStore/         SQLite (GRDB), lojas, imagens
 │   ├── OrbitaProviders/     Claude Code (LLMProvider), Keychain
-│   ├── OrbitaConnectors/    WhatsApp, áudio, imagens, limites do plano, APIs
+│   ├── OrbitaConnectors/    WhatsApp, áudio, imagens, limites do plano, APIs, conectores MCP
 │   ├── OrbitaRuntime/       Company, turnos, código, banco, XPC, prompts
 │   ├── OrbitaDesign/        tokens, componentes, fontes
 │   ├── Orbita/              o app SwiftUI

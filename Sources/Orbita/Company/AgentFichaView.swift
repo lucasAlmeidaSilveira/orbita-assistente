@@ -48,7 +48,7 @@ struct FichaDraft: Equatable {
 }
 
 /// A ficha do agente: o contexto, que é o que o define, as habilidades, a memória, as skills do skills.sh, os repositórios,
-/// os bancos de dados, as rotas de API e a escuta (só com a habilidade), a rotina, o nome, o cargo, o modelo, o esforço e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
+/// os bancos de dados, as rotas de API, os conectores e a escuta (só com a habilidade), a rotina, o nome, o cargo, o modelo, o esforço e a cor. Editar é direto e vale ao Salvar; criar é só pelo Lume.
 struct AgentFichaView: View {
     let model: CompanyModel
     /// A ficha como o Helper a tem agora.
@@ -79,6 +79,9 @@ struct AgentFichaView: View {
                         }
                         if agent.skills.contains(.api) {
                             ApisFichaCard(model: model, planet: saved.planet, apis: $draft.agent.apis)
+                        }
+                        if agent.skills.contains(.connectors) {
+                            ConnectorsFichaCard(model: model, planet: saved.planet, connectors: $draft.agent.connectors)
                         }
                         if agent.skills.contains(.readWhatsApp) {
                             ListenCard(
@@ -145,6 +148,7 @@ struct AgentFichaView: View {
                             if skill == .code { draft.agent.repositories = [] }
                             if skill == .database { draft.agent.databases = [] }
                             if skill == .api { draft.agent.apis = [] }
+                            if skill == .connectors { draft.agent.connectors = [] }
                             if skill == .readWhatsApp {
                                 draft.agent.listen = []
                                 draft.agent.triageModel = nil
