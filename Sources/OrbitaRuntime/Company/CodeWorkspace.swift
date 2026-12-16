@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OrbitaConnectors
 import OrbitaCore
 
 /// Onde ficam o `git` e o `gh` e quem os roda. Sempre pelo caminho absoluto, com argumentos fixos.
@@ -11,6 +12,12 @@ public struct CodeTools: Sendable {
     /// Como uma pasta de trabalho sai quando a liberação termina: para o Lixo, de onde dá para tirar.
     public var discard: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
 
+    /// Onde os comandos dos agentes guardam os pacotes que baixam: uma pasta só deles, no cache do Mac,
+    /// que o usuário pode apagar quando quiser. `nil` nos testes.
+    public var packageCache: String?
+    /// O Docker deste Mac; `nil` quando não há.
+    public var docker: DockerHost?
+
     public init(runner: any CommandRunning, git: String = "/usr/bin/git", gh: String?) {
         self.runner = runner
         self.git = git
@@ -20,10 +27,13 @@ public struct CodeTools: Sendable {
     static let ghCandidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
 
     public static var system: CodeTools {
-        CodeTools(
+        var tools = CodeTools(
             runner: SystemCommandRunner(),
             gh: ghCandidates.first { FileManager.default.isExecutableFile(atPath: $0) }
         )
+        tools.packageCache = NSHomeDirectory() + "/Library/Caches/dev.orbita.assistente.pacotes"
+        tools.docker = DockerHost.installed()
+        return tools
     }
 }
 

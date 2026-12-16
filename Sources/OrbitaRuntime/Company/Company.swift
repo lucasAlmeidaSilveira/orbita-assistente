@@ -54,6 +54,8 @@ public actor Company {
     let plan: PlanUsageMonitor
     /// O `git` e o `gh` do trabalho de código, sempre fora do sandbox do agente.
     let workspaces: CodeWorkspace
+    /// O que os comandos dos agentes usam deste Mac: a pasta dos pacotes baixados e o Docker.
+    let codeTools: CodeTools
     let pullRequests: PullRequestService
     /// O WhatsApp (somente leitura); `nil` quando o pacote foi montado sem o bridge.
     let whatsapp: (any WhatsAppLine)?
@@ -182,6 +184,7 @@ public actor Company {
         toolTurns = share?.toolTurns ?? ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
         sharedSettings = share?.settings ?? database.settings
         leadsClaudeCode = share?.leadsClaudeCode ?? true
+        self.codeTools = codeTools
         workspaces = CodeWorkspace(tools: codeTools, folderTag: share?.folderTag)
         pullRequests = PullRequestService(tools: codeTools)
         sleep = schedulerSleep ?? { try await Task.sleep(for: $0) }

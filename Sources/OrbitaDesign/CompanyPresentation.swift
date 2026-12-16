@@ -707,7 +707,7 @@ public enum CompanyPresentation {
             ("Repositório", place.isEmpty ? part.repository : place),
             ("O que muda", part.summary),
             ("Como testa", part.testing),
-            ("Rede", part.sites.isEmpty ? "Nenhuma" : part.sites.joined(separator: ", ")),
+            ("Rede", part.sites.isEmpty ? "Só os registros de pacotes" : "Registros de pacotes e \(part.sites.joined(separator: ", "))"),
         ]
     }
 

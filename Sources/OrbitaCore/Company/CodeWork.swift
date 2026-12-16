@@ -1,5 +1,23 @@
 import Foundation
 
+/// Os registros de pacotes que os comandos de uma liberação alcançam sem o cartão pedir: é de onde o
+/// `pnpm install`, o `pip install`, o `cargo build` e os parecidos baixam. Lista fechada, sem curinga:
+/// os de outra linguagem entram no cartão, em `sites`.
+///
+/// Nada do GitHub que aceite push, PR ou merge (`github.com`, `api.github.com`): o login do usuário
+/// pode estar ao alcance do `git`, e quem sobe é o Helper. O `codeload` só entrega arquivo. Também
+/// nada em que qualquer um guarde arquivo (um bucket): seria por onde mandar dado para fora.
+public enum PackageRegistries {
+    public static let hosts = [
+        // JavaScript, com os cabeçalhos do Node (para compilar módulo nativo) e os motores do Prisma.
+        "registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com", "npm.jsr.io", "nodejs.org", "codeload.github.com", "binaries.prisma.sh",
+        // Python
+        "pypi.org", "files.pythonhosted.org",
+        // Rust
+        "index.crates.io", "static.crates.io", "crates.io", "static.rust-lang.org",
+    ]
+}
+
 /// O tipo de uma alteração, que abre o nome da branch (`fix/corrige-o-login`): os do Conventional
 /// Commits que servem a uma branch. É lista fechada: o modelo escolhe um, não escreve o nome.
 public enum ChangeType: String, Codable, Sendable, Hashable, CaseIterable {
@@ -19,7 +37,7 @@ public struct CodePart: Codable, Sendable, Hashable {
     public var plan: String
     /// Como ele vai testar.
     public var testing: String
-    /// Os sites que os comandos alcançam (normalmente nenhum).
+    /// Os sites que os comandos alcançam além dos registros de pacotes (normalmente nenhum).
     public var sites: [String]
     /// O tipo da alteração: abre o nome da branch.
     public var type: ChangeType

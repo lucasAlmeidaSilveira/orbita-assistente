@@ -229,7 +229,7 @@ extension Company {
         // As mensagens do WhatsApp são conferidas de novo; a pendência que ficou sem nenhuma sai aqui.
         let outside = await outsideChats(for: agent, pendings: &pendings)
         guard !pendings.isEmpty else { return }
-        let code = await codeContext(for: agent, pendings: &pendings)
+        var code = await codeContext(for: agent, pendings: &pendings)
         // O que o turno revisa, com o diff lido agora; a revisão que não vale mais sai aqui.
         let reviews = await reviewContexts(for: agent, pendings: &pendings)
         guard isCurrent(worker, of: agent.id), !pendings.isEmpty else { return }
@@ -298,6 +298,11 @@ extension Company {
             // no turno com mensagem de fora.
             let broughtText = !(readings.isEmpty && calls.isEmpty && connectorUses.isEmpty && logs.isEmpty)
             let roundWeb: TurnAssembler.Web = web == .open && broughtText ? .search : web
+            // O Docker também sai com texto de fora. O log do CI é do próprio repositório: com ele na
+            // rodada, o agente ainda reproduz a falha.
+            code?.docker = dockerState(
+                withOutside: !(outside.isEmpty && reviews.isEmpty && readings.isEmpty && calls.isEmpty && connectorUses.isEmpty)
+            )
             prompt = assembler.agentTurn(
                 agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
                 demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
