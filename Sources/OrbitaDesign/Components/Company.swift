@@ -55,8 +55,8 @@ public struct SpeakerAvatar: View {
     }
 }
 
-/// Uma fala: o avatar, o nome na cor de quem fala, a hora e o texto. Embaixo vem o que a fala
-/// carrega (o cartão de uma proposta).
+/// Uma fala: o avatar, o nome na cor de quem fala, a hora e o texto, com os desenhos em SVG que
+/// vieram nele no lugar do código. Embaixo vem o que a fala carrega (o cartão de uma proposta).
 public struct ConversationRow<Accessory: View>: View {
     private let speaker: Speaker
     private let time: String
@@ -83,13 +83,23 @@ public struct ConversationRow<Accessory: View>: View {
                 }
                 .accessibilityHidden(true)
                 if !text.isEmpty {
-                    Text(CompanyPresentation.rich(text, mentions: mentions))
-                        .font(Tokens.Fonts.bodyLarge)
-                        .lineSpacing(Tokens.chatLineSpacing)
-                        .foregroundStyle(Tokens.Colors.textSecondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel("\(speaker.name), \(time): \(text)")
+                    let parts = MessagePart.split(text)
+                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                        switch part {
+                        case .text(let text):
+                            Text(CompanyPresentation.rich(text, mentions: mentions))
+                                .font(Tokens.Fonts.bodyLarge)
+                                .lineSpacing(Tokens.chatLineSpacing)
+                                .foregroundStyle(Tokens.Colors.textSecondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityLabel(index == 0 ? "\(speaker.name), \(time): \(text)" : text)
+                        case .drawing(let drawing):
+                            MessageDrawing(drawing)
+                                .padding(.top, Tokens.Space.s6)
+                                .padding(.bottom, Tokens.Space.s12)
+                        }
+                    }
                 }
                 accessory
             }
@@ -516,6 +526,13 @@ struct CompanyComponents_Previews: PreviewProvider {
                 ProposalCardView(proposal(.pending)) { _ in }
             }
             ConversationRow(.agent(name: "Titã", color: .violet), time: "09:16", text: "Três problemas:\n- não pergunta o que decide sozinho;\n- não pede exemplo;\n- repete o cargo em `context`.")
+            ConversationRow(.agent(name: "Titã", color: .violet), time: "09:17", text: """
+                O símbolo:
+
+                ```svg
+                <svg viewBox="0 0 96 96"><circle cx="48" cy="48" r="40" fill="#1D4ED8"/></svg>
+                ```
+                """)
             ProposalCardView(code, name: { ["io": "Io", "tita": "Titã"][$0.rawValue] }) { _ in }
             ProposalCardView(proposal(.approved)) { _ in }
             ProposalCardView(proposal(.failed, note: "Já existe um agente chamado “Calisto”.")) { _ in }

@@ -41,7 +41,7 @@ Regras que valem para tudo:
 | `OrbitaProviders` | `LLMProvider`, o `ClaudeCodeProvider` (pasta `ClaudeCode/`), `ToolRun`, `SecretStore` (Keychain) | Core |
 | `OrbitaConnectors` | `WhatsAppSource`, `BridgeClient`, `ListenFilter`, `AudioInbox`, `ImageInbox`, `LocalTranscriber`, `PlanUsageClient`, `ClaudeCodeCredentials`, `ApiHTTPClient` (as chamadas às rotas de API), `McpHTTPClient` (os servidores dos conectores), `ConnectorOAuth` e `LoginCallback` (o login deles) | Core |
 | `OrbitaRuntime` | `Company` e as extensões dela, `TurnAssembler`, `CodeWorkspace`, `PullRequestService`, `ReadOnlySQL`, `NodeDatabaseRunner`, `PlanUsageMonitor`, `UsageMeter`, `RuntimeXPCServer`, os prompts | Core, Store, Providers, Connectors |
-| `OrbitaDesign` | `Tokens`, componentes e textos de apresentação | Core |
+| `OrbitaDesign` | `Tokens`, componentes e textos de apresentação; o SVG das falas virando imagem (`SVGRenderer`, com o WebKit do sistema) | Core |
 | `Orbita` | O app: casca, telas, modelos, barra de menus, painel de comando, notificações | Core, Design |
 | `OrbitaHelper` | O executável do Helper: monta a `Company` e o servidor XPC | Runtime |
 

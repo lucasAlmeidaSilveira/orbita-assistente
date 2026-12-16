@@ -115,6 +115,34 @@ actor DemoCompany {
         - Junho: primeira revisão dos cargos
         """)
 
+    /// Uma fala com dois desenhos em SVG: um escuro, que sai no fundo branco, e um claro, no escuro.
+    static let sealMessage = """
+        Um planeta com o anel, em duas versões. **Para fundo claro:**
+
+        ```svg
+        \(seal("#0E5866", text: "#111827"))
+        ```
+
+        **Para fundo escuro:**
+
+        ```svg
+        \(seal("#DFFBFF", text: "#FFFFFF"))
+        ```
+
+        O nome usa Avenir Next, que já vem no Mac.
+        """
+
+    private static func seal(_ color: String, text: String) -> String {
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 96">
+          <title>Manual da empresa</title>
+          <circle cx="56" cy="48" r="22" fill="\(color)"/>
+          <ellipse cx="56" cy="48" rx="44" ry="13" fill="none" stroke="\(color)" stroke-width="5" transform="rotate(-20 56 48)"/>
+          <text x="118" y="60" fill="\(text)" font-family="Avenir Next" font-size="34" font-weight="700">Manual</text>
+        </svg>
+        """
+    }
+
     /// O "print" da ficha do Io que o usuário anexou na conversa com a Titã: desenhado aqui, no
     /// formato do Órbita, para as telas mostrarem uma mensagem com imagem.
     static func fichaPrint() -> Data {
@@ -427,6 +455,8 @@ actor DemoCompany {
                 text: "Está curto, e isso é bom. Falta dizer o que ele faz quando o teste falha: hoje ele não sabe se tenta de novo ou se te chama. Sugiro uma linha: \"Teste que falha duas vezes vira pergunta para o Lucas\".",
                 createdAt: step()
             ),
+            ConversationMessage(conversationID: tita.id, author: .user, text: "E um selo para a capa do manual?", createdAt: step()),
+            ConversationMessage(conversationID: tita.id, author: .agent(AgentID("tita")), text: Self.sealMessage, createdAt: step()),
         ]
         // As conversas de assunto da Titã, além da Geral: uma com título e uma que ainda espera o dela.
         var manualTalk = Conversation(number: 30, kind: .direct(AgentID("tita")), createdAt: start, isGeneral: false)
