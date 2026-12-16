@@ -499,7 +499,8 @@ struct CodePart: Codable, Sendable, Hashable {
     var summary: String                 // até 600
     var plan: String                    // até 4.000
     var testing: String                 // até 1.000
-    var sites: [String]                 // até 8, reduzidos ao domínio ("registry.npmjs.org")
+    var sites: [String]                 // até 8, reduzidos ao domínio ("api.exemplo.com"); os registros de pacotes
+                                        // (PackageRegistries.hosts) já são liberados e não precisam entrar
     var type: ChangeType                // abre o nome da branch; a parte gravada sem ele abre como .feat
 }
 /// O tipo de uma alteração: lista fechada, o modelo escolhe um.

@@ -81,15 +81,23 @@ struct TurnAssembler: Sendable {
             var text: String
         }
 
+        /// O Docker nos comandos deste turno.
+        enum Docker: Sendable {
+            case available
+            /// O turno traz texto de fora, e um container alcança a internet inteira.
+            case offWithOutside
+            case missing
+        }
+
         /// Os repositórios da ficha cuja pasta existe.
         var repositories: [AgentRepository]
         /// Os da ficha cuja pasta não foi achada.
         var missing: [String] = []
         /// As liberações ativas do agente, na ordem do quadro.
         var grants: [Grant] = []
-        /// As liberações em que este turno trabalha, todas da mesma demanda (uma por repositório): a
-        /// pasta da execução é a pasta de trabalho da primeira.
+        /// As liberações em que este turno trabalha, todas da mesma demanda (uma por repositório).
         var working: [Grant] = []
+        var docker = Docker.missing
         var instructions: [Instructions] = []
     }
 
@@ -1388,22 +1396,25 @@ struct TurnAssembler: Sendable {
         if let first = code.working.first {
             var sites: [String] = []
             for site in code.working.flatMap(\.grant.sites) where !sites.contains(site) { sites.append(site) }
-            let network = sites.isEmpty ? "sem rede" : "com rede só para \(sites.joined(separator: ", "))"
+            let network = "no sandbox, com rede só para os registros de pacotes, este Mac" + (sites.isEmpty ? "" : " e \(sites.joined(separator: ", "))")
+            let start = "A execução começa numa pasta vazia, fora dela: entre no primeiro comando (cd '\(Self.escape(first.grant.folder))'; as chamadas "
+                + "seguintes do Bash continuam lá) e, nas outras ferramentas, dê o caminho inteiro."
             if code.working.count == 1 {
                 lines.append(
-                    "Neste turno você trabalha na liberação da \(first.demand.ref): a pasta atual é a pasta de trabalho (um clone só seu do repositório), na branch "
-                        + "\(first.grant.branch). Você cria e edita arquivos só nela, roda comandos com o Bash (no sandbox, \(network)) "
+                    "Neste turno você trabalha na liberação da \(first.demand.ref), na pasta de trabalho \(Self.escape(first.grant.folder)) (um clone só seu do repositório), na branch "
+                        + "\(first.grant.branch). \(start) Você cria e edita arquivos só nela, roda comandos com o Bash (\(network)) "
                         + "e faz commit com o git. Não há push nem gh: quando os commits estiverem prontos, peça o PR em \"pullRequests\"."
                 )
             } else {
                 let folders = code.working.map { "\(Self.escape($0.grant.repository)) em \(Self.escape($0.grant.folder))" }.joined(separator: "; ")
                 lines.append(
                     "Neste turno você trabalha nas suas liberações da \(first.demand.ref), uma pasta de trabalho por repositório (cada uma um clone só seu, "
-                        + "na branch \(first.grant.branch)): \(folders). A pasta atual é a de \(Self.escape(first.grant.repository)). Você cria e edita "
-                        + "arquivos só nelas, roda comandos com o Bash (no sandbox, \(network)) e faz commit com o git em cada uma. Não há push nem gh: "
+                        + "na branch \(first.grant.branch)): \(folders). \(start) Troque de pasta com cd para ir de um repositório ao outro. Você cria e edita "
+                        + "arquivos só nelas, roda comandos com o Bash (\(network)) e faz commit com o git em cada uma. Não há push nem gh: "
                         + "quando os commits de um repositório estiverem prontos, peça o PR dele em \"pullRequests\", com o repositório."
                 )
             }
+            lines.append(Self.dockerLine(code.docker))
             lines += code.working.compactMap(Self.baseLine)
             if code.grants.contains(where: { $0.demand.id != first.demand.id }) {
                 lines.append("As outras liberações ficam para o turno da conversa de cada demanda.")
@@ -1420,6 +1431,18 @@ struct TurnAssembler: Sendable {
             )
         }
         return lines
+    }
+
+    static func dockerLine(_ docker: CodeContext.Docker) -> String {
+        switch docker {
+        case .available:
+            "Docker: o docker, o docker compose e o Testcontainers funcionam neste turno, e o Órbita abre o Docker se ele estiver fechado. Um container "
+                + "só monta pastas de dentro da pasta de trabalho, você só mexe nos que subiu neste turno, e tudo o que subiu é apagado no fim dele."
+        case .offWithOutside:
+            "Docker: desligado neste turno, porque ele traz texto de fora. Rode o que não depende dele e diga na conversa da demanda o que ficou sem rodar."
+        case .missing:
+            "Docker: não está instalado neste Mac."
+        }
     }
 
     /// Como a branch de uma pasta de trabalho está diante da base do GitHub e, quando a base andou,

@@ -61,7 +61,7 @@ struct ClaudeCodeToolRunTests {
             "--tools", "Read,Glob,Grep,WebSearch,WebFetch,Write,Edit,Bash",
             "--allowedTools", "Read", "Glob", "Grep", "WebSearch",
             "WebFetch(domain:exemplo.com)", "WebFetch(domain:*.apple.com)",
-            "Write(//Users/teste/Dev/site/**)", "Edit(//Users/teste/Dev/site/**)",
+            "Write(//Users/teste/Dev/site/**)", "Edit(//Users/teste/Dev/site/**)", "Bash",
             "--add-dir", "/Users/teste/Documentos/Notas", "/Users/teste/Dev/site",
             "--restricted",
             "--strict-mcp-config",
@@ -92,7 +92,9 @@ struct ClaudeCodeToolRunTests {
         let filesystem = try #require(sandbox["filesystem"] as? [String: [String]])
         #expect(filesystem["allowWrite"] == ["/Users/teste/Dev/site"])
         // A pasta só de leitura entra no --add-dir, que deixaria os comandos escreverem nela.
-        #expect(filesystem["denyWrite"] == ["/Users/teste/Documentos/Notas"])
+        // Na raiz da pasta com escrita volta a trava que o Claude Code só põe onde a execução começa.
+        #expect(filesystem["denyWrite"] == ["/Users/teste/Documentos/Notas"] + ClaudeCodeInvocation.guardedNames.map { "/Users/teste/Dev/site/\($0)" })
+        #expect(ClaudeCodeInvocation.guardedNames.contains(".vscode") && ClaudeCodeInvocation.guardedNames.contains(".mcp.json"))
         #expect(filesystem["denyRead"] == ["/Users/teste/.ssh", "/Users/teste/Library/Application Support/Orbita"])
         #expect((sandbox["network"] as? [String: [String]])?["allowedDomains"] == ["exemplo.com", "*.apple.com"])
     }
@@ -123,11 +125,43 @@ struct ClaudeCodeToolRunTests {
     @Test("Com comandos, o PATH tem o Homebrew; o ambiente continua sem nenhuma variável de chave")
     func environment() throws {
         let environment = try Self.invocation().environment
-        #expect(environment["PATH"] == ClaudeCodeInvocation.commandPath)
+        #expect(environment["PATH"] == ClaudeCodeInvocation.commandPath + ":/Users/teste/.local/bin:/Users/teste/.cargo/bin")
         #expect(Set(environment.keys) == [
             "HOME", "USER", "PATH", "LANG", "TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_AUTOUPDATER",
-            "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS",
+            "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", "PIP_USE_DEPRECATED",
         ])
+    }
+
+    @Test("Para instalar e testar sozinho: os registros só para os comandos, as portas deste Mac, a pasta dos pacotes e o Docker da portaria")
+    func commandFreedom() throws {
+        var access = Self.fullAccess
+        access.commandSites = ["registry.npmjs.org", "exemplo.com"]
+        access.localNetwork = true
+        access.packageCache = "/Users/teste/Library/Caches/pacotes"
+        access.dockerSocket = "/private/var/T/d-1.sock"
+        let settings = try #require(try JSONSerialization.jsonObject(with: Data(ClaudeCodeInvocation.settings(access).utf8)) as? [String: Any])
+        let sandbox = try #require(settings["sandbox"] as? [String: Any])
+        let network = try #require(sandbox["network"] as? [String: Any])
+        #expect(Set(network.keys) == ["allowedDomains", "allowLocalBinding", "allowUnixSockets"])
+        #expect(network["allowedDomains"] as? [String] == ["exemplo.com", "*.apple.com", "registry.npmjs.org"])
+        #expect(network["allowLocalBinding"] as? Bool == true)
+        #expect(network["allowUnixSockets"] as? [String] == ["/private/var/T/d-1.sock"])
+        #expect((sandbox["filesystem"] as? [String: [String]])?["allowWrite"] == ["/Users/teste/Dev/site", "/Users/teste/Library/Caches/pacotes"])
+        // O registro é dos comandos: não vira site do WebFetch, e a pasta dos pacotes não se edita.
+        #expect(!ClaudeCodeInvocation.allowedTools(access).contains { $0.contains("registry.npmjs.org") || $0.contains("pacotes") })
+
+        let environment = try Self.invocation(access).environment
+        #expect(environment["DOCKER_HOST"] == "unix:///private/var/T/d-1.sock")
+        #expect(environment["DOCKER_CONFIG"] == "/Users/teste/Library/Caches/pacotes/docker")
+        #expect(environment["npm_config_cache"] == "/Users/teste/Library/Caches/pacotes/npm")
+        #expect(environment["XDG_CONFIG_HOME"] == "/Users/teste/Library/Caches/pacotes/config")
+        #expect(environment["TESTCONTAINERS_RYUK_DISABLED"] == "true")
+        #expect(environment["HOME"] == "/Users/teste")
+
+        // Sem pasta com escrita não há comando, e nada disso entra.
+        access.writeFolders = []
+        #expect(ClaudeCodeInvocation.commandEnvironment(access, home: "/Users/teste").isEmpty)
+        #expect(!ClaudeCodeInvocation.allowedTools(access).contains("Bash"))
     }
 
     @Test("O Read devolve arquivo grande em páginas, com ou sem liberação: o teto vai no ambiente, abaixo do padrão do Claude Code")
@@ -239,7 +273,7 @@ struct ClaudeCodeToolRunTests {
         let arguments = invocation.arguments
         // Criar e editar, só na pasta de trabalho; a pasta original do repositório não entra em lugar nenhum.
         #expect(ClaudeCodeInvocation.allowedTools(access) == [
-            "Read", "Glob", "Grep", "Write(//Users/teste/Dev/site-io-d4/**)", "Edit(//Users/teste/Dev/site-io-d4/**)",
+            "Read", "Glob", "Grep", "Write(//Users/teste/Dev/site-io-d4/**)", "Edit(//Users/teste/Dev/site-io-d4/**)", "Bash",
         ])
         let folders = try #require(arguments.firstIndex(of: "--add-dir"))
         #expect(Array(arguments[(folders + 1)...(folders + 2)]) == ["/Users/teste/Dev/outro", "/Users/teste/Dev/site-io-d4"])
@@ -252,21 +286,22 @@ struct ClaudeCodeToolRunTests {
         #expect(filesystem["allowWrite"] == ["/Users/teste/Dev/site-io-d4"])
         #expect(filesystem["denyWrite"] == [
             "/Users/teste/Dev/outro", "/Users/teste/Dev/site-io-d4/.git/config", "/Users/teste/Dev/site-io-d4/.git/hooks",
-        ])
+        ] + ClaudeCodeInvocation.guardedNames.map { "/Users/teste/Dev/site-io-d4/\($0)" })
         #expect(filesystem["denyRead"] == ["/Users/teste/.ssh", "/Users/teste/.config"])
-        // Sem site aprovado, os comandos não têm rede.
+        // Sem site nem registro, os comandos não têm rede.
         #expect((sandbox["network"] as? [String: [String]])?["allowedDomains"] == [])
         #expect((settings["permissions"] as? [String: [String]])?["deny"] == [
             "Write(//Users/teste/Dev/site-io-d4/.git/config)", "Edit(//Users/teste/Dev/site-io-d4/.git/config)",
             "Write(//Users/teste/Dev/site-io-d4/.git/config/**)", "Edit(//Users/teste/Dev/site-io-d4/.git/config/**)",
             "Write(//Users/teste/Dev/site-io-d4/.git/hooks)", "Edit(//Users/teste/Dev/site-io-d4/.git/hooks)",
             "Write(//Users/teste/Dev/site-io-d4/.git/hooks/**)", "Edit(//Users/teste/Dev/site-io-d4/.git/hooks/**)",
+            "Bash(git credential:*)",
         ])
         // Commit e PR sem a assinatura do Claude Code.
         #expect(settings["attribution"] as? [String: String] == ["commit": "", "pr": ""])
         #expect(settings["includeCoAuthoredBy"] as? Bool == false)
-        // Sem caminho protegido, não há regra de negar.
-        let plain = Data(try ClaudeCodeInvocation.settings(Self.fullAccess).utf8)
+        // Sem caminho protegido nem comando, não há regra de negar.
+        let plain = Data(try ClaudeCodeInvocation.settings(ToolRunAccess()).utf8)
         #expect((try JSONSerialization.jsonObject(with: plain) as? [String: Any])?["permissions"] == nil)
     }
 

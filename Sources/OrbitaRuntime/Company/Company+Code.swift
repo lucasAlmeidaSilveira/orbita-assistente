@@ -1,4 +1,5 @@
 import Foundation
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 
@@ -81,9 +82,14 @@ extension Company {
     /// trabalho da demanda (os clones, com o `.git` de cada um); as pastas originais dos repositórios
     /// ficam de fora, e a configuração e os ganchos do git dos clones não são de ninguém.
     ///
+    /// Instalar dependência, compilar e testar é do agente, sem depender do usuário: os comandos
+    /// alcançam os registros de pacotes e as portas deste Mac, e guardam o que baixam em `packageCache`.
+    ///
     /// Com a habilidade Web entram a pesquisa e, quando o turno não traz mensagem de fora, abrir
     /// página em qualquer site.
-    static func toolAccess(for code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none, home: String) -> ToolRunAccess {
+    static func toolAccess(
+        for code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none, home: String, packageCache: String? = nil
+    ) -> ToolRunAccess {
         let denied = ToolRunSetup.protectedPaths(home: home)
         var access = ToolRunAccess(readFolders: code?.repositories.map(\.path) ?? [], deniedReads: denied)
         if let code, !code.working.isEmpty {
@@ -94,7 +100,8 @@ extension Company {
             access = ToolRunAccess(
                 readFolders: code.repositories.map(\.path).filter { !originals.contains(CodeWorkspace.realPath($0)) },
                 writeFolders: grants.map(\.folder), sites: sites, edits: true, commands: true, deniedReads: denied,
-                protectedWrites: grants.flatMap(\.protectedPaths)
+                protectedWrites: grants.flatMap(\.protectedPaths), commandSites: PackageRegistries.hosts, localNetwork: true,
+                packageCache: packageCache
             )
         }
         access.web = web != .none
@@ -102,28 +109,49 @@ extension Company {
         return access
     }
 
-    /// Roda o turno com ferramentas (as de arquivo, a web ou as duas). A pasta da execução é a
-    /// primeira pasta de trabalho, no trabalho de código; sem liberação, uma pasta vazia que sai no fim.
+    /// A pasta dos pacotes, pronta; `nil` quando não deu para criar: cada gerenciador usa o que achar.
+    private func packageCache() -> String? {
+        guard let path = codeTools.packageCache else { return nil }
+        do {
+            return try ToolRunSetup.preparePackageCache(at: path)
+        } catch {
+            Self.log.error("a pasta dos pacotes não foi criada: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// O Docker num turno de código. Um container tem a internet inteira, então ele fica de fora do
+    /// turno que traz texto de fora, como abrir página e as rotas de API.
+    func dockerState(withOutside: Bool) -> TurnAssembler.CodeContext.Docker {
+        if codeTools.docker == nil || codeTools.packageCache == nil { return .missing }
+        return withOutside ? .offWithOutside : .available
+    }
+
+    /// Roda o turno com ferramentas (as de arquivo, a web ou as duas). A execução começa numa pasta
+    /// vazia que sai no fim; as pastas de trabalho entram ao lado dela, com escrita. O Docker é o da
+    /// portaria do turno, que apaga no fim o que ele subiu.
     func runToolTurn(
         of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none,
         reading folders: [String] = [], images: [PromptImage] = []
     ) async throws -> ToolRun<TurnOutput> {
-        var folder: URL
-        var scratch: URL?
-        if let grant = code?.working.first?.grant {
-            folder = URL(fileURLWithPath: grant.folder, isDirectory: true)
-        } else {
-            let root = ToolRunSetup.root()
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-            scratch = folder
-        }
-        defer { if let scratch { ToolRunSetup.remove(scratch) } }
+        let root = ToolRunSetup.root()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { ToolRunSetup.remove(folder) }
         let writes = !(code?.working.isEmpty ?? true)
-        var access = Self.toolAccess(for: code, web: web, home: NSHomeDirectory())
+        var access = Self.toolAccess(for: code, web: web, home: NSHomeDirectory(), packageCache: writes ? packageCache() : nil)
         // As pastas das skills da ficha: só leitura, como os repositórios.
         access.readFolders += folders.filter { !access.readFolders.contains($0) }
+        var gate: DockerGate?
+        if writes, access.packageCache != nil, code?.docker == .available, let host = codeTools.docker {
+            do {
+                gate = try DockerGate(host: host, folder: root, folders: access.writeFolders)
+                access.dockerSocket = gate?.path
+            } catch {
+                Self.log.error("a portaria do Docker não abriu")
+            }
+        }
         let request = ToolRunRequest(
             model: agent.model.model, effort: agent.model.effort, system: prompt.system,
             user: prompt.user, schema: TurnOutput.jsonSchema, workingDirectory: folder,
@@ -132,7 +160,14 @@ extension Company {
             maxTurns: writes ? Self.codeMaxTurns : ToolRunRequest.defaultMaxTurns,
             images: images
         )
-        return try await metered(account: agent.id, purpose: .chat).runTools(request, returning: TurnOutput.self)
+        do {
+            let run = try await metered(account: agent.id, purpose: .chat).runTools(request, returning: TurnOutput.self)
+            await gate?.close()
+            return run
+        } catch {
+            await gate?.close()
+            throw error
+        }
     }
 
     /// "3 arquivos criados ou editados, 5 comandos (1 negado)"
@@ -274,7 +309,7 @@ extension Company {
         for grant in grants { try await database.grants.insert(grant) }
 
         let lines = grants.map { grant in
-            let network = grant.sites.isEmpty ? "sem rede" : "rede só para \(grant.sites.joined(separator: ", "))"
+            let network = "rede só para os registros de pacotes" + (grant.sites.isEmpty ? "" : " e \(grant.sites.joined(separator: ", "))")
             return "\(name(of: .agent(grant.agentID))): \(grant.repository), na branch \(grant.branch) (a partir de \(grant.baseBranch)), "
                 + "pasta de trabalho \(grant.folder), \(network)."
         }

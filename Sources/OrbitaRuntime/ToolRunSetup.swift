@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 
@@ -16,6 +17,26 @@ enum ToolRunSetup {
 
     static func protectedPaths(home: String) -> [String] {
         protectedInHome.map { (home as NSString).appendingPathComponent($0) }
+    }
+
+    // MARK: Os pacotes
+
+    /// Prepara a pasta em que os comandos dos agentes guardam os pacotes que baixam, só do usuário,
+    /// com a configuração do `pnpm` e a do Docker (sem os logins do usuário). Os arquivos são escritos
+    /// a cada turno: os comandos podem mudá-los. Devolve o caminho com os atalhos resolvidos.
+    static func preparePackageCache(at path: String) throws -> String {
+        let manager = FileManager.default
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        let docker = root.appendingPathComponent(ToolRunAccess.dockerConfigFolder, isDirectory: true)
+        let pnpm = root.appendingPathComponent(ToolRunAccess.configFolder + "/pnpm", isDirectory: true)
+        for folder in [root, docker, pnpm] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        let real = CodeWorkspace.realPath(path)
+        try JSONSerialization.data(withJSONObject: ["cliPluginsExtraDirs": [DockerHost.plugins]], options: .withoutEscapingSlashes)
+            .write(to: docker.appendingPathComponent("config.json"), options: .atomic)
+        try Data("store-dir=\(real)/pnpm\n".utf8).write(to: pnpm.appendingPathComponent("rc"), options: .atomic)
+        return real
     }
 
     // MARK: Pasta da execução

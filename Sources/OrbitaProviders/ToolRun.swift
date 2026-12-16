@@ -13,8 +13,8 @@ public struct ToolRunRequest: Sendable, Hashable {
     public var user: String
     /// JSON Schema da saída (`AgentOutput.toolsJSONSchema`).
     public var schema: String
-    /// A pasta da execução: os arquivos do WhatsApp, escritos pelo runtime, e o que o planeta criar
-    /// de rascunho. É apagada pelo runtime no fim.
+    /// A pasta onde a execução começa: vazia, e apagada pelo runtime no fim. Nunca é uma pasta de
+    /// trabalho (ver `ClaudeCodeInvocation.guardedNames`).
     public var workingDirectory: URL
     public var access: ToolRunAccess
     /// Prazo da execução inteira, em segundos.
@@ -53,6 +53,8 @@ public struct ToolRunAccess: Sendable, Hashable {
     public var writeFolders: [String]
     /// Domínios que o WebFetch abre e que os comandos alcançam.
     public var sites: [String]
+    /// Domínios que só os comandos alcançam: os registros de pacotes.
+    public var commandSites: [String]
     /// Busca na web (e o WebFetch, se houver sites).
     public var web: Bool
     /// O WebFetch abre página de qualquer site, e não só dos de `sites`. Os comandos seguem
@@ -66,11 +68,20 @@ public struct ToolRunAccess: Sendable, Hashable {
     public var deniedReads: [String]
     /// Caminhos dentro das pastas com escrita em que nada escreve: nem os comandos, nem criar e editar.
     public var protectedWrites: [String]
+    /// Os comandos abrem porta e se ligam a portas deste Mac (o teste que sobe um servidor).
+    public var localNetwork: Bool
+    /// A pasta, só dos agentes, onde o `npm`, o `pnpm` e os outros guardam o que baixam. Os comandos
+    /// escrevem nela; criar e editar, não.
+    public var packageCache: String?
+    /// O socket por onde os comandos falam com o Docker: o da portaria do turno (`DockerGate`), nunca
+    /// o do Docker.
+    public var dockerSocket: String?
 
     public init(
         readFolders: [String] = [], writeFolders: [String] = [], sites: [String] = [],
         web: Bool = false, edits: Bool = false, commands: Bool = false, deniedReads: [String] = [],
-        protectedWrites: [String] = [], fetchesAnySite: Bool = false
+        protectedWrites: [String] = [], fetchesAnySite: Bool = false, commandSites: [String] = [], localNetwork: Bool = false,
+        packageCache: String? = nil, dockerSocket: String? = nil
     ) {
         self.readFolders = readFolders
         self.writeFolders = writeFolders
@@ -81,7 +92,20 @@ public struct ToolRunAccess: Sendable, Hashable {
         self.deniedReads = deniedReads
         self.protectedWrites = protectedWrites
         self.fetchesAnySite = fetchesAnySite
+        self.commandSites = commandSites
+        self.localNetwork = localNetwork
+        self.packageCache = packageCache
+        self.dockerSocket = dockerSocket
     }
+
+    /// A pasta de configuração do Docker dos agentes, dentro de `packageCache`: a do usuário guarda
+    /// os logins dele.
+    public static let dockerConfigFolder = "docker"
+    /// A pasta de configuração dos outros comandos, dentro de `packageCache` (`XDG_CONFIG_HOME`).
+    public static let configFolder = "config"
+
+    /// Se há comandos para rodar: eles só existem com alguma pasta com escrita.
+    public var runsCommands: Bool { commands && !writeFolders.isEmpty }
 
     /// As ferramentas que existem na execução, com os nomes do Claude Code: ler e procurar sempre;
     /// a web, criar e editar e os comandos só quando liberados. O WebFetch só com algum site.
@@ -90,7 +114,7 @@ public struct ToolRunAccess: Sendable, Hashable {
         if web { tools.append("WebSearch") }
         if !sites.isEmpty || fetchesAnySite { tools.append("WebFetch") }
         if edits, !writeFolders.isEmpty { tools += ["Write", "Edit"] }
-        if commands, !writeFolders.isEmpty { tools.append("Bash") }
+        if runsCommands { tools.append("Bash") }
         return tools
     }
 }

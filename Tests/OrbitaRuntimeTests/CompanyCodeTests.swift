@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import OrbitaConnectors
 import OrbitaCore
 import OrbitaProviders
 import OrbitaStore
@@ -158,7 +159,7 @@ struct CompanyCodeTests {
     }
 
     private static func company(
-        _ sandbox: Sandbox, agents: [Agent]? = nil, _ replies: [FixtureProvider.Reply] = [], clock: StepClock? = nil
+        _ sandbox: Sandbox, agents: [Agent]? = nil, _ replies: [FixtureProvider.Reply] = [], clock: StepClock? = nil, tools: CodeTools? = nil
     ) async throws -> (Company, FixtureProvider, OrbitaDatabase) {
         let database = try OrbitaDatabase.inMemory()
         for agent in agents ?? [agent(sandbox)] { try await database.agents.upsert(agent) }
@@ -167,7 +168,7 @@ struct CompanyCodeTests {
         var sleep: (@Sendable (Duration) async throws -> Void)?
         if let clock { sleep = { try await clock.sleep($0) } }
         let company = Company(
-            database: database, provider: provider, calendar: calendar, codeTools: sandbox.tools, now: now, schedulerSleep: sleep
+            database: database, provider: provider, calendar: calendar, codeTools: tools ?? sandbox.tools, now: now, schedulerSleep: sleep
         )
         try await company.start()
         _ = await company.handle(.setShift(true))
@@ -348,7 +349,7 @@ struct CompanyCodeTests {
         let sandbox = try await Sandbox()
         defer { sandbox.remove() }
         let (company, provider, database) = try await Self.company(sandbox)
-        let detail = try await Self.granted(company, provider, sites: #""registry.npmjs.org""#)
+        let detail = try await Self.granted(company, provider, sites: #""api.exemplo.com""#)
 
         let demand = try #require(detail.demand)
         let grant = try #require(try await database.grants.active(of: demand.id).first)
@@ -356,7 +357,7 @@ struct CompanyCodeTests {
         #expect(grant.agentID == Self.io && grant.repository == "projeto")
         #expect(grant.folder == sandbox.folder)
         #expect(grant.branch == "feat/pagina-de-ajuda" && grant.baseBranch == "main")
-        #expect(grant.sites == ["registry.npmjs.org"])
+        #expect(grant.sites == ["api.exemplo.com"])
         // Um clone só do agente, na branch da demanda, com a identidade do repositório e o .git dele.
         #expect(try await sandbox.run(["rev-parse", "--abbrev-ref", "HEAD"], in: sandbox.folder) == "feat/pagina-de-ajuda")
         #expect(try await sandbox.run(["rev-parse", "HEAD"], in: sandbox.folder) == sandbox.run(["rev-parse", "origin/main"], in: sandbox.repository))
@@ -372,20 +373,65 @@ struct CompanyCodeTests {
         // fica de fora, e a configuração e os ganchos do git do clone não são de ninguém.
         let run = try #require(provider.toolRequests.last)
         #expect(provider.toolRequests.count == 2)
-        #expect(run.workingDirectory.path == sandbox.folder)
+        // A execução começa numa pasta vazia, que sai no fim: a de trabalho entra ao lado.
+        #expect(run.workingDirectory.deletingLastPathComponent().lastPathComponent == "orbita-planetas")
+        #expect(!FileManager.default.fileExists(atPath: run.workingDirectory.path))
         #expect(run.access.toolNames == ["Read", "Glob", "Grep", "WebFetch", "Write", "Edit", "Bash"])
         #expect(run.access.writeFolders == [sandbox.folder])
         #expect(run.access.readFolders.isEmpty)
         #expect(run.access.protectedWrites == [sandbox.folder + "/.git/config", sandbox.folder + "/.git/hooks"])
-        #expect(run.access.sites == ["registry.npmjs.org"])
+        #expect(run.access.sites == ["api.exemplo.com"])
+        // Instalar e testar sem pedir: os registros de pacotes e as portas deste Mac.
+        #expect(run.access.commandSites == PackageRegistries.hosts && run.access.localNetwork)
         #expect(run.access.deniedReads.contains { $0.hasSuffix("/.config") })
         #expect(run.timeout == Company.codeTimeout)
         // O CLAUDE.md da pasta de trabalho vai no SYSTEM, e o turno sabe onde está.
         #expect(run.system.contains("<instrucoes_do_repositorio repositorio=\"projeto\" arquivo=\"CLAUDE.md\">"))
         #expect(run.system.contains("REGRA-DO-REPOSITORIO"))
         #expect(run.user.contains("Neste turno você trabalha na liberação da d1"))
-        #expect(run.user.contains("com rede só para registry.npmjs.org"))
+        #expect(run.user.contains("com rede só para os registros de pacotes, este Mac e api.exemplo.com"))
+        #expect(run.user.contains("cd '\(sandbox.folder)'"))
+        // Sem Docker no Mac, o turno diz e segue.
+        #expect(run.access.dockerSocket == nil && run.user.contains("Docker: não está instalado neste Mac."))
         await company.stop()
+    }
+
+    @Test("Com Docker, o turno na pasta de trabalho ganha a portaria e a pasta dos pacotes; a portaria some com o turno")
+    func dockerTurn() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        var tools = sandbox.tools
+        tools.packageCache = sandbox.root.appendingPathComponent("pacotes").path
+        tools.docker = DockerHost(sockets: ["/tmp/nao-existe.sock"])
+        let (company, provider, _) = try await Self.company(sandbox, tools: tools)
+        try await Self.granted(company, provider)
+
+        // O turno da proposta só lê: sem portaria nem pacotes.
+        let reading = try #require(provider.toolRequests.first)
+        #expect(reading.access.dockerSocket == nil && reading.access.packageCache == nil && reading.access.commandSites.isEmpty)
+        let run = try #require(provider.toolRequests.last)
+        let socket = try #require(run.access.dockerSocket)
+        #expect(socket.hasSuffix(".sock") && !FileManager.default.fileExists(atPath: socket))
+        #expect(run.user.contains("o Testcontainers funcionam neste turno"))
+        let cache = try #require(run.access.packageCache)
+        #expect(try String(contentsOfFile: cache + "/config/pnpm/rc", encoding: .utf8) == "store-dir=\(cache)/pnpm\n")
+        #expect(FileManager.default.fileExists(atPath: cache + "/docker/config.json"))
+
+        // Um container alcança a internet inteira: com texto de fora no turno, o Docker não entra.
+        #expect(await company.dockerState(withOutside: false) == .available)
+        #expect(await company.dockerState(withOutside: true) == .offWithOutside)
+        #expect(TurnAssembler.dockerLine(.offWithOutside).contains("desligado neste turno"))
+        await company.stop()
+    }
+
+    @Test("Os registros de pacotes são só de baixar: nada do GitHub que aceite push ou merge, nenhum curinga nem bucket")
+    func registries() {
+        #expect(PackageRegistries.hosts.allSatisfy(CodeChange.isDomain))
+        #expect(Set(PackageRegistries.hosts).count == PackageRegistries.hosts.count)
+        for host in ["github.com", "api.github.com", "uploads.github.com", "gist.github.com", "storage.googleapis.com"] {
+            #expect(!PackageRegistries.hosts.contains(host))
+        }
+        #expect(!PackageRegistries.hosts.contains { $0.hasSuffix("amazonaws.com") || $0.hasSuffix("googleapis.com") })
     }
 
     @Test("A branch da liberação é sempre nova, com o tipo da parte: a que já existe no repositório ou no origin não é aproveitada nem sobe")
@@ -553,10 +599,10 @@ struct CompanyCodeTests {
         detail = try Self.conversation(await company.handle(.conversation(created.conversation.id)))
         let granted = try #require(detail.messages.last { $0.author == .system && $0.text.hasPrefix("Liberação de código da d1, uma por repositório:") })
         #expect(granted.mentions == [Self.tita])
-        #expect(granted.text.contains("- Titã: site, na branch feat/pagina-de-ajuda (a partir de main), pasta de trabalho \(siteFolder), rede só para registry.npmjs.org."))
+        #expect(granted.text.contains("- Titã: site, na branch feat/pagina-de-ajuda (a partir de main), pasta de trabalho \(siteFolder), rede só para os registros de pacotes e registry.npmjs.org."))
         #expect(granted.text.hasSuffix("Um PR por repositório; os merges continuam seus."))
         // A Titã trabalhou na pasta dela, escrevendo só nela.
-        let run = try #require(provider.toolRequests.last { $0.workingDirectory.path == siteFolder })
+        let run = try #require(provider.toolRequests.last { $0.access.writeFolders == [siteFolder] })
         #expect(run.access.writeFolders == [siteFolder])
         #expect(run.user.contains("Neste turno você trabalha na liberação da d1"))
 
