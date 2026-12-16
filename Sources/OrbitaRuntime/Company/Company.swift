@@ -110,8 +110,8 @@ public actor Company {
     /// Quem recebeu pendência enquanto trabalhava: olha de novo antes de parar.
     var rewake: Set<AgentID> = []
     /// A vez dos turnos com ferramentas, por ordem de chegada. O agente a pega antes de o turno ser
-    /// montado: o provedor roda uma execução com ferramentas por vez, e um turno montado antes de
-    /// esperar rodaria sem o que os colegas escreveram enquanto ele estava na fila.
+    /// montado: o provedor roda `ClaudeCodeProvider.toolConcurrency` execuções ao mesmo tempo, e um
+    /// turno montado antes de esperar rodaria sem o que os colegas escreveram enquanto ele estava na fila.
     /// É a mesma fila para todas as órbitas.
     nonisolated let toolTurns: ClaudeCodeSlots
     /// As preferências do app inteiro ("Nunca ler", a privacidade), no banco da órbita original.
@@ -149,6 +149,10 @@ public actor Company {
     /// A tarefa que dorme até a próxima rotina de cada agente, com o horário de que ela partiu.
     var routines: [AgentID: (source: String, task: Task<Void, Never>)] = [:]
     var housekeeping: Task<Void, Never>?
+    /// A ronda que retoma as demandas paradas (`Company+Resume.swift`).
+    var resumeRound: Task<Void, Never>?
+    /// As demandas paradas de que a conversa já foi avisada que o Órbita deixou de chamar.
+    var resumesEnded: Set<UUID> = []
 
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
     private var isChanging = false
@@ -162,7 +166,7 @@ public actor Company {
         secrets: (any SecretStore)? = nil, apis: (any ApiCalling)? = nil,
         mcp: (any McpCalling)? = nil, connectorAuthorizer: (any ConnectorAuthorizing)? = nil,
         connectorSetupTimeout: TimeInterval = ConnectorLimits.setupTimeout,
-        share: CompanyShare? = nil,
+        share: CompanyShare? = nil, toolTurns: ClaudeCodeSlots? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         schedulerSleep: (@Sendable (Duration) async throws -> Void)? = nil
     ) {
@@ -186,7 +190,7 @@ public actor Company {
         self.connectorAuthorizer = connectorAuthorizer ?? NoConnectors()
         self.connectorSetupTimeout = connectorSetupTimeout
         self.calendar = calendar
-        toolTurns = share?.toolTurns ?? ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+        self.toolTurns = share?.toolTurns ?? toolTurns ?? ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
         sharedSettings = share?.settings ?? database.settings
         leadsClaudeCode = share?.leadsClaudeCode ?? true
         self.codeTools = codeTools
@@ -226,6 +230,7 @@ public actor Company {
         await resumeDeploys()
         await wakeWaiting()
         scheduleShiftStart()
+        startResumeRound()
     }
 
     /// Encerra o que está em andamento. As pendências ficam no banco para a próxima subida.
@@ -233,6 +238,8 @@ public actor Company {
         await plan.stop()
         shiftStartTask?.cancel()
         shiftStartTask = nil
+        resumeRound?.cancel()
+        resumeRound = nil
         workers.values.forEach { $0.task.cancel() }
         workers.removeAll()
         turnPendings.removeAll()

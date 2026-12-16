@@ -38,7 +38,7 @@ extension Company {
             let here = waiting.filter { $0.conversationID == id && isEligible($0) && workers[$0.agent] != nil }
             guard !here.isEmpty else { break }
             let stopped = try await discard(here, turn: turn)
-            await notice("Você parou \(Self.listed(stopped)).", in: id, turn: turn)
+            await notice("\(Self.stoppedByUser)\(Self.listed(stopped)).", in: id, turn: turn)
             // O Lume esperava esta resposta: ele fica sabendo, e não conclui sozinho o que o usuário parou.
             let owed = here.filter(\.isLumeRequest)
             if !owed.isEmpty, let lume = try? await database.conversations.open(.lume, now: now()) {

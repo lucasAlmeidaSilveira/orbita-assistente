@@ -41,8 +41,8 @@ extension ClaudeCodeProvider {
         request.access.web = false
         let prepared = request
         return try await throughGate(system: request.system, model: model, steps: request.maxTurns, timeout: request.timeout) { call in
-            try await toolSlots.acquire()
-            defer { toolSlots.release() }
+            try await kaggleToolSlots.acquire()
+            defer { kaggleToolSlots.release() }
             let invocation = try ClaudeCodeInvocation.toolRun(
                 prepared, executable: call.executable, systemPromptFile: call.systemFile, user: user(), kaggle: call.route
             )

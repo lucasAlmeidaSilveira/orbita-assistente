@@ -629,6 +629,7 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
         case routine(conversation: UUID, at: Date)
         case review(demand: UUID, conversation: UUID)            // para quem tem Revisar: o código da demanda ficou pronto
         case lumeRequest(conversation: UUID, message: UUID)      // o Lume, pelo usuário; a conversa é a Geral do agente
+        case resume(demand: UUID, conversation: UUID)            // a demanda dele está aberta e parada, sem ninguém chamado
     }
     let id: UUID
     let agent: AgentID
@@ -639,6 +640,8 @@ struct Pending: Codable, Sendable, Hashable, Identifiable {
 ```
 
 `isDirect` (roda com o expediente desligado): `directMessage`, `lumeRequest`, e `proposalAnswered` com `inDirect`.
+
+`resume`: gravada pela ronda do Helper (`Company.resumeIdleDemands`), nunca por um turno. As já consumidas contam as retomadas seguidas da demanda (`PendingStore.resumes(of:)`).
 
 `outlivesClearing`: `whatsapp` e `routine`, que não citam nada da conversa e continuam quando a Geral é limpa.
 
