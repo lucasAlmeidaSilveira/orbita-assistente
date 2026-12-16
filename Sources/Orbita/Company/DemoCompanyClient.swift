@@ -65,6 +65,7 @@ actor DemoCompany {
     /// As imagens anexadas nas conversas, em memória.
     private var images: [UUID: Data] = [:]
     private var apiServices: [ApiService] = []
+    private var connectors: [Connector] = []
     private var lessons: [Lesson] = []
     /// As conversas do WhatsApp de mentira, para a escuta e o "Nunca ler".
     /// As notas da API de demonstração.
@@ -74,6 +75,16 @@ actor DemoCompany {
         POST /api/tasks cria uma task: titulo, descricao, prioridade.
         PATCH /api/tasks/{id} muda o estado, o PR e a branch.
         """
+
+    /// As ferramentas do conector de demonstração.
+    static let connectorTools = [
+        ConnectorTool(name: "list_tables", summary: "Lista as tabelas do banco.", isRead: true, arguments: "- schemas (string[], opcional)"),
+        ConnectorTool(name: "execute_sql", summary: "Roda uma consulta SQL.", isRead: true, arguments: "- query (string, obrigatório)"),
+        ConnectorTool(name: "query_logs", summary: "Lê os registros do projeto.", isRead: true, arguments: "- service (string, obrigatório)"),
+        ConnectorTool(name: "get_advisors", summary: "Mostra os avisos de segurança e desempenho.", isRead: true),
+        ConnectorTool(name: "apply_migration", summary: "Aplica uma migration.", arguments: "- name (string, obrigatório)\n- query (string, obrigatório)"),
+        ConnectorTool(name: "deploy_edge_function", summary: "Publica uma Edge Function.", arguments: "- name (string, obrigatório)"),
+    ]
 
     /// O que a busca de skills devolve na demonstração.
     static let listings = [
@@ -310,6 +321,12 @@ actor DemoCompany {
         apiServices = [
             ApiService(name: "painel", url: "https://painel.loja-exemplo.com.br", hasKey: true, notes: Self.apiNotes, createdAt: start),
         ]
+        connectors = [
+            Connector(
+                name: "supabase", url: SupabaseConnector.address(project: "lojaexemplo", readOnly: true), isConnected: true,
+                tools: Self.connectorTools, notes: "O banco da loja, em produção.", createdAt: start
+            ),
+        ]
         lessons = [
             Lesson(
                 number: 2, title: "Reenviar a etiqueta de um pedido que saiu com o volume errado",
@@ -357,13 +374,13 @@ actor DemoCompany {
             Agent(
                 id: AgentID("io"), planet: "Io", role: "Desenvolvimento",
                 context: "Você é o Io, desenvolvedor. Lê o código antes de opinar, propõe a mudança com o plano e os testes, e só altera depois da aprovação.",
-                skills: [.code, .database, .api], model: ModelRef(provider: .anthropic, model: "claude-opus-5-5", effort: .xhigh),
+                skills: [.code, .database, .api, .connectors], model: ModelRef(provider: .anthropic, model: "claude-opus-5-5", effort: .xhigh),
                 repositories: [AgentRepository(name: "orbita-assistente", path: NSHomeDirectory() + "/Dev/orbita-assistente")],
                 databases: [AgentDatabase(
                     name: "loja", envFile: NSHomeDirectory() + "/Dev/loja/.env", host: "loja-db.cluster-ro-exemplo.us-east-1.rds.amazonaws.com"
                 )],
                 apis: ["painel"],
-                color: .cyan, createdAt: start.addingTimeInterval(120)
+                color: .cyan, createdAt: start.addingTimeInterval(120), connectors: [AgentConnector(name: "supabase")]
             ),
             Agent(
                 id: AgentID("europa"), planet: "Europa", role: "Demandas",
@@ -623,6 +640,12 @@ actor DemoCompany {
         calls = [AgentCall(from: ceres, to: titan, conversation: vagueTalk.id)]
         busy = [ceres]
         clock = time
+    }
+
+    private func connectorsChanged() -> CompanyResponse {
+        let state = ConnectorState(connectors: connectors)
+        broadcast(.connectors(state))
+        return .connectors(state)
     }
 
     /// Tira das fichas as rotas da API que `drops` diz; a versão de cada ficha que muda sobe.
@@ -1052,6 +1075,38 @@ actor DemoCompany {
             broadcast(.apis(ApiState(services: apiServices)))
             broadcast(.snapshot(snapshot()))
             return .apis(ApiState(services: apiServices))
+        case .connectors:
+            return .connectors(ConnectorState(connectors: connectors))
+        case .saveConnector(let incoming):
+            let draft = incoming.normalized
+            if let problem = draft.problems.first { return .failure(message: problem) }
+            let current = connectors.first { $0.name == draft.name }
+            // Na demonstração nada sai do Mac: o conector com login espera o Entrar, e os outros já entram.
+            let isConnected = current?.isConnected ?? (draft.auth != .login)
+            connectors.removeAll { $0.name == draft.name }
+            connectors.append(Connector(
+                name: draft.name, url: draft.url, auth: draft.auth, isConnected: isConnected, tools: isConnected ? Self.connectorTools : [],
+                notes: draft.notes, createdAt: current?.createdAt ?? tick()
+            ))
+            connectors.sort { $0.name < $1.name }
+            return connectorsChanged()
+        case .connectConnector(let name), .refreshConnector(let name):
+            if let index = connectors.firstIndex(where: { $0.name == name }) {
+                connectors[index].isConnected = true
+                connectors[index].problem = nil
+                connectors[index].tools = Self.connectorTools
+            }
+            return connectorsChanged()
+        case .cancelConnectorLogin:
+            return connectorsChanged()
+        case .removeConnector(let name):
+            connectors.removeAll { $0.name == name }
+            for index in agents.indices where agents[index].connectors.contains(where: { $0.name == name }) {
+                agents[index].connectors.removeAll { $0.name == name }
+                agents[index].version += 1
+            }
+            broadcast(.snapshot(snapshot()))
+            return connectorsChanged()
         case .lessons:
             return .lessons(lessons)
         case .saveLesson(let draft):

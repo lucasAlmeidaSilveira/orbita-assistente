@@ -266,12 +266,14 @@ extension Company {
         let hasTools = code != nil || web != .none
         let packs = await packContexts(for: agent, readable: hasTools)
         guard isCurrent(worker, of: agent.id) else { return }
-        // Quem tem Banco de dados pode pedir consultas, e quem tem Rotas de API, chamadas: o Helper
+        // Quem tem Banco de dados pode pedir consultas, quem tem Rotas de API, chamadas, e quem tem
+        // Conectores, as ferramentas deles: o Helper
         // roda e chama de novo, com o resultado, até `queryRounds` vezes. A última rodada não pede.
-        // Num turno com mensagem de fora, as rotas ficam de fora.
+        // Num turno com mensagem de fora, as rotas e os conectores ficam de fora.
         let apiOff = !outside.isEmpty ? Self.apiOffWithOutside : reviews.isEmpty ? nil : Self.apiOffWithReview
         var readings: [TurnAssembler.QueryReading] = []
         var calls: [TurnAssembler.ApiCallResult] = []
+        var connectorUses: [TurnAssembler.ConnectorUse] = []
         var earlier = UsageTotals()
         var uses: [ToolUse] = []
         var prompt: TurnAssembler.AgentPrompt
@@ -288,15 +290,16 @@ extension Company {
         var caller = agent
         caller.model = agent.model(for: pendings)
         while true {
-            // Com o resultado de uma consulta ou de uma chamada na rodada, a web só pesquisa, como no
+            // Com o resultado de uma consulta, de uma chamada ou de um conector na rodada, a web só pesquisa, como no
             // turno com mensagem de fora.
-            let roundWeb: TurnAssembler.Web = web == .open && !(readings.isEmpty && calls.isEmpty) ? .search : web
+            let roundWeb: TurnAssembler.Web = web == .open && !(readings.isEmpty && calls.isEmpty && connectorUses.isEmpty) ? .search : web
             prompt = assembler.agentTurn(
                 agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
                 demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
                 installed: agent.skills.contains(.prompts) ? self.packs : [],
                 databases: databaseContext(for: agent, readings: readings, round: round),
                 apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
+                connectors: connectorContext(for: agent, results: connectorUses, round: round, off: apiOff),
                 openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews,
                 lessons: lessonIndex, openedLessons: openedLessons, now: startedAt
             )
@@ -341,11 +344,13 @@ extension Company {
             guard round <= Self.queryRounds else { break }
             let asksDatabase = !output.queries.isEmpty && agent.skills.contains(.database) && !agent.databases.isEmpty
             let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apis.isEmpty
-            guard asksDatabase || asksApi else { break }
+            let asksConnector = !output.connectorCalls.isEmpty && agent.skills.contains(.connectors) && !agent.connectors.isEmpty
+            guard asksDatabase || asksApi || asksConnector else { break }
             guard isCurrent(worker, of: agent.id) else { return }
             earlier = earlier + Self.usage(of: completion)
             if asksDatabase { readings += await runQueries(output.queries, of: agent) }
             if asksApi { calls += await runCalls(output.calls, of: agent, off: apiOff) }
+            if asksConnector { connectorUses += await runConnectorCalls(output.connectorCalls, of: agent, off: apiOff) }
             guard isCurrent(worker, of: agent.id) else { return }
             round += 1
         }
@@ -365,7 +370,7 @@ extension Company {
         }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: caller.model.model, startedAt: startedAt, result: result,
-            uses: uses, readings: readings, calls: calls, earlier: earlier, refusals: refusals
+            uses: uses, readings: readings, calls: calls, connectorUses: connectorUses, earlier: earlier, refusals: refusals
         )
     }
 
@@ -397,6 +402,7 @@ extension Company {
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
         result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
         readings: [TurnAssembler.QueryReading] = [], calls: [TurnAssembler.ApiCallResult] = [],
+        connectorUses: [TurnAssembler.ConnectorUse] = [],
         earlier: UsageTotals = UsageTotals(), refusals early: [String] = []
     ) async {
         let turnID = UUID()
@@ -414,6 +420,9 @@ extension Company {
         // E o que ele chamou nas APIs também: uma chamada que deu certo já mudou o sistema de fora.
         if !calls.isEmpty, let conversation = pendings.first?.conversationID {
             await notice(Self.callSummary(calls, by: planet), in: conversation, turn: turnID)
+        }
+        if !connectorUses.isEmpty, let conversation = pendings.first?.conversationID {
+            await notice(Self.connectorSummary(connectorUses, by: planet), in: conversation, turn: turnID)
         }
 
         switch result {

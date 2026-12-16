@@ -267,7 +267,7 @@ private struct ApiFormView: View {
 }
 
 /// Um campo de uma linha que não mostra o que foi escrito.
-private struct SecretField: View {
+struct SecretField: View {
     private let label: String
     @Binding private var text: String
     private let prompt: String

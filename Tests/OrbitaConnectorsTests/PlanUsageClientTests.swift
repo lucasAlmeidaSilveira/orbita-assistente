@@ -268,10 +268,14 @@ struct ClaudeCodeCredentialTests {
         let sources = try Self.swiftFiles(in: root.appendingPathComponent("Sources"))
         #expect(sources.count > 40)
         for file in sources {
-            // Em todo o código: ninguém renova o token, e o item do login do Claude Code só aparece
-            // na leitura. O Helper grava no Keychain as chaves de API e a sessão do WhatsApp, nunca ele.
-            for word in tokenRenewal {
-                #expect(!file.text.contains(word), "\(file.path) contém \(word)")
+            // Em todo o código: ninguém renova o token do Claude Code, e o item do login dele só aparece
+            // na leitura. O Helper grava no Keychain as chaves de API, o login dos conectores e a sessão
+            // do WhatsApp, nunca ele. Renovar, só o login dos conectores (MCP), que é outro, e só no
+            // arquivo dele.
+            if file.path != Self.connectorLogin {
+                for word in tokenRenewal {
+                    #expect(!Self.renews(file, word), "\(file.path) contém \(word)")
+                }
             }
             if file.text.contains("Claude Code-credentials") {
                 #expect(file.path == "OrbitaConnectors/ClaudeCodeCredentials.swift", "\(file.path) cita o item do login do Claude Code")
@@ -283,6 +287,16 @@ struct ClaudeCodeCredentialTests {
                 }
             }
         }
+        // Quem faz e usa o login dos conectores nem conhece o do Claude Code, e não escreve nada em
+        // disco nem em log.
+        for name in [Self.connectorLogin, "OrbitaConnectors/LoginCallback.swift", "OrbitaConnectors/McpClient.swift", "OrbitaConnectors/McpTools.swift"] {
+            let file = try #require(sources.first { $0.path == name })
+            for word in diskAndLogs + ["ClaudeCode", "Claude Code", "ANTHROPIC", "anthropic"] {
+                #expect(!file.text.contains(word), "\(name) contém \(word)")
+            }
+        }
+        let uses = try #require(sources.first { $0.path == Self.connectorUse }).text
+        #expect(!uses.contains("ClaudeCode") && !uses.contains("Claude Code"))
         // A leitura do login, o pedido e a resposta: nada em disco nem em log.
         for name in ["ClaudeCodeCredentials.swift", "PlanUsageClient.swift", "PlanUsageResponse.swift"] {
             let file = try #require(sources.first { $0.path == "OrbitaConnectors/\(name)" })
@@ -294,6 +308,16 @@ struct ClaudeCodeCredentialTests {
         let reader = try #require(sources.first { $0.path == "OrbitaConnectors/ClaudeCodeCredentials.swift" }).text
         #expect(reader.contains(#"["find-generic-password", "-s", service, "-a", account, "-w"]"#))
         #expect(reader.components(separatedBy: "process.arguments").count == 2)
+    }
+
+    private static let connectorLogin = "OrbitaConnectors/ConnectorLogin.swift"
+    private static let connectorUse = "OrbitaRuntime/Company/Company+Connectors.swift"
+
+    /// O arquivo fala em renovar um token. No uso dos conectores, o único sinal aceito é o do token de
+    /// renovação do login deles, para tirá-lo do que o servidor devolve.
+    private static func renews(_ file: (path: String, text: String), _ word: String) -> Bool {
+        let text = file.path == connectorUse ? file.text.replacingOccurrences(of: "credential.refreshToken", with: "") : file.text
+        return text.contains(word)
     }
 
     /// Os `.swift` de uma pasta e das de dentro, com o caminho a partir dela.

@@ -24,6 +24,7 @@ public final class OrbitaDatabase: Sendable {
     /// Os arquivos das imagens das mensagens, na pasta `images` ao lado do banco.
     public let images: ImageStore
     public let apiServices: ApiServiceStore
+    public let connectors: ConnectorStore
     public let lessons: LessonStore
 
     /// Abre (ou cria) o banco em disco, visível só para o usuário.
@@ -117,6 +118,7 @@ public final class OrbitaDatabase: Sendable {
         skillPacks = SkillPackStore(queue: queue)
         self.images = ImageStore(queue: queue, directory: images)
         apiServices = ApiServiceStore(queue: queue)
+        connectors = ConnectorStore(queue: queue)
         lessons = LessonStore(queue: queue)
     }
 
@@ -506,6 +508,16 @@ public final class OrbitaDatabase: Sendable {
                     id TEXT PRIMARY KEY NOT NULL,
                     number INTEGER NOT NULL UNIQUE,
                     updatedAt REAL NOT NULL,
+                    json TEXT NOT NULL
+                );
+                """)
+        }
+        migrator.registerMigration("empresa-11") { db in
+            try db.execute(sql: """
+                -- Os conectores (servidores MCP) que o usuário cadastrou, com as ferramentas lidas de
+                -- cada um. O login e a chave ficam no Keychain.
+                CREATE TABLE connectors (
+                    name TEXT PRIMARY KEY NOT NULL,
                     json TEXT NOT NULL
                 );
                 """)

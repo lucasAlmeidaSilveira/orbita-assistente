@@ -35,6 +35,7 @@ enum Skill: String, Codable, Sendable, CaseIterable {
     case review          // Revisar: confere o código de um colega antes de o PR chegar ao usuário
     case database        // Banco de dados
     case api             // Rotas de API
+    case connectors      // Conectores: servidores MCP, como o do Supabase
     case prompts         // Prompts
 }
 
@@ -74,6 +75,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
     var repositories: [AgentRepository] // só com code
     var databases: [AgentDatabase]      // só com database; a ficha gravada antes abre com a lista vazia
     var apis: [String]                  // só com api: os nomes das APIs que ele chama, em ordem; a ficha gravada antes abre com a lista vazia
+    var connectors: [AgentConnector]    // só com connectors, em ordem de nome; a ficha gravada antes abre com a lista vazia
     var routine: String?                // cron de 5 campos, no fuso do Mac
     var color: PlanetColor
     let createdAt: Date
@@ -82,7 +84,7 @@ struct Agent: Codable, Sendable, Hashable, Identifiable {
 }
 
 /// O que uma proposta de agente leva. `nil` em modelo, cor, rotina e skills: o padrão (ou o de agora).
-/// Escuta, repositórios, bancos e APIs não vêm em proposta: são da ficha, na tela. A proposta
+/// Escuta, repositórios, bancos, APIs e conectores não vêm em proposta: são da ficha, na tela. A proposta
 /// que tira a habilidade tira junto o que dependia dela.
 struct AgentDraft: Codable, Sendable, Hashable {
     var planet: String
@@ -101,7 +103,7 @@ struct CompanyManual: Codable, Sendable, Hashable {
 }
 ```
 
-`packs` não existe nas fichas gravadas antes das skills, nem `apis` nas de antes das Rotas de API: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
+`packs` não existe nas fichas gravadas antes das skills, nem `apis` nas de antes das Rotas de API, nem `connectors` nas de antes dos Conectores: a ficha sem o campo é lida com a lista vazia (`decodeIfPresent`), sem migração.
 
 ### Rotas de API
 
@@ -208,6 +210,49 @@ O catálogo (`ModelCatalog.entries`): Haiku 5.5 (`claude-haiku-5-5`), Sonnet 5.5
 
 `ProviderID` ainda tem `openai`, `local` e `agentSDK`, sem provedor por trás: servem aos testes que provam a recusa.
 
+### Conectores
+
+```swift
+enum ConnectorAuth: String { case login, key, none }   // com a conta (OAuth), com chave (Bearer), sem login
+
+/// Uma ferramenta, como o servidor a descreve: o nome e os textos são dado não confiável.
+struct ConnectorTool: Codable, Sendable, Hashable, Identifiable {
+    struct Header { var name: String; var path: [String] }  // o argumento que vai também em Mcp-Param-<nome>
+    var name: String                    // A-Z a-z 0-9 _ . / -, até 128; a de outro nome fica de fora
+    var summary: String                 // até 400
+    var isRead: Bool                    // o servidor diz readOnlyHint; sem a marca, false
+    var arguments: String               // um por linha, em texto, até 1.500
+    var headers: [Header]
+}
+
+/// Um servidor MCP cadastrado nos Ajustes. O login e a chave não estão aqui: ficam no Keychain, na
+/// conta `mcp.<nome>` (`keychainAccount`), e só o Helper os lê.
+struct Connector: Codable, Sendable, Hashable, Identifiable {
+    var name: String                    // as regras de ApiService.name
+    var url: String                     // https://, ou http:// só em localhost; sem usuário, senha nem #; a consulta vale
+    var auth: ConnectorAuth
+    var isConnected: Bool               // o Órbita entrou e leu as ferramentas
+    var problem: String?                // por que não, para os Ajustes
+    var tools: [ConnectorTool]          // até 200
+    var notes: String                   // para os agentes, até 2.000
+    var createdAt: Date
+    static let maxConnectors = 10
+}
+
+/// O conector como o usuário o escreve. A chave só conta com auth == .key; nil mantém a guardada.
+struct ConnectorDraft: Codable, Sendable, Hashable { var name, url: String; var auth: ConnectorAuth; var key: String?; var notes: String }
+
+/// Um conector na ficha. false: só as ferramentas com isRead; true: todas.
+struct AgentConnector: Codable, Sendable, Hashable { var name: String; var canChange: Bool }
+
+struct ConnectorState: Codable, Sendable, Hashable {
+    var connectors: [Connector]         // em ordem de nome
+    var waiting: [String]               // os que esperam o usuário no navegador
+}
+```
+
+No Keychain, `mcp.<nome>` guarda um `ConnectorSecret` em JSON: `key(String)` ou `login(ConnectorCredential)` (o token, o de renovação, a hora em que vence, o cadastro do Órbita no servidor e o endereço de renovar). O login vale para o endereço inteiro em que foi feito; a chave, para o servidor (`Connector.server(of:)`). Os limites de cada uso estão em `ConnectorLimits`.
+
 ### Regras de validação (`AgentValidator`)
 
 A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou proposta). Cada falha é um `AgentIssue` (`field`, `message`).
@@ -226,6 +271,7 @@ A ficha é conferida no Helper ao criar (proposta aprovada) e ao gravar (tela ou
 | `routine` | Um cron válido (`CronExpression.isValid`) |
 | `packs` | Até 4; sem repetir; no Helper, cada uma precisa estar instalada. Os nomes são gravados sem espaço nas pontas e em minúsculas |
 | `apis` | Só com `api`; até 10; sem repetir. No Helper, cada API nova precisa estar cadastrada. A API removida sai das fichas |
+| `connectors` | Só com `connectors`; até 10; sem repetir. No Helper, cada conector novo precisa estar cadastrado. O removido sai das fichas |
 
 **A conexão de um banco (`EnvDatabases`).** A ficha não guarda usuário nem senha. O `.env` é lido no formato do Laravel: cada `DB_HOST` abre um bloco, e `DB_PORT` (padrão 3306), `DB_DATABASE`, `DB_USERNAME` e `DB_PASSWORD` que vêm depois dele, até o próximo `DB_HOST`, são desse bloco; linha comentada não conta. Vale o bloco cujo `DB_HOST` é o `host` da ficha. O arquivo é lido pelo Helper na hora de cada consulta, e a conexão (`DatabaseEndpoint`, que não é `Codable`) só existe em memória durante ela. Não dá conexão: o arquivo que não abre, o host que saiu do arquivo ou aparece em dois blocos, o bloco sem `DB_DATABASE` ou `DB_USERNAME`, a porta inválida e o `DB_CONNECTION` que não é `mysql` nem `mariadb`. O motivo nunca traz usuário nem senha.
 
@@ -621,6 +667,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
   }],
   "queries": [{ "database": "loja", "sql": "SELECT id, nome FROM clientes LIMIT 5" }],
   "calls": [{ "api": "painel", "method": "PATCH", "path": "/api/tasks/42", "query": "", "body": "{\"estado\":\"feito\"}" }],
+  "connectorCalls": [{ "connector": "supabase", "tool": "execute_sql", "arguments": "{\"query\":\"select count(*) from pedidos\"}" }],
   "pullRequests": [{ "demand": "d12", "repository": "api", "title": "…", "body": "…" }],
   "titles": [{ "conversation": "c5", "title": "Férias de janeiro" }],
   "open": { "skills": [], "files": [], "lessons": [] },
@@ -640,9 +687,10 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand` e `parts`, de 1 a 6, cada uma com `agent`, `repository`, `type`, `summary`, `plan`, `testing`, `sites`; pede Código). `type` é o tipo da alteração (`feat`, `fix`, `refactor`, `perf`, `docs`, `test` ou `chore`) e abre o nome da branch; sem ele, ou com um valor de fora da lista, vale `feat`. Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda. Só o responsável manda (ou quem a pega sem responsável): o colega manda a parte dele na conversa da demanda. `agent` vazio é quem propõe; cada agente de parte precisa de Código e do repositório na ficha; repositório repetido, ou que já tem liberação na demanda, recusa o cartão inteiro |
 | `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
+| `connectorCalls` | Pede Conectores. `connector` é o nome de um conector da ficha, `tool` é uma ferramenta dele e `arguments` é um objeto JSON em texto (`""`: nenhum; até 20.000 caracteres). A ferramenta sem `isRead` pede `canChange` na ficha. Até 5 por rodada, nas mesmas rodadas das consultas e das chamadas, e o resto da saída não vale: o resultado vem em `<usos_de_conectores>`. No turno com mensagens do WhatsApp ou de revisão, todo uso volta recusado |
 | `pullRequests` | Um por repositório (até 6); `demand` vazia é ignorada. Só vale com liberação ativa do agente nesse repositório da demanda; `repository` vazio vale quando ele tem uma só. `title` até 120, `body` até 8.000. A demanda passa a "pede você" quando cada liberação ativa tem o seu PR |
 | `titles` | O título de uma conversa direta de assunto do próprio agente, deste turno, que ainda não tem um (`sem_titulo="sim"` em `<conversa>`). Fica numa linha; o que passa de 60 é cortado. Na Geral, em conversa de outro tipo ou de outro agente, é recusado; na que já tem título (o usuário pode ter dado durante o turno), é deixado de lado sem aviso |
-| `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas e chamadas. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso. `lessons`: as referências de aprendizados que `<aprendizados>` trouxe só pelo título (até 3; a que não existe ou já veio com o texto não conta), que voltam com o texto no bloco, na mesma rodada única |
+| `open` | O que o agente pede para abrir antes de responder. `skills`: os nomes das skills da ficha que vieram só pela descrição e que o turno abre assim (o turno sem ferramentas; com elas, a skill é lida com o `Read`). `files`: as referências dos arquivos `.md` marcados "texto fora deste turno". Com algum item que vale, a rodada só abre: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o texto (`<skills_abertas>` e `<arquivos>`, no USER; o SYSTEM não muda). Uma rodada só por turno, fora da conta das consultas, chamadas e usos de conectores. O que não vale (skill que não é da ficha, que já veio inteira ou que se lê com o `Read`, referência que não é do turno, segundo pedido) é recusado com aviso. `lessons`: as referências de aprendizados que `<aprendizados>` trouxe só pelo título (até 3; a que não existe ou já veio com o texto não conta), que voltam com o texto no bloco, na mesma rodada única |
 | `reviews` | O veredito de uma revisão: `verdict` é `approved` ou `changes`; `comment` até 2.000 (o resto é cortado), obrigatório em `changes`. Pede Revisar, e só vale para a demanda que este turno pediu para revisar (`<revisao>`) e que ainda espera por ele. O Helper é quem muda a demanda (ver "A revisão por outro agente"). Até 3 por turno |
 | `digests` | O resumo novo de uma conversa longa (`ConversationDigest`), que troca o de antes. Só vale o da conversa em que este turno mostrou as mensagens que saem da janela (a linha "As mensagens acima desta linha não vêm mais a partir do próximo turno"); o de outra fica só em `AgentTurn.rejections`, sem aviso. `text` até 2.000 (o resto é cortado); vazio é ignorado. Se outro turno já resumiu até o mesmo ponto, vale o que chegou primeiro. Até 6 por turno |
 | `lessons` | Os aprendizados que o turno grava para a equipe (`Lesson`). `ref` vazio cria: `title` numa linha, até 120, e `text` até 1.500 (o que passa é recusado, não cortado); título igual ao de um que existe (sem contar maiúscula, acento e espaço) é recusado, com a referência dele; o que parece o mesmo pedido de um que existe (`LessonIndex.twin`) só entra se este turno mostrou o texto desse, e senão é recusado com a referência e o pedido de abri-lo; `demand` é a referência de uma demanda deste turno (`""`, ou uma que não é do turno: fica sem). `ref` com a referência de um aprendizado cujo texto este turno mostrou (em `<aprendizados>`, pela busca ou por `open.lessons`) troca o título e o texto dele; a de outro é recusada. Até 2 por turno. Num turno com mensagens do WhatsApp, todos são recusados. Cada um que vale vira uma linha de aviso na conversa da primeira pendência ("Io anotou um aprendizado para a equipe: ap3 · …") e o aviso `lessons` para o app |
@@ -786,6 +834,12 @@ No app, as telas só conhecem o `CompanyClient` (`XPCCompanyClient` sobre o `XPC
 | `apis` | `apis` | As APIs cadastradas |
 | `saveApi(ApiServiceDraft)` | `apis` | Cadastra ou muda uma API: a chave vai para o Keychain. Não fala com a API |
 | `removeApi(String)` | `apis` | Tira do banco, das fichas que a marcavam (a versão sobe) e a chave do Keychain |
+| `connectors` | `connectors` | Os conectores cadastrados e os que esperam o navegador |
+| `saveConnector(ConnectorDraft)` | `connectors` | Cadastra ou muda um conector: a chave vai para o Keychain. Se já dá para entrar, lê as ferramentas; a falha fica em `problem`. Um nome que já existe é edição |
+| `connectConnector(String)` | `connectorLogin(url:)` | Começa o login com a conta: o app abre o endereço no navegador, e o fim chega no aviso `connectors`. No conector com chave ou sem login, o mesmo que `refreshConnector` |
+| `refreshConnector(String)` | `connectors` | Lê as ferramentas de novo |
+| `cancelConnectorLogin(String)` | `connectors` | Desiste do login que espera o navegador |
+| `removeConnector(String)` | `connectors` | Tira do banco, das fichas que o marcavam (a versão sobe) e o login do Keychain |
 | `lessons` | `lessons` | Os aprendizados da equipe, do mais novo para o mais antigo, com o uso de cada um como está agora |
 | `saveLesson(LessonDraft)` | `lessons` | Grava um aprendizado escrito pelo usuário: sem `id`, um novo; com `id`, troca o título e o texto e o autor passa a ser o usuário. As regras de tamanho são as de `Lesson`. Não chama o modelo |
 | `removeLesson(UUID)` | `lessons` | Apaga o aprendizado |
@@ -821,6 +875,8 @@ enum CompanyResponse: Codable, Sendable {
     case skillText(String)
     case image(Data)                         // JPEG, no formato do Órbita
     case apis(ApiState)
+    case connectors(ConnectorState)
+    case connectorLogin(url: String)         // a página do login, para o app abrir: só https (ou localhost)
     case pullRequestReview(PullRequestReview)
     case lessons([Lesson])                  // do mais novo para o mais antigo
 }
@@ -837,6 +893,7 @@ enum CompanyUpdate: Codable, Sendable {
     case whatsapp(WhatsAppStatus)
     case skills(SkillsState)                 // instalou, atualizou ou removeu
     case apis(ApiState)                      // cadastrou, mudou ou removeu uma API
+    case connectors(ConnectorState)          // mudou um conector, o login terminou ou venceu
     case lessons([Lesson])                   // um agente gravou ou corrigiu, ou o usuário mexeu
 }
 
@@ -849,7 +906,7 @@ struct DeployReport: Codable, Sendable, Hashable {
 }
 ```
 
-As skills, as APIs e os aprendizados não vêm no retrato (`CompanySnapshot`): o app pede `skills`, `apis` e `lessons` ao conectar e segue pelos avisos.
+As skills, as APIs, os conectores e os aprendizados não vêm no retrato (`CompanySnapshot`): o app pede `skills`, `apis`, `connectors` e `lessons` ao conectar e segue pelos avisos.
 
 ```swift
 enum AgentActivity: Codable, Sendable, Hashable {
@@ -992,6 +1049,7 @@ Chaves em `settings`:
 | `empresa-8` | `conversations.general`: a direta que já existia vira a Geral, e o índice único passa a valer só para a do Lume e a Geral de cada agente, para caberem as diretas de assunto |
 | `empresa-9` | `usage_reserve` (`day`, `model` e os tokens): o que saiu pela reserva, cobrado no crédito do Console |
 | `empresa-10` | `lessons` (`id`, `number` único, `updatedAt` e `json` com o `Lesson`): os aprendizados da equipe |
+| `empresa-11` | `connectors` (`name`, `json` com o `Connector`, sem o login nem a chave) |
 
 - Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, "Nova conversa" com o Lume, a conversa direta excluída ou a Geral limpa) e na limpeza de turnos antigos (30 dias).

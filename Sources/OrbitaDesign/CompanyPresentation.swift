@@ -258,7 +258,7 @@ public enum CompanyPresentation {
     }
 
     /// O que a ficha diz embaixo das habilidades: o que cada uma já dá e o que ainda não.
-    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Revisar confere o código que um colega fez com o que foi pedido, antes de o PR chegar a você: vale com o expediente ligado, para o trabalho de outro agente, e o merge segue seu. Coordenar e Prompts valem nas demandas e nas propostas."
+    public static let skillsNote = "Código lê os repositórios da ficha e propõe a alteração; mudar, só com o seu Aprovar. Ler WhatsApp recebe as mensagens das conversas escolhidas abaixo, e só lê. Web pesquisa e abre páginas. Banco de dados consulta os bancos apontados abaixo, e só lê. Rotas de API chama qualquer rota das APIs marcadas abaixo; o que não é GET muda dados no sistema de fora, na hora. Conectores usa os serviços marcados abaixo, como o Supabase; por ali ele só consulta, a não ser que você deixe mudar dados. Revisar confere o código que um colega fez com o que foi pedido, antes de o PR chegar a você: vale com o expediente ligado, para o trabalho de outro agente, e o merge segue seu. Coordenar e Prompts valem nas demandas e nas propostas."
 
     // MARK: Rotas de API
 
@@ -291,6 +291,51 @@ public enum CompanyPresentation {
     public static func apiHost(_ service: ApiService) -> String {
         guard let url = URL(string: service.url), let host = url.host else { return service.url }
         return host + url.path
+    }
+
+    // MARK: Conectores
+
+    /// O que o cartão dos Ajustes diz dos conectores.
+    public static let connectorsCaption = "Serviços de fora que os agentes usam por MCP, como o Supabase. Você liga o conector aqui, entrando com a sua conta pelo navegador ou com uma chave de acesso, e marca na ficha de cada agente quais ele usa. Cada uso aparece num aviso na conversa."
+
+    /// O que o cartão dos Ajustes diz do login.
+    public static let connectorsPrivacy = "O login e a chave vão para o Keychain deste Mac e não voltam para a tela. Quem usa o conector é o Órbita: o modelo pede a ferramenta e nunca vê o login. Remover um conector tira o login deste Mac; a autorização dada ao Órbita, você tira na página da sua conta no serviço."
+
+    /// O que o formulário diz do projeto e do só leitura do Supabase.
+    public static func supabaseHint(project: String, readOnly: Bool) -> String {
+        let reach = project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "Sem projeto, o conector alcança todos os projetos da conta. O código está na URL do painel: supabase.com/dashboard/project/<código>."
+            : "O conector alcança só este projeto."
+        return reach + (readOnly
+            ? " Com Só leitura, o próprio Supabase roda o SQL com um usuário que não grava."
+            : " Sem Só leitura, quem puder mudar dados na ficha roda qualquer SQL, até apagar tabela, sem confirmar antes.")
+    }
+
+    /// O que o formulário diz das notas.
+    public static let connectorNotesHint = "Opcional. Para que serve e o que os agentes precisam saber: qual projeto é, o que não mexer. Vai no turno de quem tem o conector na ficha."
+
+    /// O que o cartão da ficha diz dos conectores do agente.
+    public static func connectorsFichaCaption(planet: String) -> String {
+        "Os conectores que \(planet) usa. Só consulta deixa usar as ferramentas que o serviço marca como de leitura. Consulta e muda deixa usar todas: o que muda dados vale na hora, sem Aprovar. Num turno com mensagens do WhatsApp, eles ficam de fora."
+    }
+
+    /// "conta · 12 ferramentas, 9 só de leitura"
+    public static func connectorDetail(_ connector: Connector, isWaiting: Bool = false) -> String {
+        let auth = switch connector.auth {
+        case .login: "com a sua conta"
+        case .key: "com chave"
+        case .none: "sem login"
+        }
+        if isWaiting { return "\(auth) · esperando você entrar no navegador" }
+        guard connector.isConnected else { return "\(auth) · não conectado" }
+        let reads = connector.tools.filter(\.isRead).count
+        let count = connector.tools.count == 1 ? "1 ferramenta" : "\(connector.tools.count) ferramentas"
+        return "\(auth) · conectado · \(count), \(reads) só de leitura"
+    }
+
+    /// Quem usa o conector, para a linha dele nos Ajustes.
+    public static func connectorUsers(_ planets: [String]) -> String {
+        planets.isEmpty ? "Nenhum agente usa ainda." : "Usado por \(planets.joined(separator: ", "))."
     }
 
     // MARK: Skills do skills.sh

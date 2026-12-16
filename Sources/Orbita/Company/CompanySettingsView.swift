@@ -4,7 +4,7 @@ import OrbitaDesign
 
 /// Ajustes da empresa: o horário em que o expediente liga sozinho, o Claude Code deste Mac (por onde tudo sai), a
 /// reserva para quando o plano acaba (o login do ant), os limites do plano, o WhatsApp (conexão, Nunca ler, retenção
-/// e transcrição), as skills do skills.sh, as APIs, o manual que todo agente lê e o consumo de hoje.
+/// e transcrição), as skills do skills.sh, as APIs, os conectores, o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
     let model: CompanyModel
     /// Os limites do plano; `nil` numa prévia que não os mostra.
@@ -34,6 +34,7 @@ struct CompanySettingsView: View {
                 WhatsAppCard(model: model)
                 SkillsCard(model: model).id(Self.skillsID)
                 ApisCard(model: model).id(Self.apisID)
+                ConnectorsCard(model: model).id(Self.connectorsID)
                 manual
                 usage
                 weekUsage
@@ -45,11 +46,12 @@ struct CompanySettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task {
-            // `--scroll=skills`, `--scroll=apis` e `--scroll=fim`: as capturas do que fica abaixo da dobra.
+            // `--scroll=skills`, `--scroll=apis`, `--scroll=conectores` e `--scroll=fim`: as capturas do que fica abaixo da dobra.
             guard let target = LaunchOptions.current.scroll else { return }
             try? await Task.sleep(for: .milliseconds(300))
             if target == "skills" { proxy.scrollTo(Self.skillsID, anchor: .top) }
             if target == "apis" { proxy.scrollTo(Self.apisID, anchor: .top) }
+            if target == "conectores" { proxy.scrollTo(Self.connectorsID, anchor: .top) }
             if target == "fim" { proxy.scrollTo(Self.endID, anchor: .bottom) }
         }
         }
@@ -64,6 +66,7 @@ struct CompanySettingsView: View {
 
     private static let skillsID = "skills"
     private static let apisID = "apis"
+    private static let connectorsID = "conectores"
     private static let endID = "fim"
 
     // MARK: Claude Code

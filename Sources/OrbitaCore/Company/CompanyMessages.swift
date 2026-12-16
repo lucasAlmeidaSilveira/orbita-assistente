@@ -289,6 +289,20 @@ public enum CompanyRequest: Codable, Sendable {
     /// Tira a API, as rotas dela das fichas e a chave do Keychain.
     case removeApi(String)
 
+    // Conectores: os servidores MCP que o usuário cadastra (o login e a chave vão para o Keychain).
+    case connectors
+    /// Cadastra ou muda um conector e, se já dá para entrar, lê as ferramentas dele.
+    case saveConnector(ConnectorDraft)
+    /// Tira o conector, das fichas que o marcavam e do Keychain.
+    case removeConnector(String)
+    /// Entra com a conta do usuário: devolve `connectorLogin`, o app abre o endereço no navegador, e
+    /// o fim do login chega como aviso. No conector com chave ou sem login, é o mesmo que `refreshConnector`.
+    case connectConnector(String)
+    /// Lê as ferramentas de novo, com o login guardado.
+    case refreshConnector(String)
+    /// Desiste do login que espera o navegador.
+    case cancelConnectorLogin(String)
+
     // Aprendizados da equipe: os agentes gravam ao resolver; o usuário lê, corrige, ensina e apaga.
     case lessons
     /// Grava um aprendizado escrito pelo usuário (novo, ou a correção de um que existe).
@@ -321,6 +335,9 @@ public enum CompanyResponse: Codable, Sendable {
     /// Uma imagem, em JPEG.
     case image(Data)
     case apis(ApiState)
+    case connectors(ConnectorState)
+    /// A página de login de um conector, para o app abrir no navegador.
+    case connectorLogin(url: String)
     case pullRequestReview(PullRequestReview)
     /// Os aprendizados da equipe, do mais novo para o mais antigo.
     case lessons([Lesson])
@@ -343,6 +360,8 @@ public enum CompanyUpdate: Codable, Sendable {
     case skills(SkillsState)
     /// As APIs cadastradas mudaram.
     case apis(ApiState)
+    /// Os conectores mudaram: o usuário mexeu, ou um login terminou ou venceu.
+    case connectors(ConnectorState)
     /// Os aprendizados da equipe mudaram: um agente gravou, ou o usuário mexeu.
     case lessons([Lesson])
 }

@@ -122,7 +122,7 @@ public struct ApiHTTPClient: ApiCalling {
 }
 
 /// Recusa todo redirecionamento: a resposta 3xx volta como está.
-private final class StaysOnAddress: NSObject, URLSessionTaskDelegate, Sendable {
+final class StaysOnAddress: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest
