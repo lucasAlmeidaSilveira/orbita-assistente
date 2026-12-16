@@ -492,6 +492,36 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         }
     }
 
+    /// Um pedido de leitura dos logs do GitHub Actions de um repositório da ficha (pede a habilidade
+    /// Código). O Helper confere que o repositório é do agente, lê com o `gh` e chama o agente de
+    /// novo, no mesmo turno, com o que achou.
+    public struct LogRequest: Sendable, Hashable, Decodable {
+        /// O nome do repositório na ficha; vazio quando ele tem um só, ou quando `run` é um endereço.
+        public var repository: String
+        /// O número ou o endereço de um run, um PR (`PR 12`), ou `latest`: a lista dos últimos runs.
+        public var run: String
+        /// O nome do job; vazio lê os que falharam.
+        public var job: String
+
+        public init(repository: String = "", run: String, job: String = "") {
+            self.repository = repository
+            self.run = run
+            self.job = job
+        }
+
+        private enum CodingKeys: String, CodingKey { case repository, run, job }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            repository = try container.decodeIfPresent(String.self, forKey: .repository) ?? ""
+            run = try container.decodeIfPresent(String.self, forKey: .run) ?? ""
+            job = try container.decodeIfPresent(String.self, forKey: .job) ?? ""
+        }
+
+        /// Como o agente pede a lista dos últimos runs.
+        public static let latest = "latest"
+    }
+
     /// O veredito de uma revisão que o turno pediu (`<revisao>`): o trabalho de código de uma
     /// demanda confere com o pedido, ou precisa mudar antes de chegar ao usuário.
     public struct Review: Sendable, Hashable, Decodable {
@@ -604,6 +634,9 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
     /// Os usos de conectores. Como as consultas e as chamadas: na rodada em que vêm, o resto da saída
     /// não vale, e o agente responde na rodada seguinte, com os resultados.
     public var connectorCalls: [ConnectorCall]
+    /// As leituras dos logs do GitHub Actions. Como as consultas: na rodada em que vêm, o resto da
+    /// saída não vale, e o agente responde na rodada seguinte, com os logs.
+    public var logs: [LogRequest]
     /// Os PRs que o turno pede, um por liberação; vazio quando não pede nenhum.
     public var pullRequests: [PullRequest]
     /// Os títulos das conversas diretas de assunto que ainda não têm um.
@@ -624,7 +657,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         messages: [Message] = [], newConversations: [NewConversation] = [], demandUpdates: [DemandUpdate] = [],
         newDemands: [NewDemand] = [], proposals: [ProposalRequest] = [], queries: [Query] = [], calls: [Call] = [],
         pullRequests: [PullRequest] = [], titles: [Title] = [], open: Open = Open(), digests: [Digest] = [],
-        reviews: [Review] = [], lessons: [LessonNote] = [], memory: String? = nil, connectorCalls: [ConnectorCall] = []
+        reviews: [Review] = [], lessons: [LessonNote] = [], memory: String? = nil, connectorCalls: [ConnectorCall] = [],
+        logs: [LogRequest] = []
     ) {
         self.messages = messages
         self.newConversations = newConversations
@@ -634,6 +668,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         self.queries = queries
         self.calls = calls
         self.connectorCalls = connectorCalls
+        self.logs = logs
         self.pullRequests = pullRequests
         self.titles = titles
         self.open = open
@@ -645,7 +680,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
 
     private enum CodingKeys: String, CodingKey {
         case messages, newConversations, demandUpdates, newDemands, proposals, queries, calls, pullRequests, titles, open, digests, reviews
-        case lessons, memory, connectorCalls
+        case lessons, memory, connectorCalls, logs
     }
 
     /// Na proposta de código, a demanda que o mesmo turno criou em `newDemands` (a primeira).
@@ -670,6 +705,8 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
             .filter { !$0.api.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         connectorCalls = (try container.decodeIfPresent([ConnectorCall].self, forKey: .connectorCalls) ?? [])
             .filter { !$0.connector.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        logs = (try container.decodeIfPresent([LogRequest].self, forKey: .logs) ?? [])
+            .filter { !$0.run.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         // Plano, sem `null`: o pedido com a demanda vazia não é pedido.
         pullRequests = (try container.decodeIfPresent([PullRequest].self, forKey: .pullRequests) ?? [])
             .filter { !$0.demand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -750,6 +787,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "api": text, "method": ["enum": ApiMethod.allCases.map(\.rawValue)], "path": text, "query": text, "body": text,
             ]),
             "connectorCalls": list(["connector": text, "tool": text, "arguments": text]),
+            "logs": list(["repository": text, "run": text, "job": text]),
             "pullRequests": list(["demand": text, "repository": text, "title": text, "body": text]),
             "titles": list(["conversation": text, "title": text]),
             "open": object(["skills": names, "files": names, "lessons": names]),

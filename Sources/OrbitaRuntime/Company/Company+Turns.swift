@@ -267,13 +267,17 @@ extension Company {
         let packs = await packContexts(for: agent, readable: hasTools)
         guard isCurrent(worker, of: agent.id) else { return }
         // Quem tem Banco de dados pode pedir consultas, quem tem Rotas de API, chamadas, e quem tem
-        // Conectores, as ferramentas deles: o Helper
+        // Conectores, as ferramentas deles; quem tem Código, os logs do GitHub Actions: o Helper
         // roda e chama de novo, com o resultado, até `queryRounds` vezes. A última rodada não pede.
         // Num turno com mensagem de fora, as rotas e os conectores ficam de fora.
         let apiOff = !outside.isEmpty ? Self.apiOffWithOutside : reviews.isEmpty ? nil : Self.apiOffWithReview
         var readings: [TurnAssembler.QueryReading] = []
         var calls: [TurnAssembler.ApiCallResult] = []
         var connectorUses: [TurnAssembler.ConnectorUse] = []
+        var logs: [TurnAssembler.LogReading] = []
+        // Os logs inteiros ficam em arquivos que o agente lê com o Read e o Grep, só até o turno acabar.
+        var logFolder: URL?
+        defer { if let logFolder { ToolRunSetup.remove(logFolder) } }
         var earlier = UsageTotals()
         var uses: [ToolUse] = []
         var prompt: TurnAssembler.AgentPrompt
@@ -290,9 +294,10 @@ extension Company {
         var caller = agent
         caller.model = agent.model(for: pendings)
         while true {
-            // Com o resultado de uma consulta, de uma chamada ou de um conector na rodada, a web só pesquisa, como no
-            // turno com mensagem de fora.
-            let roundWeb: TurnAssembler.Web = web == .open && !(readings.isEmpty && calls.isEmpty && connectorUses.isEmpty) ? .search : web
+            // Com o resultado de uma consulta, de uma chamada, de um conector ou um log na rodada, a web só pesquisa, como
+            // no turno com mensagem de fora.
+            let broughtText = !(readings.isEmpty && calls.isEmpty && connectorUses.isEmpty && logs.isEmpty)
+            let roundWeb: TurnAssembler.Web = web == .open && broughtText ? .search : web
             prompt = assembler.agentTurn(
                 agent: agent, team: agents, manual: manual, shiftIsOn: shiftIsOn, pendings: pendings, conversations: contexts,
                 demands: demands, linked: linked, code: code, outside: outside, web: roundWeb, packs: packs,
@@ -300,6 +305,7 @@ extension Company {
                 databases: databaseContext(for: agent, readings: readings, round: round),
                 apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
                 connectors: connectorContext(for: agent, results: connectorUses, round: round, off: apiOff),
+                logs: TurnAssembler.LogContext(readings: logs, roundsLeft: max(0, Self.queryRounds + 1 - round)),
                 openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews,
                 lessons: lessonIndex, openedLessons: openedLessons, orbit: orbit, now: startedAt
             )
@@ -310,7 +316,8 @@ extension Company {
                     // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
                     // liberação); quem tem Web, com a pesquisa.
                     let run = try await runToolTurn(
-                        of: caller, prompt: prompt, code: code, web: roundWeb, reading: packs.compactMap(\.folder), images: images
+                        of: caller, prompt: prompt, code: code, web: roundWeb,
+                        reading: packs.compactMap(\.folder) + [logFolder?.path].compactMap { $0 }, images: images
                     )
                     uses += run.uses
                     result = .success(run.completion)
@@ -345,12 +352,17 @@ extension Company {
             let asksDatabase = !output.queries.isEmpty && agent.skills.contains(.database) && !agent.databases.isEmpty
             let asksApi = !output.calls.isEmpty && agent.skills.contains(.api) && !agent.apis.isEmpty
             let asksConnector = !output.connectorCalls.isEmpty && agent.skills.contains(.connectors) && !agent.connectors.isEmpty
-            guard asksDatabase || asksApi || asksConnector else { break }
+            let asksLogs = !output.logs.isEmpty && agent.skills.contains(.code) && code?.repositories.isEmpty == false
+            guard asksDatabase || asksApi || asksConnector || asksLogs else { break }
             guard isCurrent(worker, of: agent.id) else { return }
             earlier = earlier + Self.usage(of: completion)
             if asksDatabase { readings += await runQueries(output.queries, of: agent) }
             if asksApi { calls += await runCalls(output.calls, of: agent, off: apiOff) }
             if asksConnector { connectorUses += await runConnectorCalls(output.connectorCalls, of: agent, off: apiOff) }
+            if asksLogs, let code {
+                if logFolder == nil { logFolder = Self.makeLogFolder() }
+                logs += await readLogs(output.logs, in: code.repositories, into: logFolder)
+            }
             guard isCurrent(worker, of: agent.id) else { return }
             round += 1
         }
@@ -370,7 +382,7 @@ extension Company {
         }
         await finishTurn(
             of: agent.id, pendings: pendings, prompt: prompt, model: caller.model.model, startedAt: startedAt, result: result,
-            uses: uses, readings: readings, calls: calls, connectorUses: connectorUses, earlier: earlier, refusals: refusals
+            uses: uses, readings: readings, calls: calls, connectorUses: connectorUses, logs: logs, earlier: earlier, refusals: refusals
         )
     }
 
@@ -402,7 +414,7 @@ extension Company {
         of agentID: AgentID, pendings: [Pending], prompt: TurnAssembler.AgentPrompt, model: String, startedAt: Date,
         result: Result<Completion<TurnOutput>, any Error>, uses: [ToolUse] = [],
         readings: [TurnAssembler.QueryReading] = [], calls: [TurnAssembler.ApiCallResult] = [],
-        connectorUses: [TurnAssembler.ConnectorUse] = [],
+        connectorUses: [TurnAssembler.ConnectorUse] = [], logs: [TurnAssembler.LogReading] = [],
         earlier: UsageTotals = UsageTotals(), refusals early: [String] = []
     ) async {
         let turnID = UUID()
@@ -423,6 +435,9 @@ extension Company {
         }
         if !connectorUses.isEmpty, let conversation = pendings.first?.conversationID {
             await notice(Self.connectorSummary(connectorUses, by: planet), in: conversation, turn: turnID)
+        }
+        if !logs.isEmpty, let conversation = pendings.first?.conversationID {
+            await notice(Self.logSummary(logs, by: planet), in: conversation, turn: turnID)
         }
 
         switch result {

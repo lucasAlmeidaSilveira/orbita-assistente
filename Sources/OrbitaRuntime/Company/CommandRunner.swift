@@ -27,6 +27,16 @@ public struct CommandResult: Sendable, Hashable {
 /// nunca com texto do modelo virando comando. Os testes trocam por um de mentira.
 public protocol CommandRunning: Sendable {
     func run(_ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval) async throws -> CommandResult
+    /// O mesmo, guardando os últimos `tail` bytes da saída: num log longo, o que importa está no fim.
+    func run(_ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval, tail: Int) async throws -> CommandResult
+}
+
+extension CommandRunning {
+    public func run(
+        _ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval, tail: Int
+    ) async throws -> CommandResult {
+        try await run(executable, arguments, in: directory, timeout: timeout)
+    }
 }
 
 public struct CommandFailure: Error, LocalizedError, Sendable {
@@ -67,11 +77,18 @@ public struct SystemCommandRunner: CommandRunning {
         try await run(executable, arguments, in: directory, timeout: timeout, input: nil)
     }
 
+    public func run(
+        _ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval, tail: Int
+    ) async throws -> CommandResult {
+        try await run(executable, arguments, in: directory, timeout: timeout, input: nil, outputLimit: tail, keepsEnd: true)
+    }
+
     /// Com `input`, o texto vai pela entrada padrão do processo: é por onde passa o que não pode
     /// aparecer nos argumentos nem no ambiente (a conexão de um banco). Cabe o que cabe num pipe.
+    /// Com `keepsEnd`, o que passa de `outputLimit` sai do começo, e não do fim.
     public func run(
         _ executable: String, _ arguments: [String], in directory: String?, timeout: TimeInterval, input: Data?,
-        outputLimit: Int = SystemCommandRunner.outputLimit
+        outputLimit: Int = SystemCommandRunner.outputLimit, keepsEnd: Bool = false
     ) async throws -> CommandResult {
         guard executable.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: executable) else {
             throw CommandFailure("\((executable as NSString).lastPathComponent) não está instalado em \(executable).")
@@ -124,6 +141,9 @@ public struct SystemCommandRunner: CommandRunning {
         func read(_ file: URL) -> String {
             guard let handle = try? FileHandle(forReadingFrom: file) else { return "" }
             defer { try? handle.close() }
+            if keepsEnd, let size = try? handle.seekToEnd() {
+                try? handle.seek(toOffset: size > UInt64(outputLimit) ? size - UInt64(outputLimit) : 0)
+            }
             let data = (try? handle.read(upToCount: outputLimit)) ?? Data()
             return String(decoding: data, as: UTF8.self)
         }
