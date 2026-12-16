@@ -85,6 +85,7 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **A equipe aprende.** Quem resolve um pedido e precisou descobrir como anota um aprendizado: o pedido e os passos. Ele é de todos os agentes, e cada turno recebe os que combinam com o pedido da vez, sem você explicar de novo. Na tela Aprendizados você lê, corrige, apaga e ensina.
 - **Propostas com Aprovar, Recusar e Comentar.** Criar ou mudar agente, mudar o manual da empresa, mudar o contexto de um colega, uma decisão ("posso seguir assim?") e alteração de código.
 - **Código só com a sua permissão.** O agente lê os repositórios da ficha à vontade. Para alterar, propõe; aprovado, trabalha numa branch `orbita/<planeta>/<demanda>`, num clone isolado e no sandbox do macOS, faz commit e abre o PR com o `gh`. O merge é sempre seu: no painel Revisar PR você vê os checks, os conflitos e o diff e faz o merge (ou pede mudanças ao agente) sem sair do Órbita, ou faz no GitHub. Depois do merge pelo Órbita, a conversa da demanda mostra o deploy rodando no GitHub (os workflows do Actions e os status, como o da Vercel), e o fim vira aviso e notificação.
+- **Logs do CI.** Quem tem Código lê os logs do GitHub Actions dos repositórios da ficha, pelo `gh` e só para ler: o agente diz qual passo falhou e por quê, sem você colar o log.
 - **Revisão por outro agente.** Com a habilidade Revisar na ficha de alguém, o PR pronto passa antes por esse colega, que não fez o trabalho: ele confere o diff com o que foi pedido e aprova ou pede mudanças a quem fez (até 2 vezes). Só depois a demanda pede você. A revisão não aprova nada no GitHub, e o merge continua seu.
 - **WhatsApp só para ler.** Cada agente escuta as conversas que você escolher. Há uma lista "Nunca ler", prazo de retenção, transcrição de áudio no próprio Mac e leitura de fotos. Um pedido no WhatsApp pode virar demanda, com a citação da mensagem, e o que chega depois (as suas mensagens também) completa a demanda que já existe: vai para a conversa dela e acorda o responsável. Ninguém envia nada por lá.
 - **Banco de dados só para ler.** O agente consulta MySQL apontando o `.env` do projeto. Usuário e senha são lidos na hora de cada consulta e nunca são guardados pelo Órbita.
@@ -122,7 +123,7 @@ Cada habilidade é conferida em código, no runtime, e não só pedida no prompt
 | Coordenar | Priorizar, atribuir, concluir e descartar demandas; recebe o quadro inteiro |
 | Ler WhatsApp | Recebe as mensagens das conversas que escuta |
 | Web | Pesquisar e ler páginas |
-| Código | Ler os repositórios da ficha; alterar só com proposta aprovada |
+| Código | Ler os repositórios da ficha e os logs do GitHub Actions deles; alterar só com proposta aprovada |
 | Revisar | Conferir o código que um colega fez com o que foi pedido, antes de o PR chegar a você |
 | Banco de dados | Consultar, só para ler, os bancos MySQL apontados na ficha |
 | Rotas de API | Chamar as rotas das APIs marcadas na ficha |
@@ -145,7 +146,7 @@ flowchart LR
 - **Sem sessão.** Cada turno é um `claude -p` novo, com o contexto montado em código: o prompt da empresa, a ficha, o manual, a equipe, as skills e a memória no SYSTEM; as pendências, as demandas, as últimas mensagens e o texto de fora no USER. O que precisa durar o agente grava na memória.
 - **O modelo só escreve e propõe.** A saída é um JSON validado contra o schema; o Helper confere cada item contra as habilidades e o estado de agora, executa o que vale e registra o que recusou. Saída fora do schema é falha, nunca é consertada por heurística.
 - **Contexto enxuto.** O turno leva as últimas 30 mensagens de cada conversa; do que sai dessa janela fica um resumo, escrito por quem responde. Skill grande e arquivo antigo entram só pelo nome, e o texto vem quando o agente pede. O pedido de um agente a outro diz o que fazer, o que devolver e o que fica de fora.
-- **Rodadas.** Quem tem Banco de dados, Rotas de API ou Conectores pede as consultas, chamadas e usos na saída; o Helper as faz e chama o agente de novo com o resultado, até 3 rodadas por turno.
+- **Rodadas.** Quem tem Banco de dados, Rotas de API, Conectores ou Código pede as consultas, chamadas, usos e logs na saída; o Helper as faz e chama o agente de novo com o resultado, até 3 rodadas por turno.
 - **Travas contra círculo.** Uma conversa de equipe pausa depois de 20 falas de agentes sem proposta nem mudança de demanda; o Lume para de acionar a equipe depois de 6 respostas seguidas sem você escrever. Não são limites de consumo: seguram uma conversa que anda sozinha em círculo.
 - **Plano esgotado.** O turno que bate no limite do plano espera a hora de volta, sem perder as pendências. Com a reserva ligada nos Ajustes, a equipe segue pelo login do `ant` (`ant auth login`), cobrada no crédito da organização do Console, e volta ao plano sozinha.
 

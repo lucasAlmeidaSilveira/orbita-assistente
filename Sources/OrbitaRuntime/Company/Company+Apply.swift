@@ -127,6 +127,16 @@ extension Company {
                 applied.refuse("Uso de conector: o turno já usou as \(Self.queryRounds) rodadas; os usos desta rodada não foram feitos.")
             }
         }
+        // As leituras de log que sobraram, do mesmo jeito.
+        if !output.logs.isEmpty {
+            if !agent.skills.contains(.code) {
+                applied.refuse("Leitura de log: você não tem a habilidade Código.")
+            } else if prompt.readsLogs {
+                applied.refuse("Leitura de log: o turno já usou as \(Self.queryRounds) rodadas; os logs desta rodada não foram lidos.")
+            } else {
+                applied.refuse("Leitura de log: nenhum repositório da sua ficha foi achado.")
+            }
+        }
 
         // Com mensagens do WhatsApp no turno, o que ele escreve na conversa de uma demanda é o que
         // chegou por lá e completa o trabalho: a última fala em cada uma, e quem ela já chamou.

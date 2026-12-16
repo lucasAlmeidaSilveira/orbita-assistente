@@ -9,7 +9,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
     case readWhatsApp
     /// Pesquisar e ler páginas.
     case web
-    /// Ler os repositórios dele; alterar só com proposta aprovada.
+    /// Ler os repositórios dele e os logs do GitHub Actions deles; alterar só com proposta aprovada.
     case code
     /// Conferir o trabalho de código de um colega com o que foi pedido, antes de ele chegar ao usuário.
     case review
@@ -47,7 +47,7 @@ public enum Skill: String, Codable, Sendable, CaseIterable, Comparable {
         case .coordinate: "prioriza, atribui e conclui demandas"
         case .readWhatsApp: "recebe as mensagens das conversas do WhatsApp que escuta"
         case .web: "pesquisa e lê páginas na web"
-        case .code: "lê os repositórios dele e altera código com proposta aprovada"
+        case .code: "lê os repositórios dele e os logs do GitHub Actions, e altera código com proposta aprovada"
         case .review: "confere o código que um colega fez com o que foi pedido, antes de o PR chegar a você"
         case .database: "consulta os bancos de dados apontados na ficha dele, só para ler"
         case .api: "chama qualquer rota das APIs marcadas na ficha dele, com a chave que fica no Órbita"

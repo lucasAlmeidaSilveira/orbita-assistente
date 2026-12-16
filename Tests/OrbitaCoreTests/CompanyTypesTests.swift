@@ -419,7 +419,10 @@ struct CompanyTypesTests {
             #expect(!text.contains("null"))
             #expect(try JSONSerialization.jsonObject(with: Data(text.utf8)) is [String: Any])
         }
-        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","connectorCalls","demandUpdates","digests","lessons","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","reviews","titles"]"#))
+        #expect(TurnOutput.jsonSchema.contains(#""required":["calls","connectorCalls","demandUpdates","digests","lessons","logs","memory","messages","newConversations","newDemands","open","proposals","pullRequests","queries","reviews","titles"]"#))
+        // A leitura de log: sem o run não é pedido; o repositório e o job podem faltar.
+        let logged = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"logs":[{"repository":"loja","run":"8","job":"testes"},{"run":"latest"},{"repository":"loja","run":" "}],"memory":{"update":false,"text":""}}"#)
+        #expect(logged.logs == [TurnOutput.LogRequest(repository: "loja", run: "8", job: "testes"), TurnOutput.LogRequest(run: TurnOutput.LogRequest.latest)])
         // O veredito de revisão e o estado dela na demanda; a demanda gravada antes abre sem revisão.
         let judged = try OrbitaJSON.decode(TurnOutput.self, from: #"{"messages":[],"reviews":[{"demand":"d3","verdict":"changes","comment":"Falta o teste."}],"memory":{"update":false,"text":""}}"#)
         #expect(judged.reviews == [TurnOutput.Review(demand: "d3", verdict: .changes, comment: "Falta o teste.")])
