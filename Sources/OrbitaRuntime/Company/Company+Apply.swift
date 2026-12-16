@@ -353,7 +353,7 @@ extension Company {
 
         // Propostas
         for item in capped(output.proposals, Self.turnProposals, "propostas", &applied) {
-            let proposal: Proposal
+            var proposal: Proposal
             let target: Conversation
             if case .code(let ref, let parts) = item.kind {
                 // O cartão de código vai para a conversa da demanda, que pode ter nascido neste turno.
@@ -377,8 +377,9 @@ extension Company {
                 target = place
                 proposal = self.proposal(for: item.kind, in: place, by: agent)
             }
+            proposal.recommendation = Proposal.recommendation(from: item.recommendation)
             do {
-                try await add(proposal, turn: turn)
+                try await add(proposal, turn: turn, fromOutside: prompt.fromOutside)
                 applied.touched.insert(target.id)
                 if proposal.state == .failed {
                     applied.rejections.append(Rejection(text: "Proposta “\(proposal.title)”: \(proposal.note ?? "não vale").", isRefusal: false))

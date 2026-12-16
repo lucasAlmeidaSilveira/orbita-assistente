@@ -41,6 +41,8 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
     public var shiftIsOn: Bool
     /// O horário em que o expediente liga sozinho, como `Routine.cron`; `nil`, só pela chave.
     public var shiftStart: String?
+    /// O Órbita aprova sozinho o que quem propôs recomenda (`Proposal.recommendation`).
+    public var approvesRecommended: Bool
     /// Da mais recente para a mais antiga.
     public var conversations: [ConversationSummary]
     /// As propostas que esperam o usuário, da mais antiga para a mais nova.
@@ -56,12 +58,13 @@ public struct CompanySnapshot: Codable, Sendable, Hashable {
     public init(
         agents: [Agent] = [], activity: [AgentID: AgentActivity] = [:], shiftIsOn: Bool = false,
         shiftStart: String? = nil, conversations: [ConversationSummary] = [], proposals: [Proposal] = [], demands: [Demand] = [],
-        lumeIsThinking: Bool = false, planPausedUntil: Date? = nil, calls: [AgentCall] = []
+        lumeIsThinking: Bool = false, planPausedUntil: Date? = nil, calls: [AgentCall] = [], approvesRecommended: Bool = false
     ) {
         self.agents = agents
         self.activity = activity
         self.shiftIsOn = shiftIsOn
         self.shiftStart = shiftStart
+        self.approvesRecommended = approvesRecommended
         self.conversations = conversations
         self.proposals = proposals
         self.demands = demands
@@ -191,6 +194,9 @@ public enum CompanyRequest: Codable, Sendable {
     case setShift(Bool)
     /// O horário em que o expediente liga sozinho (`Routine.cron`); `nil` tira. Devolve o retrato.
     case setShiftStart(String?)
+    /// Liga ou desliga a aprovação, sem o usuário, das propostas que quem propôs recomenda. Vale para
+    /// as que nascem dali em diante. Devolve o retrato.
+    case setApprovesRecommended(Bool)
     /// A conversa com o Lume, criada na primeira vez.
     case lumeConversation
     /// A conversa direta Geral de um agente, criada na primeira vez.

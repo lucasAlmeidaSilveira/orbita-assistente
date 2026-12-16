@@ -181,6 +181,13 @@ struct CompanyTypesTests {
             title: "Editar Titã", detail: "Muda o contexto.", baseVersion: 2, createdAt: Self.date
         )
         #expect(try OrbitaJSON.decode(Proposal.self, from: try OrbitaJSON.encode(proposal)) == proposal)
+        // A gravada antes da recomendação abre sem ela, como respondida pelo usuário.
+        let old = try OrbitaJSON.encodeString(proposal).replacingOccurrences(of: #""isAutomatic":false,"#, with: "")
+        #expect(!old.contains("isAutomatic"))
+        #expect(try OrbitaJSON.decode(Proposal.self, from: old) == proposal)
+        #expect(Proposal.recommendation(from: " \n ") == nil)
+        #expect(Proposal.recommendation(from: "  É o\n melhor. ") == "É o melhor.")
+        #expect(Proposal.recommendation(from: String(repeating: "a", count: 400))?.count == Proposal.maxRecommendation)
 
         let pending = Pending(agent: AgentID("tita"), reason: .directMessage(conversation: conversation.id, message: UUID()), createdAt: Self.date)
         #expect(pending.isDirect)
@@ -699,8 +706,8 @@ struct CompanyTypesTests {
               {"kind":"editAgent","agent":"Titã","planet":"Titã","role":"Revisão","context":"Você é a Titã.","skills":[],"model":"","manual":"","routine":""},
               {"kind":"editAgent","agent":"Titã","planet":"Titã","role":"Revisão","context":"Você é a Titã.","skills":[],"model":"","manual":""}]}
             """#)
-        guard case .createAgent(let created) = turn.actions[0], case .editAgent(_, let kept) = turn.actions[1],
-              case .editAgent(_, let old) = turn.actions[2] else {
+        guard case .createAgent(let created, _) = turn.actions[0], case .editAgent(_, let kept, _) = turn.actions[1],
+              case .editAgent(_, let old, _) = turn.actions[2] else {
             Issue.record("ações inesperadas")
             return
         }

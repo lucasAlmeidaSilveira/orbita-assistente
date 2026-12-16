@@ -541,6 +541,13 @@ public final class OrbitaDatabase: Sendable {
                 );
                 """)
         }
+        migrator.registerMigration("empresa-13") { db in
+            try db.execute(sql: """
+                -- A proposta que o Órbita respondeu sozinho, porque quem propôs a recomendou e o
+                -- usuário deixou a aprovação das recomendadas ligada.
+                ALTER TABLE proposals ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0;
+                """)
+        }
         return migrator
     }
 }

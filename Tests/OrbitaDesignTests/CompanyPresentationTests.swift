@@ -36,6 +36,8 @@ struct CompanyPresentationTests {
     func proposal() {
         let draft = AgentDraft(planet: "Calisto", role: "Revisão", context: "Você é a Calisto.", skills: [.code])
         #expect(CompanyPresentation.proposalKind(.createAgent(draft)) == "PROPOSTA · NOVO AGENTE")
+        #expect(CompanyPresentation.proposalState(.approved).text == "● APROVADA")
+        #expect(CompanyPresentation.proposalState(.approved, automatic: true).text == "● APROVADA SEM VOCÊ")
         #expect(CompanyPresentation.proposalKind(.editManual("Somos diretos.")) == "PROPOSTA · MANUAL DA EMPRESA")
         #expect(CompanyPresentation.proposalText(.editAgent(AgentID("calisto"), draft))?.text == "Você é a Calisto.")
         #expect(CompanyPresentation.proposalText(.editManual("Somos diretos."))?.label == "Manual")

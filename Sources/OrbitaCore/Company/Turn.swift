@@ -330,20 +330,25 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
         /// dela vai para a conversa da demanda.
         public var conversation: String
         public var kind: Kind
+        /// Por que o agente recomenda aprovar; vazio quando não recomenda. Com a aprovação das
+        /// recomendadas ligada, é o que deixa a proposta valer sem o usuário.
+        public var recommendation: String
 
-        public init(conversation: String, kind: Kind) {
+        public init(conversation: String, kind: Kind, recommendation: String = "") {
             self.conversation = conversation
             self.kind = kind
+            self.recommendation = recommendation
         }
 
         private enum CodingKeys: String, CodingKey {
-            case conversation, kind, agent, planet, role, context, skills, model, text, packs, demand, parts
+            case conversation, kind, agent, planet, role, context, skills, model, text, packs, demand, parts, recommendation
         }
 
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             conversation = try container.decodeIfPresent(String.self, forKey: .conversation) ?? ""
             func text(_ key: CodingKeys) throws -> String { try container.decodeIfPresent(String.self, forKey: key) ?? "" }
+            recommendation = try text(.recommendation)
             let name = try container.decode(String.self, forKey: .kind)
             switch name {
             case "editContext":
@@ -776,7 +781,7 @@ public struct TurnOutput: Sendable, Hashable, Decodable {
                 "planet": text, "role": text, "context": text,
                 "skills": ["type": "array", "items": ["enum": Skill.allCases.map(\.rawValue)]],
                 "model": ["enum": [""] + aliases], "text": text, "packs": names,
-                "demand": text,
+                "demand": text, "recommendation": text,
                 "parts": list([
                     "agent": text, "repository": text, "type": ["enum": ChangeType.allCases.map(\.rawValue)], "summary": text,
                     "plan": text, "testing": text, "sites": names,
@@ -813,11 +818,12 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         case file(String)
     }
 
+    /// Nas que viram cartão, `recommendation` é por que o Lume recomenda aprovar; vazio quando não recomenda.
     public enum Action: Sendable, Hashable {
-        case createAgent(AgentDraft)
+        case createAgent(AgentDraft, recommendation: String = "")
         /// A ficha nova de um agente que existe, chamado pelo nome de agora.
-        case editAgent(name: String, AgentDraft)
-        case editManual(String)
+        case editAgent(name: String, AgentDraft, recommendation: String = "")
+        case editManual(String, recommendation: String = "")
         /// Uma demanda nova no quadro, com o nome do responsável (vazio: sem).
         case createDemand(title: String, details: String, priority: Demand.Priority, assignee: String)
         /// Muda uma demanda, pela referência.
@@ -880,6 +886,8 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let images: [String]?
         /// Os arquivos que vão com o pedido a um agente. O schema pede sempre; sem o campo, nenhum.
         let files: [String]?
+        /// Por que ele recomenda aprovar. O schema pede sempre; sem o campo, não recomenda.
+        let recommendation: String?
     }
 
     public init(from decoder: any Decoder) throws {
@@ -917,9 +925,9 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 routine: (routine ?? "").isEmpty ? nil : routine, packs: flat.packs
             )
             switch flat.kind {
-            case "createAgent": return .createAgent(draft)
-            case "editAgent": return .editAgent(name: flat.agent, draft)
-            case "editManual": return .editManual(flat.manual)
+            case "createAgent": return .createAgent(draft, recommendation: flat.recommendation ?? "")
+            case "editAgent": return .editAgent(name: flat.agent, draft, recommendation: flat.recommendation ?? "")
+            case "editManual": return .editManual(flat.manual, recommendation: flat.recommendation ?? "")
             case "createDemand":
                 return .createDemand(
                     title: flat.title ?? "", details: flat.details ?? "",
@@ -977,7 +985,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 "packs": ["type": "array", "items": text],
                 "demand": text, "title": text, "details": text,
                 "priority": ["enum": [""] + TurnOutput.priorities], "state": ["enum": [""] + TurnOutput.states],
-                "request": text, "deliver": text, "limits": text,
+                "request": text, "deliver": text, "limits": text, "recommendation": text,
                 "images": ["type": "array", "items": text], "files": ["type": "array", "items": text],
             ]),
         ]))

@@ -17,11 +17,12 @@ struct ProposalsView: View {
             VStack(alignment: .leading, spacing: Tokens.Space.s16) {
                 VStack(alignment: .leading, spacing: Tokens.Space.s6) {
                     Text("Propostas").font(Tokens.Fonts.inspectorName).accessibilityAddTraits(.isHeader)
-                    Text("O que muda um agente, o manual ou pede uma decisão sua passa por aqui. Nada muda antes do seu Aprovar; o Comentar devolve a quem propôs.")
+                    Text("O que muda um agente, o manual ou pede uma decisão sua passa por aqui. O Comentar devolve a quem propôs.")
                         .font(Tokens.Fonts.body)
                         .foregroundStyle(Tokens.Colors.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                automatic
                 HUDLabel(pending.isEmpty ? "Esperando você" : "Esperando você (\(pending.count))", color: pending.isEmpty ? Tokens.Colors.textMuted : Tokens.Colors.attention)
                     .accessibilityAddTraits(.isHeader)
                 if pending.isEmpty {
@@ -43,14 +44,38 @@ struct ProposalsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         // As respondidas não vêm no retrato: relê quando as pendentes mudam.
-        .task(id: Reload(pending: pending.map(\.id), isConnected: model.isConnected)) {
+        .task(id: Reload(pending: pending.map(\.id), latest: model.snapshot.approvesRecommended ? model.snapshot.conversations.first?.conversation.updatedAt : nil, isConnected: model.isConnected)) {
             if model.isConnected { await model.loadProposals() }
         }
     }
 
     private struct Reload: Hashable {
         let pending: [UUID]
+        /// A que o Órbita aprova sozinho nunca aparece esperando: quem a traz é a conversa dela, que anda.
+        let latest: Date?
         let isConnected: Bool
+    }
+
+    /// A chave da aprovação sem o usuário. Cada toque vai na hora ao Helper; a tela muda quando ele responde.
+    private var automatic: some View {
+        let isOn = model.snapshot.approvesRecommended
+        return FichaCard("Aprovar as recomendadas", caption: CompanyPresentation.approvesRecommended(isOn)) {
+            HStack(spacing: Tokens.Space.s12) {
+                OrbitaToggle(
+                    isOn: Binding(get: { isOn }, set: { value in Task { await model.setApprovesRecommended(value) } }),
+                    label: "Aprovar sem mim o que a equipe recomenda"
+                )
+                Text(isOn ? "Ligado" : "Desligado")
+                    .font(Tokens.Fonts.bodyMedium)
+                    .foregroundStyle(isOn ? Tokens.Colors.textPrimary : Tokens.Colors.textMuted)
+                    .accessibilityHidden(true)
+            }
+            if let notice = model.notice {
+                Text("✕ \(notice)").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.danger)
+            }
+        }
+        .frame(maxWidth: Tokens.Size.readingColumn, alignment: .leading)
+        .disabled(!model.isConnected)
     }
 
     private func card(_ proposal: Proposal) -> some View {

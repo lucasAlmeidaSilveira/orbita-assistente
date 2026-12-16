@@ -58,6 +58,7 @@ actor DemoCompany {
     private var manual = CompanyManual.empty
     private var shiftIsOn = false
     private var shiftStart: String?
+    private var approvesRecommended = false
     private var claudeCode: ClaudeCodeStatus?
     private var plan = PlanUsageState.disconnected
     private var whatsapp = WhatsAppStatus(state: .disconnected)
@@ -584,7 +585,8 @@ actor DemoCompany {
         let after = before + " Teste que falha duas vezes vira pergunta para o Lucas, com a saída do teste."
         let context = Proposal(
             conversationID: reviewTalk.id, demandID: review.id, author: .agent(titan), kind: .editContext(io, before: before, after: after),
-            title: "Mudar o contexto de Io", detail: "Contexto: \(before.count) → \(after.count) caracteres", baseVersion: 1, createdAt: start
+            title: "Mudar o contexto de Io", detail: "Contexto: \(before.count) → \(after.count) caracteres", baseVersion: 1, createdAt: start,
+            recommendation: "Falhou três vezes neste mês sem ninguém ficar sabendo, e dá para voltar ao contexto de antes."
         )
         opening[reviewTalk.id]? += [
             ConversationMessage(
@@ -607,6 +609,15 @@ actor DemoCompany {
         let (tone, toneTalk) = demand(
             5, "Definir o tom das respostas", "", by: .user, .normal, titan, .done, with: [titan]
         )
+        // A que o Órbita aprovou sozinho, com a chave de Propostas ligada na hora.
+        let settled = Proposal(
+            conversationID: toneTalk.id, demandID: tone.id, author: .agent(titan), kind: .decision("Uso “você”, e não “tu”, em toda resposta da equipe?"),
+            title: "Decisão", detail: "Uso “você”, e não “tu”, em toda resposta da equipe?", state: .approved, createdAt: start,
+            resolvedAt: start, recommendation: "É como o manual já escreve, e dá para trocar depois.", isAutomatic: true
+        )
+        opening[toneTalk.id]? += [
+            ConversationMessage(conversationID: toneTalk.id, author: .agent(titan), text: settled.title, proposalID: settled.id, createdAt: step()),
+        ]
         var (shortcut, shortcutTalk) = demand(
             6, "Corrigir o atalho da busca", "O ⌘K não abre a busca quando o foco está no campo de mensagem.",
             by: .user, .normal, io, .needsYou, with: [io]
@@ -691,7 +702,7 @@ actor DemoCompany {
         for index in conversations.indices {
             if let last = messages[conversations[index].id]?.last { conversations[index].updatedAt = last.createdAt }
         }
-        proposals += [code, context, decision]
+        proposals += [settled, code, context, decision]
         // A Ceres chamou a Titã na conversa da d1 e também trabalha: é o que o cabeçalho do desenho diz.
         calls = [AgentCall(from: ceres, to: titan, conversation: vagueTalk.id)]
         busy = [ceres]
@@ -741,7 +752,8 @@ actor DemoCompany {
             proposals: proposals.filter { $0.state == .pending },
             demands: demands.filter(\.state.isOpen).sorted(by: Demand.boardOrder),
             lumeIsThinking: conversations.first.map { thinking.contains($0.id) } ?? false,
-            calls: calls.filter { call in agents.contains { $0.id == call.from } && agents.contains { $0.id == call.to } }
+            calls: calls.filter { call in agents.contains { $0.id == call.from } && agents.contains { $0.id == call.to } },
+            approvesRecommended: approvesRecommended
         )
     }
 
@@ -875,6 +887,10 @@ actor DemoCompany {
             return .snapshot(snapshot())
         case .setShift(let isOn):
             shiftIsOn = isOn
+            broadcast(.snapshot(snapshot()))
+            return .snapshot(snapshot())
+        case .setApprovesRecommended(let isOn):
+            approvesRecommended = isOn
             broadcast(.snapshot(snapshot()))
             return .snapshot(snapshot())
         case .setShiftStart(let cron):

@@ -653,6 +653,14 @@ struct TurnAssembler: Sendable {
             case .newDemand:
                 line = "- Demanda nova sem responsável: \(demand) (conversa \(conversation.ref)). Você tem Coordenar: priorize e atribua."
             case .proposalAnswered(let id, _, _):
+                if let proposal = proposals[id], proposal.isAutomatic {
+                    let about = "“\(Self.escape(proposal.title))”"
+                    line = proposal.state == .approved
+                        ? "- O Órbita aprovou sozinho a sua proposta \(about) (conversa \(conversation.ref)): você a recomendou, e o usuário "
+                            + "deixou valer sem ele o que a equipe recomenda. Ele ainda não a leu. Siga com o que você recomendou."
+                        : "- O Órbita tentou aprovar sozinho a sua proposta recomendada \(about) (conversa \(conversation.ref)): \(Self.stateText(proposal))."
+                    break
+                }
                 let about = proposals[id].map { "“\(Self.escape($0.title))”: \(Self.stateText($0))" } ?? "foi respondida"
                 line = "- O usuário respondeu a sua proposta \(about) (conversa \(conversation.ref))."
             case .whatsapp(_, let chat, _):
@@ -1757,7 +1765,7 @@ struct TurnAssembler: Sendable {
         let note = proposal.note.map { ": \(escape($0))" } ?? ""
         return switch proposal.state {
         case .pending: "esperando o usuário"
-        case .approved: "aprovada"
+        case .approved: proposal.isAutomatic ? "aprovada pelo Órbita, sem o usuário, pela recomendação de quem propôs" : "aprovada"
         case .rejected: "recusada"
         case .expired: "expirou\(note)"
         case .failed: "não deu\(note)"

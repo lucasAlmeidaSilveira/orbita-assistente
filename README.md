@@ -45,7 +45,7 @@
 
 O Órbita é um app nativo para macOS em que você monta uma pequena empresa de agentes de IA. Cada agente é um **planeta**: tem nome, cargo, um contexto que define como trabalha, habilidades e memória. No centro fica o **Lume**, a estrela: o agente principal, com quem você conversa para criar e ajustar a equipe e a quem você pede qualquer coisa. Quando o pedido precisa de alguém da equipe, o Lume aciona esse agente e traz a resposta.
 
-Os agentes se chamam com `@`, abrem demandas num quadro compartilhado, pesquisam, leem código, consultam bancos e conversas do WhatsApp (só para ler) e decidem o que fazer primeiro. O que muda alguma coisa de verdade, como criar um agente ou alterar código, vira uma **proposta**, e só vale depois do seu **Aprovar**.
+Os agentes se chamam com `@`, abrem demandas num quadro compartilhado, pesquisam, leem código, consultam bancos e conversas do WhatsApp (só para ler) e decidem o que fazer primeiro. O que muda alguma coisa de verdade, como criar um agente ou alterar código, vira uma **proposta**, e só vale depois do seu **Aprovar**. Se preferir, uma chave em Propostas deixa valer na hora o que a equipe recomenda.
 
 Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro do limite do seu plano. O Órbita não usa nem guarda chave de API. É um projeto de uso pessoal, com interface em português do Brasil.
 

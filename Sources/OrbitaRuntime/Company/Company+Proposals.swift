@@ -1,7 +1,8 @@
 import Foundation
 import OrbitaCore
 
-/// As propostas: o que o Lume e os agentes pedem e só vale com o Aprovar do usuário.
+/// As propostas: o que o Lume e os agentes pedem e só vale com o Aprovar do usuário, ou sem ele
+/// quando quem propôs recomenda e o usuário deixou isso ligado (`Company+Automatic.swift`).
 /// O cartão é escrito em código, e a execução também: o modelo nunca muda a empresa sozinho.
 extension Company {
     /// O que uma proposta mudaria. Uma nova com o mesmo alvo toma o lugar da que esperava.
@@ -118,22 +119,24 @@ extension Company {
     /// motivo, e fica na conversa para quem propôs corrigir.
     /// `nil` para o que não é proposta (as ações de demanda e o pedido a um agente, que valem na hora).
     func proposal(for action: ReceptionTurn.Action, in conversation: UUID, author: Author) -> Proposal? {
-        func make(_ kind: Proposal.Kind, _ title: String, _ detail: String, problem: String? = nil, base: Int? = nil) -> Proposal {
+        func make(
+            _ kind: Proposal.Kind, _ title: String, _ detail: String, problem: String? = nil, base: Int? = nil, recommendation: String = ""
+        ) -> Proposal {
             Proposal(
                 conversationID: conversation, author: author, kind: kind, title: title, detail: detail,
                 state: problem == nil ? .pending : .failed, note: problem, baseVersion: base, createdAt: now(),
-                resolvedAt: problem == nil ? nil : now()
+                resolvedAt: problem == nil ? nil : now(), recommendation: Proposal.recommendation(from: recommendation)
             )
         }
         switch action {
-        case .createAgent(let draft):
+        case .createAgent(let draft, let recommendation):
             let agent = draft.agent(existing: agents, now: now())
             let issues = issues(in: agent, mode: .create)
             return make(
                 .createAgent(draft), agent.planet.isEmpty ? "Criar agente" : "Criar \(agent.planet)", Self.summary(of: agent),
-                problem: Self.problem(issues)
+                problem: Self.problem(issues), recommendation: recommendation
             )
-        case .editAgent(let name, let draft):
+        case .editAgent(let name, let draft, let recommendation):
             guard let current = agent(named: name) else {
                 return make(
                     .editAgent(AgentID(planet: name), draft), "Mudar \(name)", "",
@@ -145,9 +148,9 @@ extension Company {
             let problem = changes.isEmpty ? "Nada muda na ficha." : Self.problem(issues(in: edited, mode: .update))
             return make(
                 .editAgent(current.id, draft), "Mudar \(current.planet)", changes.joined(separator: "\n"),
-                problem: problem, base: current.version
+                problem: problem, base: current.version, recommendation: recommendation
             )
-        case .editManual(let text):
+        case .editManual(let text, let recommendation):
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             var problem: String?
             if trimmed.count > CompanyManual.maxText {
@@ -158,7 +161,7 @@ extension Company {
             return make(
                 .editManual(trimmed), "Mudar o manual",
                 trimmed.isEmpty ? "O manual fica vazio." : "Texto novo com \(UsageMeter.grouped(trimmed.count)) caracteres.",
-                problem: problem
+                problem: problem, recommendation: recommendation
             )
         case .createDemand, .updateDemand, .askAgent:
             return nil
@@ -211,8 +214,9 @@ extension Company {
     }
 
     /// Grava a proposta com a mensagem que a carrega. Uma que nasce valendo toma o lugar das que
-    /// esperavam com o mesmo alvo.
-    func add(_ proposal: Proposal, turn: UUID? = nil) async throws {
+    /// esperavam com o mesmo alvo. A recomendada pode ser aprovada aqui mesmo, sem o usuário.
+    /// `fromOutside`: o turno que a escreveu trouxe mensagens do WhatsApp.
+    func add(_ proposal: Proposal, turn: UUID? = nil, fromOutside: Bool = false) async throws {
         if proposal.state == .pending, let target = Self.target(of: proposal) {
             await expireProposals(note: "Uma proposta mais nova tomou o lugar.") { Self.target(of: $0) == target }
         }
@@ -224,6 +228,7 @@ extension Company {
         if proposal.state == .pending {
             // Uma proposta é progresso: a contagem da trava recomeça.
             await progress(in: proposal.conversationID)
+            if await approvesAlone(proposal, fromOutside: fromOutside), await approveAlone(proposal) { return }
             broadcast(.proposalAdded(proposal))
         }
     }
@@ -292,7 +297,7 @@ extension Company {
 
     /// Faz o que a proposta aprovada pede, conferindo de novo contra o estado de agora: a equipe
     /// pode ter mudado desde que ela nasceu.
-    private func execute(_ proposal: Proposal) async throws -> (Proposal.State, String?) {
+    func execute(_ proposal: Proposal) async throws -> (Proposal.State, String?) {
         switch proposal.kind {
         case .createAgent(let draft):
             let agent = draft.agent(existing: agents, now: now())

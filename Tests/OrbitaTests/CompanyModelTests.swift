@@ -205,9 +205,9 @@ struct CompanyModelTests {
         await model.loadDemands()
         #expect(model.closedDemands.map(\.ref).contains("d8"))
 
-        // Propostas: as quatro esperam; comentar tira a de decisão da fila e guarda o comentário.
+        // Propostas: quatro esperam e uma o Órbita já aprovou sozinho; comentar tira a de decisão da fila e guarda o comentário.
         await model.loadProposals()
-        #expect(model.recentProposals.count == 4)
+        #expect(model.recentProposals.count == 5)
         let decision = try #require(model.snapshot.proposals.first { if case .decision = $0.kind { true } else { false } })
         await model.answer(decision, with: .comment("E a Calisto?"))
         #expect(model.conversations[decision.conversationID]?.proposal(decision.id)?.state == .commented)
@@ -266,6 +266,10 @@ struct CompanyModelTests {
         #expect(model.snapshot.shiftStart == "0 8 * * 1-5")
         await model.setShiftStart(nil)
         #expect(model.snapshot.shiftStart == nil)
+        await model.setApprovesRecommended(true)
+        #expect(model.snapshot.approvesRecommended)
+        await model.setApprovesRecommended(false)
+        #expect(!model.snapshot.approvesRecommended)
         #expect(await model.saveManual("Somos diretos."))
         #expect(model.manual.text == "Somos diretos.")
 

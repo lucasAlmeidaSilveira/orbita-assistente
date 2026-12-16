@@ -15,8 +15,8 @@ extension Company {
 
     func isCoordinator(_ author: Author) -> Bool {
         switch author {
-        case .user, .lume: true
-        case .system: false
+        // `.system` é o próprio Helper, como no Aprovar que ele dá sozinho: nenhum turno fala por ele.
+        case .user, .lume, .system: true
         case .agent(let id): agents.first { $0.id == id }?.skills.contains(.coordinate) ?? false
         }
     }

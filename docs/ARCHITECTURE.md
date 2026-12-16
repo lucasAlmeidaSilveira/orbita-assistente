@@ -146,6 +146,8 @@ O que precisa do usuário, em cartão na conversa e na tela Propostas.
 
 A resposta é **Aprovar**, **Recusar** ou **Comentar**. O comentário fecha a proposta e vira fala do usuário na conversa. Quem propôs fica sabendo de qualquer resposta por uma pendência; o Lume responde ao comentário na hora.
 
+**Aprovar as recomendadas.** A chave fica na tela Propostas, é de cada órbita e nasce desligada. Quem propõe diz em `recommendation` por que recomenda aprovar, ou deixa vazio; não há outra chamada ao modelo para julgar. Com a chave ligada, a recomendada que nasce podendo valer é aprovada na hora (`Company+Automatic.swift`), em qualquer tipo, pelo mesmo código do Aprovar e com as mesmas conferências. O cartão fica na conversa com o motivo e "APROVADA SEM VOCÊ", não notifica, e quem propôs fica sabendo que o usuário não a leu. Continuam esperando o usuário: a que saiu de um turno com mensagens do WhatsApp, a de uma conversa pausada, as que já esperavam quando a chave foi ligada e a que passa da trava (10 aprovadas seguidas na mesma conversa sem o usuário escrever nem responder nela, com um aviso). O merge não é proposta: continua só no clique do usuário.
+
 Uma proposta que não pode valer (nome repetido, ficha inválida, falta a habilidade, nada muda) nasce como "não deu", com o motivo, e fica na conversa para quem propôs corrigir. Uma proposta nova com o mesmo alvo expira a que esperava, e mudar a ficha ou o manual por outro caminho também.
 
 ### Expediente

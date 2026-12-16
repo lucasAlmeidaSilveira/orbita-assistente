@@ -285,6 +285,32 @@ struct CompanyCodeTests {
         await company.stop()
     }
 
+    @Test("Com a aprovação das recomendadas ligada, a proposta de código recomendada já nasce com a liberação; o merge continua do usuário")
+    func recommendedProposal() async throws {
+        let sandbox = try await Sandbox()
+        defer { sandbox.remove() }
+        let recommended = String(Self.codeProposal().dropLast()) + #","recommendation":"É o pedido da demanda, numa branch à parte."}"#
+        let (company, provider, database) = try await Self.company(sandbox, [
+            Self.output(message: "Vou propor a alteração.", proposals: recommended), Self.output(message: "Começando."),
+        ])
+        _ = await company.handle(.setApprovesRecommended(true))
+        let created = try Self.conversation(await company.handle(.createDemand(DemandDraft(title: "Página de ajuda", assignee: Self.io))))
+        try await Self.quiet(company)
+
+        let detail = try Self.conversation(await company.handle(.conversation(created.conversation.id)))
+        #expect(detail.proposals.map(\.state) == [.approved])
+        #expect(detail.proposals.first?.isAutomatic == true)
+        #expect(try await database.grants.active().map(\.folder) == [sandbox.folder])
+        #expect(FileManager.default.fileExists(atPath: sandbox.folder))
+        #expect(detail.demand?.state == .inProgress)
+        #expect(detail.messages.contains { $0.text == "Demanda d1 · estado na fila → em andamento · pelo Órbita." })
+        #expect(detail.messages.last?.text == "Começando.")
+        // O turno seguinte já edita na pasta de trabalho, e ninguém chamou o merge.
+        #expect(provider.toolRequests.last?.access.writeFolders == [sandbox.folder])
+        #expect(!sandbox.ghCalls.contains { $0.hasPrefix("pr merge") })
+        await company.stop()
+    }
+
     @Test("A proposta de código pede a habilidade, um repositório da ficha e uma demanda que não seja de outro")
     func refusedProposals() async throws {
         let sandbox = try await Sandbox()

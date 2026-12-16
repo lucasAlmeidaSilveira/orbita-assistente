@@ -312,16 +312,17 @@ public struct ConversationStore: Sendable {
 public struct ProposalStore: Sendable {
     let queue: DatabaseQueue
 
-    private static let columns = "json, state, note, resolvedAt"
+    private static let columns = "json, state, note, resolvedAt, automatic"
 
     private static func proposal(_ row: Row) throws -> Proposal {
         var proposal = try row.decoded(Proposal.self)
-        // O estado, o motivo e a hora da resposta valem pela coluna.
+        // O estado, o motivo, a hora da resposta e quem respondeu valem pela coluna.
         let state: String = row["state"]
         proposal.state = Proposal.State(rawValue: state) ?? .expired
         proposal.note = row["note"]
         let resolvedAt: Double? = row["resolvedAt"]
         proposal.resolvedAt = resolvedAt.map(Date.init(timeIntervalSince1970:))
+        proposal.isAutomatic = row["automatic"]
         return proposal
     }
 
@@ -329,10 +330,13 @@ public struct ProposalStore: Sendable {
         let json = try OrbitaJSON.encodeString(proposal)
         try await queue.write { db in
             try db.execute(
-                sql: "INSERT INTO proposals (id, conversation, state, note, createdAt, resolvedAt, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                sql: """
+                    INSERT INTO proposals (id, conversation, state, note, createdAt, resolvedAt, automatic, json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
                 arguments: [
                     proposal.id.uuidString, proposal.conversationID.uuidString, proposal.state.rawValue, proposal.note,
-                    proposal.createdAt.timeIntervalSince1970, proposal.resolvedAt?.timeIntervalSince1970, json,
+                    proposal.createdAt.timeIntervalSince1970, proposal.resolvedAt?.timeIntervalSince1970, proposal.isAutomatic, json,
                 ]
             )
         }
@@ -371,12 +375,15 @@ public struct ProposalStore: Sendable {
     }
 
     /// Fecha uma proposta pendente. Devolve como ela ficou; `nil` se não existe ou já estava fechada.
+    /// `automatic`: quem respondeu foi o Órbita, e não o usuário.
     @discardableResult
-    public func resolve(_ id: UUID, as state: Proposal.State, note: String? = nil, at date: Date) async throws -> Proposal? {
+    public func resolve(
+        _ id: UUID, as state: Proposal.State, note: String? = nil, automatic: Bool = false, at date: Date
+    ) async throws -> Proposal? {
         try await queue.write { db in
             try db.execute(
-                sql: "UPDATE proposals SET state = ?, note = ?, resolvedAt = ? WHERE id = ? AND state = 'pending'",
-                arguments: [state.rawValue, note, date.timeIntervalSince1970, id.uuidString]
+                sql: "UPDATE proposals SET state = ?, note = ?, resolvedAt = ?, automatic = ? WHERE id = ? AND state = 'pending'",
+                arguments: [state.rawValue, note, date.timeIntervalSince1970, automatic, id.uuidString]
             )
             guard db.changesCount > 0 else { return nil }
             return try Row.fetchOne(db, sql: "SELECT \(Self.columns) FROM proposals WHERE id = ?", arguments: [id.uuidString])

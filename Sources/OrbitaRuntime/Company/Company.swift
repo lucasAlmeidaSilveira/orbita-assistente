@@ -97,6 +97,8 @@ public actor Company {
     /// O horário em que o expediente liga sozinho, e a tarefa que dorme até ele.
     var shiftStart: ShiftStart?
     var shiftStartTask: Task<Void, Never>?
+    /// O Órbita aprova sozinho o que quem propôs recomenda (`Company+Automatic.swift`).
+    var approvesRecommended = false
 
     /// Quem está num turno. O `id` deixa o turno que terminou saber se ainda é o dono da vez.
     var workers: [AgentID: (id: UUID, task: Task<Void, Never>)] = [:]
@@ -210,6 +212,7 @@ public actor Company {
         }
         shiftIsOn = try await database.settings.value(for: Self.shiftKey) == "1"
         try await loadShiftStart()
+        approvesRecommended = try await database.settings.value(for: Self.approvesRecommendedKey) == "1"
         paused = Set(try await database.conversations.paused())
         let limit = now().addingTimeInterval(-Double(Self.retentionDays) * 86_400)
         try? await database.pendings.prune(before: limit)
@@ -359,7 +362,7 @@ public actor Company {
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, shiftStart: shiftStart?.cron, conversations: conversations,
             proposals: proposals, demands: demands,
             lumeIsThinking: lumeWork != nil, planPausedUntil: planWait.flatMap { $0.until > now() ? $0.until : nil },
-            calls: calls(in: waiting, authors: authors)
+            calls: calls(in: waiting, authors: authors), approvesRecommended: approvesRecommended
         )
     }
 
@@ -431,7 +434,7 @@ public actor Company {
 
     private static func changesCompany(_ request: CompanyRequest) -> Bool {
         switch request {
-        case .setShift, .setShiftStart, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
+        case .setShift, .setShiftStart, .setApprovesRecommended, .send, .clearLumeConversation, .answerProposal, .updateAgent, .deleteAgent, .updateManual,
              .openConversation, .resumeConversation, .stopConversation, .createDemand, .updateDemand, .refreshPullRequest, .mergePullRequest,
              .openDirectConversation, .renameConversation, .deleteConversation,
              .whatsappDisconnect, .setNeverRead, .setPrivacy:
@@ -449,6 +452,8 @@ public actor Company {
             return try await setShift(isOn)
         case .setShiftStart(let cron):
             return try await setShiftStart(cron)
+        case .setApprovesRecommended(let isOn):
+            return try await setApprovesRecommended(isOn)
         case .lumeConversation:
             return .conversation(try await detail(of: try await database.conversations.open(.lume, now: now())))
         case .directConversation(let agent):

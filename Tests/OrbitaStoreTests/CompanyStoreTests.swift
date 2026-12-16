@@ -212,6 +212,7 @@ struct CompanyStoreTests {
         #expect(closed?.resolvedAt == answered)
         #expect(try await database.proposals.resolve(first.id, as: .approved, at: answered) == nil)
         #expect(try await database.proposals.get(first.id)?.state == .failed)
+        #expect(try await database.proposals.get(first.id)?.isAutomatic == false)
         #expect(try await database.proposals.pending().map(\.id) == [second.id])
         #expect(try await database.proposals.all(of: lume.id).map(\.state) == [.failed, .pending])
     }
