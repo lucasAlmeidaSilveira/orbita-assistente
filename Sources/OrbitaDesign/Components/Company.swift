@@ -225,7 +225,7 @@ public struct ProposalCardView: View {
     }
 
     public var body: some View {
-        let state = CompanyPresentation.proposalState(proposal.state)
+        let state = CompanyPresentation.proposalState(proposal.state, automatic: proposal.isAutomatic)
         let full = CompanyPresentation.proposalText(proposal.kind) ?? (label: "", text: "")
         VStack(alignment: .leading, spacing: Tokens.Space.s8) {
             HStack(spacing: Tokens.Space.s8) {
@@ -249,6 +249,13 @@ public struct ProposalCardView: View {
                     .font(Tokens.Fonts.caption)
                     .foregroundStyle(Tokens.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let recommendation = proposal.recommendation, isPending || proposal.isAutomatic {
+                Text("Recomendada: \(recommendation)")
+                    .font(Tokens.Fonts.caption)
+                    .foregroundStyle(Tokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             if let note = proposal.note, proposal.state == .failed || proposal.state == .expired {
                 Text(note)

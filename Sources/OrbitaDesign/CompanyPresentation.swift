@@ -675,15 +675,23 @@ public enum CompanyPresentation {
         return [out.isEmpty ? nil : "sai: \(out)", into.isEmpty ? nil : "entra: \(into)"].compactMap { $0 }.joined(separator: "; ")
     }
 
-    public static func proposalState(_ state: Proposal.State) -> (text: String, tone: Tone) {
+    /// `automatic`: quem aprovou foi o Órbita, e não o usuário.
+    public static func proposalState(_ state: Proposal.State, automatic: Bool = false) -> (text: String, tone: Tone) {
         switch state {
         case .pending: ("◐ ESPERA VOCÊ", .attention)
-        case .approved: ("● APROVADA", .active)
+        case .approved: (automatic ? "● APROVADA SEM VOCÊ" : "● APROVADA", .active)
         case .rejected: ("○ RECUSADA", .quiet)
         case .expired: ("○ NÃO VALE MAIS", .quiet)
         case .failed: ("✕ NÃO DEU", .danger)
         case .commented: ("○ VOCÊ COMENTOU", .quiet)
         }
+    }
+
+    /// O que a chave da tela Propostas diz: o que vale sem o usuário e o que continua com ele.
+    public static func approvesRecommended(_ isOn: Bool) -> String {
+        isOn
+            ? "O que a equipe recomenda vale na hora, sem esperar você: decisões, alteração de código, fichas e manual. O merge continua seu, e o que nasce de mensagens do WhatsApp espera você."
+            : "Toda proposta espera o seu Aprovar. Ligada, as que quem propôs recomenda valem na hora; as que já esperam continuam com você."
     }
 
     /// "PROPOSTA · NOVO AGENTE"

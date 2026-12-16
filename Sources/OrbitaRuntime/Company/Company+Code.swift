@@ -327,7 +327,7 @@ extension Company {
         // Aprovar a alteração é dar a demanda a quem propôs, se ela não tinha responsável.
         var start = DemandChange(state: .inProgress)
         if demand.assignee == nil { start.assignee = .agent(lead.id) }
-        _ = try? await changeDemand(demand, start, by: .user)
+        _ = try? await changeDemand(demand, start, by: proposal.isAutomatic ? .system : .user)
         return (.approved, nil)
     }
 

@@ -479,6 +479,8 @@ struct Proposal: Codable, Sendable, Hashable, Identifiable {
     let baseVersion: Int?               // a versão da ficha (ou do manual) quando foi proposta
     let createdAt: Date
     var resolvedAt: Date?
+    var recommendation: String?         // por que quem propôs recomenda aprovar, em uma linha (até 300); nil, não recomenda
+    var isAutomatic: Bool               // quem respondeu foi o Órbita, com a aprovação das recomendadas ligada
 }
 
 enum ProposalAnswer: Codable, Sendable, Hashable { case approve, reject, comment(String) }
@@ -688,7 +690,7 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 | `newConversations` | `topic` até 80; `with` tem pelo menos um colega. Não leva demanda: para falar de uma demanda, escreve-se na conversa dela |
 | `demandUpdates` | `priority` e `state`: `""` mantém. `assignee`: `""` mantém, `"-"` tira, ou o nome. Prioridade, responsável e estado de demanda alheia pedem Coordenar; o responsável muda o estado da própria. `comment` vira fala do agente na conversa da demanda. Num turno com mensagens do WhatsApp, a fala (o `comment` ou um item de `messages`) na conversa de uma demanda aberta com responsável dá a ele a pendência `whatsappContext`, mesmo quando é o próprio agente; quem a fala chamou com `@` fica só com a `mention` |
 | `newDemands` | `assignee` (`""` deixa sem) pede Coordenar. `quote` é a referência de uma mensagem do WhatsApp deste turno (a do usuário também, gravada com `fromUser`); a que não é do turno deixa a demanda sem citação, com aviso. `conversation` (`""`: a demanda nasce com a dela) é a referência de uma conversa de equipe deste turno sem demanda, que passa a ser a da demanda, na mesma transação; a que não serve cria a conversa nova, com aviso. `with` são os colegas chamados na conversa da demanda (menos o responsável, que já é avisado), num aviso com menção |
-| `proposals` | `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand` e `parts`, de 1 a 6, cada uma com `agent`, `repository`, `type`, `summary`, `plan`, `testing`, `sites`; pede Código). `type` é o tipo da alteração (`feat`, `fix`, `refactor`, `perf`, `docs`, `test` ou `chore`) e abre o nome da branch; sem ele, ou com um valor de fora da lista, vale `feat`. Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda. Só o responsável manda (ou quem a pega sem responsável): o colega manda a parte dele na conversa da demanda. `agent` vazio é quem propõe; cada agente de parte precisa de Código e do repositório na ficha; repositório repetido, ou que já tem liberação na demanda, recusa o cartão inteiro |
+| `proposals` | `recommendation`: por que o agente recomenda aprovar (`""`: não recomenda); com `approvesRecommended`, é o que deixa a proposta valer sem o usuário, menos no turno com mensagens do WhatsApp. `kind`: `decision` (`text`), `editContext` (`agent`, `context`; pede Prompts), `createAgent` (`planet`, `role`, `context`, `skills`, `model`, `packs`; pede Prompts), `editPacks` (`agent` e `packs`, a lista inteira de skills do skills.sh que fica; pede Prompts e vira uma proposta de ficha, `editAgent`) ou `code` (`demand` e `parts`, de 1 a 6, cada uma com `agent`, `repository`, `type`, `summary`, `plan`, `testing`, `sites`; pede Código). `type` é o tipo da alteração (`feat`, `fix`, `refactor`, `perf`, `docs`, `test` ou `chore`) e abre o nome da branch; sem ele, ou com um valor de fora da lista, vale `feat`. Na de código, `"demand": "nova"` aponta a primeira demanda criada neste turno em `newDemands`, e o cartão vai sempre para a conversa da demanda. Só o responsável manda (ou quem a pega sem responsável): o colega manda a parte dele na conversa da demanda. `agent` vazio é quem propõe; cada agente de parte precisa de Código e do repositório na ficha; repositório repetido, ou que já tem liberação na demanda, recusa o cartão inteiro |
 | `queries` | Pede Banco de dados. `database` é o nome de um banco da ficha; `sql` é uma instrução de leitura (até 4.000 caracteres), conferida pelo `ReadOnlySQL`. Com alguma consulta, a rodada só consulta: o resto da saída dela é descartado, e o agente é chamado de novo, no mesmo turno, com o resultado em `<consultas>`. Até 5 por rodada e 3 rodadas por turno. Sem a habilidade, sem banco na ficha ou depois da terceira rodada, as consultas são recusadas com aviso |
 | `calls` | Pede Rotas de API. `api` é o nome de uma API da ficha; `method` é qualquer um dos cinco; `path` é qualquer caminho que passe no `ApiPath.isValid`; `query` vai depois do `?` (`""`: nada); `body` é JSON (`""`: nada; o GET não leva). Até 5 por rodada. Com alguma chamada, a rodada só chama: o resto da saída não vale, e a resposta vai na rodada seguinte, em `<chamadas>`. As rodadas são as mesmas das consultas (até 3 por turno). No turno com mensagens do WhatsApp, toda chamada volta recusada |
 | `connectorCalls` | Pede Conectores. `connector` é o nome de um conector da ficha, `tool` é uma ferramenta dele e `arguments` é um objeto JSON em texto (`""`: nenhum; até 20.000 caracteres). A ferramenta sem `isRead` pede `canChange` na ficha. Até 5 por rodada, nas mesmas rodadas das consultas e das chamadas, e o resto da saída não vale: o resultado vem em `<usos_de_conectores>`. No turno com mensagens do WhatsApp ou de revisão, todo uso volta recusado |
@@ -713,7 +715,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
   "actions": [{
     "kind": "createAgent", "agent": "", "planet": "Io", "role": "…", "context": "…", "skills": ["code"],
     "model": "", "manual": "", "routine": "", "packs": [], "demand": "", "title": "", "details": "", "priority": "",
-    "state": "", "request": "", "deliver": "", "limits": "", "images": [], "files": []
+    "state": "", "request": "", "deliver": "", "limits": "", "images": [], "files": [], "recommendation": ""
   }]
 }
 ```
@@ -724,7 +726,7 @@ Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudança
 - `askAgent` tem formato fixo: o Helper junta os três campos no texto que o agente lê (`ReceptionTurn.brief`), cada parte no seu parágrafo: o `request`, "O que devolver: …" e "Limites: …"; a parte vazia não entra, e sem `request` não há pedido. O texto junto tem até 8.000 caracteres.
 - `routine`: `""` mantém, `"-"` tira, um cron põe.
 - `packs`: os nomes das skills do skills.sh da ficha. No `editAgent` é a lista inteira que fica (`[]` tira todas). A que não está instalada faz a proposta não valer.
-- As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar. As de demanda e o `askAgent` valem na hora.
+- As três primeiras viram `Proposal` de autoria do Lume e só valem com o Aprovar, ou sem ele quando levam `recommendation` e a aprovação das recomendadas está ligada. As de demanda e o `askAgent` valem na hora.
 - `askAgent.images`: as referências que o turno do Lume mostrou (`i1`, `i2`…, sem diferenciar maiúscula). O Helper troca cada uma pelo id da imagem e grava a mensagem do Lume na conversa direta Geral do agente com elas. A referência que não é deste turno fica de fora e vira aviso na conversa com o Lume; o pedido sai mesmo assim.
 - `askAgent.files`: o mesmo com os arquivos (`a1`, `a2`…), inclusive os que o turno mostrou só pelo nome. A mensagem do Lume leva uma cópia de cada arquivo, com o texto; a referência que não é deste turno vira aviso.
 - `askAgent` com agente que não existe, ou sem texto, não sai: a conversa com o Lume ganha um aviso com o motivo. Sem o usuário escrever, até 6 respostas seguidas do Lume podem levar `askAgent`; depois disso os pedidos são descartados, com aviso.
@@ -854,6 +856,7 @@ struct OrbitsState: Codable, Sendable, Hashable {
 | `pullRequestReview(demand:url:)` | `pullRequestReview` | Lê no GitHub um PR da demanda para o painel Revisar PR: o PR, o diff e os jeitos de merge. Só lê; o PR aceito ou fechado lá desde a última conferência é gravado como no "Conferir" |
 | `mergePullRequest(demand:PullRequestMerge)` | `conversation` | O merge pelo clique no painel, amarrado ao commit que ele mostrou. Falha se o PR não é da demanda, não está aberto, o commit não é um hash ou o GitHub recusa (com o motivo dele). Feito, o PR fica aceito, a conversa ganha o aviso e, sem PR aberto, o responsável acorda. Com o commit do merge lido, o PR ganha o `deploy` (`waiting`) e o Helper passa a lê-lo |
 | `proposals` | `proposals` | As últimas 100, respondidas ou não |
+| `setApprovesRecommended(Bool)` | `snapshot` | Liga ou desliga a aprovação, sem o usuário, das propostas com `recommendation`. Vale para as que nascem dali em diante: as que já esperam continuam com o usuário |
 | `answerProposal(UUID, ProposalAnswer)` | `conversation` | Aprovar, Recusar ou Comentar. O Aprovar executa em código |
 | `updateAgent(Agent)` | `snapshot` ou `invalid` | Grava a ficha editada na tela. Criar é só por proposta |
 | `deleteAgent(AgentID)` | `snapshot` | Tira o agente: cancela o turno dele, expira as propostas dele e sobre ele, encerra as liberações de código e devolve as demandas ao quadro |
@@ -971,6 +974,7 @@ struct CompanySnapshot: Codable, Sendable, Hashable {
     var activity: [AgentID: AgentActivity]
     var shiftIsOn: Bool
     var shiftStart: String?     // Routine.cron em que o expediente liga sozinho; nil, só pela mão do usuário
+    var approvesRecommended: Bool   // o Órbita aprova sozinho o que quem propôs recomenda
     var conversations: [ConversationSummary]   // com o começo da última mensagem
     var proposals: [Proposal]                  // as que esperam
     var demands: [Demand]                      // as abertas
@@ -1073,6 +1077,7 @@ Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code e dos limit
 | --- | --- |
 | `company.manual` | O manual da empresa |
 | `company.shift` | O expediente; sem a chave, desligado |
+| `company.approvesRecommended` | `1` com a aprovação das recomendadas ligada; sem a chave, desligada |
 | `company.shiftStart` | `ShiftStart` em JSON: `cron`, o horário em que o expediente liga sozinho, e `since`, quando ele foi marcado ou ligou o expediente pela última vez (só vale a hora depois de `since`, e só no próprio dia). Vazio ou sem a chave, não liga sozinho |
 | `whatsapp.neverRead` | A lista "Nunca ler" (`[ListenedChat]`) |
 | `privacy` | `PrivacySettings` |
@@ -1100,8 +1105,9 @@ Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code e dos limit
 | `empresa-10` | `lessons` (`id`, `number` único, `updatedAt` e `json` com o `Lesson`): os aprendizados da equipe |
 | `empresa-11` | `connectors` (`name`, `json` com o `Connector`, sem o login nem a chave) |
 | `empresa-12` | `orbits` (`id`, `createdAt` e `json` com a `Orbit`): usada só no banco da original |
+| `empresa-13` | `proposals.automatic`: a proposta que o Órbita respondeu sozinho |
 
-- Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota e a resolução da proposta; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
+- Cada linha guarda o tipo em `json`. Valem pela coluna, e não pelo JSON: o estado, a hora e a marca de Geral da conversa; o estado, a nota, a resolução da proposta e se foi o Órbita que a respondeu; o turno que consumiu a pendência; o fim da liberação; e `settledAt` de `chat_messages` (vazio: a conversa ainda não parou).
 - `conversation_messages` e `turns` são só de inserção: gatilhos recusam `UPDATE`. Apagar só junto com a conversa (o agente saiu, "Nova conversa" com o Lume, a conversa direta excluída ou a Geral limpa) e na limpeza de turnos antigos (30 dias).
 - `settings` e `usage` vêm de antes e seguem como estão.
 - **Imagens.** Ficam fora do banco, em `images/<id>.jpg` ao lado dele (`0600`, pasta `0700`), já no formato do Órbita (`ImageNormalizer`: JPEG de qualidade 0,85, lado maior até 1.568 px, área até 1,15 MP, sobre branco, sem metadados; o original passa de 40 MB ou 120 MP e nem é aberto). Não há tabela nem migração: quem segura a imagem é a mensagem que cita o id em `images`, no JSON de `conversation_messages` ou de `chat_messages`. A faxina (`ImageStore.sweep`) apaga o arquivo que nenhuma mensagem cita e roda depois de cada limpeza de mensagens (retenção, teto, "Nunca ler", Desconectar, sessão encerrada, "Nova conversa" com o Lume, conversa direta excluída ou limpa, agente apagado). Entre gravar o arquivo e gravar a mensagem, a imagem fica "em trânsito" e a faxina não a toca.

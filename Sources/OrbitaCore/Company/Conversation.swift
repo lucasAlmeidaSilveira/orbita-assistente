@@ -309,11 +309,25 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
     public let baseVersion: Int?
     public let createdAt: Date
     public var resolvedAt: Date?
+    /// Por que quem propôs recomenda aprovar, em uma frase; `nil` quando não recomenda.
+    public var recommendation: String?
+    /// Quem respondeu foi o Órbita, com a aprovação do que a equipe recomenda ligada, e não o usuário.
+    public var isAutomatic: Bool
+
+    /// O maior motivo de uma recomendação.
+    public static let maxRecommendation = 300
+
+    /// O motivo como o modelo escreveu, em uma linha e dentro do teto; `nil` quando ele não recomenda.
+    public static func recommendation(from text: String) -> String? {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        return line.count > maxRecommendation ? String(line.prefix(maxRecommendation - 1)) + "…" : line
+    }
 
     public init(
         id: UUID = UUID(), conversationID: UUID, demandID: UUID? = nil, author: Author, kind: Kind, title: String,
         detail: String, state: State = .pending, note: String? = nil, baseVersion: Int? = nil,
-        createdAt: Date = Date(), resolvedAt: Date? = nil
+        createdAt: Date = Date(), resolvedAt: Date? = nil, recommendation: String? = nil, isAutomatic: Bool = false
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -327,10 +341,13 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         self.baseVersion = baseVersion
         self.createdAt = createdAt
         self.resolvedAt = resolvedAt
+        self.recommendation = recommendation
+        self.isAutomatic = isAutomatic
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, demandID, author, kind, title, detail, state, note, baseVersion, createdAt, resolvedAt
+        case recommendation, isAutomatic
     }
 
     /// A proposta de código gravada antes das partes abre com uma parte só, de quem propôs.
@@ -353,6 +370,9 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         baseVersion = try container.decodeIfPresent(Int.self, forKey: .baseVersion)
         createdAt = try container.decode(Date.self, forKey: .createdAt)
         resolvedAt = try container.decodeIfPresent(Date.self, forKey: .resolvedAt)
+        // As gravadas antes da recomendação não têm os dois.
+        recommendation = try container.decodeIfPresent(String.self, forKey: .recommendation)
+        isAutomatic = try container.decodeIfPresent(Bool.self, forKey: .isAutomatic) ?? false
     }
 }
 

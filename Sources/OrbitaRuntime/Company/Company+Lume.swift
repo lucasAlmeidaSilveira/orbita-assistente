@@ -242,12 +242,18 @@ extension Company {
         } else {
             var answered = false
             var cards: [String] = []
+            var settled: [String] = []
             for place in places {
                 let written = ((try? await database.conversations.messages(of: place, limit: Self.lumeReportWindow)) ?? [])
                     .filter { $0.turnID == turn && $0.author == .agent(agentID) }
                 for message in written {
-                    if message.proposalID != nil {
-                        cards.append(message.text)
+                    if let id = message.proposalID {
+                        // A que o Órbita já aprovou sozinho não espera o usuário.
+                        if (try? await database.proposals.get(id))?.isAutomatic == true {
+                            settled.append(message.text)
+                        } else {
+                            cards.append(message.text)
+                        }
                     } else if (try? await database.conversations.append(ConversationMessage(
                         conversationID: lume.id, author: .agent(agentID), text: message.text, turnID: turn, createdAt: now()
                     ))) != nil {
@@ -255,13 +261,19 @@ extension Company {
                     }
                 }
             }
+            if !settled.isEmpty {
+                let titles = settled.map { "“\($0)”" }.joined(separator: ", ")
+                await notice(
+                    "\(planet) propôs na conversa direta o que recomenda, e o Órbita respondeu sem você: \(titles).", in: lume.id, turn: turn
+                )
+            }
             if !cards.isEmpty {
                 let titles = cards.map { "“\($0)”" }.joined(separator: ", ")
                 await notice(
                     "\(planet) deixou \(cards.count == 1 ? "uma proposta" : "\(cards.count) propostas") na conversa direta, esperando você: \(titles).",
                     in: lume.id, turn: turn
                 )
-            } else if !answered {
+            } else if !answered, settled.isEmpty {
                 await notice("\(planet) terminou o turno sem responder ao pedido do Lume.", in: lume.id, isError: true, turn: turn)
             }
         }

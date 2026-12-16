@@ -369,6 +369,12 @@ final class CompanyModel {
         await request(.setShift(isOn))
     }
 
+    /// Liga ou desliga a aprovação, sem o usuário, das propostas recomendadas.
+    func setApprovesRecommended(_ isOn: Bool) async {
+        notice = nil
+        await request(.setApprovesRecommended(isOn))
+    }
+
     /// Marca ou tira (`nil`) o horário em que o expediente liga sozinho.
     func setShiftStart(_ cron: String?) async {
         notice = nil
