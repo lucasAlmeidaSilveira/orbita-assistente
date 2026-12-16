@@ -5,13 +5,13 @@ import OrbitaDesign
 
 /// O ícone do Órbita na barra de menus, em uma cor só (o sistema pinta conforme a barra): a estrela
 /// do Lume ou, com leitura do Claude Code, o anel de uso; ao lado, a porcentagem (se ligada) e
-/// quantas propostas esperam você.
+/// quantas propostas esperam você, somando as órbitas.
 struct CompanyMenuBarLabel: View {
-    let model: CompanyModel
+    let orbits: OrbitsModel
     let plan: PlanUsageModel
 
     var body: some View {
-        let count = model.snapshot.proposals.count
+        let count = orbits.proposalCount
         HStack(spacing: Tokens.Space.s4) {
             Image(nsImage: plan.ringFraction.map(MenuBarGlyph.ring) ?? MenuBarGlyph.star)
             if let ring = plan.ringText { Text(ring).font(Tokens.Fonts.bodyMedium).monospacedDigit() }
@@ -24,26 +24,25 @@ struct CompanyMenuBarLabel: View {
 }
 
 /// O painel que abre do ícone da barra de menus: o estado da empresa, os limites do Claude Code,
-/// a chave do expediente, as propostas que esperam e o rodapé de sempre.
+/// a chave do expediente e as propostas que esperam em cada órbita, e o rodapé de sempre.
 struct CompanyMenuBarPanel: View {
-    let model: CompanyModel
+    let orbits: OrbitsModel
     let plan: PlanUsageModel
     let loginItem: LoginItemModel
     /// O sistema recusou o ⌥Espaço: o painel de comando abre por aqui.
     var shortcutUnavailable = false
-    /// Abre a janela; com um destino, já na tela dele.
-    var open: (AppDestination?) -> Void = { _ in }
+    /// Abre a janela; com um destino, já na tela dele, e com uma órbita, nela.
+    var open: (AppDestination?, OrbitID?) -> Void = { _, _ in }
     /// Abre o painel de comando (o mesmo do ⌥Espaço).
     var palette: () -> Void = {}
     var quit: () -> Void = { NSApp.terminate(nil) }
 
     var body: some View {
-        let snapshot = model.snapshot
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Tokens.Space.s10) {
                 LumeStar(size: Tokens.Size.lumeAvatar)
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                    Text("Órbita").font(Tokens.Fonts.captionSemibold)
+                    Text(orbits.hasSeveral ? "Órbita · \(orbits.currentOrbit?.name ?? "")" : "Órbita").font(Tokens.Fonts.captionSemibold).lineLimit(1)
                     Text(model.statusLine)
                         .font(Tokens.Fonts.hudLabel)
                         .foregroundStyle(model.isConnected ? Tokens.Colors.textMuted : Tokens.Colors.attention)
@@ -58,31 +57,22 @@ struct CompanyMenuBarPanel: View {
             }
             Hairline(axis: .horizontal)
             VStack(alignment: .leading, spacing: 0) {
-                MenuRow(help: CompanyPresentation.shiftTip(isOn: snapshot.shiftIsOn, held: snapshot.heldCount)) {
-                    Task { await model.setShift(!snapshot.shiftIsOn) }
-                } label: {
-                    Text("Expediente").font(Tokens.Fonts.body)
-                    Spacer(minLength: Tokens.Space.s8)
-                    Text(shiftText(snapshot)).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
-                    MiniToggle(isOn: snapshot.shiftIsOn)
-                }
-                .disabled(!model.isConnected)
-                .accessibilityLabel("Expediente")
-                .accessibilityValue(shiftText(snapshot))
-                .accessibilityAddTraits(.isToggle)
-                if !snapshot.proposals.isEmpty {
-                    MenuRow(help: "Abrir as Propostas, onde estão os cartões") { open(.proposals) } label: {
-                        Text(snapshot.proposals.count == 1 ? "◐ 1 proposta espera você" : "◐ \(snapshot.proposals.count) propostas esperam você")
-                            .font(Tokens.Fonts.body)
-                            .foregroundStyle(Tokens.Colors.attention)
-                        Spacer(minLength: 0)
+                if orbits.hasSeveral {
+                    // Com muitas, a lista rola: o painel não passa da altura da tela.
+                    if orbits.orbits.count > 4 {
+                        ScrollView { orbitList }.frame(height: Tokens.Size.menuBarRow * 11)
+                    } else {
+                        orbitList
                     }
+                } else {
+                    shiftRow(model, title: "Expediente")
+                    if !model.snapshot.proposals.isEmpty { proposalsRow(model.snapshot.proposals.count, in: nil) }
                 }
             }
             .padding(.vertical, Tokens.Space.s6)
             Hairline(axis: .horizontal)
             VStack(alignment: .leading, spacing: 0) {
-                MenuRow(help: "Abrir a janela do Órbita") { open(nil) } label: {
+                MenuRow(help: "Abrir a janela do Órbita") { open(nil, nil) } label: {
                     Text("Abrir Órbita").font(Tokens.Fonts.body)
                     Spacer(minLength: 0)
                 }
@@ -123,6 +113,56 @@ struct CompanyMenuBarPanel: View {
         })
     }
 
+    private var model: CompanyModel { orbits.current.company }
+
+    private var orbitList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(orbits.orbits.enumerated()), id: \.element.id) { index, orbit in
+                if let company = orbits.entries[orbit.id]?.company {
+                    orbitRows(orbit, company).padding(.top, index == 0 ? 0 : Tokens.Space.s6)
+                }
+            }
+        }
+    }
+
+    /// Uma órbita, quando há várias: o nome, que abre a janela nela, a chave do expediente e as propostas.
+    private func orbitRows(_ orbit: Orbit, _ company: CompanyModel) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MenuRow(help: "Abrir a janela em \(orbit.name)") { open(nil, orbit.id) } label: {
+                OrbitEmblem(color: orbit.color, symbol: orbit.symbol, size: Tokens.Size.orbitEmblemSmall)
+                Text(orbit.name).font(Tokens.Fonts.bodySemibold).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            shiftRow(company, title: "Expediente", orbit: orbit.name)
+            if !company.snapshot.proposals.isEmpty { proposalsRow(company.snapshot.proposals.count, in: orbit.id) }
+        }
+    }
+
+    private func shiftRow(_ company: CompanyModel, title: String, orbit: String? = nil) -> some View {
+        let snapshot = company.snapshot
+        return MenuRow(help: CompanyPresentation.shiftTip(isOn: snapshot.shiftIsOn, held: snapshot.heldCount)) {
+            Task { await company.setShift(!snapshot.shiftIsOn) }
+        } label: {
+            Text(title).font(Tokens.Fonts.body)
+            Spacer(minLength: Tokens.Space.s8)
+            Text(shiftText(snapshot)).font(Tokens.Fonts.mono11).foregroundStyle(Tokens.Colors.textMuted)
+            MiniToggle(isOn: snapshot.shiftIsOn)
+        }
+        .disabled(!company.isConnected)
+        .accessibilityLabel(orbit.map { "Expediente de \($0)" } ?? "Expediente")
+        .accessibilityValue(shiftText(snapshot))
+        .accessibilityAddTraits(.isToggle)
+    }
+
+    private func proposalsRow(_ count: Int, in orbit: OrbitID?) -> some View {
+        MenuRow(help: "Abrir as Propostas, onde estão os cartões") { open(.proposals, orbit) } label: {
+            Text(count == 1 ? "◐ 1 proposta espera você" : "◐ \(count) propostas esperam você")
+                .font(Tokens.Fonts.body)
+                .foregroundStyle(Tokens.Colors.attention)
+            Spacer(minLength: 0)
+        }
+    }
+
     /// Os limites do plano: a leitura, ou a linha que leva aos Ajustes para conectar.
     private var claudeCode: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -131,7 +171,7 @@ struct CompanyMenuBarPanel: View {
                     Task { await plan.refreshNow() }
                 }
             } else {
-                PlanUsageDisconnectedRow(destination: "Ajustes") { open(.company(.settings)) }
+                PlanUsageDisconnectedRow(destination: "Ajustes") { open(.company(.settings), nil) }
             }
         }
         .padding(.horizontal, Tokens.Space.s14)
@@ -148,15 +188,15 @@ struct CompanyMenuBarPanel: View {
 #if DEBUG
 struct CompanyMenuBarPanel_Previews: PreviewProvider {
     static var previews: some View {
-        let model = CompanyModel(client: DemoCompanyClient())
-        let plan = PlanUsageModel(link: model)
-        CompanyMenuBarPanel(model: model, plan: plan, loginItem: .inMemory())
+        let orbits = OrbitsModel(helper: DemoHelperClient())
+        let plan = PlanUsageModel(link: orbits.origin.company)
+        CompanyMenuBarPanel(orbits: orbits, plan: plan, loginItem: .inMemory())
             .task {
                 plan.start()
-                model.start()
+                orbits.start()
             }
             .previewDisplayName("Empresa · painel da barra de menus")
-        CompanyMenuBarLabel(model: model, plan: plan)
+        CompanyMenuBarLabel(orbits: orbits, plan: plan)
             .padding()
             .previewDisplayName("Empresa · ícone da barra de menus")
     }

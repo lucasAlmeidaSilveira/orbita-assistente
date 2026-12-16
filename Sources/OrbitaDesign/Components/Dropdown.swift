@@ -20,6 +20,8 @@ public struct OrbitaMenuEntry {
         public let tone: Tone
         /// Escolher não fecha o menu (escolha de várias pessoas, por exemplo).
         public let keepsOpen: Bool
+        /// O emblema de uma órbita, antes do título.
+        public let emblem: OrbitEmblem?
         let action: @MainActor () -> Void
     }
 
@@ -42,12 +44,12 @@ public struct OrbitaMenuEntry {
 
     public static func item(
         _ title: String, detail: String? = nil, trailing: String? = nil, isChecked: Bool? = nil,
-        isEnabled: Bool = true, tone: Tone = .normal, keepsOpen: Bool = false,
+        isEnabled: Bool = true, tone: Tone = .normal, keepsOpen: Bool = false, emblem: OrbitEmblem? = nil,
         action: @escaping @MainActor () -> Void
     ) -> Self {
         Self(kind: .item(Item(
             title: title, detail: detail, trailing: trailing, isChecked: isChecked,
-            isEnabled: isEnabled, tone: tone, keepsOpen: keepsOpen, action: action
+            isEnabled: isEnabled, tone: tone, keepsOpen: keepsOpen, emblem: emblem, action: action
         )))
     }
 
@@ -316,6 +318,7 @@ public struct OrbitaMenuList: View {
                         .opacity(item.isChecked == true ? 1 : 0)
                         .frame(width: Tokens.Size.menuCheck, height: Tokens.Size.planetNameLine)
                 }
+                if let emblem = item.emblem { emblem.padding(.vertical, Tokens.Space.s2) }
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                     HStack(alignment: .firstTextBaseline, spacing: Tokens.Space.s12) {
                         Text(item.title)

@@ -3,7 +3,7 @@ import OrbitaCore
 
 /// A ordem em que o usuário arrumou a equipe na barra lateral. É preferência de tela: fica nas
 /// preferências do app, não vai ao Helper e não muda a ordem da equipe nos prompts nem as vagas
-/// das Órbitas, que seguem a ordem de criação.
+/// do céu, que seguem a ordem de criação.
 struct TeamOrder: Equatable, Sendable {
     /// Os agentes na ordem escolhida. Vazia: a ordem de criação. Pode trazer quem já saiu da
     /// equipe e não trazer quem chegou depois da última arrumação.
@@ -55,15 +55,18 @@ struct TeamOrder: Equatable, Sendable {
 
     static let defaultsKey = "equipe.ordem"
 
-    static func load(from defaults: UserDefaults) -> TeamOrder {
-        TeamOrder(ids: (defaults.stringArray(forKey: defaultsKey) ?? []).map { AgentID($0) })
+    /// Cada órbita tem a ordem dela; a original guarda na chave de sempre.
+    static func defaultsKey(for orbit: OrbitID) -> String { orbit == .origin ? defaultsKey : "\(defaultsKey).\(orbit.rawValue)" }
+
+    static func load(from defaults: UserDefaults, key: String = defaultsKey) -> TeamOrder {
+        TeamOrder(ids: (defaults.stringArray(forKey: key) ?? []).map { AgentID($0) })
     }
 
-    func save(to defaults: UserDefaults) {
+    func save(to defaults: UserDefaults, key: String = defaultsKey) {
         if isCustom {
-            defaults.set(ids.map(\.rawValue), forKey: Self.defaultsKey)
+            defaults.set(ids.map(\.rawValue), forKey: key)
         } else {
-            defaults.removeObject(forKey: Self.defaultsKey)
+            defaults.removeObject(forKey: key)
         }
     }
 }

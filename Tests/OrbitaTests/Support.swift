@@ -1,4 +1,6 @@
 import Foundation
+import OrbitaRuntime
+import OrbitaStore
 import Testing
 import OrbitaCore
 import OrbitaProviders
@@ -12,6 +14,34 @@ func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool) async 
         try? await Task.sleep(for: .milliseconds(5))
     }
     if !condition() { Issue.record("a condição não ficou verdadeira em \(timeout)") }
+}
+
+/// Um Helper de verdade num listener anônimo, com uma órbita: a empresa dada pelo banco.
+@MainActor
+struct HelperFixture {
+    let hub: OrbitHub
+    let server: RuntimeXPCServer
+    private let folder: URL
+
+    init(database: OrbitaDatabase, provider: any LLMProvider = ScriptedProvider("{}")) async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-app-\(UUID().uuidString)")
+        hub = OrbitHub(
+            origin: database, folder: folder, secrets: InMemorySecretStore(), trash: { try FileManager.default.removeItem(at: $0) }
+        ) { seat in
+            Company(database: seat.database, provider: provider, secrets: seat.secrets, share: seat.share)
+        }
+        try await hub.start()
+        server = RuntimeXPCServer(port: hub, listener: .anonymous())
+        server.resume()
+    }
+
+    var client: XPCHelperClient { XPCHelperClient(target: .endpoint(server.endpoint)) }
+
+    func stop() async {
+        server.invalidate()
+        await hub.stop()
+        try? FileManager.default.removeItem(at: folder)
+    }
 }
 
 /// Um provedor que devolve sempre a mesma saída, para o caminho inteiro pelo XPC.

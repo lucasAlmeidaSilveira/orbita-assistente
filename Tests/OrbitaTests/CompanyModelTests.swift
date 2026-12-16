@@ -51,7 +51,7 @@ struct CompanyModelTests {
         model.start()
         await eventually { model.isConnected }
         #expect(model.agents.map(\.planet) == ["Ceres", "Titã", "Io", "Europa"])
-        // A Ceres trabalha e a Titã responde ao chamado dela (o sinal da tela Órbitas).
+        // A Ceres trabalha e a Titã responde ao chamado dela (o sinal da tela Céu).
         #expect(model.statusLine == "4 NA EQUIPE · 2 TRABALHANDO · 5 PEDEM VOCÊ")
         #expect(model.snapshot.calls.map { [$0.from, $0.to] } == [[AgentID("ceres"), AgentID("tita")]])
         #expect(model.manual.text.hasPrefix("Somos uma equipe pequena"))
@@ -253,13 +253,8 @@ struct CompanyModelTests {
         let database = try OrbitaDatabase.inMemory()
         try await database.agents.upsert(Agent(id: AgentID("tita"), planet: "Titã", role: "Prompts", context: "Você é a Titã."))
         let provider = ScriptedProvider(#"{"messages":[{"conversation":"c1","text":"Oi, Lucas.","mentions":[]}],"memory":{"update":false,"text":""}}"#)
-        let company = Company(database: database, provider: provider)
-        try await company.start()
-        let server = RuntimeXPCServer(port: company, listener: .anonymous())
-        server.resume()
-        defer { server.invalidate() }
-
-        let model = CompanyModel(client: XPCCompanyClient(target: .endpoint(server.endpoint)), retryDelay: .milliseconds(20))
+        let helper = try await HelperFixture(database: database, provider: provider)
+        let model = CompanyModel(client: HelperFeed(helper.client).client(for: .origin), retryDelay: .milliseconds(20))
         model.start()
         await eventually { model.isConnected }
         #expect(model.agents.map(\.planet) == ["Titã"])
@@ -287,7 +282,7 @@ struct CompanyModelTests {
         await model.refreshClaudeCode()
         #expect(model.notice == "O Claude Code não está disponível nesta cópia do Órbita.")
         model.stop()
-        await company.stop()
+        await helper.stop()
     }
 
     /// Um PNG de verdade, de uma cor só.
@@ -311,13 +306,8 @@ struct CompanyModelTests {
         let database = try OrbitaDatabase.inMemory()
         try await database.agents.upsert(Agent(id: AgentID("tita"), planet: "Titã", role: "Prompts", context: "Você é a Titã."))
         let provider = ScriptedProvider(#"{"messages":[{"conversation":"c1","text":"Vi a imagem.","mentions":[]}],"memory":{"update":false,"text":""}}"#)
-        let company = Company(database: database, provider: provider)
-        try await company.start()
-        let server = RuntimeXPCServer(port: company, listener: .anonymous())
-        server.resume()
-        defer { server.invalidate() }
-
-        let model = CompanyModel(client: XPCCompanyClient(target: .endpoint(server.endpoint)), retryDelay: .milliseconds(20))
+        let helper = try await HelperFixture(database: database, provider: provider)
+        let model = CompanyModel(client: HelperFeed(helper.client).client(for: .origin), retryDelay: .milliseconds(20))
         model.start()
         await eventually { model.isConnected }
         let direct = try #require(await model.openDirect(AgentID("tita")))
@@ -345,11 +335,11 @@ struct CompanyModelTests {
         let shown = try #require(await model.image(id))
         #expect(shown.size.width > 0)
         // A segunda vez vem da memória da janela, mesmo com o Helper fora.
-        server.invalidate()
+        helper.server.invalidate()
         #expect(await model.image(id) != nil)
         #expect(await model.image(UUID()) == nil)
         model.stop()
-        await company.stop()
+        await helper.stop()
     }
 
     @Test("O campo lê o .md do disco e conferido; imagem vai para reduzir, e o resto fica de fora com o motivo")
@@ -383,13 +373,8 @@ struct CompanyModelTests {
         let database = try OrbitaDatabase.inMemory()
         try await database.agents.upsert(Agent(id: AgentID("tita"), planet: "Titã", role: "Prompts", context: "Você é a Titã."))
         let provider = ScriptedProvider(#"{"messages":[{"conversation":"c1","text":"Li o plano.","mentions":[]}],"memory":{"update":false,"text":""}}"#)
-        let company = Company(database: database, provider: provider)
-        try await company.start()
-        let server = RuntimeXPCServer(port: company, listener: .anonymous())
-        server.resume()
-        defer { server.invalidate() }
-
-        let model = CompanyModel(client: XPCCompanyClient(target: .endpoint(server.endpoint)), retryDelay: .milliseconds(20))
+        let helper = try await HelperFixture(database: database, provider: provider)
+        let model = CompanyModel(client: HelperFeed(helper.client).client(for: .origin), retryDelay: .milliseconds(20))
         model.start()
         await eventually { model.isConnected }
         let direct = try #require(await model.openDirect(AgentID("tita")))
@@ -399,7 +384,7 @@ struct CompanyModelTests {
         let sent = try #require(model.conversations[direct]?.messages.first)
         #expect(sent.text == "" && sent.files == [plan])
         model.stop()
-        await company.stop()
+        await helper.stop()
     }
 
     @Test("Na demonstração, a mensagem com imagem fica na conversa e a imagem volta pelo id")

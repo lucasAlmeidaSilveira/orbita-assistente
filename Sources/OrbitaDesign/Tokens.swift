@@ -61,7 +61,7 @@ public enum Tokens {
         public static let lumeGlow = Color(red: 1, green: 190 / 255, blue: 90 / 255)
         public static let lumeGlowFar = Color(red: 1, green: 170 / 255, blue: 60 / 255)
 
-        // O céu da tela Órbitas
+        // O céu da tela Céu
         /// A poeira de estrelas do fundo.
         public static let starDust = Color(hex: 0x6B7B8E)
         /// A linha entre dois planetas que dividem uma conversa.
@@ -123,6 +123,10 @@ public enum Tokens {
         /// Horários, atalhos, contadores.
         public static let mono11 = Font.custom(mono, fixedSize: 11)
         public static let mono12 = Font.custom(mono, fixedSize: 12)
+        /// O símbolo de uma órbita, dentro da estrela dela.
+        public static func orbitSymbol(star diameter: CGFloat) -> Font {
+            .system(size: diameter * Size.orbitSymbolRatio, weight: .semibold)
+        }
     }
 
     /// Espaçamento entre letras dos labels mono, em pontos (a 10 pt de corpo).
@@ -290,7 +294,7 @@ public enum Tokens {
         /// A bolinha de cor da ficha.
         public static let colorSwatch: CGFloat = 22
 
-        // Órbitas
+        // Céu
         /// Os dois discos em volta da estrela.
         public static let coronaOuter: CGFloat = 92
         public static let coronaInner: CGFloat = 68
@@ -301,6 +305,27 @@ public enum Tokens {
         public static let signalArrow: CGFloat = 7
         /// A amostra de linha na legenda.
         public static let legendSample: CGFloat = 26
+
+        // Órbitas (os ambientes)
+        /// O emblema no seletor da barra lateral, no menu dele e na barra de menus.
+        public static let orbitEmblem: CGFloat = 30
+        public static let orbitEmblemSmall: CGFloat = 22
+        /// O seletor, no alto da barra lateral.
+        public static let orbitSwitcher: CGFloat = 52
+        /// A tela Órbitas: a largura mínima de um cartão, a coluna de todos e a altura do sistema desenhado.
+        public static let orbitCard: CGFloat = 300
+        public static let orbitColumn: CGFloat = 1080
+        public static let orbitMiniature: CGFloat = 156
+        /// A estrela e o planeta do sistema desenhado, e quanto da estrela o símbolo ocupa.
+        public static let orbitStar: CGFloat = 40
+        public static let orbitPlanet: CGFloat = 13
+        public static let orbitSymbolRatio: CGFloat = 0.46
+        /// A folha de criar e editar, com a prévia à esquerda.
+        public static let orbitSheet = CGSize(width: 720, height: 568)
+        public static let orbitPreview: CGFloat = 272
+        public static let orbitPurposeField: CGFloat = 52
+        /// O botão de um símbolo.
+        public static let orbitChoice: CGFloat = 34
     }
 
     /// Traços.
@@ -336,7 +361,7 @@ public enum Tokens {
         public static let selectedFill: Double = 0.12
         /// A borda da cápsula do expediente ligado: a cor de destaque a 45%.
         public static let shiftBorder: Double = 0.45
-        /// Órbitas: os brilhos do fundo, os discos da estrela, a linha entre dois planetas (a mais
+        /// Céu: os brilhos do fundo, os discos da estrela, a linha entre dois planetas (a mais
         /// fraca é a que não toca o planeta escolhido) e o halo do sinal e da ligação escolhida.
         public static let halo: Double = 0.10
         public static let coronaOuter: Double = 0.10
@@ -344,6 +369,10 @@ public enum Tokens {
         public static let link: Double = 0.7
         public static let linkDimmed: Double = 0.3
         public static let beamHalo: Double = 0.18
+        /// Órbitas: o brilho da cor da órbita atrás do sistema dela, os anéis e a borda da aberta.
+        public static let orbitGlow: Double = 0.16
+        public static let orbitRing: Double = 0.32
+        public static let orbitBorder: Double = 0.55
     }
 
     /// Brilho em volta das esferas: raio do desfoque e opacidade da cor.
@@ -353,9 +382,11 @@ public enum Tokens {
         public static let lumeNear: (radius: CGFloat, opacity: Double) = (12, 0.7)
         public static let lumeFar: (radius: CGFloat, opacity: Double) = (30, 0.35)
         public static let lumeSmall: (radius: CGFloat, opacity: Double) = (7, 0.55)
-        /// Órbitas: até onde vão o brilho quente do Lume e a nebulosa, em fração da área.
+        /// Céu: até onde vão o brilho quente do Lume e a nebulosa, em fração da área.
         public static let lumeHalo: CGFloat = 0.2
         public static let nebulaHalo: CGFloat = 0.42
+        /// Órbitas: até onde vai o brilho atrás do sistema de um cartão, em fração dele.
+        public static let orbitHalo: CGFloat = 0.5
         /// Os segmentos acesos da barra de um limite: `0 0 3px` a 55%.
         public static let planSegment: (radius: CGFloat, opacity: Double) = (1.5, 0.55)
         /// Sombra do aviso flutuante: `0 10px 30px rgba(0,0,0,.5)`.

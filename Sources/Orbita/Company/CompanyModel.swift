@@ -77,16 +77,19 @@ final class CompanyModel {
     private(set) var teamOrder: TeamOrder
     /// Onde a ordem fica guardada. `nil` na demonstração e nos testes: vale só enquanto o app está aberto.
     @ObservationIgnored private let orderDefaults: UserDefaults?
+    @ObservationIgnored private let orderKey: String
 
     init(
         client: any CompanyClient,
         registerHelper: @escaping @MainActor () async -> String? = { nil },
         repairHelper: (@MainActor () async -> Void)? = nil,
         retryDelay: Duration = .seconds(2),
-        orderDefaults: UserDefaults? = nil
+        orderDefaults: UserDefaults? = nil,
+        orderKey: String = TeamOrder.defaultsKey
     ) {
         self.orderDefaults = orderDefaults
-        teamOrder = orderDefaults.map(TeamOrder.load) ?? TeamOrder()
+        self.orderKey = orderKey
+        teamOrder = orderDefaults.map { TeamOrder.load(from: $0, key: orderKey) } ?? TeamOrder()
         self.client = client
         self.registerHelper = registerHelper
         self.repairHelper = repairHelper
@@ -97,7 +100,7 @@ final class CompanyModel {
 
     /// A equipe como a tela a mostra: na ordem que o usuário arrumou na barra lateral ou, sem
     /// arrumação, na de criação. `snapshot.agents` continua na ordem de criação, que é a das
-    /// vagas das Órbitas e a dos prompts.
+    /// vagas do céu e a dos prompts.
     var agents: [Agent] { teamOrder.sorted(snapshot.agents, by: \.id) }
     var isConnected: Bool { connection == .connected }
 
@@ -117,7 +120,7 @@ final class CompanyModel {
     private func setTeamOrder(_ order: TeamOrder) {
         guard order != teamOrder else { return }
         teamOrder = order
-        if let orderDefaults { order.save(to: orderDefaults) }
+        if let orderDefaults { order.save(to: orderDefaults, key: orderKey) }
     }
 
     func agent(_ id: AgentID) -> Agent? { snapshot.agent(id) }
@@ -228,8 +231,12 @@ final class CompanyModel {
         do {
             // Assina antes de pedir o estado, para não perder mudança entre um e outro.
             let updates = try await client.subscribe()
-            guard case .snapshot(let fresh) = try await client.send(.snapshot) else { throw HelperClientError.badReply }
-            snapshot = fresh
+            switch try await client.send(.snapshot) {
+            case .snapshot(let fresh): snapshot = fresh
+            // Esta órbita não abriu no Helper: o motivo é dele.
+            case .failure(let reason): throw HelperRefusal(reason: reason)
+            default: throw HelperClientError.badReply
+            }
             // O manual e o Claude Code chegam antes de a janela se dizer conectada: a primeira
             // tela já sai inteira.
             await loadSide()
@@ -286,6 +293,10 @@ final class CompanyModel {
             planSinks.values.forEach { $0.yield(state) }
         case .whatsapp(let status):
             whatsapp = status
+        case .neverRead(let list):
+            neverRead = list
+        case .privacy(let settings):
+            privacy = settings
         case .skills(let state):
             skills = state
         case .apis(let state):

@@ -12,6 +12,8 @@ final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
         case team = "empresa"
         /// O primeiro dia: só o Lume.
         case empty = "empresa-vazia"
+        /// A equipe da órbita pessoal da demonstração.
+        case personal = "empresa-pessoal"
     }
 
     private let company: DemoCompany
@@ -49,7 +51,7 @@ actor DemoCompany {
     private var proposals: [Proposal] = []
     private var demands: [Demand] = []
     private var thinking: Set<UUID> = []
-    /// Quem responde ao chamado de quem: o sinal que a tela Órbitas mostra correndo.
+    /// Quem responde ao chamado de quem: o sinal que a tela Céu mostra correndo.
     private var calls: [AgentCall] = []
     /// Quem está num turno sem ter sido chamado por um colega.
     private var busy: Set<AgentID> = []
@@ -297,6 +299,30 @@ actor DemoCompany {
         let lume = Conversation(number: 1, kind: .lume, createdAt: start)
         conversations = [lume]
         messages[lume.id] = []
+        if sample == .personal {
+            agents = [
+                Agent(
+                    id: AgentID("juno"), planet: "Juno", role: "Finanças da casa",
+                    context: "Você é a Juno. Acompanha as contas da casa e avisa do que vence.", skills: [.web], color: .green, createdAt: start
+                ),
+                Agent(
+                    id: AgentID("vesta"), planet: "Vesta", role: "Viagens",
+                    context: "Você é a Vesta. Compara roteiros e preços para a viagem de julho.", skills: [.web], color: .amber,
+                    createdAt: start.addingTimeInterval(60)
+                ),
+            ]
+            let proposal = Proposal(
+                conversationID: lume.id, author: .lume, kind: .createAgent(AgentDraft(
+                    planet: "Palas", role: "Site da família", context: "Você é a Palas. Cuida do site da família.", skills: [.code]
+                )), title: "Criar Palas", detail: "Site da família · Código", createdAt: start
+            )
+            proposals = [proposal]
+            messages[lume.id] = [
+                ConversationMessage(conversationID: lume.id, author: .user, text: "Preciso de alguém para o site da família.", createdAt: step()),
+                ConversationMessage(conversationID: lume.id, author: .lume, text: proposal.title, proposalID: proposal.id, createdAt: step()),
+            ]
+            return
+        }
         guard sample == .team else { return }
         plan = chosen ?? Self.planReading()
         whatsapp = WhatsAppStatus(state: .connected, me: "Lucas", lastSyncAt: start)

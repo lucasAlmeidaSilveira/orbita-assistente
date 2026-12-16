@@ -12,9 +12,11 @@ extension Company {
     /// Ao subir: o caminho e o método aceito vêm de `settings`, as sobras das pastas de passagem
     /// saem, e o estado é lido fora do caminho da subida (a leitura leva um ou dois segundos).
     func startClaudeCode() async {
+        guard leadsClaudeCode else { return }
         await plan.start { [weak self] state in
             await self?.broadcast(.planUsage(state))
             await self?.planUsageRead(state)
+            await self?.tellFollowers?()
         }
         guard let claudeCode else { return }
         let saved = await ClaudeCodeSettings.load(from: database.settings)
@@ -78,11 +80,20 @@ extension Company {
             return .failure(message: Self.claudeCodeUnavailable)
         }
         broadcast(.claudeCode(claudeCode.status))
+        await tellFollowers?()
         return .claudeCode(claudeCode.status)
     }
 
+    /// A órbita original leu o Claude Code ou os limites do plano: esta mostra o mesmo estado, tira a
+    /// falha guardada dos agentes se ele está pronto e acorda quem esperava a volta, se ela já veio.
+    func followClaudeCode() async {
+        broadcast(.claudeCode(claudeCode?.status))
+        await claudeCodeReady()
+        await resumeOnReserve()
+    }
+
     /// A reserva passou a servir durante um bloqueio do plano (ligada agora, ou lida de novo depois de
-    /// uma recusa): quem esperava o plano roda por ela, sem esperar a volta.
+    /// uma recusa), ou o plano voltou antes da hora: quem esperava roda, sem esperar a volta marcada.
     private func resumeOnReserve() async {
         guard planWait != nil, provider.pause == nil else { return }
         planWait?.task.cancel()
@@ -105,6 +116,7 @@ extension Company {
         await saveClaudeCodePath()
         broadcast(.claudeCode(claudeCode?.status))
         await claudeCodeReady()
+        await tellFollowers?()
     }
 
     /// Com o Claude Code pronto, a falha guardada dos agentes sai: só o próximo turno diz se o

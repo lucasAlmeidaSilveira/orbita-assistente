@@ -34,6 +34,8 @@ final class AppRouter {
 
     /// O pedido mais recente. A casca da janela aplica e limpa (`take`).
     private(set) var pending: AppDestination?
+    /// A órbita do pedido; `nil`, a que estiver aberta.
+    @ObservationIgnored private var pendingOrbit: OrbitID?
 
     /// Reabre a janela pelo SwiftUI. Preenchido por uma view (`WindowOpenerLink`).
     @ObservationIgnored var openWindow: (() -> Void)?
@@ -98,15 +100,16 @@ final class AppRouter {
     }
 
     /// Guarda o pedido para a casca da janela aplicar. O mais novo vale.
-    func request(_ destination: AppDestination) {
+    func request(_ destination: AppDestination, in orbit: OrbitID? = nil) {
+        pendingOrbit = orbit
         pending = destination
     }
 
     /// Abre a janela (voltando ao Dock) e, se pedido, leva a uma tela.
-    func open(_ destination: AppDestination? = nil) {
+    func open(_ destination: AppDestination? = nil, in orbit: OrbitID? = nil) {
         // A janela pedida fica, mesmo a primeira depois de uma abertura pelo login.
         hiding.userOpened()
-        if let destination { request(destination) }
+        if let destination { request(destination, in: orbit) }
         NSApp.setActivationPolicy(.regular)
         if let window, window.isVisible {
             window.makeKeyAndOrderFront(nil)
@@ -120,8 +123,10 @@ final class AppRouter {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// O pedido pendente, que deixa de estar pendente.
-    func take() -> AppDestination? {
+    /// O pedido pendente, que deixa de estar pendente. A casca de uma órbita não pega o de outra: ele
+    /// espera a troca.
+    func take(in orbit: OrbitID? = nil) -> AppDestination? {
+        if let orbit, let pendingOrbit, orbit != pendingOrbit { return nil }
         defer { pending = nil }
         return pending
     }

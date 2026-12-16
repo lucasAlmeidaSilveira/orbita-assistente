@@ -1,8 +1,8 @@
 import Foundation
 import OrbitaCore
 
-/// Os textos da tela Órbitas, para a tela, o VoiceOver e os testes dizerem a mesma coisa.
-public enum OrbitsPresentation {
+/// Os textos da tela Céu, para a tela, o VoiceOver e os testes dizerem a mesma coisa.
+public enum SkyPresentation {
     /// "4 planetas · 5 ligações · 1 sinal agora"
     public static func summary(agents: Int, relations: Int, calls: Int) -> String {
         guard agents > 0 else { return "Só o Lume, por enquanto" }

@@ -5,9 +5,9 @@ import OrbitaCore
 import OrbitaDesign
 @testable import Orbita
 
-/// A tela Órbitas: o que ela tira do retrato da empresa, sem pedir nada a ninguém.
-@Suite("Empresa: Órbitas")
-struct OrbitsViewTests {
+/// A tela Céu: o que ela tira do retrato da empresa, sem pedir nada a ninguém.
+@Suite("Empresa: Céu")
+struct SkyViewTests {
     private static let ceres = AgentID("ceres"), tita = AgentID("tita"), io = AgentID("io"), europa = AgentID("europa")
 
     @MainActor
@@ -24,13 +24,13 @@ struct OrbitsViewTests {
         (link.start == one && link.end == other) || (link.start == other && link.end == one)
     }
 
-    @Test("--screen=orbitas abre a tela, e o ⌘K leva a ela")
+    @Test("--screen=ceu abre a tela, e o ⌘K leva a ela")
     func route() {
-        #expect(LaunchOptions(arguments: ["--demo", "--screen=orbitas"]).route == .orbits)
+        #expect(LaunchOptions(arguments: ["--demo", "--screen=ceu"]).route == .sky)
         let commands = CommandCatalog.commands(CommandCatalog.Input())
-        let orbits = commands.first { $0.id == "ir:orbitas" }
-        #expect(orbits?.action == .go(.orbits))
-        #expect(CommandCatalog.results(for: "planetas", in: commands).first?.id == "ir:orbitas")
+        let orbits = commands.first { $0.id == "ir:ceu" }
+        #expect(orbits?.action == .go(.sky))
+        #expect(CommandCatalog.results(for: "planetas", in: commands).first?.id == "ir:ceu")
     }
 
     @Test("Na demonstração, a Ceres chamou a Titã: o sinal corre dela para a Titã, e as ligações saem das conversas de equipe")
@@ -112,6 +112,6 @@ struct OrbitsViewTests {
         for _ in 0..<400 where !model.isConnected { try await Task.sleep(for: .milliseconds(5)) }
         let scene = OrbitScene(snapshot: model.snapshot, chosen: nil)
         #expect(scene.agents.isEmpty && scene.relations.isEmpty && scene.calls.isEmpty)
-        #expect(OrbitsPresentation.signalsBadge(scene.calls.count) == nil)
+        #expect(SkyPresentation.signalsBadge(scene.calls.count) == nil)
     }
 }

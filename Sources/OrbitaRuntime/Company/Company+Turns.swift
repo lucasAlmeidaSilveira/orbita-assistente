@@ -301,7 +301,7 @@ extension Company {
                 apis: apiContext(for: agent, results: calls, round: round, off: apiOff),
                 connectors: connectorContext(for: agent, results: connectorUses, round: round, off: apiOff),
                 openedPacks: openedPacks, openedFiles: openedFiles, reviews: reviews,
-                lessons: lessonIndex, openedLessons: openedLessons, now: startedAt
+                lessons: lessonIndex, openedLessons: openedLessons, orbit: orbit, now: startedAt
             )
             do {
                 // As imagens das mensagens do turno vão depois do texto, com a legenda de cada uma.

@@ -92,7 +92,7 @@ struct TeamOrderTests {
 
             model.moveAgent(Self.europa, to: 0)
             #expect(model.agents.map(\.id) == [Self.europa] + created.filter { $0 != Self.europa })
-            // Só a tela muda: as Órbitas e os prompts seguem a ordem de criação.
+            // Só a tela muda: o céu e os prompts seguem a ordem de criação.
             #expect(model.snapshot.agents.map(\.id) == created)
             #expect(model.inTeamOrder(created) { $0 }.first == Self.europa)
 

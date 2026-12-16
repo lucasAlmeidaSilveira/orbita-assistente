@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/orbitas.png" alt="Tela Órbitas: o Lume no centro e quatro agentes em anéis, com as ligações entre quem divide conversa e um sinal correndo de Ceres para Titã" width="900">
+  <img src="docs/images/ceu.png" alt="Tela Céu: o Lume no centro e quatro agentes em anéis, com as ligações entre quem divide conversa e um sinal correndo de Ceres para Titã" width="900">
 </p>
 
 ---
@@ -70,6 +70,10 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
   </tr>
 </table>
 
+<p align="center">
+  <img src="docs/images/orbitas.png" alt="Tela Órbitas: três cartões, Trabalho, Projetos pessoais e Estudos, cada um com o sistema da equipe desenhado, os números e os botões Abrir, Editar e Apagar" width="900">
+</p>
+
 <sub>Capturas da demonstração (<code>--demo</code>), com dados fictícios.</sub>
 
 ## Funcionalidades
@@ -89,7 +93,8 @@ Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro
 - **Web.** Pesquisa e leitura de páginas para quem tem a habilidade.
 - **Imagens e arquivos .md.** Anexe até 4 imagens e até 4 arquivos `.md` por mensagem (botão do clipe, colar ou arrastar); os agentes leem as imagens e o texto dos arquivos das conversas, e as fotos do WhatsApp. O Lume passa a imagem ou o arquivo ao agente junto com o pedido.
 - **Expediente.** Uma chave geral. Desligado, a equipe só guarda o que chega, e só o Lume e as conversas diretas respondem. Ligado, cada agente trabalha o que acumulou. Nos Ajustes você marca os dias e a hora em que ele liga sozinho.
-- **Órbitas.** A equipe em anéis em volta do Lume, com uma linha entre quem divide conversa e um sinal que corre enquanto um agente responde ao chamado de outro.
+- **Várias órbitas.** Cada órbita é um ambiente separado (o trabalho, os projetos pessoais, outra empresa), com a equipe, as conversas, as demandas e as chaves dela. Você cria, edita e apaga na tela Órbitas e troca pelo seletor ou com <kbd>⌘</kbd><kbd>1</kbd> a <kbd>⌘</kbd><kbd>9</kbd>; as que não estão na tela continuam trabalhando. O login do Claude Code e a conexão do WhatsApp são um só para todas.
+- **Céu.** A equipe em anéis em volta do Lume, com uma linha entre quem divide conversa e um sinal que corre enquanto um agente responde ao chamado de outro.
 - **Painel de comando.** <kbd>⌘</kbd><kbd>K</kbd> na janela e <kbd>⌥</kbd><kbd>Espaço</kbd> de qualquer app: ir a uma tela, falar com um agente, aprovar ou recusar. O que não casa vira "Pedir ao Lume".
 - **Barra de menus.** O anel de uso do plano do Claude Code, as propostas que esperam e a chave do expediente. Notificações com Aprovar e Recusar.
 
@@ -225,7 +230,7 @@ swift build
 A demonstração sobe uma empresa fictícia em memória, sem Helper e sem chamar o modelo:
 
 ```sh
-.build/debug/Orbita --demo                  # a equipe do desenho: Ceres, Titã, Io e Europa
+.build/debug/Orbita --demo                  # três órbitas; na aberta, a equipe do desenho: Ceres, Titã, Io e Europa
 .build/debug/Orbita --demo=empresa-vazia    # o primeiro dia: só o Lume
 ```
 

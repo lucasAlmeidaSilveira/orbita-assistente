@@ -79,3 +79,17 @@ enum HelperRegistration {
         }
     }
 }
+
+/// Um registro por vez: as órbitas conectam ao mesmo tempo, e dois registros juntos se atropelariam.
+@MainActor
+final class HelperRegistrationGate {
+    private var running: Task<String?, Never>?
+
+    func ensure() async -> String? {
+        if let running { return await running.value }
+        let task = Task { await HelperRegistration.ensureRegistered() }
+        running = task
+        defer { running = nil }
+        return await task.value
+    }
+}

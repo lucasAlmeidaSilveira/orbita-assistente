@@ -2,8 +2,8 @@ import Foundation
 import os
 import OrbitaCore
 
-/// O que o `RuntimeXPCServer` atende: pedidos e avisos já em JSON. A empresa (`Company`) é a
-/// porta; os testes do servidor usam outras.
+/// O que o `RuntimeXPCServer` atende: pedidos e avisos já em JSON. O `OrbitHub`, com todas as
+/// órbitas, é a porta.
 public protocol XPCPort: Sendable {
     /// Atende um pedido. Devolve a resposta codificada; vazio se ela não pôde ser codificada.
     func respond(to request: Data) async -> Data
@@ -36,18 +36,5 @@ enum XPCCoding {
         }
         continuation.onTermination = { _ in task.cancel() }
         return stream
-    }
-}
-
-extension Company: XPCPort {
-    public nonisolated func respond(to request: Data) async -> Data {
-        guard let decoded = try? OrbitaJSON.decode(CompanyRequest.self, from: request) else {
-            return XPCCoding.encode(CompanyResponse.failure(message: "Pedido em formato desconhecido."))
-        }
-        return XPCCoding.encode(await handle(decoded))
-    }
-
-    public func pushes() async -> AsyncStream<Data> {
-        XPCCoding.stream(updates())
     }
 }

@@ -207,19 +207,22 @@ struct CompanyClaudeCodeTests {
     func xpcPort() async throws {
         let database = try OrbitaDatabase.inMemory()
         try await database.agents.upsert(Self.agent("Titã"))
-        let company = Company(database: database, provider: FixtureProvider([]), now: { testDate })
-        try await company.start()
-        let port: any XPCPort = company
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbita-porta-\(UUID().uuidString)")
+        let hub = OrbitHub(origin: database, folder: folder, secrets: InMemorySecretStore()) { seat in
+            Company(database: seat.database, provider: FixtureProvider([]), secrets: seat.secrets, share: seat.share, now: { testDate })
+        }
+        try await hub.start()
+        let port: any XPCPort = hub
 
-        let answer = try OrbitaJSON.decode(CompanyResponse.self, from: await port.respond(to: try OrbitaJSON.encode(CompanyRequest.snapshot)))
-        guard case .snapshot(let snapshot) = answer else {
+        let answer = try OrbitaJSON.decode(HelperResponse.self, from: await port.respond(to: try OrbitaJSON.encode(HelperRequest.company(.origin, .snapshot))))
+        guard case .company(.snapshot(let snapshot)) = answer else {
             Issue.record("esperava o estado da empresa")
             return
         }
         #expect(snapshot.agents.map(\.planet) == ["Titã"])
         #expect(snapshot.activity[AgentID("tita")] == .idle)
 
-        let unknown = try OrbitaJSON.decode(CompanyResponse.self, from: await port.respond(to: Data("{\"apagarTudo\":{}}".utf8)))
+        let unknown = try OrbitaJSON.decode(HelperResponse.self, from: await port.respond(to: Data("{\"apagarTudo\":{}}".utf8)))
         guard case .failure(let message) = unknown else {
             Issue.record("pedido desconhecido passou")
             return
@@ -227,10 +230,10 @@ struct CompanyClaudeCodeTests {
         #expect(message == "Pedido em formato desconhecido.")
 
         let pushes = await port.pushes()
-        _ = await port.respond(to: try OrbitaJSON.encode(CompanyRequest.setShift(true)))
+        _ = await port.respond(to: try OrbitaJSON.encode(HelperRequest.company(.origin, .setShift(true))))
         var iterator = pushes.makeAsyncIterator()
         let first = try #require(await iterator.next())
-        guard case .snapshot(let pushed) = try OrbitaJSON.decode(CompanyUpdate.self, from: first) else {
+        guard case .company(.origin, .snapshot(let pushed)) = try OrbitaJSON.decode(HelperUpdate.self, from: first) else {
             Issue.record("esperava o aviso do estado")
             return
         }

@@ -26,7 +26,7 @@ struct CompanyCommandTests {
         let (company, model, _) = await Self.started()
         let commands = model.commands
         #expect(commands.prefix(8).map(\.id) == [
-            "ir:lume", "ir:orbitas", "ir:demandas", "ir:propostas", "ir:aprendizados", "ir:nova-conversa", "ir:ajustes", "expediente:desligar",
+            "ir:lume", "ir:ceu", "ir:demandas", "ir:propostas", "ir:aprendizados", "ir:nova-conversa", "ir:ajustes", "expediente:desligar",
         ])
         #expect(commands.first { $0.id == "ir:demandas" }?.detail == "5 abertas")
         #expect(commands.first { $0.id == "ir:propostas" }?.detail == "4 esperam você")

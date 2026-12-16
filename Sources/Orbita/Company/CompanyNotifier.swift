@@ -17,6 +17,10 @@ final class CompanyNotifier {
     /// que a traz, e só a que já foi vista some quando deixa de esperar.
     private var seen: Set<UUID> = []
     private var isRunning = false
+    /// A órbita da empresa, que vai com cada notificação para a resposta voltar a ela.
+    private let orbit: OrbitID
+    /// O nome dela no título, quando há mais de uma.
+    private let orbitName: @MainActor () -> String?
     /// Quanto esperar o Helper quando a resposta chega antes da conexão (app recém-aberto pela notificação).
     private let connectTimeout: Duration
 
@@ -24,8 +28,17 @@ final class CompanyNotifier {
     static func id(ofPaused conversation: UUID) -> String { "pausa:\(conversation.uuidString)" }
     static func id(ofDeploy url: String) -> String { "deploy:\(url)" }
 
-    init(model: CompanyModel, connectTimeout: Duration = .seconds(15), navigate: @escaping @MainActor (AppDestination) -> Void) {
+    /// A órbita de uma notificação. As de antes de haver várias são da original.
+    static func orbit(in info: [String: String]) -> OrbitID { info[orbitKey].map { OrbitID($0) } ?? .origin }
+    private static let orbitKey = "orbita"
+
+    init(
+        model: CompanyModel, orbit: OrbitID = .origin, orbitName: @escaping @MainActor () -> String? = { nil },
+        connectTimeout: Duration = .seconds(15), navigate: @escaping @MainActor (AppDestination) -> Void
+    ) {
         self.model = model
+        self.orbit = orbit
+        self.orbitName = orbitName
         self.connectTimeout = connectTimeout
         self.navigate = navigate
     }
@@ -49,7 +62,21 @@ final class CompanyNotifier {
         model.onDeploy = nil
     }
 
+    /// A órbita foi apagada: nada dela espera mais resposta.
+    func retire() {
+        stop()
+        center?.remove(posted.map(Self.id(of:)).sorted())
+    }
+
     // MARK: O que notifica
+
+    private func post(id: String, category: OrbitaNotification.Category, title: String, body: String, conversation: UUID) {
+        var info = ["conversa": conversation.uuidString]
+        if orbit != .origin { info[Self.orbitKey] = orbit.rawValue }
+        center?.post(OrbitaNotification(
+            id: id, category: category, title: orbitName().map { "\(title) · \($0)" } ?? title, body: body, info: info
+        ))
+    }
 
     private func raise(_ proposal: Proposal) {
         guard isRunning, proposal.state == .pending else { return }
@@ -57,29 +84,28 @@ final class CompanyNotifier {
         // Na decisão o título é fixo e a pergunta está no detalhe.
         let isDecision: Bool = if case .decision = proposal.kind { true } else { false }
         posted.insert(proposal.id)
-        center?.post(OrbitaNotification(
+        post(
             id: Self.id(of: proposal.id), category: .approval, title: "\(author) pede você",
-            body: isDecision ? proposal.detail : proposal.title,
-            info: ["conversa": proposal.conversationID.uuidString]
-        ))
+            body: isDecision ? proposal.detail : proposal.title, conversation: proposal.conversationID
+        )
     }
 
     private func raise(paused conversation: Conversation) {
         guard isRunning else { return }
-        center?.post(OrbitaNotification(
+        post(
             id: Self.id(ofPaused: conversation.id), category: .alert, title: "Conversa pausada",
             body: "# \(conversation.topic ?? "Conversa"): \(Conversation.streakLimit) mensagens seguidas da equipe sem proposta. Escreva nela ou continue.",
-            info: ["conversa": conversation.id.uuidString]
-        ))
+            conversation: conversation.id
+        )
     }
 
     /// O deploy terminou (ou o Órbita parou de ler). O clique abre a conversa da demanda.
     private func raise(deploy report: DeployReport) {
         guard isRunning, let text = CompanyPresentation.deployNotification(report) else { return }
-        center?.post(OrbitaNotification(
+        post(
             id: Self.id(ofDeploy: report.request.url), category: .alert, title: text.title, body: text.body,
-            info: ["conversa": report.conversationID.uuidString]
-        ))
+            conversation: report.conversationID
+        )
     }
 
     /// Proposta respondida em outro lugar (o cartão, a tela Propostas): a notificação sai.

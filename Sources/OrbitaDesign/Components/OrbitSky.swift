@@ -43,7 +43,7 @@ public struct SkySignal: Equatable, Sendable {
     }
 }
 
-/// O fundo parado da tela Órbitas: a poeira de estrelas, os anéis, os discos em volta do Lume e
+/// O fundo parado da tela Céu: a poeira de estrelas, os anéis, os discos em volta do Lume e
 /// as linhas entre os planetas. É um `Canvas` só, redesenhado apenas quando o tamanho ou as
 /// linhas mudam; o que se mexe (os sinais) fica numa camada do Core Animation por cima.
 public struct OrbitSky: View {
