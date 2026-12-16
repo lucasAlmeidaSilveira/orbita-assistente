@@ -66,7 +66,12 @@ struct XPCRoundTripTests {
         let order = PullRequestMerge(url: "https://github.com/d/r/pull/1", method: .merge, headCommit: "", deletesBranch: true)
         let merge = try #require(XPCHelperClient.patience(for: .mergePullRequest(demand: UUID(), order)))
         #expect(merge > .seconds(PullRequestTimeouts.command * 3))
-        for request in [CompanyRequest.planUsageConnect, .planUsageStatus, .planUsageDisconnect, .confirmClaudeCodeAuth, .snapshot] {
+        // Escolher, guardar e testar o Kaggle esperam o teste do notebook.
+        for request in [CompanyRequest.setKaggle(KaggleDraft(address: "a", model: "m")), .selectEngine(usesKaggle: true), .checkKaggle] {
+            let patience = try #require(XPCHelperClient.patience(for: request))
+            #expect(patience > .seconds(KaggleTimeouts.check), "o prazo do pedido passa do teste do notebook")
+        }
+        for request in [CompanyRequest.planUsageConnect, .planUsageStatus, .planUsageDisconnect, .confirmClaudeCodeAuth, .snapshot, .kaggleStatus] {
             #expect(XPCHelperClient.patience(for: request) == nil)
         }
         // O pedido de uma empresa espera o mesmo com a órbita em volta; criar e apagar mexem em disco e em branches.

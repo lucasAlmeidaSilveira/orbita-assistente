@@ -411,6 +411,14 @@ public final class ClaudeCodeConnection: ClaudeCodeAccessing, @unchecked Sendabl
         throw Self.error(for: known)
     }
 
+    /// Para uma chamada pelo Kaggle: o `claude` instalado, com ou sem login. O plano não é usado nela.
+    func installedExecutable() async throws -> URL {
+        if self.status == nil { await firstReading() }
+        let (known, executable) = lock.withLock { (current, executablePath) }
+        guard known?.isInstalled == true, let executable else { throw ProviderError.claudeCodeMissing }
+        return URL(fileURLWithPath: executable)
+    }
+
     /// A leitura de uma chamada que chegou antes de haver estado: espera a que está em andamento (a do
     /// Helper subindo, a da troca para o Claude Code) e só lê se ela não deixou estado. Chamadas que
     /// chegam juntas fazem uma leitura só, e quem leu avisa.
