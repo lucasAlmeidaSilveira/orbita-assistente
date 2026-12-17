@@ -50,8 +50,6 @@ public actor Company {
     let now: @Sendable () -> Date
     /// O estado do Claude Code do Mac; `nil` nos testes que não tratam dele.
     let claudeCode: (any ClaudeCodeAccessing)?
-    /// O notebook do Kaggle, que responde no lugar do Claude quando o usuário escolhe; `nil` nos testes que não tratam dele.
-    let kaggle: (any KaggleAccessing)?
     let terminal: any TerminalLauncher
     let plan: PlanUsageMonitor
     /// O `git` e o `gh` do trabalho de código, sempre fora do sandbox do agente.
@@ -160,7 +158,7 @@ public actor Company {
 
     public init(
         database: OrbitaDatabase, provider: any LLMProvider, claudeCode: (any ClaudeCodeAccessing)? = nil,
-        kaggle: (any KaggleAccessing)? = nil, terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
+        terminal: any TerminalLauncher = SystemTerminal(), planUsage: (any PlanUsageFetching)? = nil,
         calendar: Calendar = .current, prompts: CompanyPrompts = .bundled, codeTools: CodeTools = .system,
         whatsapp: (any WhatsAppLine)? = nil, skills: SkillsCLI? = nil, databases: (any DatabaseQuerying)? = nil,
         secrets: (any SecretStore)? = nil, apis: (any ApiCalling)? = nil,
@@ -173,7 +171,6 @@ public actor Company {
         self.database = database
         self.provider = provider
         self.claudeCode = claudeCode
-        self.kaggle = kaggle
         self.terminal = terminal
         self.now = now
         self.whatsapp = whatsapp
@@ -225,7 +222,6 @@ public actor Company {
         try? await database.pendings.prune(before: limit)
         try? await database.turns.prune(before: limit)
         await startClaudeCode()
-        await startKaggle()
         await startOutside()
         await resumeDeploys()
         await wakeWaiting()
@@ -525,8 +521,6 @@ public actor Company {
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin, .setClaudeCodeReserve,
              .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences:
             return try await respondToClaudeCode(request)
-        case .kaggleStatus, .setKaggle, .selectEngine, .checkKaggle, .removeKaggle:
-            return try await respondToKaggle(request)
         case .whatsappStatus, .whatsappConnect, .whatsappDisconnect, .listChats, .neverRead, .setNeverRead,
              .privacy, .setPrivacy, .transcription:
             return try await respondToWhatsApp(request)

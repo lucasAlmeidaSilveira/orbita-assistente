@@ -33,10 +33,9 @@ extension ClaudeCodeInvocation {
     /// Claude Code grava no cache sozinho.
     ///
     /// `reserveProfile`: com o plano esgotado, o perfil do `ant` por onde a chamada sai (a reserva).
-    /// `kaggle`: a portaria da execução, quando quem responde é o modelo do notebook.
     static func completion(
         _ request: CompletionRequest, executable: URL, systemPromptFile: URL, workingDirectory: URL,
-        user: ClaudeCodeUser = .current, reserveProfile: String? = nil, kaggle: KaggleRoute? = nil
+        user: ClaudeCodeUser = .current, reserveProfile: String? = nil
     ) throws -> ClaudeCodeInvocation {
         guard let schema = request.schema,
               (try? JSONSerialization.jsonObject(with: Data(schema.utf8))) is [String: Any]
@@ -74,7 +73,7 @@ extension ClaudeCodeInvocation {
         return ClaudeCodeInvocation(
             executable: executable,
             arguments: arguments,
-            environment: environment(maxOutputTokens: request.maxTokens, user: user, reserveProfile: reserveProfile, kaggle: kaggle),
+            environment: environment(maxOutputTokens: request.maxTokens, user: user, reserveProfile: reserveProfile),
             workingDirectory: workingDirectory,
             input: streams ? try streamInput(text: request.user, images: request.images) : Data(request.user.utf8),
             streamsOutput: streams
@@ -112,13 +111,7 @@ extension ClaudeCodeInvocation {
     /// acha o perfil e cai calado no plano esgotado (medido na 2.1.351). Pela reserva, o `claude` repete
     /// um erro só duas vezes: um login recusado ou o limite da organização voltam em segundos, e não nos
     /// três minutos das dez tentativas de sempre (medido na 2.1.341).
-    ///
-    /// Pelo Kaggle (`kaggle`), o endereço é o da portaria da execução, neste Mac, e a credencial é o
-    /// bilhete dela: sorteado, só serve ali e morre com ela. O endereço e o token do notebook ficam no
-    /// Helper. Com o bilhete no ambiente, o `claude` não usa o login do plano.
-    static func environment(
-        maxOutputTokens: Int?, user: ClaudeCodeUser, reserveProfile: String? = nil, kaggle: KaggleRoute? = nil
-    ) -> [String: String] {
+    static func environment(maxOutputTokens: Int?, user: ClaudeCodeUser, reserveProfile: String? = nil) -> [String: String] {
         var environment = [
             "HOME": user.home,
             // Sem ele o `claude` não acha o próprio login.
@@ -133,16 +126,7 @@ extension ClaudeCodeInvocation {
         if let maxOutputTokens {
             environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = String(maxOutputTokens)
         }
-        if let kaggle {
-            environment["ANTHROPIC_BASE_URL"] = kaggle.address
-            environment["ANTHROPIC_AUTH_TOKEN"] = kaggle.ticket
-            // Quem repete é a portaria, e só o que vale a pena.
-            environment["CLAUDE_CODE_MAX_RETRIES"] = "0"
-            // A portaria só responde quando o notebook termina. Sem o segundo prazo, o `claude` desiste
-            // depois de 5 min calado (medido na 2.1.348); 30 min é o máximo que ele aceita.
-            environment["API_TIMEOUT_MS"] = String(Int(kaggle.timeout * 1_000))
-            environment["CLAUDE_STREAM_IDLE_TIMEOUT_MS"] = String(Int(min(kaggle.timeout, 1_800) * 1_000))
-        } else if let reserveProfile, ClaudeCodeReserve.isValidProfile(reserveProfile) {
+        if let reserveProfile, ClaudeCodeReserve.isValidProfile(reserveProfile) {
             environment["ANTHROPIC_PROFILE"] = reserveProfile
             environment["ANTHROPIC_CONFIG_DIR"] = "\(user.home)/\(antConfigFolder)"
             environment["CLAUDE_CODE_MAX_RETRIES"] = String(reserveRetries)
@@ -155,16 +139,6 @@ extension ClaudeCodeInvocation {
 
     /// Quantas vezes o `claude` repete um erro numa chamada pela reserva.
     static let reserveRetries = 2
-}
-
-/// A portaria de uma execução pelo Kaggle, como o `claude` a vê.
-struct KaggleRoute: Sendable, Equatable {
-    /// `http://127.0.0.1:<porta>`
-    var address: String
-    /// O bilhete da execução. Nunca é o token do notebook.
-    var ticket: String
-    /// Quanto o `claude` espera por uma resposta: o prazo da execução.
-    var timeout: TimeInterval
 }
 
 /// O usuário do Mac que roda o `claude`: a pasta pessoal, o nome e a pasta temporária dele. É tudo o

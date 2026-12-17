@@ -22,9 +22,9 @@ final class DemoCompanyClient: CompanyClient, @unchecked Sendable {
     ///   do desenho tem a leitura normal e a empresa vazia começa desconectada.
     init(
         sample: Sample = .team, claudeCode: ClaudeCodeStatus? = DemoCompany.connected, plan: PlanUsageState? = nil,
-        kaggle: KaggleStatus = KaggleStatus(), replyDelay: Duration = .milliseconds(500)
+        replyDelay: Duration = .milliseconds(500)
     ) {
-        company = DemoCompany(sample: sample, claudeCode: claudeCode, plan: plan, kaggle: kaggle, replyDelay: replyDelay)
+        company = DemoCompany(sample: sample, claudeCode: claudeCode, plan: plan, replyDelay: replyDelay)
     }
 
     func send(_ request: CompanyRequest) async throws -> CompanyResponse {
@@ -60,7 +60,6 @@ actor DemoCompany {
     private var shiftStart: String?
     private var approvesRecommended = false
     private var claudeCode: ClaudeCodeStatus?
-    private var kaggle: KaggleStatus
     private var plan = PlanUsageState.disconnected
     private var whatsapp = WhatsAppStatus(state: .disconnected)
     private var neverRead: [ListenedChat] = []
@@ -221,28 +220,6 @@ actor DemoCompany {
         }
     }
 
-    /// Os estados do notebook do Kaggle que as prévias e as capturas mostram.
-    enum KaggleSample: String, CaseIterable, Sendable {
-        /// Sem endereço nem token; pronto, com o Claude escolhido; respondendo; escolhido e fora do ar.
-        case missing = "vazio", ready = "pronto", inUse = "ligado", offline = "fora-do-ar"
-    }
-
-    static func kaggle(_ sample: KaggleSample, now: Date = Date()) -> KaggleStatus {
-        let address = "https://palavras-de-mentira.trycloudflare.com"
-        return switch sample {
-        case .missing: KaggleStatus()
-        case .ready, .inUse:
-            KaggleStatus(
-                isSelected: sample == .inUse, address: address, hasToken: true, health: .online, models: [KaggleStatus.defaultModel], checkedAt: now
-            )
-        case .offline:
-            KaggleStatus(
-                isSelected: true, address: address, hasToken: true, health: .offline,
-                problem: "o túnel não está no ar: a sessão do Kaggle acabou ou mudou de endereço", checkedAt: now
-            )
-        }
-    }
-
     /// O Claude Code com o login do plano Max válido por mais duas semanas e meia, em cada estado.
     /// No limite do plano, a volta é daqui a 2 h 14 min, com o texto do Helper
     /// (`ProviderError.planExhaustedText`): "até 19:07" hoje, "até amanhã às 01:07" depois da meia-noite.
@@ -337,9 +314,8 @@ actor DemoCompany {
     /// A hora das mensagens de exemplo: hoje às 9h, para as capturas saírem iguais.
     private var clock = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9 * 3600)
 
-    init(sample: DemoCompanyClient.Sample, claudeCode: ClaudeCodeStatus?, plan chosen: PlanUsageState? = nil, kaggle: KaggleStatus, replyDelay: Duration) {
+    init(sample: DemoCompanyClient.Sample, claudeCode: ClaudeCodeStatus?, plan chosen: PlanUsageState? = nil, replyDelay: Duration) {
         self.claudeCode = claudeCode
-        self.kaggle = kaggle
         if let chosen { plan = chosen }
         self.replyDelay = replyDelay
         // No `init` o relógio é uma variável daqui: o do actor só anda depois.
@@ -1275,24 +1251,6 @@ actor DemoCompany {
             return .claudeCode(claudeCode)
         case .claudeCodeLogin:
             return .ok
-        case .kaggleStatus:
-            return .kaggle(kaggle)
-        case .setKaggle(let draft):
-            if let problem = draft.problem(hasToken: kaggle.hasToken) { return .failure(message: problem.localizedDescription) }
-            kaggle = KaggleStatus(
-                isSelected: kaggle.isSelected, address: KaggleStatus.normalizedAddress(draft.address) ?? "", model: draft.model, hasToken: true,
-                health: .online, models: [draft.model], checkedAt: Date()
-            )
-            return .kaggle(kaggle)
-        case .selectEngine(let usesKaggle):
-            kaggle.isSelected = usesKaggle
-            return .kaggle(kaggle)
-        case .checkKaggle:
-            kaggle.checkedAt = Date()
-            return .kaggle(kaggle)
-        case .removeKaggle:
-            kaggle = KaggleStatus()
-            return .kaggle(kaggle)
         case .planUsageStatus:
             return .planUsage(plan)
         case .planUsageConnect, .planUsageRefresh:

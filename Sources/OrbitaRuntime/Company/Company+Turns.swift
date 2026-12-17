@@ -293,17 +293,10 @@ extension Company {
         var openedLessons: Set<UUID> = []
         var hasOpened = false
         // O modelo deste turno: o da ficha, ou o da triagem quando só há mensagem nova do WhatsApp.
-        // O prompt é o mesmo; só muda quem responde. Com o Kaggle escolhido e no ar, responde o
-        // modelo de lá, com o prompt enxuto.
-        var engine = await provider.engine()
+        // O prompt é o mesmo; só muda quem responde.
         var caller = agent
-        caller.model = engine.model(for: agent.model(for: pendings))
-        // Por que o Kaggle largou o turno no meio, se largou: daí em diante quem responde é o Claude.
-        var kaggleFailure: String?
-        guard isCurrent(worker, of: agent.id) else { return }
+        caller.model = agent.model(for: pendings)
         while true {
-            let assembler = assembler.fitting(engine)
-            let packs = assembler.fitted(packs, hasTools: hasTools)
             // Com o resultado de uma consulta, de uma chamada, de um conector ou um log na rodada, a web só pesquisa, como
             // no turno com mensagem de fora.
             let broughtText = !(readings.isEmpty && calls.isEmpty && connectorUses.isEmpty && logs.isEmpty)
@@ -331,7 +324,7 @@ extension Company {
                     // Quem tem Código roda com as ferramentas de arquivo (na pasta de trabalho, com a
                     // liberação); quem tem Web, com a pesquisa.
                     let run = try await runToolTurn(
-                        of: caller, on: engine, prompt: prompt, code: code, web: roundWeb,
+                        of: caller, prompt: prompt, code: code, web: roundWeb,
                         reading: packs.compactMap(\.folder) + [logFolder?.path].compactMap { $0 }, images: images
                     )
                     uses += run.uses
@@ -339,18 +332,10 @@ extension Company {
                 } else {
                     let request = CompletionRequest(
                         model: caller.model.model, system: prompt.system, user: prompt.user,
-                        schema: prompt.schema, effort: caller.model.effort, timeout: Self.timeout(Self.turnTimeout, with: engine), images: images
+                        schema: TurnOutput.jsonSchema, effort: caller.model.effort, timeout: Self.turnTimeout, images: images
                     )
                     result = .success(try await metered(account: agent.id, purpose: .chat).complete(request, returning: TurnOutput.self))
                 }
-            } catch ProviderError.kaggleUnavailable(let reason) where engine.isKaggle {
-                // O notebook caiu ou não deu conta: a mesma rodada sai pelo Claude, do começo. O que as
-                // rodadas anteriores consultaram e chamaram já está no turno, e não se repete.
-                guard isCurrent(worker, of: agent.id) else { return }
-                kaggleFailure = reason
-                engine = .claude
-                caller.model = agent.model(for: pendings)
-                continue
             } catch {
                 result = .failure(error)
             }
@@ -397,9 +382,6 @@ extension Company {
         if case .failure(let error) = result, error is CancellationError { return }
         // O plano esgotou nesta chamada: as pendências ficam para a volta, e o laço do agente para.
         if case .failure(let error) = result, case ProviderError.planExhausted = error, provider.pause != nil { return }
-        if let kaggleFailure, let conversation = pendings.first?.conversationID {
-            await notice(Self.kaggleNotice(kaggleFailure), in: conversation)
-        }
         // O pedido de abrir que sobrou na saída final não valeu: o motivo vai para o agente e para o usuário.
         var refusals: [String] = []
         if case .success(let completion) = result, !completion.output.open.isEmpty {

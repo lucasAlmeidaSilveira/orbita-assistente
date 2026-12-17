@@ -47,7 +47,7 @@ O Órbita é um app nativo para macOS em que você monta uma pequena empresa de 
 
 Os agentes se chamam com `@`, abrem demandas num quadro compartilhado, pesquisam, leem código, consultam bancos e conversas do WhatsApp (só para ler) e decidem o que fazer primeiro. O que muda alguma coisa de verdade, como criar um agente ou alterar código, vira uma **proposta**, e só vale depois do seu **Aprovar**. Se preferir, uma chave em Propostas deixa valer na hora o que a equipe recomenda.
 
-Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro do limite do seu plano. O Órbita não usa nem guarda chave de API. Se quiser, um seletor troca o Claude por um modelo aberto que você roda com o Ollama num notebook do Kaggle. É um projeto de uso pessoal, com interface em português do Brasil.
+Toda chamada ao modelo sai pelo `claude` (Claude Code) logado no seu Mac, dentro do limite do seu plano. O Órbita não usa nem guarda chave de API. É um projeto de uso pessoal, com interface em português do Brasil.
 
 ## Telas
 
@@ -203,7 +203,6 @@ flowchart LR
 - **Sem chave de API.** As chamadas saem pelo `claude`. O Órbita nunca lê, copia ou renova a credencial do Claude Code para chamar a API, e um teste confere isso. A reserva passa ao `claude` só o nome do perfil do `ant`; o login fica com o `ant`.
 - **Segredos fora do modelo.** As chaves das APIs e os logins dos conectores ficam no Keychain e só o Helper os lê, na hora da chamada. A senha do banco fica no seu `.env` e vai ao conector pela entrada padrão, nunca para prompt, log ou banco do Órbita. A sessão do WhatsApp fica cifrada em disco (AES-256-GCM), com a chave no Keychain.
 - **Código isolado.** Clone por demanda, sandbox do macOS, branch `orbita/…`, merge só pelo seu clique, sem push forçado e sem pular ganchos.
-- **Kaggle.** Com o seletor no Kaggle, o `claude` fala com uma portaria do Helper neste Mac, que traduz para o Ollama do seu notebook. O token do notebook fica no Keychain; o que vai num turno passa pela Cloudflare e pelo Kaggle. Fora do ar, os turnos saem pelo Claude.
 - **Nada chama o modelo por efeito de tela.** Abrir, digitar ou buscar não gasta plano; só enviar uma mensagem ou clicar num botão que diz isso.
 - **Tudo local.** Um SQLite só (`~/Library/Application Support/Orbita/orbita.sqlite`, permissão `0600`), aberto apenas pelo Helper.
 

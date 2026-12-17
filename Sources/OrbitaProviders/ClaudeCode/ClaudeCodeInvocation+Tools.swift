@@ -54,9 +54,6 @@ extension ClaudeCodeInvocation {
     /// página seguinte (`offset` e `limit`) e como pedir o arquivo inteiro quando ele é mesmo
     /// necessário (testado na versão 2.1.341).
     static let readPageTokens = 6000
-    /// O mesmo pelo Kaggle, e quantos caracteres a saída de um comando tem: a janela do modelo é de 32 mil tokens.
-    static let kaggleReadPageTokens = 2500
-    static let kaggleCommandOutput = 9000
 
     /// Uma execução de planeta com ferramentas. O que pode ser feito é decidido aqui, em argumentos
     /// fixos, e aplicado pelo próprio Claude Code (testado na versão 2.1.337):
@@ -70,11 +67,9 @@ extension ClaudeCodeInvocation {
     /// - o Read devolve arquivo grande em páginas (`readPageTokens`).
     ///
     /// `reserveProfile`: com o plano esgotado, o perfil do `ant` por onde a execução sai (a reserva).
-    /// `kaggle`: a portaria da execução, quando quem responde é o modelo do notebook. As permissões e o
-    /// sandbox são os mesmos; as páginas de arquivo e as saídas de comando vêm menores.
     static func toolRun(
         _ request: ToolRunRequest, executable: URL, systemPromptFile: URL, user: ClaudeCodeUser = .current,
-        reserveProfile: String? = nil, kaggle: KaggleRoute? = nil
+        reserveProfile: String? = nil
     ) throws -> ClaudeCodeInvocation {
         guard (try? JSONSerialization.jsonObject(with: Data(request.schema.utf8))) is [String: Any] else {
             throw ProviderError.invalidOutput("o pedido não tem um JSON Schema válido")
@@ -94,8 +89,7 @@ extension ClaudeCodeInvocation {
         }
         arguments += [
             // Soma às instruções do Claude Code, que ensinam o modelo a usar as ferramentas e o sandbox.
-            // Pelo Kaggle elas saem: são para o Claude, e quem ensina as ferramentas é a portaria.
-            kaggle == nil ? "--append-system-prompt-file" : "--system-prompt-file", systemPromptFile.path,
+            "--append-system-prompt-file", systemPromptFile.path,
             "--tools", tools(access).joined(separator: ","),
             "--allowedTools",
         ] + allowedTools(access)
@@ -114,10 +108,9 @@ extension ClaudeCodeInvocation {
             "--max-turns", String(request.maxTurns),
             "--settings", try settings(access),
         ]
-        var environment = environment(maxOutputTokens: nil, user: user, reserveProfile: reserveProfile, kaggle: kaggle)
+        var environment = environment(maxOutputTokens: nil, user: user, reserveProfile: reserveProfile)
         environment.merge(commandEnvironment(access, home: user.home)) { $1 }
-        environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = String(kaggle == nil ? readPageTokens : kaggleReadPageTokens)
-        if kaggle != nil { environment["BASH_MAX_OUTPUT_LENGTH"] = String(kaggleCommandOutput) }
+        environment["CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS"] = String(readPageTokens)
         return ClaudeCodeInvocation(
             executable: executable,
             arguments: arguments,

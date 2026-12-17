@@ -22,11 +22,6 @@ public protocol LLMProvider: Sendable {
     /// da leitura, acaba agora. A parada com a hora que o provedor disse fica. `true` se acabou.
     func liftGuessedPause(readAt: Date) -> Bool
 
-    /// Quem responde ao turno que vai começar: o Claude, ou o modelo do notebook do Kaggle, se o usuário
-    /// o escolheu e ele responde agora. Quem chama pergunta antes de montar o pedido: o do Kaggle é mais
-    /// curto, e o modelo dele vai em `model` como `ModelEngine.model(for:)` diz.
-    func engine() async -> ModelEngine
-
     /// O Helper está parando: o provedor encerra o que tem em andamento (os processos do Claude Code)
     /// e não começa mais nada.
     func shutdown() async
@@ -44,9 +39,6 @@ extension LLMProvider {
 
     /// Provedor que nunca para sozinho não tem parada a encerrar.
     public func liftGuessedPause(readAt: Date) -> Bool { false }
-
-    /// Provedor com um motor só.
-    public func engine() async -> ModelEngine { .claude }
 
     /// Provedor sem nada em andamento fora da própria chamada.
     public func shutdown() async {}
@@ -227,9 +219,6 @@ public enum ProviderError: Error, Sendable, Equatable {
     /// A reserva (o login do `ant`, com o plano esgotado) não serve agora: o login do perfil venceu,
     /// a organização ficou sem crédito. O motivo em poucas palavras.
     case reserveRefused(String)
-    /// O notebook do Kaggle não atendeu este pedido (fora do ar, token recusado, pedido grande demais
-    /// para o modelo). O motivo em poucas palavras, sem ponto final. O turno pode sair pelo Claude.
-    case kaggleUnavailable(String)
 
     /// Erros que valem nova tentativa: rede, 408, 409, 429 e 5xx. Nenhum erro de acesso do Claude
     /// Code é transitório: sem login, plano esgotado ou modelo fora do plano não melhoram sozinhos.
@@ -239,8 +228,7 @@ public enum ProviderError: Error, Sendable, Equatable {
         case .http(let status, _, _): status == 408 || status == 409 || status == 429 || status >= 500
         case .unavailable, .refused, .truncated, .invalidOutput,
              .claudeCodeMissing, .claudeCodeSignedOut, .claudeCodeLoginExpired, .claudeCodeOtherCredential,
-             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout, .claudeCodeFailed, .reserveRefused,
-             .kaggleUnavailable:
+             .planExhausted, .modelNotInPlan, .claudeCodeOutdated, .claudeCodeTimeout, .claudeCodeFailed, .reserveRefused:
             false
         }
     }
@@ -311,8 +299,6 @@ extension ProviderError: LocalizedError {
             "O Claude Code falhou: \(detail)"
         case .reserveRefused(let detail):
             "A reserva pelo crédito do Console parou: \(detail)."
-        case .kaggleUnavailable(let detail):
-            "O Kaggle não atendeu: \(detail)."
         }
     }
 }

@@ -208,15 +208,7 @@ O esforço é escolhido na ficha (menu Esforço, ao lado de Modelo) e vai ao `cl
 
 O catálogo (`ModelCatalog.entries`): Haiku 5.5 (`claude-haiku-5-5`), Sonnet 5.5 (`claude-sonnet-5-5`), Opus 5.5 (`claude-opus-5-5`) e Fable 5.2 (`claude-fable-5-2`). O Lume usa o Fable 5.2 (`ModelCatalog.lume`). Nas saídas do modelo, o agente é escolhido pelo apelido (`haiku`, `sonnet`, `opus`, `fable`), e `""` deixa o padrão.
 
-`ProviderID` ainda tem `openai` e `agentSDK`, sem provedor por trás: servem aos testes que provam a recusa. O `local` é o do modelo do Kaggle, que nunca fica numa ficha.
-
-**Quem responde (`ModelEngine`).**
-
-```swift
-enum ModelEngine: Codable, Sendable, Hashable { case claude, kaggle(model: String) }
-```
-
-`LLMProvider.engine()` diz quem responde ao turno que vai começar. `ModelEngine.model(for:)` troca o modelo da ficha por `ModelRef(provider: .local, model: "kaggle:qwen2.5-coder:14b")`, sem esforço. É pelo prefixo `kaggle:` (`KaggleStatus.modelID`, `modelName(of:)`) que o provedor sabe por onde a chamada sai, e é esse id que fica em `AgentTurn.model` e no consumo. `ProviderError.kaggleUnavailable(String)` é o notebook que não atendeu ou o pedido que não cabe nele: a mesma rodada sai pelo Claude. Uma saída cortada ou fora do formato é `truncated` ou `invalidOutput`, falha do turno como no Claude.
+`ProviderID` ainda tem `openai`, `local` e `agentSDK`, sem provedor por trás: servem aos testes que provam a recusa.
 
 ### Conectores
 
@@ -716,8 +708,6 @@ O que o modelo devolve, por `--json-schema` (`TurnOutput.jsonSchema`). Tudo plan
 
 Tetos por turno: 12 mensagens, 3 conversas novas, 10 demandas novas, 20 mudanças de demanda, 3 propostas, 3 títulos e 2 aprendizados. O que passa, ou não vale, é recusado com o motivo: fica em `AgentTurn.rejections` e num aviso na conversa. Saída que não decodifica é falha do turno.
 
-Pelo Kaggle, a saída é a mesma, com outro JSON Schema (`TurnOutput.leanSchema`, `ReceptionTurn.leanSchema`): só os campos que o turno pode usar, na ordem em que se pensa, e as referências, os nomes e as ferramentas que existem no turno como `enum`. O Ollama faz dele uma gramática. Por isso os campos de `FlatAction` e `read.agent` são opcionais ao decodificar. Mudou um campo da saída, mude também o schema enxuto.
-
 ### Saída do Lume (`ReceptionTurn`)
 
 ```json
@@ -879,11 +869,6 @@ struct OrbitsState: Codable, Sendable, Hashable {
 | `confirmClaudeCodeAuth` | `claudeCode` | Aceita o método de login que não é o do plano ("Usar assim mesmo") |
 | `claudeCodeLogin` | `ok` | Abre o Terminal com `claude auth login`; o estado se lê depois |
 | `setClaudeCodeReserve(profile: String?)` | `claudeCode` ou `failure` | Liga a reserva no perfil do `ant` (`nil` desliga), grava o nome e lê o estado de novo, com o `auth status` do perfil. Nome com algo além de letras sem acento, dígitos, `_`, `.` e `-`, ou com mais de 64, é recusado |
-| `kaggleStatus` | `kaggle` | O notebook do Kaggle e se ele foi escolhido |
-| `setKaggle(KaggleDraft)` | `kaggle` ou `failure` | Guarda o endereço e o modelo em `settings` e o token no Keychain (sem token, mantém o guardado), e testa. Recusa endereço sem `https`, nome de modelo ou token com caractere fora do permitido, e a falta do token |
-| `selectEngine(usesKaggle: Bool)` | `kaggle` ou `failure` | Claude ou Kaggle, para os turnos que começarem depois. Sem endereço ou token, recusa; escolhido, testa |
-| `checkKaggle` | `kaggle` | Testa agora |
-| `removeKaggle` | `kaggle` | Esquece o endereço, tira o token do Keychain e volta para o Claude |
 | `planUsageStatus` / `planUsageConnect` / `planUsageDisconnect` | `planUsage` | Os limites do plano |
 | `planUsageRefresh(maxAge:)` | `planUsage` | Lê de novo se a última leitura passou de `maxAge` segundos |
 | `setPlanUsagePreferences(PlanUsagePreferences)` | `planUsage` | De quanto em quanto lê, o que o anel segue, a porcentagem na barra |
@@ -932,7 +917,6 @@ enum CompanyResponse: Codable, Sendable {
     case manual(CompanyManual)
     case usage(UsageReport)
     case claudeCode(ClaudeCodeStatus?)       // nil enquanto o Helper não leu o estado
-    case kaggle(KaggleStatus)
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
     case chats([ChatSummary])
@@ -958,7 +942,6 @@ enum CompanyUpdate: Codable, Sendable {
     case conversationPaused(Conversation)    // para a notificação
     case deployFinished(DeployReport)        // o deploy depois do merge terminou ou o Órbita parou: para a notificação
     case claudeCode(ClaudeCodeStatus?)
-    case kaggle(KaggleStatus)                // trocou, ou o notebook caiu ou voltou no meio de um turno
     case planUsage(PlanUsageState)
     case whatsapp(WhatsAppStatus)
     case neverRead([ListenedChat])           // mudou em outra órbita
@@ -1052,28 +1035,6 @@ struct ClaudeCodeReserve: Codable, Sendable, Hashable {   // a reserva para quan
 }
 ```
 
-```swift
-struct KaggleStatus: Codable, Sendable, Hashable {
-    enum Health { case unchecked, online, offline }
-    var isSelected: Bool                // a escolha do seletor; fora do ar, ela fica
-    var address: String                 // o túnel, sem barra no fim nem /v1; vazio, não configurado
-    var model: String                   // o nome no Ollama: "qwen2.5-coder:14b"
-    var hasToken: Bool                  // o token nunca vem aqui
-    var health: Health
-    var problem: String?                // por que não serve agora
-    var models: [String]                // os que o notebook tem, do último teste bom
-    var checkedAt: Date?
-}
-
-struct KaggleDraft: Codable, Sendable, Hashable {
-    var address: String
-    var model: String
-    var token: String?                  // do app ao Helper; nil mantém o guardado
-}
-```
-
-`isConfigured`: há endereço e token. `isInUse`: escolhido, configurado e não `offline` — os turnos saem por ele. `isFallingBack`: escolhido, e os turnos saindo pelo Claude.
-
 `isReady`: `connected`, ou `otherCredential` aceita. Nenhum tipo leva e-mail, organização nem token. `ProviderError.reserveRefused(String)` é a reserva que não serve agora: o provedor tira a reserva do bloqueio e devolve o erro do plano.
 
 ```swift
@@ -1113,7 +1074,7 @@ struct IncomingMessage {                 // uma mensagem do WhatsApp, como o bri
 
 `HelperRequest`, `HelperResponse`, `HelperUpdate` e os tipos da empresa dentro deles usam a codificação sintetizada do Swift: só o app e o Helper, sempre da mesma versão, leem isso. O que vai para o banco usa o `OrbitaJSON` (datas em ISO 8601 com fuso, chaves ordenadas); `Author` tem forma fixa, escrita à mão (seção 1).
 
-Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code, do Kaggle e dos limites do plano valem para todas as órbitas e moram só no banco da original:
+Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code e dos limites do plano valem para todas as órbitas e moram só no banco da original:
 
 | Chave | Valor |
 | --- | --- |
@@ -1126,8 +1087,6 @@ Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code, do Kaggle 
 | `claudeCode.path` | O caminho do executável `claude` |
 | `claudeCode.acceptedAuthMethod` | O método de login aceito nos Ajustes, como `api_key` |
 | `claudeCode.reserveProfile` | O perfil do `ant` da reserva; vazio, desligada |
-| `kaggle.address` / `kaggle.model` | O endereço do túnel e o nome do modelo no Ollama. O token fica no Keychain (`kaggle.token`) |
-| `kaggle.selected` | `"1"` com o Kaggle escolhido no seletor |
 | `planUsage.connected` | `"1"` ou `"0"` |
 | `planUsage.preferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}` |
 

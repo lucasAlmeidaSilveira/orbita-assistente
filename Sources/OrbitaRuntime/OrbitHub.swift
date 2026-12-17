@@ -190,12 +190,9 @@ public actor OrbitHub: XPCPort {
         for id in subscribers.keys { await attach(orbit.id, to: id) }
     }
 
-    /// A original leu o Claude Code, os limites do plano ou o Kaggle: as outras seguem.
+    /// A original leu o Claude Code ou os limites do plano: as outras seguem.
     private func claudeCodeMoved() async {
-        for (id, entry) in open where id != .origin {
-            await entry.company.followClaudeCode()
-            await entry.company.followKaggle()
-        }
+        for (id, entry) in open where id != .origin { await entry.company.followClaudeCode() }
     }
 
     // MARK: Pedidos
@@ -362,12 +359,11 @@ public actor OrbitHub: XPCPort {
 }
 
 extension CompanyRequest {
-    /// O Claude Code, os limites do plano e o Kaggle são do Mac, não da órbita: a original responde por todas.
+    /// O Claude Code e os limites do plano são do Mac, não da órbita: a original responde por todas.
     var isAboutClaudeCode: Bool {
         switch self {
         case .claudeCodeStatus, .refreshClaudeCode, .confirmClaudeCodeAuth, .claudeCodeLogin, .setClaudeCodeReserve,
-             .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences,
-             .kaggleStatus, .setKaggle, .selectEngine, .checkKaggle, .removeKaggle: true
+             .planUsageStatus, .planUsageConnect, .planUsageDisconnect, .planUsageRefresh, .setPlanUsagePreferences: true
         default: false
         }
     }

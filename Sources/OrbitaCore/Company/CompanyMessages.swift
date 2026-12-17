@@ -261,16 +261,6 @@ public enum CompanyRequest: Codable, Sendable {
     case planUsageRefresh(maxAge: TimeInterval)
     case setPlanUsagePreferences(PlanUsagePreferences)
 
-    // Kaggle: o modelo que o usuário roda num notebook, no lugar do Claude quando ele escolhe.
-    case kaggleStatus
-    /// Grava o endereço, o modelo e, se veio, o token (no Keychain), e testa.
-    case setKaggle(KaggleDraft)
-    /// O seletor: `true` põe os turnos que vão começar no Kaggle; `false`, no Claude.
-    case selectEngine(usesKaggle: Bool)
-    case checkKaggle
-    /// Esquece o endereço e o token, e volta para o Claude.
-    case removeKaggle
-
     // WhatsApp (somente leitura): a conexão, as conversas, "Nunca ler" e a privacidade.
     case whatsappStatus
     case whatsappConnect
@@ -340,7 +330,6 @@ public enum CompanyResponse: Codable, Sendable {
     /// `nil` enquanto o Helper não leu o estado do Claude Code.
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
-    case kaggle(KaggleStatus)
     case whatsapp(WhatsAppStatus)
     case chats([ChatSummary])
     case neverRead([ListenedChat])
@@ -372,8 +361,6 @@ public enum CompanyUpdate: Codable, Sendable {
     case deployFinished(DeployReport)
     case claudeCode(ClaudeCodeStatus?)
     case planUsage(PlanUsageState)
-    /// O notebook do Kaggle mudou: a escolha, o endereço ou se ele responde.
-    case kaggle(KaggleStatus)
     case whatsapp(WhatsAppStatus)
     /// "Nunca ler" e a privacidade valem para todas as órbitas: mudaram em outra.
     case neverRead([ListenedChat])

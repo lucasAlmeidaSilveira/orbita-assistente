@@ -15,12 +15,12 @@ actor DemoHelperClient: HelperClient {
 
     init(
         sample: DemoCompanyClient.Sample = .team, claudeCode: ClaudeCodeStatus? = DemoCompany.connected, plan: PlanUsageState? = nil,
-        kaggle: KaggleStatus = KaggleStatus(), replyDelay: Duration = .milliseconds(500)
+        replyDelay: Duration = .milliseconds(500)
     ) {
         self.replyDelay = replyDelay
         let start = Calendar.current.startOfDay(for: Date())
         func company(_ sample: DemoCompanyClient.Sample) -> DemoCompanyClient {
-            DemoCompanyClient(sample: sample, claudeCode: claudeCode, plan: plan, kaggle: kaggle, replyDelay: replyDelay)
+            DemoCompanyClient(sample: sample, claudeCode: claudeCode, plan: plan, replyDelay: replyDelay)
         }
         guard sample == .team else {
             orbits = [Orbit(id: .origin, name: Orbit.originName, createdAt: start)]

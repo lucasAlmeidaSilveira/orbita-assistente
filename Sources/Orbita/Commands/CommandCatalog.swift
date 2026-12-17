@@ -9,8 +9,6 @@ enum CommandAction: Hashable, Sendable {
     /// Uma conversa pelo id: a janela acha a tela dela (a direta abre na página do agente, escolhida na lista).
     case open(UUID)
     case setShift(Bool)
-    /// Claude ou Kaggle nos turnos que vão começar.
-    case selectEngine(usesKaggle: Bool)
     /// A mesma resposta do cartão da proposta.
     case answer(UUID, approve: Bool)
     case askLume(String)
@@ -30,7 +28,6 @@ struct Command: Identifiable, Hashable, Sendable {
         case demand = "Demanda"
         case conversation = "Conversa"
         case orbit = "Órbita"
-        case engine = "Modelo"
     }
 
     /// Estável entre uma busca e outra: "ir:demandas", "agente:io:ficha".
@@ -44,7 +41,7 @@ struct Command: Identifiable, Hashable, Sendable {
 
     /// O que o VoiceOver lê: "Ir para Demandas, 5 abertas".
     var spokenLabel: String {
-        let plain: Set<Kind> = [.agent, .lume, .shift, .proposal, .engine]
+        let plain: Set<Kind> = [.agent, .lume, .shift, .proposal]
         let head = plain.contains(kind) ? title : "\(kind.rawValue) \(title)"
         return [head, detail].compactMap { $0 }.joined(separator: ", ")
     }
@@ -64,8 +61,6 @@ enum CommandCatalog {
         var conversations: [Conversation] = []
         /// As outras órbitas, com a linha de estado de cada uma. `nil` onde só há uma empresa.
         var otherOrbits: [(orbit: Orbit, line: String)]?
-        /// O notebook do Kaggle; `nil` antes de o Helper dizer.
-        var kaggle: KaggleStatus?
 
         init() {}
 
@@ -87,7 +82,7 @@ enum CommandCatalog {
     /// ficam por último: no empate da busca (o nome de um agente, por exemplo), o Enter abre uma
     /// tela, e não responde a uma proposta.
     static func commands(_ input: Input) -> [Command] {
-        navigation(input) + [shift(input)] + engine(input) + orbits(input) + agents(input) + demands(input) + conversations(input) + proposals(input)
+        navigation(input) + [shift(input)] + orbits(input) + agents(input) + demands(input) + conversations(input) + proposals(input)
     }
 
     private static func navigation(_ input: Input) -> [Command] {
@@ -109,7 +104,7 @@ enum CommandCatalog {
                 keywords: ["conhecimento", "lições", "como fazer", "ensinar", "memória"], action: .go(.lessons)
             ),
             Command(id: "ir:nova-conversa", kind: .navigate, title: "Nova conversa", detail: "Um tema e quem você chama", keywords: ["equipe", "abrir", "tema"], action: .go(.newConversation)),
-            Command(id: "ir:ajustes", kind: .navigate, title: "Ajustes", detail: "Claude Code, Kaggle, limites do plano, WhatsApp e o manual", keywords: ["configurar", "conexão", "manual", "consumo", "notebook"], action: .go(.settings)),
+            Command(id: "ir:ajustes", kind: .navigate, title: "Ajustes", detail: "Claude Code, limites do plano, WhatsApp e o manual", keywords: ["configurar", "conexão", "manual", "consumo"], action: .go(.settings)),
         ]
     }
 
@@ -126,22 +121,6 @@ enum CommandCatalog {
             detail: input.held == 0 ? "A equipe volta a trabalhar" : "A equipe volta a trabalhar · \(plural(input.held, "guardada", "guardadas"))",
             keywords: ["retomar", "começar", "chave"], action: .setShift(true)
         )
-    }
-
-    /// Trocar quem responde. Sem o notebook configurado não há o que trocar: os Ajustes acham por "kaggle".
-    private static func engine(_ input: Input) -> [Command] {
-        guard let kaggle = input.kaggle, kaggle.isConfigured || kaggle.isSelected else { return [] }
-        if kaggle.isSelected {
-            return [Command(
-                id: "modelo:claude", kind: .engine, title: "Usar o Claude",
-                detail: kaggle.isInUse ? "Agora quem responde é o \(kaggle.model), no Kaggle" : "O Kaggle está fora do ar, e os turnos já saem pelo Claude",
-                keywords: ["kaggle", "trocar", "plano", "motor"], action: .selectEngine(usesKaggle: false)
-            )]
-        }
-        return [Command(
-            id: "modelo:kaggle", kind: .engine, title: "Usar o Kaggle", detail: "\(kaggle.model), no seu notebook · \(kaggle.text.lowercased())",
-            keywords: ["claude", "trocar", "notebook", "ollama", "motor"], action: .selectEngine(usesKaggle: true)
-        )]
     }
 
     /// Trocar de órbita, criar uma e a tela de todas.
