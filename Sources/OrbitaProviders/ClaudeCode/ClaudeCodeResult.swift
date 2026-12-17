@@ -159,7 +159,9 @@ extension ClaudeCodeResult {
         case 403: return "a organização do Console recusou o pedido (\(detail))"
         default: break
         }
+        // "Anthropic profile login expired": o login do perfil não renovou (2.1.351), e vem sem código.
         if lowered.contains("not logged in") || lowered.contains("oauth session expired")
+            || lowered.contains("profile login expired")
             || lowered.contains("token has expired") || lowered.contains("token revoked") {
             return login
         }

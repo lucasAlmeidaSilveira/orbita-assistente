@@ -45,11 +45,13 @@ struct ClaudeCodeReserveTests {
 
     // MARK: Ambiente
 
-    @Test("A reserva põe no ambiente só o nome do perfil e duas repetições; sem ela, ou com um nome inválido, nada muda")
+    @Test("A reserva põe no ambiente só o nome do perfil, a pasta do ant e duas repetições; sem ela, ou com um nome inválido, nada muda")
     func environment() throws {
         let plain = ClaudeCodeInvocation.environment(maxOutputTokens: 4_000, user: Self.user)
         let reserved = ClaudeCodeInvocation.environment(maxOutputTokens: 4_000, user: Self.user, reserveProfile: "default")
-        #expect(reserved == plain.merging(["ANTHROPIC_PROFILE": "default", "CLAUDE_CODE_MAX_RETRIES": "2"]) { $1 })
+        #expect(reserved == plain.merging([
+            "ANTHROPIC_PROFILE": "default", "ANTHROPIC_CONFIG_DIR": "/Users/teste/.config/anthropic", "CLAUDE_CODE_MAX_RETRIES": "2",
+        ]) { $1 })
         #expect(!reserved.keys.contains("ANTHROPIC_API_KEY") && !reserved.keys.contains("ANTHROPIC_AUTH_TOKEN"))
         for invalid in ["", "a b", "x;rm -rf", "perfil/../../", "ação", String(repeating: "a", count: 65)] {
             #expect(ClaudeCodeInvocation.environment(maxOutputTokens: 4_000, user: Self.user, reserveProfile: invalid) == plain, "\(invalid)")
@@ -75,6 +77,29 @@ struct ClaudeCodeReserveTests {
         #expect(run.environment["CLAUDE_CODE_MAX_RETRIES"] == "2")
     }
 
+    @Test("O turno que roda comandos acha o login do ant: o XDG_CONFIG_HOME dos pacotes não muda a pasta onde o claude o procura")
+    func commandsKeepReserveLogin() throws {
+        var access = ToolRunAccess()
+        access.commands = true
+        access.writeFolders = ["/Users/teste/Dev/site"]
+        access.packageCache = "/Users/teste/Library/Caches/pacotes"
+        let tools = ToolRunRequest(
+            model: "claude-haiku-5-5", system: "", user: "oi", schema: schema,
+            workingDirectory: URL(fileURLWithPath: "/tmp/execucao"), access: access, timeout: 60
+        )
+        func environment(_ profile: String?) throws -> [String: String] {
+            try ClaudeCodeInvocation.toolRun(
+                tools, executable: URL(fileURLWithPath: "/bin/claude"), systemPromptFile: URL(fileURLWithPath: "/tmp/sistema.md"),
+                user: Self.user, reserveProfile: profile
+            ).environment
+        }
+        let reserved = try environment("default")
+        #expect(reserved["XDG_CONFIG_HOME"] == "/Users/teste/Library/Caches/pacotes/config")
+        #expect(reserved["ANTHROPIC_PROFILE"] == "default")
+        #expect(reserved["ANTHROPIC_CONFIG_DIR"] == "/Users/teste/.config/anthropic")
+        #expect(try environment(nil)["ANTHROPIC_CONFIG_DIR"] == nil)
+    }
+
     @Test("O nome do perfil aceita letras sem acento, números, “_”, “.” e “-”, até 64")
     func profileNames() {
         for valid in ["default", "trabalho_2", "conta.pessoal", "a-b", String(repeating: "a", count: 64)] {
@@ -96,6 +121,12 @@ struct ClaudeCodeReserveTests {
         ))
         #expect(invalid.failure(model: "m", viaReserve: true) == .reserveRefused(loginRefused))
         #expect(invalid.failure(model: "m") == .claudeCodeLoginExpired)
+
+        // O token do perfil venceu e o `ant` não deixou renovar (texto da 2.1.351): vem sem código.
+        let expired = try result(ClaudeCodeFixtures.failure(
+            apiError: nil, text: "Anthropic profile login expired · Re-authenticate your Anthropic profile · API Error: User OAuth refresh failed (HTTP 400)"
+        ))
+        #expect(expired.failure(model: "m", viaReserve: true) == .reserveRefused(loginRefused))
 
         let credit = try result(ClaudeCodeFixtures.failure(
             apiError: nil, status: 400, type: "invalid_request_error", text: "Credit balance is too low"
