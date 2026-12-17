@@ -32,6 +32,10 @@ final class CompanyModel {
     private(set) var usage = UsageReport.empty
     /// `nil` antes de o Helper dizer; `.some(nil)` enquanto ele não leu o estado do Claude Code.
     private(set) var claudeCode: ClaudeCodeStatus??
+    /// O notebook do Kaggle e se ele foi escolhido no lugar do Claude; `nil` antes de o Helper dizer.
+    private(set) var kaggle: KaggleStatus?
+    /// A troca entre o Claude e o Kaggle está a caminho do Helper (que testa o notebook antes).
+    private(set) var isSwitchingEngine = false
     /// O WhatsApp: a conexão, "Nunca ler", a privacidade e se a transcrição pode ligar.
     private(set) var whatsapp = WhatsAppStatus(state: .disconnected)
     private(set) var neverRead: [ListenedChat] = []
@@ -265,6 +269,7 @@ final class CompanyModel {
     private func loadSide() async {
         if case .manual(let fresh)? = try? await client.send(.manual) { manual = fresh }
         if case .claudeCode(let status)? = try? await client.send(.claudeCodeStatus) { claudeCode = .some(status) }
+        if case .kaggle(let status)? = try? await client.send(.kaggleStatus) { kaggle = status }
         if case .whatsapp(let status)? = try? await client.send(.whatsappStatus) { whatsapp = status }
         if case .neverRead(let list)? = try? await client.send(.neverRead) { neverRead = list }
         if case .privacy(let settings)? = try? await client.send(.privacy) { privacy = settings }
@@ -291,6 +296,8 @@ final class CompanyModel {
             claudeCode = .some(status)
         case .planUsage(let state):
             planSinks.values.forEach { $0.yield(state) }
+        case .kaggle(let status):
+            kaggle = status
         case .whatsapp(let status):
             whatsapp = status
         case .neverRead(let list):
@@ -347,6 +354,7 @@ final class CompanyModel {
             case .manual(let fresh): manual = fresh
             case .usage(let fresh): usage = fresh
             case .claudeCode(let status): claudeCode = .some(status)
+            case .kaggle(let status): kaggle = status
             case .whatsapp(let status): whatsapp = status
             case .neverRead(let list): neverRead = list
             case .privacy(let settings): privacy = settings
@@ -777,6 +785,37 @@ final class CompanyModel {
     func setClaudeCodeReserve(profile: String?) async {
         notice = nil
         await request(.setClaudeCodeReserve(profile: profile))
+    }
+
+    // MARK: Kaggle
+
+    /// Claude ou Kaggle, para os turnos que vão começar.
+    func selectEngine(usesKaggle: Bool) async {
+        guard !isSwitchingEngine else { return }
+        notice = nil
+        isSwitchingEngine = true
+        defer { isSwitchingEngine = false }
+        await request(.selectEngine(usesKaggle: usesKaggle))
+    }
+
+    /// Guarda o endereço, o modelo e o token (se veio um) e testa. Devolve se o Helper aceitou.
+    @discardableResult
+    func saveKaggle(_ draft: KaggleDraft) async -> Bool {
+        notice = nil
+        if case .kaggle? = await request(.setKaggle(draft)) { return true }
+        return false
+    }
+
+    func checkKaggle() async {
+        notice = nil
+        await request(.checkKaggle)
+    }
+
+    @discardableResult
+    func removeKaggle() async -> Bool {
+        notice = nil
+        if case .kaggle? = await request(.removeKaggle) { return true }
+        return false
     }
 }
 

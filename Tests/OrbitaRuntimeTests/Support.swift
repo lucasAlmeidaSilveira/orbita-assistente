@@ -100,6 +100,11 @@ final class FixtureProvider: LLMProvider, @unchecked Sendable {
         lock.withLock { currentPause = pause }
     }
 
+    /// Quem responde ao turno que vai começar, como o provedor de verdade diz.
+    private var currentEngine = ModelEngine.claude
+    func engine() async -> ModelEngine { lock.withLock { currentEngine } }
+    func setEngine(_ engine: ModelEngine) { lock.withLock { currentEngine = engine } }
+
     /// Como o Claude Code: só a parada sem hora de volta acaba com a leitura dos limites.
     func liftGuessedPause(readAt: Date) -> Bool {
         lock.withLock {
@@ -345,6 +350,54 @@ final class FakeClaudeCodeAccess: ClaudeCodeAccessing, @unchecked Sendable {
 
     func removeLeftovers(now: Date) {
         lock.withLock { cleanupCount += 1 }
+    }
+}
+
+/// O notebook do Kaggle de mentira: o teste diz se ele responde.
+final class FakeKaggle: KaggleAccessing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = KaggleStatus()
+    private var found = KaggleStatus.Health.online
+    private var stored: String?
+    private var checkCount = 0
+    private var handler: (@Sendable () async -> Void)?
+
+    var status: KaggleStatus { lock.withLock { current } }
+    var checks: Int { lock.withLock { checkCount } }
+    var token: String? { lock.withLock { stored } }
+
+    /// O que o próximo teste acha.
+    func set(_ health: KaggleStatus.Health) { lock.withLock { found = health } }
+
+    func configure(address: String, model: String, isSelected: Bool) {
+        lock.withLock { current = KaggleStatus(isSelected: isSelected, address: address, model: model, hasToken: stored != nil) }
+    }
+
+    func select(_ isSelected: Bool) { lock.withLock { current.isSelected = isSelected } }
+
+    func setToken(_ token: String?) throws {
+        lock.withLock {
+            stored = token
+            current.hasToken = token != nil
+        }
+    }
+
+    func check() async -> KaggleStatus {
+        lock.withLock {
+            checkCount += 1
+            current.health = found
+            current.problem = found == .offline ? "o túnel não está no ar" : nil
+            return current
+        }
+    }
+
+    func setOnChange(_ handler: @escaping @Sendable () async -> Void) { lock.withLock { self.handler = handler } }
+
+    /// O estado muda sem a tela pedir, como no meio de um turno.
+    func change(to health: KaggleStatus.Health) async {
+        set(health)
+        _ = await check()
+        await lock.withLock { handler }?()
     }
 }
 

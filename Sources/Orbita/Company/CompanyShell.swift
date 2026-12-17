@@ -602,6 +602,7 @@ struct CompanySidebar: View {
 
             Spacer(minLength: 0)
 
+            EngineSidebarSection(model: model) { route = .settings }
             SidebarRow(isSelected: route == .settings, label: claudeCodeNeedsYou ? "Ajustes, o Claude Code pede você" : "Ajustes") { route = .settings } content: {
                 Image(systemName: "gearshape").font(Tokens.Fonts.iconNav).frame(width: Tokens.Size.lumeBar)
                 Text("Ajustes").font(route == .settings ? Tokens.Fonts.bodyMedium : Tokens.Fonts.body)

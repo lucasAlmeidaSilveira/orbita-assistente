@@ -33,7 +33,10 @@ enum OrbitaHelper {
     private static func boot() async throws -> (RuntimeXPCServer, ClaudeCodeProvider) {
         // Tudo sai pelo Claude Code deste Mac, com o login do plano: não há chave de API.
         let claudeCode = ClaudeCodeConnection()
-        let provider = ClaudeCodeProvider(connection: claudeCode)
+        // O notebook do Kaggle responde no lugar do Claude quando o usuário escolhe. O token dele sai do
+        // Keychain aqui no Helper, e de mais lugar nenhum.
+        let kaggle = KaggleConnection(secrets: KeychainStore())
+        let provider = ClaudeCodeProvider(connection: claudeCode, kaggle: kaggle)
         let mcp = McpHTTPClient()
         let apis = ApiHTTPClient()
         let databases = databases()
@@ -46,7 +49,7 @@ enum OrbitaHelper {
             var skills = SkillsCLI.system
             if let folder = seat.skillsFolder { skills.folder = folder }
             return Company(
-                database: seat.database, provider: provider, claudeCode: claudeCode, planUsage: planUsage,
+                database: seat.database, provider: provider, claudeCode: claudeCode, kaggle: kaggle, planUsage: planUsage,
                 whatsapp: seat.whatsapp, skills: skills, databases: databases, secrets: seat.secrets, apis: apis,
                 mcp: mcp, connectorAuthorizer: ConnectorOAuth(mcp: mcp), share: seat.share
             )

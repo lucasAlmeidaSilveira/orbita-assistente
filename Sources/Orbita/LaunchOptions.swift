@@ -15,6 +15,8 @@ import OrbitaDesign
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
 ///                                        vencido, nao-instalado, outra-credencial, aceita, limite, reserva
 ///                                        ou reserva-recusada
+///     Orbita --kaggle=<estado>           na demonstração, o notebook do Kaggle nesse estado: vazio, pronto, ligado
+///                                        ou fora-do-ar
 ///     Orbita --screen=<tela>             onde a janela abre: ceu, orbitas, demandas, propostas, aprendizados, nova-conversa, ajustes,
 ///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>,
 ///                                        pr:<número da demanda> (a conversa dela com o painel Revisar PR
@@ -77,6 +79,8 @@ struct LaunchOptions: Sendable {
     var plan: DemoCompany.PlanSample?
     /// `--claude-code=<estado>`: o Claude Code na demonstração.
     var claudeCode: DemoCompany.ClaudeCodeSample?
+    /// `--kaggle=<estado>`: o notebook do Kaggle na demonstração.
+    var kaggle: DemoCompany.KaggleSample?
     var still = false
     var snapshot: URL?
     var clicks: [CGPoint] = []
@@ -91,7 +95,7 @@ struct LaunchOptions: Sendable {
     var click: CGPoint? { clicks.first }
     var size: CGSize?
     /// `--scroll=fim`: a ficha e os Ajustes rolam até o fim da tela. `--scroll=skills`: os Ajustes vão ao cartão Skills.
-    /// `--scroll=apis` e `--scroll=conectores`: os Ajustes vão ao cartão APIs ou ao Conectores.
+    /// `--scroll=kaggle`, `--scroll=apis` e `--scroll=conectores`: os Ajustes vão a esse cartão.
     var scroll: String?
     /// Mensagens à conversa que a janela abre, em ordem.
     var lume: [String] = []
@@ -125,6 +129,7 @@ struct LaunchOptions: Sendable {
             case ("--demo", let name?): demo = DemoCompanyClient.Sample(rawValue: name) ?? .team
             case ("--plano", let name?): plan = DemoCompany.PlanSample(option: name)
             case ("--claude-code", let name?): claudeCode = DemoCompany.ClaudeCodeSample(option: name)
+            case ("--kaggle", let name?): kaggle = DemoCompany.KaggleSample(rawValue: name)
             case ("--screen", "orbitas"?): route = .orbits
             case ("--screen", "ceu"?): route = .sky
             case ("--screen", "nova-orbita"?): orbitEditor = .create

@@ -70,6 +70,10 @@ struct CompanyMenuBarPanel: View {
                 }
             }
             .padding(.vertical, Tokens.Space.s6)
+            if let kaggle = model.kaggle {
+                Hairline(axis: .horizontal)
+                engineRow(kaggle)
+            }
             Hairline(axis: .horizontal)
             VStack(alignment: .leading, spacing: 0) {
                 MenuRow(help: "Abrir a janela do Órbita") { open(nil, nil) } label: {
@@ -152,6 +156,23 @@ struct CompanyMenuBarPanel: View {
         .accessibilityLabel(orbit.map { "Expediente de \($0)" } ?? "Expediente")
         .accessibilityValue(shiftText(snapshot))
         .accessibilityAddTraits(.isToggle)
+    }
+
+    /// Quem responde nos próximos turnos, em todas as órbitas. Sem endereço nem token, o Kaggle leva aos Ajustes.
+    private func engineRow(_ kaggle: KaggleStatus) -> some View {
+        HStack(spacing: Tokens.Space.s8) {
+            VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                Text("Quem responde").font(Tokens.Fonts.body)
+                if kaggle.isFallingBack {
+                    Text("◐ saindo pelo Claude").font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.attention)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: Tokens.Space.s8)
+            EngineSelector(model: model, kaggle: kaggle, fillsWidth: false) { open(.company(.settings), nil) }
+        }
+        .padding(.horizontal, Tokens.Space.s14)
+        .padding(.vertical, Tokens.Space.s8)
     }
 
     private func proposalsRow(_ count: Int, in orbit: OrbitID?) -> some View {

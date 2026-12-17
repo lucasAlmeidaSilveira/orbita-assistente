@@ -94,7 +94,7 @@ extension Company {
 
     /// A reserva passou a servir durante um bloqueio do plano (ligada agora, ou lida de novo depois de
     /// uma recusa), ou o plano voltou antes da hora: quem esperava roda, sem esperar a volta marcada.
-    private func resumeOnReserve() async {
+    func resumeOnReserve() async {
         guard planWait != nil, provider.pause == nil else { return }
         planWait?.task.cancel()
         planWait = nil

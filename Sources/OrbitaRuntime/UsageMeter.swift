@@ -179,6 +179,8 @@ struct MeteredProvider: LLMProvider {
 
     var pause: ProviderPause? { base.pause }
 
+    func engine() async -> ModelEngine { await base.engine() }
+
     func liftGuessedPause(readAt: Date) -> Bool { base.liftGuessedPause(readAt: readAt) }
 
     /// O turno inteiro com ferramentas conta como uma chamada, com todos os tokens

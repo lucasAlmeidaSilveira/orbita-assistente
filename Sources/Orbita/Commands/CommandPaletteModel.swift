@@ -43,6 +43,7 @@ final class CommandPaletteModel {
 
     var commands: [Command] {
         var input = CommandCatalog.Input(company.snapshot)
+        input.kaggle = company.kaggle
         if let orbits {
             input.otherOrbits = orbits.orbits.filter { $0.id != orbits.currentID }.map { orbit in
                 (orbit, OrbitPresentation.line(orbits.facts(of: orbit.id)).text)
@@ -104,6 +105,13 @@ final class CommandPaletteModel {
                 return
             }
             await company.setShift(isOn)
+            settle()
+        case .selectEngine(let usesKaggle):
+            guard isOnline else {
+                problem = "O Helper precisa estar no ar para trocar quem responde."
+                return
+            }
+            await company.selectEngine(usesKaggle: usesKaggle)
             settle()
         case .answer(let id, let approve):
             guard let proposal = company.snapshot.proposals.first(where: { $0.id == id }) else {

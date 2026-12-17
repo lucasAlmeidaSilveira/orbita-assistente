@@ -49,6 +49,8 @@ final class XPCHelperClient: HelperClient, @unchecked Sendable {
         switch request {
         case .planUsageRefresh: .seconds(PlanUsageTimeouts.read + 10)
         case .refreshClaudeCode, .claudeCodeLogin, .setClaudeCodeReserve: .seconds(ClaudeCodeTimeouts.read + 10)
+        // O teste do notebook fala com o túnel do Kaggle dentro do pedido.
+        case .setKaggle, .selectEngine, .checkKaggle: .seconds(KaggleTimeouts.check + 10)
         // O CLI do skills.sh roda dentro do pedido: baixa o pacote e fala com a rede.
         case .searchSkills, .removeSkill: .seconds(SkillsTimeouts.search + 10)
         case .installSkill, .updateSkill: .seconds(SkillsTimeouts.install + 10)

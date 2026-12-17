@@ -112,7 +112,9 @@ extension Company {
             let document = folder.appendingPathComponent("SKILL.md").path
             // Sem o arquivo no disco, o turno com ferramentas não tem como abrir: o texto vai inteiro.
             // Pedir em `open` faria a execução recomeçar depois de já ter usado as ferramentas.
-            if !pack.isInline, exists, FileManager.default.isReadableFile(atPath: document) {
+            let isReadable = exists && FileManager.default.isReadableFile(atPath: document)
+            if isReadable { context.document = document }
+            if !pack.isInline, isReadable {
                 context.delivery = .read(document)
                 context.folder = folder.path
             } else if exists, !pack.files.isEmpty {
