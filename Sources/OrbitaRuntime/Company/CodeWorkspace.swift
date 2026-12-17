@@ -2,6 +2,8 @@ import Darwin
 import Foundation
 import OrbitaConnectors
 import OrbitaCore
+import OrbitaProviders
+import os
 
 /// Onde ficam o `git` e o `gh` e quem os roda. Sempre pelo caminho absoluto, com argumentos fixos.
 public struct CodeTools: Sendable {
@@ -74,8 +76,29 @@ public struct CodeWorkspace: Sendable {
     static let quick: TimeInterval = 30
     static let network: TimeInterval = 120
 
+    /// Quem está trazendo ou subindo commits em cada repositório, de qualquer órbita.
+    private static let transfers = OSAllocatedUnfairLock<[String: ClaudeCodeSlots]>(initialState: [:])
+
+    /// O `fetch` e o `push` saem um por vez em cada repositório: os turnos rodam juntos, e dois que
+    /// atualizassem a mesma `origin/<base>` ao mesmo tempo fariam o git recusar um deles.
     @discardableResult
     private func git(_ repository: String, _ arguments: [String], timeout: TimeInterval = quick) async throws -> CommandResult {
+        guard let command = arguments.first, ["fetch", "push"].contains(command) else {
+            return try await run(repository, arguments, timeout: timeout)
+        }
+        let path = Self.realPath(repository)
+        let turn = Self.transfers.withLock { turns in
+            if let turn = turns[path] { return turn }
+            let turn = ClaudeCodeSlots(capacity: 1)
+            turns[path] = turn
+            return turn
+        }
+        try await turn.acquire()
+        defer { turn.release() }
+        return try await run(repository, arguments, timeout: timeout)
+    }
+
+    private func run(_ repository: String, _ arguments: [String], timeout: TimeInterval) async throws -> CommandResult {
         try await tools.runner.run(tools.git, ["-C", repository] + arguments, in: nil, timeout: timeout)
     }
 

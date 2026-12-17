@@ -1,5 +1,6 @@
 import Foundation
 import OrbitaCore
+import OrbitaProviders
 
 /// Os textos fixos dos prompts da empresa (`Prompts/empresa/`).
 public struct CompanyPrompts: Sendable {
@@ -726,6 +727,12 @@ struct TurnAssembler: Sendable {
                 guard reviews.contains(where: { $0.demand.id == pending.demandID }) else { continue }
                 line = "- Revisão: o trabalho de código da demanda \(demand) ficou pronto e você confere antes de ele chegar ao usuário. "
                     + "O diff está em <revisao>, e o veredito vai em \"reviews\" (conversa \(conversation.ref))."
+            case .resume:
+                line = "- A demanda \(demand) é sua e está parada (conversa \(conversation.ref)): ninguém foi chamado nela, e nada dela espera o usuário. "
+                    + "Siga com ela neste turno: faça a próxima parte; ou chame com @, na conversa dela, quem ainda deve a parte dele, dizendo o que falta; "
+                    + "ou mude o estado, se ela acabou (done) ou se só o usuário destrava (needsYou, com a pergunta numa \"decision\"). "
+                    + "Se ela depende de outra demanda ainda aberta, adiante o que não depende; sem nada a adiantar, não escreva nada: "
+                    + "o Órbita chama você de novo."
             case .lumeRequest:
                 line = "- O Lume pediu algo a você, pelo usuário, na conversa direta \(conversation.ref): é a fala mais recente do Lume ali. "
                     + "Faça o que ele pede com o que você pode neste turno e responda nessa conversa, por inteiro: "
@@ -1690,6 +1697,7 @@ struct TurnAssembler: Sendable {
             .replacingOccurrences(of: "{habilidades}", with: skills)
             .replacingOccurrences(of: "{modelos}", with: models)
             .replacingOccurrences(of: "{modelo_padrao}", with: ModelCatalog.alias(of: ModelCatalog.agentDefault.model) ?? "")
+            .replacingOccurrences(of: "{simultaneos}", with: String(ClaudeCodeProvider.toolConcurrency))
 
         var company = [
             shiftIsOn

@@ -65,7 +65,10 @@ extension Company {
         var mentions: [UUID] = []
         for pending in pendings {
             switch pending.reason {
-            case .directMessage, .userMessage, .lumeRequest, .proposalAnswered: return true
+            case .directMessage, .userMessage, .lumeRequest: return true
+            case .proposalAnswered(let id, _, _):
+                // A que o Órbita aprovou sozinho não é o usuário: ela não passa à frente de ninguém.
+                guard let proposal = try? await database.proposals.get(id), proposal.isAutomatic else { return true }
             case .mention(_, let message): mentions.append(message)
             default: break
             }

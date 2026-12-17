@@ -217,7 +217,9 @@ struct CompanyTeamTests {
             [Self.output(messages: [Self.message("@Io, a fonte é o cadastro do pedido.", in: "c1", mentions: ["io"])])], when: "Contexto de Titã"
         )
         provider.enqueue([Self.output(messages: [Self.message("Sigo pela fonte que a Titã achou.", in: "c1")])], when: "Contexto de Io")
-        let company = Company(database: database, provider: provider, calendar: Self.calendar, now: { testDate })
+        let company = Company(
+            database: database, provider: provider, calendar: Self.calendar, toolTurns: ClaudeCodeSlots(capacity: 1), now: { testDate }
+        )
         try await company.start()
         _ = await company.handle(.setShift(true))
 
@@ -246,13 +248,39 @@ struct CompanyTeamTests {
         #expect(Self.texts(detail, by: .agent(Self.io)) == ["Sigo pela fonte que a Titã achou."])
     }
 
+    @Test("Os agentes com ferramentas trabalham ao mesmo tempo: a fila só aparece quando as vagas acabam")
+    func worksTogether() async throws {
+        let planets = ["Titã", "Io", "Ceres", "Marte", "Europa"]
+        let database = try OrbitaDatabase.inMemory()
+        for planet in planets { try await database.agents.upsert(Self.agent(planet, [.web])) }
+        let latch = Latch()
+        let provider = FixtureProvider(planets.map { _ in Self.output() }, latch: latch)
+        let company = Company(database: database, provider: provider, calendar: Self.calendar, now: { testDate })
+        try await company.start()
+        _ = await company.handle(.setShift(true))
+        for planet in planets { _ = try await Self.demand(company, "Parte de \(planet)", assignee: AgentID(planet: planet)) }
+
+        // Quatro no modelo ao mesmo tempo, sem nenhum ter terminado, e só o quinto espera vaga.
+        #expect(ClaudeCodeProvider.toolConcurrency == 4)
+        try await eventually { provider.toolRequests.count == 4 }
+        try await eventually { try await Self.snapshot(company).activity.values.filter { $0 == .queued }.count == 1 }
+        #expect(try await Self.snapshot(company).activity.values.filter { $0 == .working }.count == 4)
+
+        await latch.open()
+        try await Self.quiet(company)
+        #expect(provider.toolRequests.count == 5)
+        #expect(Set(provider.toolRequests.compactMap { request in planets.first { request.system.contains("Contexto de \($0)") } }) == Set(planets))
+    }
+
     /// Três agentes com ferramentas, e a Titã com a vez, parada no modelo.
     private static func busyTeam() async throws -> (Company, FixtureProvider, Latch) {
         let database = try OrbitaDatabase.inMemory()
         for agent in [Self.agent("Titã", [.web]), Self.agent("Io", [.web]), Self.agent("Ceres", [.web])] { try await database.agents.upsert(agent) }
         let latch = Latch()
         let provider = FixtureProvider([Self.output(), Self.output(), Self.output(), Self.output()], latch: latch)
-        let company = Company(database: database, provider: provider, calendar: Self.calendar, now: { testDate })
+        let company = Company(
+            database: database, provider: provider, calendar: Self.calendar, toolTurns: ClaudeCodeSlots(capacity: 1), now: { testDate }
+        )
         try await company.start()
         _ = await company.handle(.setShift(true))
         _ = try await Self.open(company, "Fonte do endereço", "@Titã, de onde sai o endereço?")

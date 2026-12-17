@@ -30,6 +30,8 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         /// O trabalho de código de uma demanda ficou pronto (cada liberação abriu o PR) e ele, que
         /// tem a habilidade Revisar e não fez parte, confere antes de a demanda pedir o usuário.
         case review(demand: UUID, conversation: UUID)
+        /// Uma demanda dele está aberta e parada: ninguém foi chamado nela, e nada espera o usuário.
+        case resume(demand: UUID, conversation: UUID)
         /// O Lume, pelo usuário, pediu algo a ele. A `conversation` é a direta dele, onde o pedido
         /// fica escrito e onde ele responde. Roda mesmo com o expediente desligado.
         case lumeRequest(conversation: UUID, message: UUID)
@@ -56,7 +58,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         case .directMessage, .lumeRequest: true
         case .proposalAnswered(_, _, let inDirect): inDirect
         case .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .whatsapp, .whatsappContext, .routine,
-             .review: false
+             .review, .resume: false
         }
     }
 
@@ -67,7 +69,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
              .demandAssigned(_, let conversation), .demandChanged(_, let conversation), .newDemand(_, let conversation),
              .proposalAnswered(_, let conversation, _), .whatsapp(let conversation, _, _),
              .whatsappContext(_, let conversation, _), .routine(let conversation, _), .lumeRequest(let conversation, _),
-             .review(_, let conversation):
+             .review(_, let conversation), .resume(_, let conversation):
             conversation
         }
     }
@@ -76,7 +78,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
     public var demandID: UUID? {
         switch reason {
         case .demandAssigned(let demand, _), .demandChanged(let demand, _), .newDemand(let demand, _),
-             .whatsappContext(let demand, _, _), .review(let demand, _): demand
+             .whatsappContext(let demand, _, _), .review(let demand, _), .resume(let demand, _): demand
         case .directMessage, .mention, .userMessage, .proposalAnswered, .whatsapp, .routine, .lumeRequest: nil
         }
     }
@@ -91,7 +93,7 @@ public struct Pending: Codable, Sendable, Hashable, Identifiable {
         switch reason {
         case .whatsapp, .routine: true
         case .directMessage, .mention, .userMessage, .demandAssigned, .demandChanged, .newDemand, .proposalAnswered,
-             .whatsappContext, .lumeRequest, .review: false
+             .whatsappContext, .lumeRequest, .review, .resume: false
         }
     }
 }

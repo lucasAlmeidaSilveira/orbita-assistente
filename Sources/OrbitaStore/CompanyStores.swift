@@ -424,6 +424,16 @@ public struct PendingStore: Sendable {
         }
     }
 
+    /// Quando a demanda foi retomada pelo Órbita, da primeira vez para a última (as consumidas também).
+    public func resumes(of demand: UUID) async throws -> [Date] {
+        try await queue.read { db in
+            try Double.fetchAll(
+                db, sql: "SELECT createdAt FROM pendings WHERE json_extract(json, '$.reason.resume.demand') = ? ORDER BY createdAt",
+                arguments: [demand.uuidString]
+            ).map { Date(timeIntervalSince1970: $0) }
+        }
+    }
+
     /// Marca as pendências como consumidas pelo turno.
     public func consume(_ ids: [UUID], by turn: UUID) async throws {
         guard !ids.isEmpty else { return }

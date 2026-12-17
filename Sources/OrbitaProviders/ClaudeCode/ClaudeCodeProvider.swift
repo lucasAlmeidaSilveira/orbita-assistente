@@ -24,8 +24,10 @@ public final class ClaudeCodeProvider: LLMProvider {
     public let id = ProviderID.anthropic
     /// Chamadas de modelo ao mesmo tempo; as outras esperam na fila, por ordem de chegada.
     public static let concurrency = 2
-    /// Execuções de planeta com ferramentas ao mesmo tempo.
-    public static let toolConcurrency = 1
+    /// Execuções com ferramentas ao mesmo tempo, somando todas as órbitas. Com uma só, a equipe passava
+    /// mais tempo na fila do que trabalhando; acima de quatro quase ninguém mais espera vaga, e cada
+    /// execução pode estar compilando e testando neste Mac.
+    public static let toolConcurrency = 4
     /// A saída de uma execução com ferramentas traz o que elas leram: o limite é maior.
     static let toolOutputLimit = 64 * 1024 * 1024
     /// Quanto o bloqueio dura quando o Claude Code não diz a hora de volta.
@@ -37,6 +39,9 @@ public final class ClaudeCodeProvider: LLMProvider {
     /// A fila dos planetas com ferramentas, separada das chamadas comuns: uma execução longa não
     /// segura as decisões dos outros agentes.
     let toolSlots = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+    /// As execuções com ferramentas pelo Kaggle: uma por vez. O notebook responde um pedido de cada
+    /// vez, e execuções juntas gastariam o prazo uma da outra esperando por ele.
+    let kaggleToolSlots = ClaudeCodeSlots(capacity: 1)
     private let executable: @Sendable () async throws -> URL
     /// O `claude` instalado, com ou sem login: pelo Kaggle ele não usa o do plano.
     let installed: @Sendable () async throws -> URL
@@ -319,6 +324,7 @@ public final class ClaudeCodeProvider: LLMProvider {
     public func shutdown() async {
         slots.close()
         toolSlots.close()
+        kaggleToolSlots.close()
         kaggle?.close()
         await processes.shutdown()
     }
