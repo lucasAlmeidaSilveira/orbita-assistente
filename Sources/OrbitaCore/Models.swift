@@ -55,18 +55,14 @@ public enum ModelCatalog {
               price: ModelPrice(input: 8, output: 40, cacheRead: 0.025)),
     ]
 
-    /// O preço de um modelo pelo id no provedor. `nil` para modelo fora do catálogo. O do Kaggle não
-    /// cobra por token.
+    /// O preço de um modelo pelo id no provedor. `nil` para modelo fora do catálogo.
     public static func price(of model: String) -> ModelPrice? {
-        if KaggleStatus.modelName(of: model) != nil { return ModelPrice(input: 0, output: 0, cacheRead: 0) }
-        return entries.first { $0.model.model == model }?.price
+        entries.first { $0.model.model == model }?.price
     }
 
-    /// O nome do modelo para o texto ("Fable 5.2", "qwen2.5-coder:14b no Kaggle") pelo id no provedor.
-    /// `nil` fora do catálogo.
+    /// O nome do modelo para o texto ("Fable 5.2") pelo id no provedor. `nil` fora do catálogo.
     public static func label(of model: String) -> String? {
-        if let name = KaggleStatus.modelName(of: model) { return "\(name) no Kaggle" }
-        return entries.first { $0.model.model == model }?.label
+        entries.first { $0.model.model == model }?.label
     }
 
     /// O modelo do Lume: o mais capaz.

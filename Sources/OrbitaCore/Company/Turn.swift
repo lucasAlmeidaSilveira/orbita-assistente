@@ -855,22 +855,21 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
 
     private struct FlatRead: Decodable {
         let kind: String
-        let agent: String?
+        let agent: String
         let demand: String?
         let file: String?
     }
 
-    /// Uma ação plana, sem `null`: os campos que a ação não usa vêm vazios, ou não vêm (no schema
-    /// enxuto, cada ação traz só os dela).
+    /// Uma ação plana, sem `null`: os campos que a ação não usa vêm vazios.
     private struct FlatAction: Decodable {
         let kind: String
-        let agent: String?
-        let planet: String?
-        let role: String?
-        let context: String?
-        let skills: [Skill]?
-        let model: String?
-        let manual: String?
+        let agent: String
+        let planet: String
+        let role: String
+        let context: String
+        let skills: [Skill]
+        let model: String
+        let manual: String
         let routine: String?
         /// As skills do skills.sh que ficam na ficha: a lista inteira. O schema pede sempre; sem o
         /// campo, as de agora ficam.
@@ -900,7 +899,7 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
         let flatRead = try container.decode(FlatRead.self, forKey: .read)
         switch flatRead.kind {
         case "none": read = .none
-        case "agent": read = .agent(flatRead.agent ?? "")
+        case "agent": read = .agent(flatRead.agent)
         case "demand": read = .demand(flatRead.demand ?? "")
         case "file": read = .file(flatRead.file ?? "")
         default:
@@ -915,36 +914,35 @@ public struct ReceptionTurn: Sendable, Hashable, Decodable {
                 return value
             }
             var model: ModelRef?
-            if let alias = flat.model, !alias.isEmpty {
-                guard let known = ModelCatalog.model(alias: alias) else {
-                    throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "modelo desconhecido: \(alias)")
+            if !flat.model.isEmpty {
+                guard let known = ModelCatalog.model(alias: flat.model) else {
+                    throw DecodingError.dataCorruptedError(forKey: .actions, in: container, debugDescription: "modelo desconhecido: \(flat.model)")
                 }
                 model = known
             }
             // "" mantém a rotina (ou cria sem), "-" tira, e um horário de cron põe.
             let routine = flat.routine?.trimmingCharacters(in: .whitespacesAndNewlines)
             let draft = AgentDraft(
-                planet: flat.planet ?? "", role: flat.role ?? "", context: flat.context ?? "", skills: Set(flat.skills ?? []), model: model,
+                planet: flat.planet, role: flat.role, context: flat.context, skills: Set(flat.skills), model: model,
                 routine: (routine ?? "").isEmpty ? nil : routine, packs: flat.packs
             )
-            let agent = flat.agent ?? ""
             switch flat.kind {
             case "createAgent": return .createAgent(draft, recommendation: flat.recommendation ?? "")
-            case "editAgent": return .editAgent(name: agent, draft, recommendation: flat.recommendation ?? "")
-            case "editManual": return .editManual(flat.manual ?? "", recommendation: flat.recommendation ?? "")
+            case "editAgent": return .editAgent(name: flat.agent, draft, recommendation: flat.recommendation ?? "")
+            case "editManual": return .editManual(flat.manual, recommendation: flat.recommendation ?? "")
             case "createDemand":
                 return .createDemand(
                     title: flat.title ?? "", details: flat.details ?? "",
-                    priority: try choice(flat.priority, Demand.Priority.self) ?? .normal, assignee: agent
+                    priority: try choice(flat.priority, Demand.Priority.self) ?? .normal, assignee: flat.agent
                 )
             case "updateDemand":
                 return .updateDemand(TurnOutput.DemandUpdate(
                     demand: flat.demand ?? "", priority: try choice(flat.priority, Demand.Priority.self),
-                    assignee: TurnOutput.assignee(agent), state: try choice(flat.state, Demand.State.self)
+                    assignee: TurnOutput.assignee(flat.agent), state: try choice(flat.state, Demand.State.self)
                 ))
             case "askAgent":
                 return .askAgent(
-                    name: agent, request: Self.brief(request: flat.request ?? "", deliver: flat.deliver ?? "", limits: flat.limits ?? ""),
+                    name: flat.agent, request: Self.brief(request: flat.request ?? "", deliver: flat.deliver ?? "", limits: flat.limits ?? ""),
                     images: flat.images ?? [], files: flat.files ?? []
                 )
             default:

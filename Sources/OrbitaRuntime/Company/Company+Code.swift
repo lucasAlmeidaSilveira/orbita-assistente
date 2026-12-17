@@ -13,10 +13,6 @@ extension Company {
     /// Prazo e teto de rodadas de um turno que trabalha numa pasta de trabalho.
     static let codeTimeout: TimeInterval = 1_800
     static let codeMaxTurns = 200
-    /// O mesmo com o modelo do Kaggle: cada passo leva dezenas de segundos, e a janela dele é pequena.
-    static let kaggleCodeTimeout: TimeInterval = 3_600
-    static let kaggleMaxTurns = 20
-    static let kaggleCodeMaxTurns = 60
     /// Quanto do `CLAUDE.md` do repositório entra no SYSTEM.
     static let repositoryInstructionsLimit = 16_000
     /// De quanto em quanto o estado de um PR aberto é lido de novo no GitHub.
@@ -135,7 +131,7 @@ extension Company {
     /// vazia que sai no fim; as pastas de trabalho entram ao lado dela, com escrita. O Docker é o da
     /// portaria do turno, que apaga no fim o que ele subiu.
     func runToolTurn(
-        of agent: Agent, on engine: ModelEngine = .claude, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none,
+        of agent: Agent, prompt: TurnAssembler.AgentPrompt, code: TurnAssembler.CodeContext?, web: TurnAssembler.Web = .none,
         reading folders: [String] = [], images: [PromptImage] = []
     ) async throws -> ToolRun<TurnOutput> {
         let root = ToolRunSetup.root()
@@ -158,14 +154,10 @@ extension Company {
         }
         let request = ToolRunRequest(
             model: agent.model.model, effort: agent.model.effort, system: prompt.system,
-            user: prompt.user, schema: prompt.schema, workingDirectory: folder,
+            user: prompt.user, schema: TurnOutput.jsonSchema, workingDirectory: folder,
             access: access,
-            timeout: writes
-                ? (engine.isKaggle ? Self.kaggleCodeTimeout : Self.codeTimeout)
-                : Self.timeout(Self.turnTimeout, with: engine),
-            maxTurns: writes
-                ? (engine.isKaggle ? Self.kaggleCodeMaxTurns : Self.codeMaxTurns)
-                : (engine.isKaggle ? Self.kaggleMaxTurns : ToolRunRequest.defaultMaxTurns),
+            timeout: writes ? Self.codeTimeout : Self.turnTimeout,
+            maxTurns: writes ? Self.codeMaxTurns : ToolRunRequest.defaultMaxTurns,
             images: images
         )
         do {

@@ -24,8 +24,7 @@ extension Company {
     }
 
     private func runLume(_ id: UUID, in conversation: Conversation, after cue: TurnAssembler.ReceptionCue) async {
-        var engine = await provider.engine()
-        var kaggleFailure: String?
+        let model = ModelCatalog.lume
         let lume = metered(account: .lume, purpose: .lume)
         var readings: [String] = []
         var read: Set<String> = []
@@ -38,10 +37,7 @@ extension Company {
         // Quantas mensagens o resumo da conversa passa a cobrir, se a rodada que valeu o pediu.
         var digestCovers: Int?
 
-        var round = 1
-        while true {
-            let assembler = assembler.fitting(engine)
-            let model = engine.model(for: ModelCatalog.lume)
+        for round in 1...Self.lumeRounds {
             // A conversa é lida de novo a cada rodada: o resumo pode ter mudado (outra resposta o gravou).
             let current = (try? await database.conversations.get(conversation.id)) ?? conversation
             let context = await context(of: current, limit: Self.lumeHistoryLimit)
@@ -58,8 +54,8 @@ extension Company {
             shownFiles = prompt.files
             digestCovers = prompt.digestCovers
             let request = CompletionRequest(
-                model: model.model, system: prompt.system, user: prompt.user, schema: prompt.schema,
-                effort: model.effort, timeout: Self.timeout(ClaudeCodeTimeouts.lume, with: engine), images: promptImages(prompt.images)
+                model: model.model, system: prompt.system, user: prompt.user, schema: ReceptionTurn.jsonSchema,
+                effort: model.effort, timeout: ClaudeCodeTimeouts.lume, images: promptImages(prompt.images)
             )
             do {
                 let turn = try await lume.complete(request, returning: ReceptionTurn.self).output
@@ -72,32 +68,23 @@ extension Company {
                         break
                     case .agent(let name):
                         if read.insert("agente:" + AgentID(planet: name).rawValue).inserted {
-                            readings.append(agent(named: name).map { assembler.reading(of: $0) } ?? assembler.missingReading(name))
-                            round += 1
+                            readings.append(agent(named: name).map(assembler.reading(of:)) ?? assembler.missingReading(name))
                             continue
                         }
                     case .demand(let ref):
                         if read.insert("demanda:" + ref.lowercased()).inserted {
-                            readings.append(await reading(ofDemand: ref, by: assembler))
-                            round += 1
+                            readings.append(await reading(ofDemand: ref))
                             continue
                         }
                     case .file(let ref):
                         // O arquivo que já está no turno, ou que não é desta conversa, não abre nada: vale a resposta.
                         if let file = shownFiles.first(where: { $0.ref == ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }),
                            !file.inTurn, openedFiles.insert(file.key).inserted {
-                            round += 1
                             continue
                         }
                     }
                 }
                 result = .success(turn)
-            } catch ProviderError.kaggleUnavailable(let reason) where engine.isKaggle {
-                // O notebook caiu ou não deu conta: a mesma rodada sai pelo Claude.
-                guard isCurrentLume(id) else { return }
-                kaggleFailure = reason
-                engine = .claude
-                continue
             } catch {
                 result = .failure(error)
             }
@@ -108,12 +95,11 @@ extension Company {
         defer { endChange() }
         // "Nova conversa" ou outra mensagem chegou enquanto ele respondia.
         guard isCurrentLume(id) else { return }
-        if let kaggleFailure { await notice(Self.kaggleNotice(kaggleFailure), in: conversation.id) }
         await finishLume(in: conversation.id, result: result, images: shown, files: shownFiles, digestCovers: digestCovers)
     }
 
     /// A demanda com as últimas mensagens da conversa dela. Não usa o modelo.
-    private func reading(ofDemand ref: String, by assembler: TurnAssembler) async -> String {
+    private func reading(ofDemand ref: String) async -> String {
         guard let demand = await demand(ref: ref),
               let conversation = try? await database.conversations.get(demand.conversationID) else {
             return assembler.missingDemand(ref)
@@ -121,8 +107,7 @@ extension Company {
         let messages = (try? await database.conversations.messages(of: conversation.id, limit: Self.historyLimit)) ?? []
         let proposals = (try? await database.proposals.all(of: conversation.id)) ?? []
         return assembler.reading(
-            of: demand,
-            conversation: assembler.fitted(TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals)),
+            of: demand, conversation: TurnAssembler.ConversationContext(conversation: conversation, messages: messages, proposals: proposals),
             team: agents
         )
     }

@@ -17,9 +17,6 @@ import OrbitaCore
 /// chamadas saem pelo perfil, cobradas no crédito do Console, e a que bateu no limite sai de novo por
 /// ele na hora. Quando o bloqueio acaba, tudo volta ao plano. A reserva que não serve (o login do
 /// perfil, o crédito) fica de lado até o plano voltar, e as chamadas esperam o plano, como sem ela.
-///
-/// Com o Kaggle escolhido, as chamadas com o modelo do notebook não passam por nada disso: o `claude`
-/// roda apontado para a portaria do turno neste Mac (`ClaudeCodeProvider+Kaggle.swift`).
 public final class ClaudeCodeProvider: LLMProvider {
     public let id = ProviderID.anthropic
     /// Chamadas de modelo ao mesmo tempo; as outras esperam na fila, por ordem de chegada.
@@ -39,15 +36,8 @@ public final class ClaudeCodeProvider: LLMProvider {
     /// A fila dos planetas com ferramentas, separada das chamadas comuns: uma execução longa não
     /// segura as decisões dos outros agentes.
     let toolSlots = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
-    /// As execuções com ferramentas pelo Kaggle: uma por vez. O notebook responde um pedido de cada
-    /// vez, e execuções juntas gastariam o prazo uma da outra esperando por ele.
-    let kaggleToolSlots = ClaudeCodeSlots(capacity: 1)
     private let executable: @Sendable () async throws -> URL
-    /// O `claude` instalado, com ou sem login: pelo Kaggle ele não usa o do plano.
-    let installed: @Sendable () async throws -> URL
-    let user: @Sendable () -> ClaudeCodeUser
-    /// O notebook do Kaggle; `nil` sem ele.
-    let kaggle: KaggleConnection?
+    private let user: @Sendable () -> ClaudeCodeUser
     private let timeout: TimeInterval
     private let now: @Sendable () -> Date
     private let block = PlanBlock()
@@ -59,13 +49,11 @@ public final class ClaudeCodeProvider: LLMProvider {
 
     /// Pelo Claude Code do Mac: a conexão diz a cada chamada se ela pode sair e por qual caminho, e
     /// os processos são os mesmos da leitura do estado (parar o Helper encerra todos).
-    public convenience init(
-        connection: ClaudeCodeConnection, kaggle: KaggleConnection? = nil, now: @escaping @Sendable () -> Date = { Date() }
-    ) {
+    public convenience init(connection: ClaudeCodeConnection, now: @escaping @Sendable () -> Date = { Date() }) {
         self.init(
             workspace: connection.workspace, executable: { try await connection.readyExecutable() },
             user: { .current }, processes: connection.processes, connection: connection,
-            reserve: { connection.reserveProfile() }, installed: { try await connection.installedExecutable() }, kaggle: kaggle, now: now
+            reserve: { connection.reserveProfile() }, now: now
         )
     }
 
@@ -90,8 +78,6 @@ public final class ClaudeCodeProvider: LLMProvider {
         processes: ClaudeCodeProcesses? = nil,
         connection: ClaudeCodeConnection? = nil,
         reserve: @escaping @Sendable () -> String? = { nil },
-        installed: (@Sendable () async throws -> URL)? = nil,
-        kaggle: KaggleConnection? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         didSpawn: @escaping @Sendable (pid_t) -> Void = { _ in }
     ) {
@@ -99,8 +85,6 @@ public final class ClaudeCodeProvider: LLMProvider {
         self.reserve = reserve
         self.workspace = workspace
         self.executable = executable
-        self.installed = installed ?? executable
-        self.kaggle = kaggle
         self.user = user
         self.timeout = timeout
         self.now = now
@@ -115,9 +99,6 @@ public final class ClaudeCodeProvider: LLMProvider {
         _ request: CompletionRequest,
         returning: Output.Type
     ) async throws -> Completion<Output> {
-        if let name = KaggleStatus.modelName(of: request.model) {
-            return try await kaggleComplete(request, model: name, returning: Output.self)
-        }
         // O plano e o acesso antes da fila: ninguém espera vaga para ouvir que não vai rodar.
         _ = try route()
         let executable = try await executable()
@@ -169,9 +150,6 @@ public final class ClaudeCodeProvider: LLMProvider {
     public func runTools<Output: Decodable & Sendable>(
         _ request: ToolRunRequest, returning: Output.Type
     ) async throws -> ToolRun<Output> {
-        if let name = KaggleStatus.modelName(of: request.model) {
-            return try await kaggleTools(request, model: name, returning: Output.self)
-        }
         _ = try route()
         let executable = try await executable()
         try await toolSlots.acquire()
@@ -242,10 +220,9 @@ public final class ClaudeCodeProvider: LLMProvider {
 
     /// O plano esgotado e sem reserva que sirva: até a hora de volta (ou 15 minutos, sem ela), toda
     /// chamada dá o erro sem subir processo. Passada a hora, a próxima chamada sai, e o erro do plano
-    /// sai dos Ajustes. Com a reserva, `nil`: as chamadas saem por ela. Com o Kaggle em uso, também: o
-    /// plano esgotado não para quem não sai por ele.
+    /// sai dos Ajustes. Com a reserva, `nil`: as chamadas saem por ela.
     public var pause: ProviderPause? {
-        guard let pause = planPause, kaggle?.status.isInUse != true else { return nil }
+        guard let pause = planPause else { return nil }
         return reserve() == nil ? pause : nil
     }
 
@@ -314,18 +291,11 @@ public final class ClaudeCodeProvider: LLMProvider {
         return true
     }
 
-    /// Com o Kaggle escolhido e respondendo, o modelo do notebook; senão, o Claude.
-    public func engine() async -> ModelEngine {
-        await kaggle?.engine() ?? .claude
-    }
-
     /// O Helper está parando: ninguém mais entra na fila, e os processos que rodam são encerrados
     /// pelo PID (SIGTERM e, depois do prazo, SIGKILL). Volta quando todos saíram.
     public func shutdown() async {
         slots.close()
         toolSlots.close()
-        kaggleToolSlots.close()
-        kaggle?.close()
         await processes.shutdown()
     }
 
@@ -336,7 +306,7 @@ public final class ClaudeCodeProvider: LLMProvider {
 
     // MARK: Processo e resultado
 
-    func run(_ invocation: ClaudeCodeInvocation, timeout: TimeInterval, outputLimit: Int? = nil) async throws -> ClaudeCodeExit {
+    private func run(_ invocation: ClaudeCodeInvocation, timeout: TimeInterval, outputLimit: Int? = nil) async throws -> ClaudeCodeExit {
         do {
             return try await processes.run(invocation, timeout: timeout, outputLimit: outputLimit)
         } catch let failure as ClaudeCodeRunFailure {

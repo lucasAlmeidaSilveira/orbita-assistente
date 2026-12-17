@@ -315,19 +315,12 @@ struct ClaudeCodeConnectionTests {
             "x-api-key", "Authorization", "Bearer", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN", "setup-token",
         ]
-        // A única exceção: pelo Kaggle, o `claude` recebe o bilhete sorteado da portaria deste Mac
-        // (`KaggleGate.ticket`), que não é credencial de ninguém e só serve àquela execução.
-        let ticket = #"environment["ANTHROPIC_AUTH_TOKEN"] = kaggle.ticket"#
-        var tickets: [String] = []
         for file in files {
-            var text = try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
-            tickets += Array(repeating: file, count: text.components(separatedBy: ticket).count - 1)
-            text = text.replacingOccurrences(of: ticket, with: "")
+            let text = try String(contentsOf: folder.appendingPathComponent(file), encoding: .utf8)
             for word in forbidden {
                 #expect(!text.contains(word), "\(file) contém \(word)")
             }
         }
-        #expect(tickets == ["Sources/OrbitaProviders/ClaudeCode/ClaudeCodeInvocation.swift"])
     }
 
     @Test("Uma chamada recusada pelo login marca o login, lê o estado de novo e avisa; a seguinte nem sobe processo")

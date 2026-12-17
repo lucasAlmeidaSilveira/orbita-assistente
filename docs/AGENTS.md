@@ -6,7 +6,6 @@ No Órbita um agente é dado: a ficha (nome, cargo, contexto, habilidades, skill
 | --- | --- | --- |
 | `agente.md` | Todo agente da equipe, em todo turno | `TurnOutput` (`CONTRACTS.md`, seção 4) |
 | `lume.md` | O Lume | `ReceptionTurn` (`CONTRACTS.md`, seção 4) |
-| `agente-enxuto.md`, `lume-enxuto.md` | Os mesmos, quando quem responde é o modelo do Kaggle (seção 6) | A mesma |
 
 O formato da saída vai duas vezes: descrito no prompt, em palavras, e como JSON Schema em `--json-schema`. Os dois precisam dizer a mesma coisa: mudou um campo, mude o tipo, o schema, o prompt e o `CONTRACTS.md` no mesmo commit.
 
@@ -179,15 +178,3 @@ Para saber se uma mudança de prompt ou de regra melhorou ou piorou a equipe, h�
 - **Rodar.** `ORBITA_EVAL=1 Scripts/test.sh --filter CompanyEvalTests/evaluation`. Conta no limite do plano (alguns turnos e uma chamada do juiz por caso): só a pedido do usuário. `ORBITA_EVAL_CASES=nome,nome` roda só alguns; `ORBITA_EVAL_MODEL` e `ORBITA_EVAL_JUDGE` trocam o modelo dos agentes e o do juiz; `ORBITA_EVAL_OUT=<arquivo.json>` grava as notas, para comparar com a rodada seguinte.
 - **A régua tem teste próprio**, sem chamar o modelo (`CompanyEvalTests/harness` e `caseList`): roda um caso com respostas de mentira e confere o pedido ao juiz, a conta da nota e o relatório.
 - **O que a nota não diz.** O juiz é um modelo e erra; duas rodadas iguais não dão a mesma nota. Vale a diferença grande e o caso que passou a falhar, não um ponto a mais ou a menos. A lista não cobre código, web, banco, rotas de API nem WhatsApp: para isso há os roteiros do `CompanyRealClaudeTests`.
-
-## 6. Kaggle: o turno enxuto
-
-Os prompts acima são escritos para o Claude: só o fixo do agente tem 40 mil caracteres, com regras que ele equilibra sozinho. O modelo que o usuário roda no Kaggle (`qwen2.5-coder:14b`) tem 32 mil tokens de janela, com tudo dentro, e se perde num texto desses. Com ele, o `TurnAssembler` monta o turno no tamanho enxuto (`fitting(_:)`, `TurnAssembler+Lean.swift`). O que é dado não confiável, o que é recusado e o que o agente pode fazer não mudam: a conferência é a mesma, no Helper.
-
-- **O prompt fixo.** `agente-enxuto.md` (8,5 mil caracteres com todos os trechos) e `lume-enxuto.md` (4 mil) dizem o mesmo em frases curtas, com passos numerados e um exemplo por campo. No do agente, os trechos entre `[[se codigo]]` e `[[fim]]` só entram quando servem ao turno (`LeanPart`): quem não tem banco não lê sobre banco. Um teste confere que cada trecho existe no código, abre e fecha.
-- **O schema.** Vem do turno (`leanSchema`): só os campos que ele pode usar, com as referências, os nomes e as ferramentas que existem como `enum`. A gramática do Ollama impede o modelo de escrever outra coisa, como uma conversa que não existe. A ordem dos campos é a ordem em que ele escreve: primeiro o que faltava pensar, depois a decisão (na revisão, o comentário antes do veredito; no Lume, a leitura antes da resposta).
-- **Os tetos (`Limits.lean`).** As 12 últimas mensagens de cada conversa, as 3 mais novas com até 6.000 caracteres e as outras com 500; 12 demandas além das do turno; 1 aprendizado com o texto e nenhum da lista; até 4.000 caracteres do `CLAUDE.md`; resultados de consulta, API, conector e log cortados entre 5.000 e 6.000. O texto cortado leva a marca do corte, e o quadro diz quantas demandas ficaram de fora; as mensagens mais antigas saem sem aviso, com o resumo da conversa no lugar delas quando há um. Quem tem Prompts só pode reescrever o contexto de um colega que coube inteiro (até 2.000 caracteres): a proposta troca o texto todo, e apagaria o que o modelo não viu.
-- **O que fica de fora.** Imagens (o prompt diz que ele não as vê), busca na web, o resumo de conversa e a gravação de aprendizado: o de um modelo menor ficaria valendo para os turnos do Claude.
-- **As ferramentas.** O `KaggleDialogue` (provedor) junta ao SYSTEM o bloco `<passos>`: um JSON por passo, com `pensamento` e `acao`, as ferramentas do turno com uma linha cada e as regras (não repetir um passo igual, não dizer que fez o que não fez, entregar assim que der). O resultado chega entre marcas com uma palavra sorteada, e o bloco diz que ele é dado, nunca ordem.
-
-Mudou uma regra em `agente.md` ou `lume.md` que também vale para o modelo do Kaggle, mude o enxuto no mesmo commit. O Kaggle não entra na avaliação com nota da seção 5, que roda pelo plano.

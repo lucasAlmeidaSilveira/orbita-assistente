@@ -2,8 +2,7 @@ import SwiftUI
 import OrbitaCore
 import OrbitaDesign
 
-/// Ajustes da empresa: o horário em que o expediente liga sozinho, o Claude Code deste Mac (por onde tudo sai), o
-/// notebook do Kaggle (que responde no lugar do Claude quando o usuário escolhe), a
+/// Ajustes da empresa: o horário em que o expediente liga sozinho, o Claude Code deste Mac (por onde tudo sai), a
 /// reserva para quando o plano acaba (o login do ant), os limites do plano, o WhatsApp (conexão, Nunca ler, retenção
 /// e transcrição), as skills do skills.sh, as APIs, os conectores, o manual que todo agente lê e o consumo de hoje.
 struct CompanySettingsView: View {
@@ -26,7 +25,7 @@ struct CompanySettingsView: View {
                 VStack(alignment: .leading, spacing: Tokens.Space.s6) {
                     Text("Ajustes").font(Tokens.Fonts.configName).accessibilityAddTraits(.isHeader)
                     if let orbit {
-                        Text("O Claude Code, o Kaggle, os limites do plano e o WhatsApp, com “Nunca ler” e a retenção, valem para todas as órbitas. O resto é só de \(orbit.name).")
+                        Text("O Claude Code, os limites do plano e o WhatsApp, com “Nunca ler” e a retenção, valem para todas as órbitas. O resto é só de \(orbit.name).")
                             .font(Tokens.Fonts.body)
                             .foregroundStyle(Tokens.Colors.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -40,7 +39,6 @@ struct CompanySettingsView: View {
                 }
                 ShiftCard(model: model)
                 claudeCode
-                if model.kaggle != nil { KaggleCard(model: model).id(Self.kaggleID) }
                 if status != nil { ReserveCard(model: model) }
                 if let plan { PlanLimitsCard(plan: plan).disabled(!model.isConnected) }
                 WhatsAppCard(model: model)
@@ -58,10 +56,9 @@ struct CompanySettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task {
-            // `--scroll=kaggle`, `--scroll=skills`, `--scroll=apis`, `--scroll=conectores` e `--scroll=fim`: as capturas do que fica abaixo da dobra.
+            // `--scroll=skills`, `--scroll=apis`, `--scroll=conectores` e `--scroll=fim`: as capturas do que fica abaixo da dobra.
             guard let target = LaunchOptions.current.scroll else { return }
             try? await Task.sleep(for: .milliseconds(300))
-            if target == "kaggle" { proxy.scrollTo(Self.kaggleID, anchor: .top) }
             if target == "skills" { proxy.scrollTo(Self.skillsID, anchor: .top) }
             if target == "apis" { proxy.scrollTo(Self.apisID, anchor: .top) }
             if target == "conectores" { proxy.scrollTo(Self.connectorsID, anchor: .top) }
@@ -77,7 +74,6 @@ struct CompanySettingsView: View {
         .onDisappear { plan?.sourcesDidClose() }
     }
 
-    private static let kaggleID = "kaggle"
     private static let skillsID = "skills"
     private static let apisID = "apis"
     private static let connectorsID = "conectores"
@@ -88,7 +84,7 @@ struct CompanySettingsView: View {
     private var status: ClaudeCodeStatus? { model.claudeCode ?? nil }
 
     private var claudeCode: some View {
-        FichaCard("Claude Code", caption: "O Lume e os agentes chamam o modelo pelo Claude Code deste Mac, com o login do seu plano. Não há chave de API.") {
+        FichaCard("Claude Code", caption: "O Lume e os agentes chamam o modelo só pelo Claude Code deste Mac, com o login do seu plano. Não há chave de API.") {
             if let status {
                 VStack(alignment: .leading, spacing: Tokens.Space.s2) {
                     Text("\(status.isReady ? "●" : "◐") \(status.text)")
