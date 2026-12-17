@@ -106,9 +106,12 @@ extension ClaudeCodeInvocation {
     ///
     /// A única exceção é a reserva, que o usuário liga nos Ajustes: com o plano esgotado,
     /// `reserveProfile` põe o nome do perfil do `ant` em `ANTHROPIC_PROFILE`, e o `claude` usa o login
-    /// desse perfil, que o `ant` guarda e o Órbita nunca lê. Vai só o nome, nunca uma credencial. Pela
-    /// reserva, o `claude` repete um erro só duas vezes: um login recusado ou o limite da organização
-    /// voltam em segundos, e não nos três minutos das dez tentativas de sempre (medido na 2.1.341).
+    /// desse perfil, que o `ant` guarda e o Órbita nunca lê. Vai só o nome, nunca uma credencial, e o
+    /// caminho da pasta onde o `ant` o guarda (`ANTHROPIC_CONFIG_DIR`): sem ele, o `claude` a procura no
+    /// `XDG_CONFIG_HOME`, que no turno que roda comandos é a pasta dos pacotes (`cacheVariables`), não
+    /// acha o perfil e cai calado no plano esgotado (medido na 2.1.351). Pela reserva, o `claude` repete
+    /// um erro só duas vezes: um login recusado ou o limite da organização voltam em segundos, e não nos
+    /// três minutos das dez tentativas de sempre (medido na 2.1.341).
     ///
     /// Pelo Kaggle (`kaggle`), o endereço é o da portaria da execução, neste Mac, e a credencial é o
     /// bilhete dela: sorteado, só serve ali e morre com ela. O endereço e o token do notebook ficam no
@@ -141,10 +144,14 @@ extension ClaudeCodeInvocation {
             environment["CLAUDE_STREAM_IDLE_TIMEOUT_MS"] = String(Int(min(kaggle.timeout, 1_800) * 1_000))
         } else if let reserveProfile, ClaudeCodeReserve.isValidProfile(reserveProfile) {
             environment["ANTHROPIC_PROFILE"] = reserveProfile
+            environment["ANTHROPIC_CONFIG_DIR"] = "\(user.home)/\(antConfigFolder)"
             environment["CLAUDE_CODE_MAX_RETRIES"] = String(reserveRetries)
         }
         return environment
     }
+
+    /// Onde o `ant` guarda os perfis e o login deles, na pasta pessoal.
+    static let antConfigFolder = ".config/anthropic"
 
     /// Quantas vezes o `claude` repete um erro numa chamada pela reserva.
     static let reserveRetries = 2
