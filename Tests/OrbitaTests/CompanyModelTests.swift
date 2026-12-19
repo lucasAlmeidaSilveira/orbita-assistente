@@ -175,6 +175,11 @@ struct CompanyModelTests {
         #expect(model.closedDemands.isEmpty)
         await model.loadDemands()
         #expect(model.closedDemands.map(\.ref) == ["d7", "d5"])
+        // As do agente: as que são dele e as em que entrou na conversa, as abertas separadas das encerradas.
+        #expect(model.demands(of: AgentID("tita")).open.map(\.ref) == ["d1", "d3"])
+        #expect(model.demands(of: AgentID("tita")).closed.map(\.ref) == ["d5"])
+        #expect(model.demands(of: AgentID("europa")).open.map(\.ref) == ["d2"])
+        #expect(model.demands(of: AgentID("europa")).closed.isEmpty)
         #expect(model.snapshot.needsUser(AgentID("io")))
         #expect(model.snapshot.needsUser(AgentID("tita")))
         #expect(!model.snapshot.needsUser(AgentID("ceres")))
