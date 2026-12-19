@@ -16,6 +16,7 @@ struct DirectConversationsList: View {
     @State private var renaming: Conversation?
     @State private var titleDraft = ""
     @State private var deleting: Conversation?
+    @State private var showsConversations = false
     @State private var showsClosed = true
 
     private var choice: CompanyModel.DirectChoice? { model.directChoice(for: agent.id) }
@@ -25,9 +26,7 @@ struct DirectConversationsList: View {
             newButton
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                    ForEach(model.directConversations(of: agent.id)) { summary in
-                        row(summary.conversation)
-                    }
+                    conversations
                     demands
                 }
             }
@@ -84,14 +83,8 @@ struct DirectConversationsList: View {
         }
         ForEach(open) { demand in demandRow(demand) }
         if !closed.isEmpty {
-            Button { showsClosed.toggle() } label: {
-                HUDLabel("Encerradas (\(closed.count)) \(showsClosed ? "⌄" : "›")").contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(showsClosed ? "Esconder" : "Mostrar") as demandas encerradas, \(closed.count)")
-            .padding(.leading, Tokens.Space.s10)
-            .padding(.top, Tokens.Space.s16)
-            .padding(.bottom, Tokens.Space.s4)
+            sectionToggle("Encerradas", count: closed.count, spoken: "as demandas encerradas", isOpen: $showsClosed)
+                .padding(.top, Tokens.Space.s8)
             if showsClosed {
                 ForEach(closed) { demand in demandRow(demand) }
             }
@@ -129,6 +122,31 @@ struct DirectConversationsList: View {
     }
 
     // MARK: Conversas
+
+    /// As conversas diretas ficam recolhidas ao abrir a página: o título diz quantas são.
+    @ViewBuilder
+    private var conversations: some View {
+        let list = model.directConversations(of: agent.id)
+        if !list.isEmpty {
+            sectionToggle("Conversas", count: list.count, spoken: "as conversas com \(agent.planet)", isOpen: $showsConversations)
+            if showsConversations {
+                ForEach(list) { summary in row(summary.conversation) }
+            }
+        }
+    }
+
+    /// O título que abre e recolhe uma parte da coluna; a linha inteira responde ao clique.
+    private func sectionToggle(_ title: String, count: Int, spoken: String, isOpen: Binding<Bool>) -> some View {
+        Button { isOpen.wrappedValue.toggle() } label: {
+            HUDLabel("\(title) (\(count)) \(isOpen.wrappedValue ? "⌄" : "›")")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, Tokens.Space.s10)
+                .padding(.vertical, Tokens.Space.s8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(isOpen.wrappedValue ? "Esconder" : "Mostrar") \(spoken), \(count)")
+    }
 
     private var newButton: some View {
         let isSelected = choice == .new
