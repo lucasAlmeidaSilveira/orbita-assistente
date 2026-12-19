@@ -424,7 +424,7 @@ struct CompanyShell: View {
             switch tab {
             case .chat:
                 HStack(spacing: 0) {
-                    DirectConversationsList(model: model, agent: agent)
+                    DirectConversationsList(model: model, agent: agent) { open($0) }
                     Hairline(axis: .vertical)
                     directConversation(agent)
                 }
