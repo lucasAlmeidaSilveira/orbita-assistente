@@ -337,11 +337,13 @@ public actor Company {
         }
         let authors = mentioned.isEmpty ? [:] : ((try? await database.conversations.authors(of: mentioned)) ?? [:])
         let last = (try? await database.conversations.lastMessages()) ?? [:]
+        let numbers = (try? await database.demands.numbers()) ?? [:]
         let conversations = ((try? await database.conversations.all()) ?? []).map { conversation in
             let message = last[conversation.id]
             return ConversationSummary(
                 conversation: conversation, lastAuthor: message?.author,
-                lastText: message.map { PromptText.oneLine($0.text, limit: 120) }
+                lastText: message.map { PromptText.oneLine($0.text, limit: 120) },
+                demandNumber: conversation.demandID.flatMap { numbers[$0] }
             )
         }
         let proposals = (try? await database.proposals.pending()) ?? []

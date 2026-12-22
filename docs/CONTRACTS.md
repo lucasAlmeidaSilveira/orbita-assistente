@@ -978,7 +978,7 @@ struct CompanySnapshot: Codable, Sendable, Hashable {
     var shiftIsOn: Bool
     var shiftStart: String?     // Routine.cron em que o expediente liga sozinho; nil, só pela mão do usuário
     var approvesRecommended: Bool   // o Órbita aprova sozinho o que quem propôs recomenda
-    var conversations: [ConversationSummary]   // com o começo da última mensagem
+    var conversations: [ConversationSummary]   // com o começo da última mensagem e o número da demanda dela (`demandNumber`), aberta ou não
     var proposals: [Proposal]                  // as que esperam
     var demands: [Demand]                      // as abertas
     var lumeIsThinking: Bool

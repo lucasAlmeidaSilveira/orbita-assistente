@@ -615,6 +615,17 @@ public struct DemandStore: Sendable {
         }
     }
 
+    /// O número de cada demanda, abertas ou não, pelo id: só as duas colunas, sem o JSON.
+    public func numbers() async throws -> [UUID: Int] {
+        try await queue.read { db in
+            var numbers: [UUID: Int] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT id, number FROM demands") {
+                if let id = UUID(uuidString: row["id"]) { numbers[id] = row["number"] }
+            }
+            return numbers
+        }
+    }
+
     /// As abertas, na ordem do quadro.
     public func open() async throws -> [Demand] {
         try await queue.read { db in
