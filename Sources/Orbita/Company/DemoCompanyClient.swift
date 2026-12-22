@@ -745,7 +745,8 @@ actor DemoCompany {
         }
         let summaries = conversations.sorted { $0.updatedAt > $1.updatedAt }.map { conversation in
             let last = messages[conversation.id]?.last
-            return ConversationSummary(conversation: conversation, lastAuthor: last?.author, lastText: last.map { String($0.text.prefix(120)) })
+            let number = conversation.demandID.flatMap { id in demands.first { $0.id == id }?.number }
+            return ConversationSummary(conversation: conversation, lastAuthor: last?.author, lastText: last.map { String($0.text.prefix(120)) }, demandNumber: number)
         }
         return CompanySnapshot(
             agents: agents, activity: activity, shiftIsOn: shiftIsOn, shiftStart: shiftStart, conversations: summaries,

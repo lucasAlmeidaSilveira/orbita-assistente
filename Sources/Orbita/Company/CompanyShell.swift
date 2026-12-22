@@ -709,9 +709,10 @@ struct CompanySidebar: View {
         ForEach(team) { summary in
             let conversation = summary.conversation
             let isPaused = conversation.state == .paused
+            let demand = summary.demandRef
             SidebarRow(
                 isSelected: route == .conversation(conversation.id),
-                label: "Conversa \(conversation.topic ?? "")\(isPaused ? ", pausada" : "")"
+                label: "Conversa \(conversation.topic ?? "")\(summary.demandNumber.map { ", demanda \($0)" } ?? "")\(isPaused ? ", pausada" : "")"
             ) { route = .conversation(conversation.id) } content: {
                 Text("#").font(Tokens.Fonts.mono12).foregroundStyle(Tokens.Colors.textMuted)
                 Text(conversation.topic ?? "Conversa")
@@ -720,6 +721,10 @@ struct CompanySidebar: View {
                 Spacer(minLength: 0)
                 if isPaused {
                     Text("◐ PAUSADA").font(Tokens.Fonts.hudLabel).foregroundStyle(Tokens.Colors.attention)
+                }
+                if let demand {
+                    HUDLabel(demand, color: Tokens.Colors.textMuted, tracking: Tokens.Tracking.legend)
+                        .fixedSize()
                 }
             }
         }
