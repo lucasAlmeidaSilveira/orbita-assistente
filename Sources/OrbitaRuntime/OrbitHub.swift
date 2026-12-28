@@ -75,9 +75,14 @@ public actor OrbitHub: XPCPort {
     private let switchboard: WhatsAppSwitchboard?
     private let secrets: any SecretStore
     private let make: @Sendable (OrbitSeat) -> Company
+    private let makePhone: @Sendable (any TelegramCalling, SettingsStore, any SecretStore, PhoneDesk.Wiring) -> PhoneDesk
     private let trash: @Sendable (URL) throws -> Void
     private let now: @Sendable () -> Date
     private let toolTurns = ClaudeCodeSlots(capacity: ClaudeCodeProvider.toolConcurrency)
+    /// Quem fala com o Telegram; `nil` numa cópia sem o canal do celular (testes e prévias).
+    private let telegram: (any TelegramCalling)?
+    /// O celular do usuário: um só para todas as órbitas (`PhoneDesk`).
+    private var phone: PhoneDesk?
 
     private struct Open {
         let company: Company
@@ -101,13 +106,18 @@ public actor OrbitHub: XPCPort {
 
     static let unknownOrbit = "Essa órbita não existe mais."
     static let busy = "Outra mudança nas órbitas está em andamento. Tente de novo."
+    static let noPhone = "Esta cópia do Órbita não tem o canal do celular."
 
     /// - Parameters:
     ///   - origin: o banco da órbita original, com a lista das outras.
     ///   - folder: onde ficam as outras, uma pasta por órbita.
+    ///   - telegram: por onde o celular do usuário é alcançado; sem ele, não há canal.
+    ///   - phoneDesk: monta o canal do celular; os testes trocam o relógio e a espera.
     ///   - make: monta a empresa de uma órbita com o que o hub dá a ela.
     public init(
         origin: OrbitaDatabase, folder: URL, whatsapp: (any WhatsAppLine)? = nil, secrets: any SecretStore,
+        telegram: (any TelegramCalling)? = nil,
+        phoneDesk: (@Sendable (any TelegramCalling, SettingsStore, any SecretStore, PhoneDesk.Wiring) -> PhoneDesk)? = nil,
         trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
         now: @escaping @Sendable () -> Date = { Date() },
         make: @escaping @Sendable (OrbitSeat) -> Company
@@ -116,6 +126,8 @@ public actor OrbitHub: XPCPort {
         self.folder = folder
         switchboard = whatsapp.map(WhatsAppSwitchboard.init(source:))
         self.secrets = secrets
+        self.telegram = telegram
+        makePhone = phoneDesk ?? { PhoneDesk(telegram: $0, settings: $1, secrets: $2, wiring: $3) }
         self.trash = trash
         self.now = now
         self.make = make
@@ -147,9 +159,33 @@ public actor OrbitHub: XPCPort {
             }
         }
         await switchboard?.start()
+        await startPhone()
+    }
+
+    /// O canal do celular sobe depois das órbitas: ele ouve os avisos delas e pede como a tela.
+    private func startPhone() async {
+        guard let telegram, phone == nil else { return }
+        let desk = makePhone(telegram, origin.settings, secrets, PhoneDesk.Wiring(
+            updates: { [weak self] in await self?.updates() ?? AsyncStream { $0.finish() } },
+            ask: { [weak self] orbit, request in
+                await self?.respond(to: request, in: orbit) ?? .failure(message: Self.unknownOrbit)
+            },
+            orbits: { [weak self] in await self?.orbits ?? [] },
+            outsideTurns: { [weak self] orbit, turns in await self?.outsideTurns(among: turns, in: orbit) ?? Set(turns) },
+            publish: { [weak self] state in await self?.broadcastPhone(state) }
+        ))
+        phone = desk
+        await desk.start()
+    }
+
+    private func outsideTurns(among turns: [UUID], in orbit: OrbitID) async -> Set<UUID> {
+        guard let company = open[orbit]?.company else { return Set(turns) }
+        return await company.outsideTurns(among: turns)
     }
 
     public func stop() async {
+        await phone?.stop()
+        phone = nil
         for entry in open.values { await entry.company.stop() }
         open.removeAll()
         await switchboard?.stop()
@@ -218,6 +254,9 @@ public actor OrbitHub: XPCPort {
             return await change { try await self.update(id, with: draft) }
         case .deleteOrbit(let id):
             return await change { try await self.delete(id) }
+        case .phone(let request):
+            guard let phone else { return .failure(message: Self.noPhone) }
+            return await phone.handle(request)
         }
     }
 
@@ -345,6 +384,10 @@ public actor OrbitHub: XPCPort {
 
     private func drop(_ id: UUID) {
         subscribers.removeValue(forKey: id)?.pumps.values.forEach { $0.cancel() }
+    }
+
+    private func broadcastPhone(_ state: PhoneState) {
+        for subscriber in subscribers.values { subscriber.sink.yield(.phone(state)) }
     }
 
     private func broadcastOrbits() {

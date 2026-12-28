@@ -243,7 +243,7 @@ struct CompanyAutomaticTests {
     @Test("A proposta de um turno com mensagens do WhatsApp espera o usuário, mesmo recomendada")
     func outside() async throws {
         let clock = Clock()
-        let (company, provider, _) = try await Self.company(
+        let (company, provider, database) = try await Self.company(
             agents: [Self.agent("Europa", [.readWhatsApp], listen: [Self.group])], clock: clock,
             route: { _ in Self.output("Pediram.", Self.proposal("decision", text: "Libero o desconto?", recommendation: "O cliente pediu.")) }
         )
@@ -258,6 +258,46 @@ struct CompanyAutomaticTests {
         #expect(snapshot.proposals.map(\.state) == [.pending])
         #expect(snapshot.proposals.first?.recommendation == "O cliente pediu.")
         #expect(provider.requests.count == 1)
+
+        // A marca fica na proposta e no turno: é por ela que o texto não vai ao celular.
+        let proposal = try #require(snapshot.proposals.first)
+        #expect(proposal.fromOutside)
+        #expect(try await database.proposals.get(proposal.id)?.fromOutside == true)
+        let detail = try Self.conversation(await company.handle(.conversation(proposal.conversationID)))
+        let turn = try #require(detail.messages.last { $0.author == .agent(AgentID(planet: "Europa")) }?.turnID)
+        let unknown = UUID()
+        #expect(await company.outsideTurns(among: [turn]) == [turn])
+        // O turno que o Órbita não conhece conta como de fora.
+        #expect(await company.outsideTurns(among: [turn, unknown]) == [turn, unknown])
         await company.stop()
+
+        // Outra subida, sem a memória: a resposta vem das pendências que o turno consumiu.
+        let (again, _, _) = try await Self.company(agents: [], automatic: false, database: database, route: { _ in nil })
+        #expect(await again.outsideTurns(among: [turn]) == [turn])
+        #expect(try await database.pendings.turns([turn, unknown]).known == [turn])
+        await again.stop()
+    }
+
+    @Test("O turno sem mensagens do WhatsApp pode ter o texto mandado ao celular, e a proposta antiga lê sem a marca")
+    func inside() async throws {
+        let (company, _, database) = try await Self.company(automatic: false, route: { _ in
+            Self.output("Uma dúvida.", Self.proposal("decision", text: "Sigo com o plano?", recommendation: ""))
+        })
+        let detail = try await Self.ask(company, Self.io)
+        let proposal = try #require(detail.proposals.first)
+        #expect(!proposal.fromOutside)
+        let turn = try #require(detail.messages.last { $0.author == .agent(Self.io) }?.turnID)
+        #expect(await company.outsideTurns(among: [turn]).isEmpty)
+        await company.stop()
+        let (again, _, _) = try await Self.company(agents: [], automatic: false, database: database, route: { _ in nil })
+        #expect(await again.outsideTurns(among: [turn]).isEmpty)
+        await again.stop()
+
+        // O JSON gravado antes desta versão não tem o campo.
+        var json = try #require(JSONSerialization.jsonObject(with: OrbitaJSON.encode(proposal)) as? [String: Any])
+        #expect(json["fromOutside"] as? Bool == false)
+        json["fromOutside"] = nil
+        let old = try OrbitaJSON.decode(Proposal.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(!old.fromOutside && old.id == proposal.id)
     }
 }

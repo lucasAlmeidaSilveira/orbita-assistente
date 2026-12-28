@@ -193,6 +193,56 @@ struct OrbitsModelTests {
         #expect(TeamOrder.defaultsKey(for: OrbitID("a")) == "equipe.ordem.a")
     }
 
+    @Test("O celular é do Mac: o modelo lê o estado ao ligar, segue os avisos e leva os pedidos dos Ajustes ao Helper")
+    func phone() async {
+        let orbits = await Self.started(DemoHelperClient(phone: LaunchOptions.phone("sem-celular"), replyDelay: .milliseconds(10)))
+        let phone = orbits.phone
+        await eventually { phone.isLoaded }
+        #expect(phone.state == PhoneState(stage: .unpaired, bot: DemoHelperClient.demoBot))
+
+        await phone.pair()
+        guard case .pairing(let code, _) = phone.state.stage else { Issue.record("sem código"); return }
+        #expect(code.count == 6 && phone.notice == nil)
+
+        await phone.disconnect()
+        #expect(phone.state == PhoneState())
+        // O que o Helper recusa fica dito, e o estado não muda.
+        #expect(await phone.connect(token: "sem dois pontos") == false)
+        #expect(phone.notice?.contains("@BotFather") == true)
+        #expect(phone.state.stage == .off)
+        #expect(await phone.connect(token: "123456:AAbb"))
+        #expect(phone.state.stage == .unpaired && phone.notice == nil)
+        orbits.stop()
+    }
+
+    @Test("Um aviso do Helper sobre o celular chega ao modelo sem novo pedido")
+    func phoneUpdates() async {
+        let helper = StubHelper(OrbitsState(orbits: [Orbit(id: .origin, name: "Trabalho")]))
+        let orbits = OrbitsModel(helper: helper, retryDelay: .milliseconds(20))
+        orbits.start()
+        await eventually { !orbits.orbits.isEmpty }
+        // O Helper sem o canal não responde ao pedido: o cartão fica como desligado, sem aviso de erro.
+        #expect(orbits.phone.state == PhoneState() && orbits.phone.notice == nil)
+        let on = PhoneState(stage: .on, bot: "@orbita_bot")
+        await eventually {
+            helper.sink.yield(.phone(on))
+            return orbits.phone.state == on
+        }
+        #expect(orbits.phone.isLoaded)
+        orbits.stop()
+    }
+
+    @Test("--celular escolhe o estado do cartão na demonstração")
+    func phoneOption() {
+        #expect(LaunchOptions(arguments: []).phone == PhoneState())
+        #expect(LaunchOptions(arguments: ["--celular=pareado"]).phone == PhoneState(stage: .on, bot: DemoHelperClient.demoBot))
+        #expect(LaunchOptions(arguments: ["--celular=erro"]).phone.problem != nil)
+        if case .pairing(let code, _) = LaunchOptions(arguments: ["--celular=codigo"]).phone.stage { #expect(code == "418207") } else {
+            Issue.record("sem código")
+        }
+        #expect(LaunchOptions(arguments: ["--celular=sem-celular", "--scroll=celular"]).scroll == "celular")
+    }
+
     @Test("--screen e --orbita abrem as telas novas")
     func options() {
         #expect(LaunchOptions(arguments: ["--screen=orbitas"]).route == .orbits)

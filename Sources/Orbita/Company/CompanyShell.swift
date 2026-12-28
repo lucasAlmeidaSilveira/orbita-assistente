@@ -324,7 +324,10 @@ struct CompanyShell: View {
         case .newConversation:
             NewConversationView(model: model, open: open)
         case .settings:
-            CompanySettingsView(model: model, plan: plan, orbit: orbits?.hasSeveral == true ? orbits?.currentOrbit : nil, manualDraft: $memory.manualDraft)
+            CompanySettingsView(
+                model: model, plan: plan, phone: orbits?.phone, orbit: orbits?.hasSeveral == true ? orbits?.currentOrbit : nil,
+                manualDraft: $memory.manualDraft
+            )
         }
     }
 

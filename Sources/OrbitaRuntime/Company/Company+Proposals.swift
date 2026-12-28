@@ -216,7 +216,10 @@ extension Company {
     /// Grava a proposta com a mensagem que a carrega. Uma que nasce valendo toma o lugar das que
     /// esperavam com o mesmo alvo. A recomendada pode ser aprovada aqui mesmo, sem o usuário.
     /// `fromOutside`: o turno que a escreveu trouxe mensagens do WhatsApp.
-    func add(_ proposal: Proposal, turn: UUID? = nil, fromOutside: Bool = false) async throws {
+    func add(_ incoming: Proposal, turn: UUID? = nil, fromOutside: Bool = false) async throws {
+        var proposal = incoming
+        // Fica gravado: o texto da que veio de um turno com o WhatsApp não vai ao celular.
+        proposal.fromOutside = fromOutside
         if proposal.state == .pending, let target = Self.target(of: proposal) {
             await expireProposals(note: "Uma proposta mais nova tomou o lugar.") { Self.target(of: $0) == target }
         }

@@ -40,6 +40,9 @@ final class XPCHelperClient: HelperClient, @unchecked Sendable {
         case .createOrbit: .seconds(30)
         case .deleteOrbit: .seconds(120)
         case .orbits, .updateOrbit: nil
+        // Conferir o token fala com o Telegram dentro do pedido.
+        case .phone(.connect): .seconds(PhoneLimits.timeout + 10)
+        case .phone: nil
         }
     }
 
@@ -87,6 +90,11 @@ actor HelperFeed {
     /// As mudanças na lista de órbitas.
     func orbits() async throws -> AsyncStream<OrbitsState> {
         try await subscribe { if case .orbits(let state) = $0 { state } else { nil } }
+    }
+
+    /// As mudanças no celular do usuário.
+    func phone() async throws -> AsyncStream<PhoneState> {
+        try await subscribe { if case .phone(let state) = $0 { state } else { nil } }
     }
 
     func updates(of orbit: OrbitID) async throws -> AsyncStream<CompanyUpdate> {
@@ -145,7 +153,7 @@ private struct OrbitClient: CompanyClient {
         switch try await feed.helper.send(.company(orbit, request)) {
         case .company(let response): return response
         case .failure(let message): return .failure(message: message)
-        case .orbits, .created: throw HelperClientError.badReply
+        case .orbits, .created, .phone: throw HelperClientError.badReply
         }
     }
 

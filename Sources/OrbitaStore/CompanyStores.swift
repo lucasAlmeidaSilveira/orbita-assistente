@@ -434,6 +434,29 @@ public struct PendingStore: Sendable {
         }
     }
 
+    /// Dos turnos dados, os que o banco ainda conhece pelas pendências que consumiram, e entre eles
+    /// os que consumiram mensagens do WhatsApp.
+    public func turns(_ ids: [UUID]) async throws -> (known: Set<UUID>, outside: Set<UUID>) {
+        guard !ids.isEmpty else { return ([], []) }
+        return try await queue.read { db in
+            var known: Set<UUID> = []
+            var outside: Set<UUID> = []
+            let rows = try Row.fetchAll(
+                db, sql: "SELECT turn, json FROM pendings WHERE turn IN (\(placeholders(ids.count)))",
+                arguments: StatementArguments(ids.map(\.uuidString))
+            )
+            for row in rows {
+                // Quem consumiu vale pela coluna.
+                let text: String = row["turn"]
+                guard let turn = UUID(uuidString: text) else { continue }
+                let pending = try row.decoded(Pending.self)
+                known.insert(turn)
+                if case .whatsapp = pending.reason { outside.insert(turn) }
+            }
+            return (known, outside)
+        }
+    }
+
     /// Marca as pendências como consumidas pelo turno.
     public func consume(_ ids: [UUID], by turn: UUID) async throws {
         guard !ids.isEmpty else { return }

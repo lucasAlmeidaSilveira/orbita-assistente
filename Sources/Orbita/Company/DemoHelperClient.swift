@@ -9,15 +9,20 @@ actor DemoHelperClient: HelperClient {
     private var companies: [OrbitID: DemoCompanyClient]
     private var sinks: [UUID: AsyncStream<HelperUpdate>.Continuation] = [:]
     private let replyDelay: Duration
+    /// O celular de mentira: os pedidos dos Ajustes mudam o estado, e nada sai do Mac.
+    private var phone: PhoneState
+
+    static let demoBot = "@orbita_demo_bot"
 
     static let personal = OrbitID("pessoal")
     static let study = OrbitID("estudos")
 
     init(
         sample: DemoCompanyClient.Sample = .team, claudeCode: ClaudeCodeStatus? = DemoCompany.connected, plan: PlanUsageState? = nil,
-        replyDelay: Duration = .milliseconds(500)
+        phone: PhoneState = PhoneState(), replyDelay: Duration = .milliseconds(500)
     ) {
         self.replyDelay = replyDelay
+        self.phone = phone
         let start = Calendar.current.startOfDay(for: Date())
         func company(_ sample: DemoCompanyClient.Sample) -> DemoCompanyClient {
             DemoCompanyClient(sample: sample, claudeCode: claudeCode, plan: plan, replyDelay: replyDelay)
@@ -77,6 +82,23 @@ actor DemoHelperClient: HelperClient {
         case .company(let id, let request):
             guard let company = companies[id] else { return .failure(message: "Essa órbita não existe mais.") }
             return .company(try await company.send(request))
+        case .phone(let request):
+            switch request {
+            case .status:
+                break
+            case .connect(let token):
+                guard token.contains(":") else {
+                    return .failure(message: "Esse texto não tem a forma de um token do @BotFather (123456:AA…).")
+                }
+                phone = PhoneState(stage: .unpaired, bot: Self.demoBot)
+            case .pair:
+                guard phone.stage != .off else { return .failure(message: "Cole primeiro o token do bot.") }
+                phone.stage = .pairing(code: "418207", until: Date().addingTimeInterval(PhoneLimits.pairingWindow))
+            case .disconnect:
+                phone = PhoneState()
+            }
+            sinks.values.forEach { $0.yield(.phone(phone)) }
+            return .phone(phone)
         }
     }
 

@@ -116,6 +116,8 @@ public enum HelperRequest: Codable, Sendable {
     /// Encerra a equipe, apaga as chaves e manda a pasta da órbita para o Lixo. A original não sai.
     case deleteOrbit(OrbitID)
     case company(OrbitID, CompanyRequest)
+    /// O celular do usuário (o bot do Telegram), que é do Mac e não de uma órbita. Devolve `phone`.
+    case phone(PhoneRequest)
 }
 
 public enum HelperResponse: Codable, Sendable {
@@ -123,10 +125,13 @@ public enum HelperResponse: Codable, Sendable {
     case created(OrbitID, OrbitsState)
     case company(CompanyResponse)
     case failure(message: String)
+    case phone(PhoneState)
 }
 
 /// Helper → App: o que mudou sem o app pedir.
 public enum HelperUpdate: Codable, Sendable {
     case orbits(OrbitsState)
     case company(OrbitID, CompanyUpdate)
+    /// O celular mudou: pareou, desconectou ou o Telegram deixou de responder.
+    case phone(PhoneState)
 }

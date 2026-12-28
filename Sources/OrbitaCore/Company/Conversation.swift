@@ -313,6 +313,8 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
     public var recommendation: String?
     /// Quem respondeu foi o Órbita, com a aprovação do que a equipe recomenda ligada, e não o usuário.
     public var isAutomatic: Bool
+    /// Saiu de um turno com mensagens do WhatsApp: o texto dela não vai ao celular.
+    public var fromOutside: Bool
 
     /// O maior motivo de uma recomendação.
     public static let maxRecommendation = 300
@@ -327,7 +329,8 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
     public init(
         id: UUID = UUID(), conversationID: UUID, demandID: UUID? = nil, author: Author, kind: Kind, title: String,
         detail: String, state: State = .pending, note: String? = nil, baseVersion: Int? = nil,
-        createdAt: Date = Date(), resolvedAt: Date? = nil, recommendation: String? = nil, isAutomatic: Bool = false
+        createdAt: Date = Date(), resolvedAt: Date? = nil, recommendation: String? = nil, isAutomatic: Bool = false,
+        fromOutside: Bool = false
     ) {
         self.id = id
         self.conversationID = conversationID
@@ -343,11 +346,12 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         self.resolvedAt = resolvedAt
         self.recommendation = recommendation
         self.isAutomatic = isAutomatic
+        self.fromOutside = fromOutside
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, conversationID, demandID, author, kind, title, detail, state, note, baseVersion, createdAt, resolvedAt
-        case recommendation, isAutomatic
+        case recommendation, isAutomatic, fromOutside
     }
 
     /// A proposta de código gravada antes das partes abre com uma parte só, de quem propôs.
@@ -373,6 +377,7 @@ public struct Proposal: Codable, Sendable, Hashable, Identifiable {
         // As gravadas antes da recomendação não têm os dois.
         recommendation = try container.decodeIfPresent(String.self, forKey: .recommendation)
         isAutomatic = try container.decodeIfPresent(Bool.self, forKey: .isAutomatic) ?? false
+        fromOutside = try container.decodeIfPresent(Bool.self, forKey: .fromOutside) ?? false
     }
 }
 

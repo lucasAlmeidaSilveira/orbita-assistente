@@ -38,4 +38,23 @@ struct OrbitTests {
             Issue.record("o aviso mudou no caminho"); return
         }
     }
+
+    @Test("O celular vai e volta no pedido, na resposta e no aviso do Helper")
+    func phoneRoundTrip() throws {
+        let requests: [PhoneRequest] = [.status, .connect(token: "123:abc"), .pair, .disconnect]
+        for request in requests {
+            let back = try OrbitaJSON.decode(HelperRequest.self, from: OrbitaJSON.encode(HelperRequest.phone(request)))
+            guard case .phone(request) = back else { Issue.record("o pedido \(request) mudou no caminho"); return }
+        }
+        let until = Date(timeIntervalSince1970: 1_800_000_000)
+        let states = [
+            PhoneState(), PhoneState(stage: .unpaired, bot: "@orbita_bot"), PhoneState(stage: .pairing(code: "418207", until: until), bot: "@orbita_bot"),
+            PhoneState(stage: .on, bot: "@orbita_bot", problem: "O Telegram não respondeu."),
+        ]
+        for state in states {
+            guard case .phone(state) = try OrbitaJSON.decode(HelperResponse.self, from: OrbitaJSON.encode(HelperResponse.phone(state))),
+                  case .phone(state) = try OrbitaJSON.decode(HelperUpdate.self, from: OrbitaJSON.encode(HelperUpdate.phone(state)))
+            else { Issue.record("o estado \(state.stage) mudou no caminho"); return }
+        }
+    }
 }

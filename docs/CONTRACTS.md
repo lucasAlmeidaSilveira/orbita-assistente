@@ -481,6 +481,7 @@ struct Proposal: Codable, Sendable, Hashable, Identifiable {
     var resolvedAt: Date?
     var recommendation: String?         // por que quem propôs recomenda aprovar, em uma linha (até 300); nil, não recomenda
     var isAutomatic: Bool               // quem respondeu foi o Órbita, com a aprovação das recomendadas ligada
+    var fromOutside: Bool               // saiu de um turno com mensagens do WhatsApp: o texto dela não vai ao celular; sem o campo, false
 }
 
 enum ProposalAnswer: Codable, Sendable, Hashable { case approve, reject, comment(String) }
@@ -810,16 +811,19 @@ enum HelperRequest: Codable, Sendable {
     case updateOrbit(OrbitID, OrbitDraft)
     case deleteOrbit(OrbitID)                // a original é recusada
     case company(OrbitID, CompanyRequest)    // o pedido de uma empresa
+    case phone(PhoneRequest)                 // o celular do usuário: é do Mac, e não de uma órbita
 }
 enum HelperResponse: Codable, Sendable {
     case orbits(OrbitsState)
     case created(OrbitID, OrbitsState)
     case company(CompanyResponse)
+    case phone(PhoneState)
     case failure(message: String)
 }
 enum HelperUpdate: Codable, Sendable {
     case orbits(OrbitsState)
     case company(OrbitID, CompanyUpdate)
+    case phone(PhoneState)                   // o estado do celular mudou
 }
 struct OrbitsState: Codable, Sendable, Hashable {
     var orbits: [Orbit]                      // a original e depois as outras, por criação
@@ -832,6 +836,34 @@ struct OrbitsState: Codable, Sendable, Hashable {
 - Criar, editar e apagar é um de cada vez: o segundo, com outro em andamento, responde `failure`.
 - Os pedidos do Claude Code e dos limites do plano vão sempre à original, de qualquer órbita que venham. `setNeverRead` e `setPrivacy` valem para todas: as outras recebem `neverRead` e `privacy` como aviso.
 - Pedido a uma órbita que não existe ou não abriu responde `failure` com o motivo.
+
+### Celular (`PhoneRequest`)
+
+```swift
+struct PhoneState: Codable, Sendable, Hashable {
+    enum Stage {
+        case off                                  // sem bot: nada sai do Mac
+        case unpaired                             // com o token do bot, sem celular
+        case pairing(code: String, until: Date)   // esperando o código chegar ao bot
+        case on                                   // pareado
+    }
+    var stage: Stage
+    var bot: String?                              // "@orbita_bot"; nil sem bot
+    var problem: String?                          // por que o canal não funciona agora, em frase
+}
+enum PhoneRequest: Codable, Sendable, Hashable {
+    case status
+    case connect(token: String)                   // confere com o Telegram e guarda no Keychain; não pareia
+    case pair                                     // gera um código novo
+    case disconnect                               // tira o token do Keychain e esquece o celular
+}
+```
+
+- Todos respondem `HelperResponse.phone` ou `failure` com o motivo. `status` só lê; `connect` fala com o Telegram dentro do pedido (até 20 s). Um de cada vez: o segundo, com outro em andamento, responde `failure`.
+- O token só aparece em `connect`, do app para o Helper. Nenhuma resposta nem aviso o traz, e a tela não o lê de volta.
+- `PhoneLimits`: o código vale 600 s e cai depois de 5 errados; a mensagem tem até 3.800 caracteres e cada trecho escrito pelo modelo, até 1.500; depois de uma resposta do usuário seguem até 5 falas por até 3.600 s; o canal lembra das últimas 300 mensagens mandadas.
+- O canal não tem pedido próprio para a empresa. O toque e a resposta do celular viram `answerProposal`, `send` e `resumeConversation` da órbita da mensagem, e ele lê com `snapshot`, `proposals` e `conversation`. Nenhum outro `CompanyRequest` sai dele (um teste lê o código).
+- No Keychain, a conta `telegram.bot` guarda o token do bot, uma só para o Mac (sem o `orbita.<id>.` na frente).
 
 ### Pedidos (`CompanyRequest`)
 
@@ -1089,6 +1121,7 @@ Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code e dos limit
 | `claudeCode.reserveProfile` | O perfil do `ant` da reserva; vazio, desligada |
 | `planUsage.connected` | `"1"` ou `"0"` |
 | `planUsage.preferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}` |
+| `phone.telegram` | O celular, em JSON: `chat` (o chat pareado), `bot` (o nome do bot), `offset` (a próxima novidade a pedir ao Telegram) e `links` (as últimas 300 mensagens mandadas: `message`, `orbit`, `target` e `isOpen`, se os botões ainda valem). Sem o token e sem o texto das mensagens. Vale para todas as órbitas e mora só no banco da original |
 
 ## 7. Banco
 
@@ -1181,3 +1214,19 @@ Como uma consulta roda. **Um teste falha se o código do conector escrever uma i
 Sem conexão na primeira consulta, as outras do pedido voltam com o mesmo erro, sem tentar de novo.
 
 A conferência do Helper, antes de o pedido sair (`ReadOnlySQL`): uma instrução só, que começa por `SELECT`, `SHOW`, `DESCRIBE`, `DESC`, `EXPLAIN` ou `WITH`; sem ponto e vírgula no meio, comentário, barra invertida, caractere de controle nem aspa aberta; sem `INTO`, `INSERT`, `UPDATE` e `DELETE` fora de texto entre aspas, sem `FOR SHARE` e `LOCK IN SHARE MODE`, e sem as funções `SLEEP`, `BENCHMARK`, `GET_LOCK`, `RELEASE_LOCK`, `RELEASE_ALL_LOCKS` e `LOAD_FILE`.
+
+## 10. O bot do Telegram
+
+O Helper fala com `https://api.telegram.org/bot<token>/<método>` por `POST` com corpo em JSON (`TelegramHTTPClient`), numa sessão efêmera, sem cookie, sem cache e sem seguir redirecionamento. Não há processo nem dependência: é o `URLSession`.
+
+| Método | Para quê |
+| --- | --- |
+| `getMe` | Conferir o token e ler o nome do bot |
+| `getUpdates` | As novidades: `offset`, `timeout` (50 s, ou 0 para jogar fora o que ficou guardado) e `allowed_updates: ["message", "callback_query"]` |
+| `sendMessage` | Uma mensagem em texto puro (sem `parse_mode`, sem prévia de link), com `reply_markup.inline_keyboard` nos cartões e `reply_parameters` nas respostas |
+| `editMessageText`, `editMessageReplyMarkup` | Trocar o texto e os botões de um cartão; "message is not modified" não é erro |
+| `answerCallbackQuery` | Responder a um toque, com um aviso curto (até 190 caracteres) |
+
+- De uma novidade valem a mensagem (o número, o texto, a que ela responde) e o toque (o número dele, a mensagem dos botões e o dado do botão); as outras são ignoradas. O dado de cada botão é uma letra (`a` aprovar, `r` recusar, `y` confirmar, `n` voltar, `g` continuar): do que a mensagem trata o Helper sabe pelo número dela, e não pelo que volta do celular.
+- Erros (`TelegramProblem`): `unauthorized` (401 e 404: o token), `conflict` (409: outro programa lendo o mesmo bot), `slowDown(seconds:)` (429, com `retry_after`), `refused(code:text:)` e `offline`. O texto de cada um é escrito em código ou vem do `description` do Telegram, sem o endereço da chamada.
+- O `TelegramToken` só nasce de um texto com a forma `<5 a 15 algarismos>:<30 a 60 letras, algarismos, _ ou ->`, não é `Codable` e se escreve como `[token]`.

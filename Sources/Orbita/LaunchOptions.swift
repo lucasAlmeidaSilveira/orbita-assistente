@@ -15,6 +15,8 @@ import OrbitaDesign
 ///     Orbita --claude-code=<estado>      na demonstração, o Claude Code nesse estado: conectado, sem-login,
 ///                                        vencido, nao-instalado, outra-credencial, aceita, limite, reserva
 ///                                        ou reserva-recusada
+///     Orbita --celular=<estado>          na demonstração, o cartão Celular dos Ajustes nesse estado: sem-celular,
+///                                        codigo, pareado ou erro (sem a opção, desligado)
 ///     Orbita --screen=<tela>             onde a janela abre: ceu, orbitas, demandas, propostas, aprendizados, nova-conversa, ajustes,
 ///                                        agente:<id> (a conversa direta), ficha:<id>, conversa:<número>,
 ///                                        pr:<número da demanda> (a conversa dela com o painel Revisar PR
@@ -33,6 +35,7 @@ import OrbitaDesign
 ///                                        --scroll=skills leva os Ajustes ao cartão Skills
 ///                                        --scroll=apis leva os Ajustes ao cartão APIs
 ///                                        --scroll=conectores leva os Ajustes ao cartão Conectores
+///                                        --scroll=celular leva os Ajustes ao cartão Celular
 ///     Orbita --lume=<mensagem>           manda essa mensagem na conversa que a janela abre; pode repetir:
 ///                                        cada uma sai depois da resposta à anterior
 ///     Orbita --click=<x>,<y>             clica nesse ponto da janela (origem no canto de cima à esquerda);
@@ -93,6 +96,8 @@ struct LaunchOptions: Sendable {
     /// `--scroll=fim`: a ficha e os Ajustes rolam até o fim da tela. `--scroll=skills`: os Ajustes vão ao cartão Skills.
     /// `--scroll=apis` e `--scroll=conectores`: os Ajustes vão ao cartão APIs ou ao Conectores.
     var scroll: String?
+    /// `--celular=<estado>`: o celular da demonstração.
+    var phone = PhoneState()
     /// Mensagens à conversa que a janela abre, em ordem.
     var lume: [String] = []
     /// `--screen=barra`: a captura é do painel da barra de menus, aberto pelo item da barra.
@@ -115,6 +120,18 @@ struct LaunchOptions: Sendable {
     var forcesHotKey = false
 
     static let current = LaunchOptions(arguments: Array(CommandLine.arguments.dropFirst()))
+
+    /// O celular da demonstração em cada estado do cartão.
+    static func phone(_ name: String) -> PhoneState {
+        let bot = DemoHelperClient.demoBot
+        switch name {
+        case "sem-celular": return PhoneState(stage: .unpaired, bot: bot)
+        case "codigo": return PhoneState(stage: .pairing(code: "418207", until: Date().addingTimeInterval(PhoneLimits.pairingWindow)), bot: bot)
+        case "pareado": return PhoneState(stage: .on, bot: bot)
+        case "erro": return PhoneState(stage: .on, bot: bot, problem: "O Telegram não respondeu a tempo.")
+        default: return PhoneState()
+        }
+    }
 
     init(arguments: [String]) {
         for argument in arguments {
@@ -169,6 +186,7 @@ struct LaunchOptions: Sendable {
             case ("--window", "fechada"?): startsClosed = true
             case ("--lume", let text?): lume.append(text)
             case ("--scroll", let name?): scroll = name
+            case ("--celular", let name?): phone = Self.phone(name)
             case ("--size", let text?):
                 let numbers = text.split(separator: "x").compactMap { Double($0) }
                 if numbers.count == 2 { size = CGSize(width: numbers[0], height: numbers[1]) }
