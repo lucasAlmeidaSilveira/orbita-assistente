@@ -23,13 +23,19 @@ public struct ConversationSummary: Codable, Sendable, Hashable, Identifiable {
     public var lastAuthor: Author?
     /// Até 120 caracteres, em uma linha.
     public var lastText: String?
+    /// O número da demanda de que a conversa trata, aberta ou não: o "D46" da barra lateral.
+    public var demandNumber: Int?
 
     public var id: UUID { conversation.id }
 
-    public init(conversation: Conversation, lastAuthor: Author? = nil, lastText: String? = nil) {
+    /// "d46", como o modelo e a tela citam a demanda.
+    public var demandRef: String? { demandNumber.map { "d\($0)" } }
+
+    public init(conversation: Conversation, lastAuthor: Author? = nil, lastText: String? = nil, demandNumber: Int? = nil) {
         self.conversation = conversation
         self.lastAuthor = lastAuthor
         self.lastText = lastText
+        self.demandNumber = demandNumber
     }
 }
 

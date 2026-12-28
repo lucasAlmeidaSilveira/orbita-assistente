@@ -297,6 +297,8 @@ struct CompanyStoreTests {
         #expect(try await database.demands.open().map(\.title) == ["Urgente", "Baixa"])
         #expect(try await database.demands.recent(limit: 10).map(\.number) == [3, 2, 1])
         #expect(try await database.demands.recent(limit: 1).map(\.number) == [3])
+        // A barra lateral numera as conversas também das concluídas.
+        #expect(try await database.demands.numbers() == [low.id: 1, urgent.id: 2, done.id: 3])
     }
 
     @Test("As demandas que nasceram de uma conversa do WhatsApp: as abertas e as concluídas, da mais nova para a mais antiga, sem as descartadas; a citação antiga lê como de outra pessoa")
