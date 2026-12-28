@@ -426,6 +426,7 @@ extension Company {
         earlier: UsageTotals = UsageTotals(), refusals early: [String] = []
     ) async {
         let turnID = UUID()
+        noteTurn(turnID, fromOutside: prompt.fromOutside)
         let planet = agents.first { $0.id == agentID }?.planet ?? agentID.rawValue
         var applied = Applied(touched: Set(pendings.map(\.conversationID)))
         early.forEach { applied.refuse($0) }

@@ -152,6 +152,9 @@ public actor Company {
     /// As demandas paradas de que a conversa já foi avisada que o Órbita deixou de chamar.
     var resumesEnded: Set<UUID> = []
 
+    /// Os últimos turnos, e se cada um trouxe mensagens do WhatsApp (`Company+Phone.swift`).
+    var recentTurns: [(id: UUID, fromOutside: Bool)] = []
+
     private var subscribers: [UUID: AsyncStream<CompanyUpdate>.Continuation] = [:]
     private var isChanging = false
     private var waitingToChange: [CheckedContinuation<Void, Never>] = []

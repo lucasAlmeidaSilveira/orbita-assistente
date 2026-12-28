@@ -35,12 +35,15 @@ final class OrbitsModel {
     private(set) var leaving: OrbitID?
     /// A última ação que não deu certo, em frase.
     var notice: String?
+    /// O celular do usuário (o bot do Telegram): um só para todas as órbitas.
+    let phone: PhoneModel
 
     @ObservationIgnored private let feed: HelperFeed
     @ObservationIgnored private let makeCompany: @MainActor (OrbitID, any CompanyClient) -> CompanyModel
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private var listening: Task<Void, Never>?
+    @ObservationIgnored private var phoneListening: Task<Void, Never>?
     @ObservationIgnored private var isRunning = false
     @ObservationIgnored private var revision = 0
     /// Chamados quando uma órbita passa a existir na janela e quando sai, para as notificações.
@@ -58,6 +61,7 @@ final class OrbitsModel {
         makeCompany: (@MainActor (OrbitID, any CompanyClient) -> CompanyModel)? = nil
     ) {
         feed = HelperFeed(helper)
+        phone = PhoneModel(helper: helper)
         self.defaults = defaults
         self.retryDelay = retryDelay
         self.makeCompany = makeCompany ?? { id, client in
@@ -128,6 +132,7 @@ final class OrbitsModel {
     func stop() {
         isRunning = false
         listening?.cancel()
+        phoneListening?.cancel()
         entries.values.forEach { $0.company.stop() }
     }
 
@@ -143,12 +148,23 @@ final class OrbitsModel {
                 listening = Task { [weak self] in
                     for await state in changes { self?.adopt(state) }
                 }
+                await loadPhone()
                 return
             } catch {
                 // Se a conexão caiu, a da original volta e chama de novo.
                 try? await Task.sleep(for: retryDelay)
                 guard origin.company.isConnected else { return }
             }
+        }
+    }
+
+    /// O celular é relido a cada conexão, como a lista. Um Helper sem o canal só não responde.
+    private func loadPhone() async {
+        phoneListening?.cancel()
+        guard let changes = try? await feed.phone() else { return }
+        await phone.load()
+        phoneListening = Task { [weak self] in
+            for await state in changes { self?.phone.adopt(state) }
         }
     }
 

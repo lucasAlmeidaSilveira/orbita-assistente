@@ -219,7 +219,7 @@ struct OrbitHubTests {
                 await setup.hub.stop()
                 return
             case .company(let id, .snapshot(let snapshot)): #expect(id == home || !snapshot.shiftIsOn)
-            case .company: continue
+            case .company, .phone: continue
             }
         }
         Issue.record("o aviso da órbita nova não chegou")

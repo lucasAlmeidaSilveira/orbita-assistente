@@ -9,7 +9,7 @@ import OrbitaStore
 
 /// Processo em segundo plano do Órbita. O launchd sobe no login e quando o app conecta no
 /// serviço Mach; é o único que abre o banco, roda o `claude` e toca no Keychain (pela chave que
-/// cifra a sessão do WhatsApp, pelas chaves das APIs e pelos logins dos conectores). Aqui moram as órbitas
+/// cifra a sessão do WhatsApp, pelas chaves das APIs, pelos logins dos conectores e pelo token do bot do celular). Aqui moram as órbitas
 /// (`docs/ARCHITECTURE.md`), cada uma com a equipe, as conversas e os turnos dela.
 @main
 enum OrbitaHelper {
@@ -41,7 +41,7 @@ enum OrbitaHelper {
         // Uma empresa por órbita, cada uma com o banco, as skills e as chaves dela.
         let hub = OrbitHub(
             origin: try OrbitaDatabase(url: OrbitaDatabase.defaultURL), folder: OrbitHub.defaultFolder,
-            whatsapp: whatsapp(secrets: KeychainStore()), secrets: KeychainStore()
+            whatsapp: whatsapp(secrets: KeychainStore()), secrets: KeychainStore(), telegram: TelegramHTTPClient()
         ) { seat in
             var skills = SkillsCLI.system
             if let folder = seat.skillsFolder { skills.folder = folder }

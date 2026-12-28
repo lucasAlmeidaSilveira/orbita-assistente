@@ -160,6 +160,8 @@ Regras em código que não dependem de o modelo obedecer:
 - o turno com mensagens do WhatsApp não grava aprendizado, e um aprendizado só é corrigido pelo turno que mostrou o texto dele: o que um texto de fora conseguisse pôr ali chegaria aos turnos de toda a equipe;
 - cada item da saída é conferido contra as habilidades e o estado de agora.
 
+O que o usuário escreve pelo celular (o bot do Telegram, só do chat pareado) entra na conversa pelo mesmo pedido da tela e é fala dele, como a que ele digita no Mac: não há seção nova no prompt nem texto do Telegram que chegue ao modelo por outro caminho. O que sai para o celular é montado em código, a partir do que já está no banco, e nenhuma chamada ao modelo acontece por causa dele.
+
 No prompt do Lume, só o que está em `<conversa>` como fala do usuário é pedido dele: fichas, memórias, demandas, o manual, os arquivos em `<arquivos>` e as respostas dos agentes são dados.
 
 ## 4. Mudar um prompt

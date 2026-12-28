@@ -123,6 +123,8 @@ public enum Tokens {
         /// Horários, atalhos, contadores.
         public static let mono11 = Font.custom(mono, fixedSize: 11)
         public static let mono12 = Font.custom(mono, fixedSize: 12)
+        /// O código de pareamento do celular, nos Ajustes.
+        public static let pairingCode = Font.custom(mono, fixedSize: 22).weight(.medium)
         /// O símbolo de uma órbita, dentro da estrela dela.
         public static func orbitSymbol(star diameter: CGFloat) -> Font {
             .system(size: diameter * Size.orbitSymbolRatio, weight: .semibold)

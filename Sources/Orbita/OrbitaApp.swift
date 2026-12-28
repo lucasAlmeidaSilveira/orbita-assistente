@@ -62,7 +62,9 @@ final class CompanyRoot {
         let helper: any HelperClient
         if let sample = options.demo {
             let claudeCode = options.claudeCode.map { DemoCompany.claudeCode($0) } ?? DemoCompany.connected
-            helper = DemoHelperClient(sample: sample, claudeCode: claudeCode, plan: options.plan.map { DemoCompany.plan($0) })
+            helper = DemoHelperClient(
+                sample: sample, claudeCode: claudeCode, plan: options.plan.map { DemoCompany.plan($0) }, phone: options.phone
+            )
         } else {
             helper = XPCHelperClient()
         }
