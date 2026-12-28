@@ -16,22 +16,59 @@ enum PhoneCards {
     static let pausedButtons = [[TelegramButton("Continuar", data: resume)]]
 
     static let help = """
-        Aqui chegam as propostas e as demandas que pedem você.
+        Aqui chegam as propostas e as demandas que pedem você, e por aqui você fala com o Lume e com a equipe.
 
         • Toque em Aprovar ou Recusar numa proposta.
         • Responda a uma proposta (o "responder" do Telegram) para comentar.
         • Responda a uma demanda ou a uma fala de agente para falar na conversa dela.
+        • Escreva sem responder a nada para falar com o Lume.
+        • /agente Io <mensagem> fala com um agente. /agente sozinho mostra a equipe.
+        • /orbita <nome> escolhe a órbita do Lume e dos agentes. /orbita sozinho mostra as órbitas.
         • /pendentes manda de novo o que espera você.
 
-        Merge, fichas e as outras conversas ficam no Mac.
+        Merge e fichas ficam no Mac.
         """
     static let paired = "● Órbita pareado com este celular.\n\n" + help
     static let onlyText = "Por aqui só texto."
-    static let needsReply = "Responda a uma mensagem do Órbita (o \"responder\" do Telegram), para eu saber de qual proposta ou demanda é. "
-        + "/pendentes manda de novo o que espera você."
     static let forgotten = "Essa mensagem é antiga e o Órbita já não sabe de que ela trata. /pendentes manda de novo o que espera você."
     static let nothingWaiting = "Nada espera você agora."
     static let sent = "✓ Enviado."
+
+    /// A confirmação da fala que o usuário mandou por iniciativa dele.
+    static func sent(to who: String, orbit: String?) -> String {
+        "✓ Enviado a \(who)" + (orbit.map { " · \($0)" } ?? "") + "."
+    }
+
+    static let unavailable = "✕ O Órbita não respondeu agora. Tente de novo."
+
+    static func team(_ names: [String], orbit: String?) -> String {
+        let place = orbit.map { " de \($0)" } ?? ""
+        guard !names.isEmpty else { return "A equipe\(place) ainda não tem agentes. Escreva sem comando para falar com o Lume." }
+        return "A equipe\(place): \(names.joined(separator: ", ")).\nPara falar com alguém: /agente \(names[0]) <mensagem>"
+    }
+
+    static func unknownAgent(_ names: [String], orbit: String?) -> String {
+        "Não achei esse agente. " + team(names, orbit: orbit)
+    }
+
+    static func emptyMessage(to who: String) -> String {
+        "Escreva a mensagem depois do nome: /agente \(who) <mensagem>"
+    }
+
+    static func orbits(_ names: [String], current: String?) -> String {
+        guard names.count > 1 else { return "Só há uma órbita\(names.first.map { ": \($0)" } ?? "")." }
+        let list = names.map { $0 == current ? "• \($0) (escolhida)" : "• \($0)" }.joined(separator: "\n")
+        return "O Lume e os agentes com quem você fala por aqui são os da órbita escolhida:\n\(list)\n\nPara trocar: /orbita <nome>. "
+            + "As pendências chegam de todas."
+    }
+
+    static func unknownOrbit(_ names: [String]) -> String {
+        "Não achei essa órbita. As órbitas: \(names.joined(separator: ", "))."
+    }
+
+    static func orbitChosen(_ name: String) -> String {
+        "✓ Agora você fala com o Lume e os agentes de \(name). As pendências seguem chegando de todas as órbitas."
+    }
     static let commented = "✓ Comentário enviado."
     static let alreadyAnswered = "Essa proposta já foi respondida."
     static let stayedOnMac = "O texto ficou no Mac, porque saiu de um turno com mensagens do WhatsApp."

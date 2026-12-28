@@ -861,8 +861,8 @@ enum PhoneRequest: Codable, Sendable, Hashable {
 
 - Todos respondem `HelperResponse.phone` ou `failure` com o motivo. `status` só lê; `connect` fala com o Telegram dentro do pedido (até 20 s). Um de cada vez: o segundo, com outro em andamento, responde `failure`.
 - O token só aparece em `connect`, do app para o Helper. Nenhuma resposta nem aviso o traz, e a tela não o lê de volta.
-- `PhoneLimits`: o código vale 600 s e cai depois de 5 errados; a mensagem tem até 3.800 caracteres e cada trecho escrito pelo modelo, até 1.500; depois de uma resposta do usuário seguem até 5 falas por até 3.600 s; o canal lembra das últimas 300 mensagens mandadas.
-- O canal não tem pedido próprio para a empresa. O toque e a resposta do celular viram `answerProposal`, `send` e `resumeConversation` da órbita da mensagem, e ele lê com `snapshot`, `proposals` e `conversation`. Nenhum outro `CompanyRequest` sai dele (um teste lê o código).
+- `PhoneLimits`: o código vale 600 s e cai depois de 5 errados; a mensagem tem até 3.800 caracteres e cada trecho escrito pelo modelo, até 1.500; depois de uma resposta do usuário seguem até 5 falas por até 3.600 s, e na conversa do Lume até 8 por até 1.800 s; o canal lembra das últimas 300 mensagens mandadas.
+- O canal não tem pedido próprio para a empresa. O toque e a resposta do celular viram `answerProposal`, `send` e `resumeConversation` da órbita da mensagem, e ele lê com `snapshot`, `proposals` e `conversation`. O texto que não responde a nada abre a conversa do Lume (`lumeConversation`) e o `/agente` a Geral do agente (`directConversation`), na órbita escolhida com `/orbita`, e a fala entra por `send`. Nenhum outro `CompanyRequest` sai dele (um teste lê o código).
 - No Keychain, a conta `telegram.bot` guarda o token do bot, uma só para o Mac (sem o `orbita.<id>.` na frente).
 
 ### Pedidos (`CompanyRequest`)
@@ -1121,7 +1121,7 @@ Chaves em `settings`. As do WhatsApp, da privacidade, do Claude Code e dos limit
 | `claudeCode.reserveProfile` | O perfil do `ant` da reserva; vazio, desligada |
 | `planUsage.connected` | `"1"` ou `"0"` |
 | `planUsage.preferences` | `{"refreshSeconds":120,"ringMetric":"session","showsPercent":true}` |
-| `phone.telegram` | O celular, em JSON: `chat` (o chat pareado), `bot` (o nome do bot), `offset` (a próxima novidade a pedir ao Telegram) e `links` (as últimas 300 mensagens mandadas: `message`, `orbit`, `target` e `isOpen`, se os botões ainda valem). Sem o token e sem o texto das mensagens. Vale para todas as órbitas e mora só no banco da original |
+| `phone.telegram` | O celular, em JSON: `chat` (o chat pareado), `bot` (o nome do bot), `offset` (a próxima novidade a pedir ao Telegram), `orbit` (a órbita do Lume e dos agentes com quem ele fala por iniciativa dele; sem o campo, a original) e `links` (as últimas 300 mensagens mandadas: `message`, `orbit`, `target` e `isOpen`, se os botões ainda valem). Sem o token e sem o texto das mensagens. Vale para todas as órbitas e mora só no banco da original |
 
 ## 7. Banco
 

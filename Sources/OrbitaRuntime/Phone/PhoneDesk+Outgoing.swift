@@ -119,7 +119,7 @@ extension PhoneDesk {
         var stayed = false
         if case .conversation(let detail) = await wiring.ask(orbit, .conversation(demand.conversationID)),
            let message = detail.messages.last(where: { Self.speaks($0) && !$0.isError }) {
-            if await isOutside(message, in: orbit) {
+            if await isOutside(message, in: orbit, among: detail.messages) {
                 stayed = true
             } else {
                 last = (board?.name(of: message.author) ?? "Agente", message.text)
@@ -154,25 +154,44 @@ extension PhoneDesk {
 
     /// O texto de uma fala de agente que saiu de um turno com mensagens do WhatsApp fica no Mac. A
     /// que não diz de que turno saiu fica também: sem saber o que ela leu, não sai. O Lume não lê o
-    /// WhatsApp, e o aviso do Órbita é escrito em código.
-    func isOutside(_ message: ConversationMessage, in orbit: OrbitID) async -> Bool {
-        guard case .agent = message.author else { return false }
-        guard let turn = message.turnID else { return true }
-        return await wiring.outsideTurns(orbit, [turn]).contains(turn)
+    /// WhatsApp, mas lê o que a equipe respondeu a ele: a fala dele que vem depois de uma dessas,
+    /// desde a última fala do usuário, fica no Mac também. O aviso do Órbita é escrito em código.
+    func isOutside(_ message: ConversationMessage, in orbit: OrbitID, among messages: [ConversationMessage]) async -> Bool {
+        switch message.author {
+        case .agent:
+            guard let turn = message.turnID else { return true }
+            return await wiring.outsideTurns(orbit, [turn]).contains(turn)
+        case .lume:
+            guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
+            let start = messages[..<index].lastIndex { $0.author == .user }.map { $0 + 1 } ?? 0
+            let heard = messages[start..<index].filter { if case .agent = $0.author { true } else { false } }
+            guard !heard.isEmpty else { return false }
+            let turns = heard.compactMap(\.turnID)
+            guard turns.count == heard.count else { return true }
+            return !(await wiring.outsideTurns(orbit, turns)).isEmpty
+        case .user, .system:
+            return false
+        }
     }
 
     /// Começa a seguir a conversa, a partir do que ela tem agora. Antes de mandar a fala do usuário:
     /// a resposta pode chegar antes de o pedido voltar.
     func watch(_ place: Place) async {
         var seen: Set<UUID> = []
+        var isLume = false
         if case .conversation(let detail) = await wiring.ask(place.orbit, .conversation(place.conversation)) {
             seen = Set(detail.messages.map(\.id))
+            if case .lume = detail.conversation.kind { isLume = true }
         }
-        follows[place] = Follow(seen: seen, until: now().addingTimeInterval(PhoneLimits.followWindow))
+        follows[place] = Follow(
+            seen: seen, until: now().addingTimeInterval(isLume ? PhoneLimits.lumeWindow : PhoneLimits.followWindow),
+            limit: isLume ? PhoneLimits.lumeMessages : PhoneLimits.followedMessages, endsWhenQuiet: !isLume
+        )
     }
 
     /// As falas novas de uma conversa em que o usuário respondeu pelo celular. Para de seguir
-    /// quando quem responde termina, depois de `followedMessages` falas ou de `followWindow`.
+    /// quando quem responde termina, depois de `followedMessages` falas ou de `followWindow`. A do
+    /// Lume segue por `lumeMessages` falas ou `lumeWindow`, sem parar quando ele termina.
     private func forward(_ detail: ConversationDetail, in orbit: OrbitID) async {
         let place = Place(orbit: orbit, conversation: detail.conversation.id)
         guard let follow = follows[place] else { return }
@@ -180,7 +199,7 @@ extension PhoneDesk {
             follows[place] = nil
             return
         }
-        let room = PhoneLimits.followedMessages - follow.sent
+        let room = follow.limit - follow.sent
         let fresh = detail.messages.filter { !follow.seen.contains($0.id) && Self.speaks($0) }.prefix(room)
         // Marcadas antes de mandar: outro aviso da mesma conversa não as manda de novo.
         follows[place]?.seen.formUnion(detail.messages.map(\.id))
@@ -188,7 +207,7 @@ extension PhoneDesk {
         let board = await board(of: orbit)
         let name = detail.demand.map { PhoneCards.name(of: $0, to: 80) } ?? detail.conversation.topic.map { PhoneCards.clip($0, to: 80) }
         for message in fresh {
-            let stayed = await isOutside(message, in: orbit)
+            let stayed = await isOutside(message, in: orbit, among: detail.messages)
             let text = PhoneCards.line(
                 by: board?.name(of: message.author) ?? "Agente", text: stayed ? nil : message.text, isError: message.isError,
                 where: name, orbit: label(of: orbit)
@@ -197,7 +216,7 @@ extension PhoneDesk {
             await remember(Link(message: sent, orbit: orbit, target: .talk(conversation: detail.conversation.id), isOpen: false))
         }
         guard let current = follows[place] else { return }
-        if current.sent >= PhoneLimits.followedMessages || (current.sent > 0 && !detail.isThinking) {
+        if current.sent >= current.limit || (current.endsWhenQuiet && current.sent > 0 && !detail.isThinking) {
             follows[place] = nil
         }
     }

@@ -2,8 +2,9 @@ import Foundation
 import OrbitaCore
 
 /// O que a empresa diz ao canal do celular (`PhoneDesk`) sobre o que pode sair do Mac. O canal é
-/// outro cliente dos mesmos pedidos da tela (`answerProposal`, `send`, `resumeConversation`): aqui
-/// não há caminho novo para mudar a empresa.
+/// outro cliente dos mesmos pedidos da tela (`answerProposal`, `send`, `resumeConversation`, e
+/// `lumeConversation` e `directConversation` para abrir a conversa em que o usuário fala): aqui não
+/// há caminho novo para mudar a empresa.
 extension Company {
     /// Quantos turnos a empresa lembra sem ir ao banco.
     static let rememberedTurns = 400
