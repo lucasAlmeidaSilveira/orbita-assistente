@@ -43,6 +43,10 @@ public enum PhoneRequest: Codable, Sendable, Hashable {
 public enum PhoneLimits {
     /// Por quanto tempo um código de pareamento vale.
     public static let pairingWindow: TimeInterval = 600
+    /// Na conversa com o Lume, quantas falas seguem para o celular depois de uma mensagem do usuário,
+    /// e por quanto tempo: ele responde, vai à equipe e volta, então a conversa não acaba na primeira fala.
+    public static let lumeMessages = 8
+    public static let lumeWindow: TimeInterval = 1_800
     /// Quantos códigos errados encerram o pareamento.
     public static let pairingAttempts = 5
     /// O maior texto que o Telegram aceita numa mensagem é 4.096; o do Órbita para antes.

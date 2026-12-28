@@ -295,6 +295,11 @@ struct PhoneDeskTests {
         """#
     }
 
+    /// A resposta do Lume, sem ir à equipe.
+    private static func lume(_ reply: String) -> FixtureProvider.Reply {
+        .json(#"{"reply":"\#(reply)","read":{"kind":"none","agent":"","demand":""},"actions":[]}"#)
+    }
+
     private static func state(_ response: HelperResponse) -> PhoneState? {
         if case .phone(let state) = response { state } else { nil }
     }
@@ -586,7 +591,7 @@ struct PhoneDeskTests {
         await setup.finish()
     }
 
-    @Test("/pendentes manda de novo o que espera; texto solto, mensagem sem texto e resposta a mensagem esquecida ganham a orientação")
+    @Test("/pendentes manda de novo o que espera; mensagem sem texto e resposta a mensagem esquecida ganham a orientação")
     func commands() async throws {
         let setup = try await Setup(replies: [Self.output("Uma dúvida.", Self.decision("Sigo com o plano?"))])
         try await setup.pair()
@@ -605,8 +610,6 @@ struct PhoneDeskTests {
         try await eventually { setup.telegram.answers.contains { $0.callback == old } }
         #expect(try await setup.proposal(proposal.id).state == .pending)
 
-        let loose = setup.telegram.say("Aprova aí.")
-        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.needsReply && $0.replyTo == loose } }
         let photo = setup.telegram.say(nil)
         try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.onlyText && $0.replyTo == photo } }
         let unknown = setup.telegram.say("Sim.", replyTo: 7)
@@ -616,6 +619,130 @@ struct PhoneDeskTests {
         let tap = setup.telegram.tap(PhoneCards.approve, on: fresh.id)
         try await eventually { setup.telegram.answers.contains { $0.callback == tap } }
         #expect(try await setup.proposal(proposal.id).state == .approved)
+        await setup.finish()
+    }
+
+    // MARK: Lume e agentes
+
+    @Test("Texto solto é um pedido ao Lume: entra na conversa dele pelo pedido da tela, a resposta volta, e responder a ela continua a conversa")
+    func lume() async throws {
+        let setup = try await Setup(replies: [Self.lume("Io está com a página."), Self.lume("De nada.")])
+        try await setup.pair()
+        let written = setup.telegram.say("Como está a página?")
+        try await eventually { setup.telegram.sent.contains { $0.text == "✓ Enviado a Lume." && $0.replyTo == written } }
+        try await setup.quiet()
+        let lume = try await setup.conversation(.lumeConversation)
+        #expect(lume.messages.contains { $0.author == .user && $0.text == "Como está a página?" })
+        let reply = try await setup.card("Lume\n")
+        #expect(reply.text == "Lume\nIo está com a página.")
+        #expect(reply.buttons.isEmpty)
+
+        // O Lume vai à equipe e volta: a fala que chega depois de ele terminar também vai ao celular.
+        try await setup.origin.conversations.append(ConversationMessage(
+            conversationID: lume.conversation.id, author: .lume, text: "A Io terminou.", turnID: UUID(), createdAt: testDate
+        ))
+        await setup.company.broadcastConversation(lume.conversation.id)
+        #expect(try await setup.card("Lume\nA Io").text == "Lume\nA Io terminou.")
+
+        // Responder à fala do Lume continua a conversa com ele.
+        setup.telegram.say("Obrigado.", replyTo: reply.id)
+        #expect(try await setup.card("Lume\nDe").text == "Lume\nDe nada.")
+        let after = try await setup.conversation(.lumeConversation)
+        #expect(after.messages.contains { $0.author == .user && $0.text == "Obrigado." })
+        await setup.finish()
+    }
+
+    @Test("A fala do Lume que vem depois de uma resposta de agente com mensagens do WhatsApp fica no Mac, até o usuário falar de novo")
+    func lumeAfterOutside() async throws {
+        let setup = try await Setup(replies: [Self.lume("Vou ver com a Io."), Self.lume("A página saiu.")])
+        try await setup.pair()
+        setup.telegram.say("O que chegou hoje?")
+        #expect(try await setup.card("Lume\n").text == "Lume\nVou ver com a Io.")
+        try await setup.quiet()
+        let lume = try await setup.conversation(.lumeConversation).conversation.id
+
+        // A Io respondeu ao Lume num turno com mensagens do WhatsApp, e o Lume repassou.
+        let turn = UUID()
+        await setup.company.noteTurn(turn, fromOutside: true)
+        try await setup.origin.conversations.append(ConversationMessage(
+            conversationID: lume, author: .agent(Self.io), text: "O Edu mandou o comprovante.", turnID: turn, createdAt: testDate
+        ))
+        try await setup.origin.conversations.append(ConversationMessage(
+            conversationID: lume, author: .lume, text: "A Io diz que o Edu mandou o comprovante.", turnID: UUID(), createdAt: testDate
+        ))
+        await setup.company.broadcastConversation(lume)
+        try await eventually { setup.telegram.sent.contains { $0.text == "Lume\n\(PhoneCards.stayedOnMac)" } }
+        #expect(setup.telegram.sent.contains { $0.text == "Io\n\(PhoneCards.stayedOnMac)" })
+        #expect(setup.telegram.sent.allSatisfy { !$0.text.contains("comprovante") })
+
+        // Depois de o usuário falar de novo, a resposta do Lume volta a sair.
+        setup.telegram.say("E a página?")
+        #expect(try await setup.card("Lume\nA página").text == "Lume\nA página saiu.")
+        #expect(setup.telegram.sent.allSatisfy { !$0.text.contains("comprovante") })
+        await setup.finish()
+    }
+
+    @Test("/agente fala na conversa Geral do agente, achado pelo nome sem acento nem maiúscula; sem nome ou com nome errado, mostra a equipe")
+    func agent() async throws {
+        let setup = try await Setup(replies: [Self.output("Está quase.")])
+        try await setup.pair()
+        let list = setup.telegram.say("/agente")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.team(["Io"], orbit: nil) && $0.replyTo == list } }
+        let unknown = setup.telegram.say("/agente Titã como vai?")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.unknownAgent(["Io"], orbit: nil) && $0.replyTo == unknown } }
+        let empty = setup.telegram.say("/agente io")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.emptyMessage(to: "Io") && $0.replyTo == empty } }
+        let direct = try await setup.conversation(.directConversation(Self.io))
+        #expect(direct.messages.isEmpty)
+
+        let written = setup.telegram.say("/agente@orbita_bot IO Como está\na página?")
+        try await eventually { setup.telegram.sent.contains { $0.text == "✓ Enviado a Io." && $0.replyTo == written } }
+        let reply = try await setup.card("Io\n")
+        #expect(reply.text == "Io\nEstá quase.")
+        let after = try await setup.conversation(.conversation(direct.conversation.id))
+        #expect(after.messages.contains { $0.author == .user && $0.text == "Como está\na página?" })
+        await setup.finish()
+    }
+
+    @Test("/orbita escolhe a órbita do Lume e dos agentes; a escolha fica gravada, e a órbita apagada devolve à original")
+    func orbit() async throws {
+        let setup = try await Setup(replies: [Self.lume("Aqui é a Casa."), Self.lume("Aqui é a original.")])
+        try await setup.pair()
+        guard case .orbits(let alone) = await setup.hub.handle(.orbits), let origin = alone.orbits.first?.name else {
+            Issue.record("sem órbitas"); return
+        }
+        let single = setup.telegram.say("/orbita")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.orbits([origin], current: origin) && $0.replyTo == single } }
+
+        guard case .created(let casa, let state) = await setup.hub.handle(.createOrbit(OrbitDraft(name: "Casa", purpose: "As coisas de casa."))) else {
+            Issue.record("a órbita não foi criada"); return
+        }
+        let names = state.orbits.map(\.name)
+        let both = setup.telegram.say("/orbita")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.orbits(names, current: origin) && $0.replyTo == both } }
+        let wrong = setup.telegram.say("/orbita Marte")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.unknownOrbit(names) && $0.replyTo == wrong } }
+        let chosen = setup.telegram.say("/orbita CASA")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.orbitChosen("Casa") && $0.replyTo == chosen } }
+        #expect(await setup.desk.record.orbit == casa)
+
+        let written = setup.telegram.say("Tem alguém aí?")
+        try await eventually { setup.telegram.sent.contains { $0.text == "✓ Enviado a Lume · Casa." && $0.replyTo == written } }
+        #expect(try await setup.card("Lume · Casa\n").text == "Lume · Casa\nAqui é a Casa.")
+        #expect(try await setup.conversation(.lumeConversation, in: casa).messages.contains { $0.author == .user && $0.text == "Tem alguém aí?" })
+        #expect(try await setup.conversation(.lumeConversation).messages.isEmpty)
+        // A equipe é a da órbita escolhida: a Casa ainda não tem agentes.
+        let team = setup.telegram.say("/agente Io oi")
+        try await eventually { setup.telegram.sent.contains { $0.text == PhoneCards.unknownAgent([], orbit: "Casa") && $0.replyTo == team } }
+
+        // Apagada a órbita escolhida, o texto solto volta a ir para o Lume da original.
+        try await setup.quiet(casa)
+        _ = await setup.hub.handle(.deleteOrbit(casa))
+        let back = setup.telegram.say("E aqui?")
+        try await eventually { setup.telegram.sent.contains { $0.text == "✓ Enviado a Lume." && $0.replyTo == back } }
+        try await eventually {
+            try await setup.conversation(.lumeConversation).messages.contains { $0.author == .user && $0.text == "E aqui?" }
+        }
         await setup.finish()
     }
 
@@ -712,13 +839,16 @@ struct PhoneDeskTests {
             .joined(separator: "\n")
     }
 
-    @Test("Pelo código: o canal só faz os pedidos de ler, responder proposta, falar e retomar; nada de merge, ficha, manual nem processo, e o log só leva o tipo do erro")
+    @Test("Pelo código: o canal só faz os pedidos de ler, abrir a conversa do Lume ou de um agente, responder proposta, falar e retomar; nada de merge, ficha, manual nem processo, e o log só leva o tipo do erro")
     func sourceRules() throws {
         let folder = Self.sources.appendingPathComponent("OrbitaRuntime/Phone")
         var files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
         #expect(files.count >= 4)
         files.append(Self.sources.appendingPathComponent("OrbitaConnectors/TelegramClient.swift"))
-        let allowed = [".snapshot", ".proposals", ".conversation(", ".answerProposal(", ".send(", ".resumeConversation("]
+        let allowed = [
+            ".snapshot", ".proposals", ".conversation(", ".lumeConversation", ".directConversation(", ".answerProposal(", ".send(",
+            ".resumeConversation(",
+        ]
         var asks = 0
         for file in files {
             let code = try Self.code(file)
@@ -739,6 +869,6 @@ struct PhoneDeskTests {
                 #expect(!free.contains(#"\("#), "\(file.lastPathComponent) põe um valor no log: \(line)")
             }
         }
-        #expect(asks >= 8)
+        #expect(asks >= 10)
     }
 }

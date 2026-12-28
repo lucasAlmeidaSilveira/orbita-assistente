@@ -7,10 +7,12 @@ import OrbitaStore
 
 /// O celular do usuário no Helper (`docs/ARCHITECTURE.md`): um bot privado do Telegram por onde
 /// saem as propostas, as demandas que pedem o usuário e as conversas pausadas de todas as órbitas,
-/// e por onde ele aprova, recusa, comenta e fala na conversa de uma delas.
+/// e por onde ele aprova, recusa, comenta, fala na conversa de uma delas e fala com o Lume e com
+/// os agentes.
 ///
-/// É outro cliente dos pedidos que a tela já faz (`answerProposal`, `send`, `resumeConversation`),
-/// com as mesmas conferências: não chama o modelo, não muda ficha e não faz merge. Só o chat
+/// É outro cliente dos pedidos que a tela já faz (`answerProposal`, `send`, `resumeConversation`,
+/// `lumeConversation`, `directConversation`), com as mesmas conferências: não chama o modelo, não
+/// muda ficha e não faz merge. Só o chat
 /// pareado é ouvido. O token do bot fica no Keychain e na memória; nunca num log, no banco, num
 /// prompt ou no argumento de um processo.
 public actor PhoneDesk {
@@ -72,6 +74,9 @@ public actor PhoneDesk {
         /// A próxima novidade a pedir ao Telegram.
         var offset = 0
         var links: [Link] = []
+        /// A órbita do Lume e dos agentes com quem o usuário fala por iniciativa dele (`/orbita`);
+        /// `nil`, ou uma que já não existe, é a original.
+        var orbit: OrbitID?
     }
 
     /// O que o canal sabe de uma órbita, tirado do retrato dela.
@@ -109,6 +114,11 @@ public actor PhoneDesk {
         var seen: Set<UUID>
         var sent = 0
         let until: Date
+        /// Quantas falas seguem, no máximo.
+        let limit: Int
+        /// Para de seguir quando quem responde termina. Na conversa com o Lume não: ele responde,
+        /// vai à equipe e volta, e entre uma coisa e outra ninguém está respondendo.
+        let endsWhenQuiet: Bool
     }
 
     let telegram: any TelegramCalling
@@ -463,5 +473,17 @@ public actor PhoneDesk {
     /// O nome da órbita, quando há mais de uma.
     func label(of orbit: OrbitID) -> String? {
         orbits.count > 1 ? orbits.first { $0.id == orbit }?.name : nil
+    }
+
+    /// A órbita do Lume e dos agentes com quem o usuário fala por iniciativa dele.
+    var targetOrbit: OrbitID {
+        if let chosen = record.orbit, orbits.contains(where: { $0.id == chosen }) { return chosen }
+        return .origin
+    }
+
+    /// Sem acento nem maiúscula, para achar um agente ou uma órbita pelo nome digitado no celular.
+    static func folded(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 }
