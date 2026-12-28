@@ -4,15 +4,20 @@ import OrbitaDesign
 
 /// As conversas diretas de um agente, na aba Conversa da página dele: "Nova conversa", a Geral
 /// (onde chegam os pedidos do Lume, o WhatsApp e a rotina) e as de assunto, da mais recente para a
-/// mais antiga. Cada uma se renomeia e se exclui; a Geral só se limpa. Sai do retrato.
+/// mais antiga. Cada uma se renomeia e se exclui; a Geral só se limpa. Embaixo, as demandas em que
+/// ele está, as abertas e depois as encerradas, cada uma com o estado em texto.
 struct DirectConversationsList: View {
     let model: CompanyModel
     let agent: Agent
+    /// Abre a conversa de uma demanda.
+    let openDemand: (UUID) -> Void
 
     @State private var hovered: UUID?
     @State private var renaming: Conversation?
     @State private var titleDraft = ""
     @State private var deleting: Conversation?
+    @State private var showsConversations = false
+    @State private var showsClosed = true
 
     private var choice: CompanyModel.DirectChoice? { model.directChoice(for: agent.id) }
 
@@ -21,15 +26,18 @@ struct DirectConversationsList: View {
             newButton
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Tokens.Space.s2) {
-                    ForEach(model.directConversations(of: agent.id)) { summary in
-                        row(summary.conversation)
-                    }
+                    conversations
+                    demands
                 }
             }
         }
         .padding(Tokens.Space.s12)
         .frame(width: Tokens.Size.directList)
         .frame(maxHeight: .infinity, alignment: .top)
+        // As encerradas não vêm no retrato: relê do banco quando o quadro muda (uma concluída sai dele).
+        .task(id: Reload(demands: model.snapshot.demands, isConnected: model.isConnected)) {
+            if model.isConnected { await model.loadDemands() }
+        }
         .alert(renameTitle, isPresented: isPresented($renaming)) {
             TextField("Título", text: $titleDraft)
             Button("Renomear") {
@@ -50,6 +58,94 @@ struct DirectConversationsList: View {
         } message: {
             Text(deleteMessage)
         }
+    }
+
+    private struct Reload: Hashable {
+        let demands: [Demand]
+        let isConnected: Bool
+    }
+
+    // MARK: Demandas
+
+    @ViewBuilder
+    private var demands: some View {
+        let (open, closed) = model.demands(of: agent.id)
+        HUDLabel(open.isEmpty ? "Demandas ativas" : "Demandas ativas (\(open.count))")
+            .accessibilityAddTraits(.isHeader)
+            .padding(.leading, Tokens.Space.s10)
+            .padding(.top, Tokens.Space.s16)
+            .padding(.bottom, Tokens.Space.s4)
+        if open.isEmpty {
+            Text("Nenhuma agora.")
+                .font(Tokens.Fonts.caption)
+                .foregroundStyle(Tokens.Colors.textMuted)
+                .padding(.horizontal, Tokens.Space.s10)
+        }
+        ForEach(open) { demand in demandRow(demand) }
+        if !closed.isEmpty {
+            sectionToggle("Encerradas", count: closed.count, spoken: "as demandas encerradas", isOpen: $showsClosed)
+                .padding(.top, Tokens.Space.s8)
+            if showsClosed {
+                ForEach(closed) { demand in demandRow(demand) }
+            }
+        }
+    }
+
+    private func demandRow(_ demand: Demand) -> some View {
+        let state = CompanyPresentation.demandState(demand.state)
+        let owner = demand.assignee.flatMap(model.agent)?.planet
+        let role = owner.map { "Responsável: \($0)" } ?? "Sem responsável"
+        return Button { openDemand(demand.conversationID) } label: {
+            VStack(alignment: .leading, spacing: Tokens.Space.s2) {
+                Text(demand.title)
+                    .font(Tokens.Fonts.body)
+                    .foregroundStyle(demand.state.isOpen ? Tokens.Colors.textSecondary : Tokens.Colors.textMuted)
+                    .lineLimit(1)
+                HStack(spacing: Tokens.Space.s6) {
+                    Text(demand.ref).font(Tokens.Fonts.caption).foregroundStyle(Tokens.Colors.textMuted)
+                    HUDLabel(state.text, color: state.tone.color, tracking: Tokens.Tracking.legend).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Tokens.Space.s10)
+            .padding(.vertical, Tokens.Space.s6)
+            .background(hovered == demand.id ? Tokens.Colors.surfaceRaised : .clear, in: RoundedRectangle(cornerRadius: Tokens.Radius.control))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = demand.id } else if hovered == demand.id { hovered = nil }
+        }
+        .orbitaTip("\(demand.title)\n\(role)")
+        .accessibilityLabel("Demanda \(demand.ref), \(demand.title), \(demand.state.label.lowercased()), \(role.lowercased())")
+        .accessibilityHint("Abre a conversa da demanda")
+    }
+
+    // MARK: Conversas
+
+    /// As conversas diretas ficam recolhidas ao abrir a página: o título diz quantas são.
+    @ViewBuilder
+    private var conversations: some View {
+        let list = model.directConversations(of: agent.id)
+        if !list.isEmpty {
+            sectionToggle("Conversas", count: list.count, spoken: "as conversas com \(agent.planet)", isOpen: $showsConversations)
+            if showsConversations {
+                ForEach(list) { summary in row(summary.conversation) }
+            }
+        }
+    }
+
+    /// O título que abre e recolhe uma parte da coluna; a linha inteira responde ao clique.
+    private func sectionToggle(_ title: String, count: Int, spoken: String, isOpen: Binding<Bool>) -> some View {
+        Button { isOpen.wrappedValue.toggle() } label: {
+            HUDLabel("\(title) (\(count)) \(isOpen.wrappedValue ? "⌄" : "›")")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, Tokens.Space.s10)
+                .padding(.vertical, Tokens.Space.s8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(isOpen.wrappedValue ? "Esconder" : "Mostrar") \(spoken), \(count)")
     }
 
     private var newButton: some View {

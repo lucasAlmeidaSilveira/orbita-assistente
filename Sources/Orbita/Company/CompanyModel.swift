@@ -167,6 +167,16 @@ final class CompanyModel {
     /// As demandas fechadas (concluídas e descartadas), da mais nova para a mais antiga.
     var closedDemands: [Demand] { allDemands.filter { !$0.state.isOpen } }
 
+    /// As demandas em que o agente está, como responsável ou porque entrou na conversa delas: as
+    /// abertas na ordem do quadro e as encerradas da mais nova para a mais antiga. As encerradas vêm
+    /// de `loadDemands`; a que o retrato já diz aberta não aparece entre elas.
+    func demands(of agent: AgentID) -> (open: [Demand], closed: [Demand]) {
+        let talks = Set(snapshot.conversations.filter { $0.conversation.participants.contains(agent) }.map(\.id))
+        func includes(_ demand: Demand) -> Bool { demand.assignee == agent || talks.contains(demand.conversationID) }
+        let reopened = Set(snapshot.demands.map(\.id))
+        return (snapshot.demands.filter(includes), closedDemands.filter { includes($0) && !reopened.contains($0.id) })
+    }
+
     /// Linha de estado do cabeçalho: "4 NA EQUIPE · 1 TRABALHANDO · 2 NA FILA · 1 PEDE VOCÊ".
     var statusLine: String {
         switch connection {
